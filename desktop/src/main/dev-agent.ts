@@ -19,6 +19,9 @@ import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_HEARTBEAT_MS, DE
 import type { AppBrowserResult } from '@mycel/shared/api/browser-app'
 import { answerHeaders, approvalText, cliVersionOf, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpCallResult, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type ApproveArgs, type DevAgentHttp, type EventPipeOptions } from '../common/dev-agent'
 import type { EngineLaunch } from '../common/local-engine'
+import { REWIND_MIN_CLI } from '@mycel/shared/api/dev-checkpoints'
+import { withRewind } from '../common/checkpoints'
+import type { DevAgentCheckpointHooks } from './dev-checkpoints'
 
 /** what the runner needs of main/local-engines.ts (the same search, environment, checks and stop as the Chrome engines) */
 export interface DevAgentEngines {
@@ -44,6 +47,8 @@ export interface DevAgentDeps {
   /** tests: the heartbeat (default DEV_AGENT_HEARTBEAT_MS) and the token's renewal (default DEV_TOKEN_RENEW_MS) */
   heartbeatMs?: number
   renewMs?: number
+  /** the folder's checkpoints before and after each run (main/dev-checkpoints.ts) */
+  checkpoints?: DevAgentCheckpointHooks
 }
 
 /** the call's context the window checked: the team, the person signed in (never ids from the call), the chat's folder */
@@ -96,7 +101,7 @@ export class DevAgent {
     const fail = (error: string): AppBrowserResult => ({ callId, ok: false, content: [], error })
     const p = DevAgentRunArgs.safeParse(raw)
     if (!p.success) return fail('bad_call: Malformed Local Claude Code call.')
-    const a = p.data
+    let a = p.data
     if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask') || (a.tokenPath !== undefined && !turnPathOk(a.tokenPath, a.turnId, 'token'))) return fail('bad_call: Unexpected paths.')
     if ([...this.runs.values()].some((r) => r.chatId === a.chatId) || this.runs.has(a.turnId)) return fail(NO.busy)
     const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null }
@@ -116,6 +121,10 @@ export class DevAgent {
       if (!versionAtLeast(cliVersion, a.minCliVersion)) return this.release(run, fail(`cli_too_old: Claude Code ${cliVersion} is older than ${a.minCliVersion}. Update it (claude update), then send again.`))
       if (run.stopped) return this.release(run, fail('stopped: Stopped.'))
       const effortFlag = a.effort ? await this.effortOk(found.launch, found.program, cliVersion, baseEnv, cwd) : false
+      // undone turns: the CLI's conversation is cut back (common/checkpoints.ts withRewind); then the folder's checkpoint
+      const rw = withRewind(a, cliVersion, versionAtLeast, REWIND_MIN_CLI)
+      a = rw.a
+      if (this.d.checkpoints) { await this.d.checkpoints.before(a.turnId, a.chatId, run.folder); if (run.stopped) return this.release(run, fail('stopped: Stopped.')) }
 
       // the loopback server: the forwarder and the approve tool, under one secret path
       const secret = randomBytes(24).toString('base64url')
@@ -132,7 +141,7 @@ export class DevAgent {
       run.mcpFile = path.join(dir, `mcp-${randomBytes(8).toString('hex')}.json`)
       fs.writeFileSync(run.mcpFile, devMcpConfig(port, secret), { mode: 0o600, flag: 'wx' })
 
-      const args = devAgentArgs({ mode: a.mode, model: a.model, effort: a.effort, resume: a.resume, mcpConfig: run.mcpFile, effortFlag })
+      const args = [...devAgentArgs({ mode: a.mode, model: a.model, effort: a.effort, resume: a.resume, mcpConfig: run.mcpFile, effortFlag }), ...rw.extra]
       const env = devAgentEnv(baseEnv, `http://127.0.0.1:${port}/${secret}`)
       const child = (this.d.spawn ?? nodeSpawn)(found.launch.file, [...found.launch.pre, ...args], { cwd, env, stdio: 'pipe', detached: !this.win(), windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
       run.child = child
@@ -180,6 +189,7 @@ export class DevAgent {
     if (run.server) { try { run.server.closeAllConnections(); run.server.close() } catch {} run.server = null }
     if (run.mcpFile) { try { fs.rmSync(run.mcpFile, { force: true }) } catch {} run.mcpFile = null }
     if (this.runs.get(run.turnId) === run) this.runs.delete(run.turnId)
+    this.d.checkpoints?.drop(run.turnId)
   }
 
   private async effortOk(l: EngineLaunch, program: string, version: string, env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
@@ -238,7 +248,8 @@ export class DevAgent {
       take(dec.end() + '\n')
       const tail = errTail.trim().split('\n').slice(-3).join('\n').slice(-480)
       const error = run.stopped ? run.stopped : code !== 0 ? (tail || (signal ? `ended by ${signal}` : `exit ${code ?? '?'}`)) : undefined
-      void pipe.end({ exitCode: code, ...(sessionId ? { sessionId } : {}), cliVersion, ...(error ? { error: error.slice(0, 500) } : {}) })
+      // the folder's checkpoint after the run and what changed go first (main/dev-checkpoints.ts), then the end
+      void (this.d.checkpoints?.after(run.turnId, team).catch(() => {}) ?? Promise.resolve()).then(() => pipe.end({ exitCode: code, ...(sessionId ? { sessionId } : {}), cliVersion, ...(error ? { error: error.slice(0, 500) } : {}) }))
         .catch(() => {})
         .finally(() => this.cleanup(run))
     })

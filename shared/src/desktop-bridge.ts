@@ -15,6 +15,7 @@ import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
 import type { ClaudeSessionInfo, ClaudeSessionSummary, RecentClaudeSession } from './claude-session'
+import type { DevDiffResult, DevUndoResult } from './api/dev-checkpoints'
 
 /** window[DESKTOP_BRIDGE_GLOBAL] inside the desktop app. */
 export const DESKTOP_BRIDGE_GLOBAL = 'mycelDesktop'
@@ -614,6 +615,19 @@ export interface DesktopBridge {
     linkClaudeSessionFolder?(chatId: string, id: string): Promise<boolean>
     /** the folder panel asks the page to open the review of a session of the shown chat's folder */
     onClaudeSessionOpen?(cb: (id: string) => void): () => void
+  }
+  /**
+   * Local Claude Code checkpoints (docs/decisions/20261208-local-claude-checkpoints.md): a turn's full diff and its
+   * Undo, read and done in the chat's own linked folder on this computer, for the person signed in. The page names the
+   * chat and the turn's checkpoint numbers (Step.changes), never a path. Optional: browsers, store builds and apps before
+   * this addition (version DEV_CHECKPOINTS_BRIDGE_VERSION) lack it.
+   */
+  checkpoints?: {
+    version: number
+    diff(o: { chatId: string; before: number; after: number }): Promise<DevDiffResult>
+    /** restore the folder to checkpoint `before` (this turn and every later one undone); `force`: even when files
+     * changed outside the turns since the last checkpoint */
+    undo(o: { chatId: string; before: number; force?: boolean }): Promise<DevUndoResult>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

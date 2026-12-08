@@ -86,6 +86,8 @@ import { ChromeProfilesHost } from './chrome-profiles'
 import { ChromeLocalSetup } from './chrome-local'
 import { LocalEngines } from './local-engines'
 import { DevAgent } from './dev-agent'
+import { DevCheckpoints } from './dev-checkpoints'
+import { DEV_CHECKPOINTS_BRIDGE_VERSION } from '@mycel/shared/api/dev-checkpoints'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
 import { claudeDataDir, findClaudeSession, listClaudeSessions, listRecentClaudeSessions, summarizeClaudeSession } from '../common/claude-sessions'
 
@@ -437,6 +439,8 @@ const terminal = new TerminalHost({
   // Auto mode's facts and the person's value, through the app's own request (the run card's link, the one-time question)
   autoFacts: (team) => autoFactsCached(team),
   autoSave: (team, mode) => autoSaveOf(team, mode),
+  // a folder no longer linked: its Local Claude Code checkpoints go (main/dev-checkpoints.ts)
+  unlinked: (folder) => { void devCheckpoints?.forgetFolder(folder) },
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -473,7 +477,8 @@ const dictation = new DictationHost({
 // or named pipe, on a Mac, Windows and Linux alike (docs/decisions/20261203-local-engines-winlinux.md)
 const localEngines = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
 // Local Claude Code (main/dev-agent.ts): where the terminal runs (never a store build), with the same CLI search
-const devAgent = localEngines && terminal.available ? new DevAgent({ userData: app.getPath('userData'), engines: localEngines, log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
+const devCheckpoints = localEngines && terminal.available ? new DevCheckpoints({ env: () => localEngines.env(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
+const devAgent = localEngines && terminal.available ? new DevAgent({ userData: app.getPath('userData'), engines: localEngines, log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), ...(devCheckpoints ? { checkpoints: devCheckpoints } : {}) }) : null
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
@@ -822,7 +827,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? (devAgent ? TERMINAL_BRIDGE_VERSION_DEV_AGENT : TERMINAL_BRIDGE_VERSION_AUTO) : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? (devAgent ? TERMINAL_BRIDGE_VERSION_DEV_AGENT : TERMINAL_BRIDGE_VERSION_AUTO) : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, checkpoints: devCheckpoints && devAgent ? DEV_CHECKPOINTS_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -966,6 +971,28 @@ function registerIpc() {
       debug('claude session folder not linked', String(err))
       return false
     }
+  })
+  // Local Claude Code checkpoints (docs/decisions/20261208-local-claude-checkpoints.md): a turn's diff and Undo, only in
+  // the chat's own linked folder on this computer (refused as the runner refuses it), for the window that asked and the
+  // person signed in to the team shown; the page names the chat and checkpoint numbers, never a path
+  const checkpointFolder = async (e: IpcMainInvokeEvent, chatId: unknown): Promise<string | null> => {
+    if (!devCheckpoints || typeof chatId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return null
+    const team = await claudeTeamFor(e)
+    if (!team) return null
+    const f = await terminal.chatFolder(team, chatId)
+    return 'folder' in f ? f.folder : null
+  }
+  ipcMain.handle('bridge:checkpoints-diff', async (e, o: unknown) => {
+    const x = (o && typeof o === 'object' ? o : {}) as { chatId?: unknown; before?: unknown; after?: unknown }
+    const folder = await checkpointFolder(e, x.chatId)
+    if (!folder || !devCheckpoints) return { ok: false, code: 'no_folder' }
+    return devCheckpoints.diff(folder, x.chatId as string, Number(x.before), Number(x.after))
+  })
+  ipcMain.handle('bridge:checkpoints-undo', async (e, o: unknown) => {
+    const x = (o && typeof o === 'object' ? o : {}) as { chatId?: unknown; before?: unknown; force?: unknown }
+    const folder = await checkpointFolder(e, x.chatId)
+    if (!folder || !devCheckpoints) return { ok: false, code: 'no_folder' }
+    return devCheckpoints.undo(folder, x.chatId as string, Number(x.before), x.force === true)
   })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))

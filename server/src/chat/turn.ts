@@ -136,6 +136,7 @@ import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFile
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
 import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
+import { clearRewind, CliTail, recordCliTurn, rewindFor } from './dev-checkpoints'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_GRACE_MS, DEV_TOKEN_TTL_MS, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
 import { ENGINE_LABELS } from '../admin/engines'
@@ -2364,10 +2365,12 @@ export class TurnExec {
     const token = issueDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: DEV_TOKEN_TTL_MS, credentialId: c.credentialId })
     const errors: EngineEvent[] = []
     const parser = new ClaudeStreamParser()
+    // where the CLI's conversation stands after the turn, for an Undo's cut-back (chat/dev-checkpoints.ts)
+    const tail = new CliTail()
     this.attemptHadOutput = false
     const run = new DevAgentRun({
       db: rt.db, chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId,
-      onLines: (lines) => { for (const l of lines) for (const e of parser.push(l)) this.onEvent(e, errors) },
+      onLines: (lines) => { for (const l of lines) { tail.see(l); for (const e of parser.push(l)) this.onEvent(e, errors) } },
       showAsk: ({ toolUseId, tool, approval }) => {
         const id = toolUseId ? stepId(toolUseId) : null
         if (id && this.steps.some((x) => x.id === id)) { this.updateStep(id, { approval }); return id }
@@ -2385,9 +2388,11 @@ export class TurnExec {
     // (and only a session of this engine: the leaf answer was Local Claude Code's, never a server session's id)
     const leafEngine = chat.engine_session_id && chat.engine_session_leaf_id && chat.engine_session_leaf_id === userMsg.parent_id
       ? (rt.db.query('SELECT engine FROM messages WHERE id = ?').get(chat.engine_session_leaf_id) as { engine: string | null } | null)?.engine : null
-    const resume = leafEngine === 'local-claude' ? chat.engine_session_id : null
+    // after an Undo: the conversation cut back to before the undone turn (chat/dev-checkpoints.ts rewindFor)
+    const rw = rewindFor(rt.db, spec.chatId, leafEngine === 'local-claude' ? chat.engine_session_id : null)
+    const resume = rw.resume
     const args: DevAgentRunArgs = {
-      turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume,
+      turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume, ...(rw.rewind ? { rewind: rw.rewind } : {}),
       model: safeModel(spec.model) ? spec.model : null, effort: spec.effort && CLAUDE_EFFORT[spec.effort] ? CLAUDE_EFFORT[spec.effort] as 'low' | 'high' : null,
       proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, tokenPath: `/api/dev-agent/turns/${spec.turnId}/token`, minCliVersion: DEV_AGENT_MIN_CLI,
     }
@@ -2406,11 +2411,13 @@ export class TurnExec {
         return
       }
       this.engineStarted = true
+      if (rw.rewind) clearRewind(rt.db, spec.chatId)
       done = await run.wait(this.abort.signal)
       this.closeThinking()
       if (this.stopReason) { result = 'stopped'; return }
       const sid = done.sessionId ?? parser.sessionId
       if (sid && /^[A-Za-z0-9-]{1,100}$/.test(sid)) rt.db.query('UPDATE chats SET engine_session_id = ?, engine_session_leaf_id = ? WHERE id = ?').run(sid, spec.assistantId, spec.chatId)
+      recordCliTurn(rt.db, { chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId, session: sid && /^[A-Za-z0-9-]{1,100}$/.test(sid) ? sid : null, resumed: resume, at: resume ? rw.rewind?.at ?? null : null, last: tail.last })
       if (this.proxyError) { this.error = this.proxyError; result = 'proxy'; return }
       const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
       const crashed = !err && !parser.result && (done.exitCode !== 0 || !!done.error)

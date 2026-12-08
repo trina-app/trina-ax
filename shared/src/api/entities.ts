@@ -1,6 +1,7 @@
 // What the API returns for the tables of design tab 1. These are API views (camelCase, no secrets, no hashes),
 // not raw rows. Server code maps rows -> these shapes; clients only ever see these.
 import { z } from 'zod'
+import { DevTurnChanges } from './dev-checkpoints'
 import { RecommendedTools } from './team-tools'
 import { UserId, Uuid7 } from '../ids'
 import { StepShared } from './share-card'
@@ -761,6 +762,9 @@ export const Step = z.object({
      * edit, a chained command) */
     noAlways: z.literal(true).optional(),
   }).optional(),
+  /** Local Claude Code (shared/src/api/dev-checkpoints.ts): what the turn changed in the linked folder, paths and line
+   * counts only (the diff is read from the desktop app). The answer's last step; `undone` says the person took it back */
+  changes: z.lazy(() => DevTurnChanges).optional(),
   /** the AI's to-do list for this answer (todo_write, like Claude Code's TodoWrite): one step per answer, its list
    * replaced in place on each call and kept with the answer. Apps show it as a checklist card, not as a step line;
    * an app without this field shows the step's label only */

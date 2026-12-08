@@ -65,6 +65,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',
   TERMINAL_AUTO: 'Auto mode for the AI\'s commands: the desktop app checks a verdict the server gave a terminal call',
   DEV_AGENT: 'Local Claude Code: the desktop app runs the person\'s own Claude Code CLI; its events, permission asks and model requests',
+  DEV_CHECKPOINTS: 'Local Claude Code checkpoints: what a turn changed in the linked folder (paths and line counts), and its Undo',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {
