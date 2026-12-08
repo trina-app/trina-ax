@@ -2431,6 +2431,13 @@ export const zh: Record<MessageKey, string> = {
   // Settings › AI browser › Your Chrome and the extension's Connect page (components/settings/ChromeLink.tsx, pages/ConnectChrome.tsx)
   "settings.chrome.title": "你的浏览器",
   "settings.chrome.intro": "AI 可以使用你自己的 Chrome、Edge 或 Brave，包括你已登录的网站。",
+  "settings.chrome.localTitle": "也在 Claude Code · Codex · Claude 应用中使用",
+  "settings.chrome.localAdded": "已添加到 {apps}",
+  "settings.chrome.localFailed": "无法添加到 {apps}",
+  "settings.chrome.localNone": "未找到 AI 应用",
+  "settings.chrome.localWorking": "正在设置…",
+  "settings.chrome.localOffline": "连接互联网后会自动设置",
+  "settings.chrome.localClaudeApp": "Claude 应用",
   "settings.chrome.how": "连接方法：在 Chrome 中安装 {product}（Edge 和 Brave 也可以），在该 Chrome 中打开 {host}，点击工具栏中的 {product} 图标，然后点击“连接”。",
   "settings.chrome.online": "已连接",
   "settings.chrome.lastUsed": "上次使用 {when}",

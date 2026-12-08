@@ -24,6 +24,12 @@
 ; uninstaller removes that folder, then models\ and the data dir itself only when they are empty (RMDir without /r).
 ; Not on an update. The data dir is PRODUCT.desktopDataDir; tests/unit/e-desktop-common.test.ts keeps them equal.
 
+;
+; <app> in Chrome for the person's own AI apps (docs/decisions/20261208-app-sets-up-chrome-local.md): the app runs the
+; local helper's own install, which puts it in %LOCALAPPDATA%\trina-chrome and adds it to Claude Code, Codex and the
+; Claude app. When the app made that setup (the mark file by-desktop-app; a setup the separate installer made first has
+; none) the uninstaller runs the helper's own uninstall, which removes exactly what it added. Not on an update.
+
 !define MYCEL_LINK_SCHEME "trina-ax"
 !define MYCEL_SENDTO_NAME "Trina AX"
 !define MYCEL_DATA_DIR "Team AX"
@@ -63,6 +69,10 @@
     !insertmacro mycelRemoveChromeHost "Software\Google\Chrome\NativeMessagingHosts"
     !insertmacro mycelRemoveChromeHost "Software\Microsoft\Edge\NativeMessagingHosts"
     !insertmacro mycelRemoveChromeHost "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"
+    ${if} ${FileExists} "$LOCALAPPDATA\trina-chrome\by-desktop-app"
+    ${andIf} ${FileExists} "$LOCALAPPDATA\trina-chrome\bin\trina-chrome.exe"
+      ExecWait '"$LOCALAPPDATA\trina-chrome\bin\trina-chrome.exe" uninstall'
+    ${endIf}
     Delete "$APPDATA\Microsoft\Windows\SendTo\${MYCEL_SENDTO_NAME}.lnk"
     RMDir /r "$LOCALAPPDATA\${MYCEL_DATA_DIR}\models\whisper"
     RMDir "$LOCALAPPDATA\${MYCEL_DATA_DIR}\models"

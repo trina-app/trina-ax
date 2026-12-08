@@ -2463,6 +2463,13 @@ export const en: Record<MessageKey, string> = {
   // Settings › AI browser › Your Chrome and the extension's Connect page (components/settings/ChromeLink.tsx, pages/ConnectChrome.tsx)
   "settings.chrome.title": "Your browsers",
   "settings.chrome.intro": "The AI can use your own Chrome, Edge or Brave, with the sites you are signed in to.",
+  "settings.chrome.localTitle": "Also use in Claude Code · Codex · the Claude app",
+  "settings.chrome.localAdded": "Added to {apps}",
+  "settings.chrome.localFailed": "Couldn't add to {apps}",
+  "settings.chrome.localNone": "No AI apps found",
+  "settings.chrome.localWorking": "Setting up…",
+  "settings.chrome.localOffline": "Sets itself up once you're online",
+  "settings.chrome.localClaudeApp": "the Claude app",
   "settings.chrome.how": "To connect, install {product} in Chrome (Edge and Brave work too), open {host} in that Chrome, click the {product} icon in the toolbar, then Connect.",
   "settings.chrome.online": "Connected",
   "settings.chrome.lastUsed": "Last used {when}",
