@@ -22,7 +22,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import base, { CHROME_LOCAL_HELPER } from './electron-builder.config'
+import base from './electron-builder.config'
+import { CHROME_LOCAL_HELPER } from './electron-builder.config'
 import { MAC_TEAM_ID, macShareExtension } from './src/common/share-in'
 
 const TEAM_ID = MAC_TEAM_ID
