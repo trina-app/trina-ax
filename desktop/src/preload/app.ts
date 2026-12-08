@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; checkpoints?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -109,6 +109,17 @@ const bridge: DesktopBridge = {
           claudeSummaryById: (id: string) => ipcRenderer.invoke('bridge:terminal-claude-summary-by-id', String(id)),
           linkClaudeSessionFolder: (chatId: string, id: string) => ipcRenderer.invoke('bridge:terminal-claude-link', String(chatId), String(id)),
           onClaudeSessionOpen: (cb: (id: string) => void) => on('bridge:terminal-claude-open')((id) => typeof id === 'string' && cb(id)),
+        },
+      }
+    : {}),
+  // Local Claude Code checkpoints (main.ts bridge:checkpoints-*): a turn's diff and Undo in the chat's linked folder; the
+  // page names the chat and checkpoint numbers only
+  ...(info?.checkpoints
+    ? {
+        checkpoints: {
+          version: info.checkpoints,
+          diff: (o: { chatId?: unknown; before?: unknown; after?: unknown }) => ipcRenderer.invoke('bridge:checkpoints-diff', { chatId: String(o?.chatId ?? ''), before: Number(o?.before), after: Number(o?.after) }),
+          undo: (o: { chatId?: unknown; before?: unknown; force?: unknown }) => ipcRenderer.invoke('bridge:checkpoints-undo', { chatId: String(o?.chatId ?? ''), before: Number(o?.before), force: o?.force === true }),
         },
       }
     : {}),

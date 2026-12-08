@@ -92,6 +92,7 @@ import { useFileMenu } from '../FileMenu'
 import { ThreadLine } from '../ThreadLine'
 import { capBlankLines } from '../../lib/blankLines'
 import { ApprovalTurn } from './DevApproval'
+import { DevChangesCard, withoutChanges } from './DevChanges'
 import { localEngineErrorKey } from '../../lib/localEngine'
 
 /** One tile per file in an answer (QA rerun E: the same file showed as three identical tiles when the AI attached it
@@ -614,7 +615,8 @@ export function AnswerImagesShown({ steps, children }: { steps: ViewMessage['ste
  * after the step that made them, the final answer. `between`: what goes after the work and before the final text (the
  * to-do card, "thinking…"). Top-level quotes copy on their own. */
 function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false }: { m: ViewMessage; chatId: string; streaming: boolean; receipt: ViewMessage['receipt']; between: ReactNode; /** an intro deck's answer: its progress block stands for the steps */ hideSteps?: boolean }) {
-  const items = useMemo(() => answerFlow(m.content, m.steps, streaming), [m.content, m.steps, streaming])
+  // (Local Claude Code's Changes step is its own card at the answer's end: DevChanges.tsx)
+  const items = useMemo(() => answerFlow(m.content, withoutChanges(m.steps), streaming), [m.content, m.steps, streaming])
   // a failed step the AI got past in a later group is not red: decided over the whole answer, once
   const gotPast = useMemo(() => stepsGotPast(m.steps), [m.steps])
   // ...and the failed tries a later call of their kind followed: only the last try says how it ended
@@ -907,6 +909,8 @@ export function AssistantMessage({
         })}
         {/* the server's next steps for this answer (Step.fixes): "3 people can't open it yet. [Let them view]" */}
         <StepFixes steps={m.steps} />
+        {/* Local Claude Code: what the answer changed in the linked folder, its diff and Undo (DevChanges.tsx) */}
+        {!streaming && <DevChangesCard chatId={chatId} messageId={m.id} steps={m.steps} own={ownAnswer} />}
         {/* files the AI attached to this answer for the chat's people (a chat shared with people: server
             chat/work-file-tool.ts), the same tiles as a message's own attachments */}
         {answerAttachments.length > 0 && (
