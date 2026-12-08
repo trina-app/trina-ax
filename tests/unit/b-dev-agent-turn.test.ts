@@ -4,7 +4,7 @@
 // ai.devmode audit row; Stop sends devagent.stop and revokes the token; a turn from the web is refused.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs, type EngineId } from '@mycel/shared/api'
-import { DEV_AGENT_BRIDGE_VERSION } from '@mycel/shared'
+import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { setEnginesEnabled } from '../../server/src/admin/settings'
@@ -19,7 +19,7 @@ let desk: TestSocket
 beforeAll(async () => {
   h = await startHarness({ name: 'b-dev-agent-turn' })
   setEnginesEnabled(h.ctx.db, { 'local-claude': true })
-  desk = await h.ws('alice', { windowId: WINDOW, client: 'desktop', pane: DEV_AGENT_BRIDGE_VERSION }); await desk.next('hello')
+  desk = await h.ws('alice', { windowId: WINDOW, client: 'desktop', pane: TERMINAL_BRIDGE_VERSION_DEV_AGENT }); await desk.next('hello')
 })
 afterAll(async () => { desk?.close(); await h?.close() })
 

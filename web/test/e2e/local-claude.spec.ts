@@ -18,7 +18,7 @@ function fakeDesktop() {
     bridgeVersion: 1,
     appVersion: '0.32.0',
     platform: 'darwin',
-    // pane version 7: an app that runs Local Claude Code (DEV_AGENT_BRIDGE_VERSION)
+    // pane version 7: an app that runs Local Claude Code (TERMINAL_BRIDGE_VERSION_DEV_AGENT)
     browser: { version: 7, run: async (c: { callId: string }) => ({ callId: c.callId, ok: false, content: [], error: 'no pane' }), cancel: noop },
     pane: { open: noop, close: noop, toggle: noop, getState: async () => ({ open: false, tabs: [], driving: false }), onState: () => noop },
     connection: { get: async () => ({ route: 'remote', origin: location.origin, teamAddress: location.origin, fingerprintMismatch: false }), onChange: () => noop },

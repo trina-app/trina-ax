@@ -5,7 +5,7 @@
 // CLI's permission prompts come here too and show as a card on the call's step (Step.approval); the person answers in
 // the chat. Its model calls go to the dev proxy route with the turn's dev token (proxy/model-proxy.ts issueDevToken).
 import type { Database } from 'bun:sqlite'
-import { DEV_AGENT_BRIDGE_VERSION } from '@mycel/shared'
+import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
 import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DevAgentMode, type DevAgentAsk, type DevAgentAskResult, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { engineOn } from '../admin/engine-choice'
@@ -17,7 +17,7 @@ import type { TurnExec } from './turn'
 type GateExec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'fromSlack'>
 
 /** Why Local Claude Code does not run this turn, or null: it does. The person's own private chat, sent from the desktop
- * app of DEV_AGENT_BRIDGE_VERSION (an older app never gets it), with the engine switched on; never a guest, a
+ * app of TERMINAL_BRIDGE_VERSION_DEV_AGENT (an older app never gets it), with the engine switched on; never a guest, a
  * confidential, shared, room or restricted chat, Slack, a scheduled run or a turn the server's recovery started (the same
  * limits as the terminal tools, chat/terminal-tools.ts terminalOff, and stricter: private chats only). */
 export function devAgentOff(exec: GateExec): string | null {
@@ -35,7 +35,7 @@ export function devAgentOff(exec: GateExec): string | null {
   if (chat.room_id || chat.side_room_id) return 'a room'
   if (rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(spec.chatId, spec.userId)) return 'others wrote here'
   if (!spec.windowId || !rt.hub.isWindowOpen(spec.userId, spec.windowId)) return 'no app window'
-  if (rt.relay.paneVersion(spec.userId, spec.windowId) < DEV_AGENT_BRIDGE_VERSION) return 'desktop app too old'
+  if (rt.relay.paneVersion(spec.userId, spec.windowId) < TERMINAL_BRIDGE_VERSION_DEV_AGENT) return 'desktop app too old'
   return null
 }
 

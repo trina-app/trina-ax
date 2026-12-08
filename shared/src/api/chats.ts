@@ -289,7 +289,7 @@ export const ChatEngines = z.object({
    * (Claude Code with --effort, Codex; not the API engine). `billing`: how this person's connection of the engine is
    * paid, for the model hints: 'limit' = a subscription with usage limits, 'cost' = an API key paid per use.
    * `local`: Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md), offered only in a private chat sent
-   * from the desktop app whose bridge has DEV_AGENT_BRIDGE_VERSION; the server refuses the turn anywhere else. */
+   * from the desktop app whose bridge has TERMINAL_BRIDGE_VERSION_DEV_AGENT; the server refuses the turn anywhere else. */
   engines: z.array(z.object({ id: EngineId, label: z.string(), models: z.array(z.object({ id: z.string(), label: z.string() })), effort: z.boolean().optional(), billing: z.enum(['limit', 'cost']).optional(), local: z.literal(true).optional() })),
 })
 export type ChatEngines = z.infer<typeof ChatEngines>

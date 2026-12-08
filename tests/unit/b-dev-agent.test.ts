@@ -1,9 +1,9 @@
 // Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md; server/src/chat/dev-agent.ts): the engine switch
-// is off by default, the gate lets only the person's own private chat from a desktop app of DEV_AGENT_BRIDGE_VERSION
+// is off by default, the gate lets only the person's own private chat from a desktop app of TERMINAL_BRIDGE_VERSION_DEV_AGENT
 // through, the CLI's lines go through ClaudeStreamParser in order (a batch sent again is ignored), asks show as a card
 // and wait for the person (or the chat's mode / rules), an ask nobody answers is a no, and Stop ends the run.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { DEV_AGENT_BRIDGE_VERSION } from '@mycel/shared'
+import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
 import type { EngineEvent } from '@mycel/shared'
 import type { Step } from '@mycel/shared/api'
 import { makeEnv } from '../lib/env'
@@ -27,7 +27,7 @@ const exec = (o: { user?: string; chat?: string; pane?: number; shared?: boolean
     ctx, db,
     store: { chatRow: (id: string) => db.query('SELECT * FROM chats WHERE id = ?').get(id) },
     hub: { isWindowOpen: () => o.open ?? true },
-    relay: { paneVersion: () => o.pane ?? DEV_AGENT_BRIDGE_VERSION },
+    relay: { paneVersion: () => o.pane ?? TERMINAL_BRIDGE_VERSION_DEV_AGENT },
   },
   spec: { userId: o.user ?? 'alice', chatId: o.chat ?? 'c-own', clientKind: o.clientKind ?? 'desktop', windowId: o.window === undefined ? 'win-1' : o.window, ...(o.recovered ? { recovered: true } : {}) },
   shared: o.shared ? { kind: 'people' } : null,
@@ -54,7 +54,7 @@ describe('the engine switch', () => {
 })
 
 describe('the gate (devAgentOff)', () => {
-  test('on: the person\'s own private chat from the desktop app of DEV_AGENT_BRIDGE_VERSION', () => {
+  test('on: the person\'s own private chat from the desktop app of TERMINAL_BRIDGE_VERSION_DEV_AGENT', () => {
     expect(devAgentOff(exec())).toBeNull()
   })
   test('refused: a guest, another person\'s chat, a confidential, shared or room chat, a chat others wrote in', () => {
@@ -73,10 +73,10 @@ describe('the gate (devAgentOff)', () => {
     expect(devAgentOff(exec({ restricted: true }))).toBe('restricted')
     expect(devAgentOff(exec({ templateRun: true }))).toBe('restricted')
   })
-  test('refused: no window, a closed one, or an app older than DEV_AGENT_BRIDGE_VERSION', () => {
+  test('refused: no window, a closed one, or an app older than TERMINAL_BRIDGE_VERSION_DEV_AGENT', () => {
     expect(devAgentOff(exec({ window: null }))).toBe('no app window')
     expect(devAgentOff(exec({ open: false }))).toBe('no app window')
-    expect(devAgentOff(exec({ pane: DEV_AGENT_BRIDGE_VERSION - 1 }))).toBe('desktop app too old')
+    expect(devAgentOff(exec({ pane: TERMINAL_BRIDGE_VERSION_DEV_AGENT - 1 }))).toBe('desktop app too old')
   })
 })
 

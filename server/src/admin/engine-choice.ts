@@ -261,7 +261,7 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   const effortOn = (id: EngineId) => id === 'codex' || id === 'claude-code' || id === 'local-claude'
   return { canChoose, defaultEngine: def.engine, defaultModel: def.model, defaultEffort: def.effort ?? null,
     // Local Claude Code: listed with `local`, so the composer offers it only where it runs (a private chat in the desktop
-    // app of DEV_AGENT_BRIDGE_VERSION; the turn checks again, chat/dev-agent.ts devAgentOff)
+    // app of TERMINAL_BRIDGE_VERSION_DEV_AGENT; the turn checks again, chat/dev-agent.ts devAgentOff)
     engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(billing.has(id) ? { billing: billing.get(id)! } : {}), ...(id === LOCAL_ENGINE ? { local: true as const } : {}) })) }
 }
 

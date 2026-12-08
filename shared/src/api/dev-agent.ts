@@ -8,7 +8,7 @@ import { binary, empty, endpoint, stream } from './endpoint'
 
 /** The server asks the desktop window that sent the turn to start the CLI (browser.call tool; args DevAgentRunArgs).
  * The app answers at once (started, or why not: no linked folder, no `claude`, a CLI below the tested version); the turn
- * then waits for the events. Sent only to an app of DEV_AGENT_BRIDGE_VERSION, never to a linked Chrome. */
+ * then waits for the events. Sent only to an app of TERMINAL_BRIDGE_VERSION_DEV_AGENT, never to a linked Chrome. */
 export const DEVAGENT_RUN_CALL = 'devagent.run'
 /** Stop on the page: the app ends the CLI's process group (args { turnId }). */
 export const DEVAGENT_STOP_CALL = 'devagent.stop'

@@ -102,7 +102,7 @@ Shipped as stacked PRs into `dev`, each green on its own:
      `--mcp-config` file of mode 0600 under the app's data (deleted at the end), so the secret path is not in argv;
      tools/call answers as an event stream with a comment every 15 s while the person decides.
    - stdin carries the one message and then closes: the CLI ends after the turn (mid-turn steering is for later).
-   - The app reports pane version `DEV_AGENT_BRIDGE_VERSION` only where its terminal runs (never a store build).
+   - The app reports pane version `TERMINAL_BRIDGE_VERSION_DEV_AGENT` only where its terminal runs (never a store build).
    Review fixes (2026-12-08):
    - Usage and cost of a Local Claude Code turn come only from the dev proxy route (the broker); the CLI's own
      `result` lines are never counted (they come from the person's computer), and the parser takes a cost only as a
@@ -128,7 +128,7 @@ Shipped as stacked PRs into `dev`, each green on its own:
    needs it, `changes/dev-mode-local-claude.md`.
    As built (web PR): the store keeps `local` engines apart (`useEngines().local`); the chat page adds them to the picker
    only where `web/src/lib/localEngine.ts` `localEngineHere` passes (my own private chat, not confidential, in an app
-   of pane version DEV_AGENT_BRIDGE_VERSION); a new chat, Settings' default and other pages never list it. The mode
+   of pane version TERMINAL_BRIDGE_VERSION_DEV_AGENT); a new chat, Settings' default and other pages never list it. The mode
    control is `web/src/components/chat/DevModePicker.tsx` (in the composer's `tools`, replacing the auto mode pill in
    such a chat); the card is `web/src/components/chat/DevApproval.tsx` on the call's step (Steps.tsx; never folded into
    a run of calls, kept in sight while the answer runs). `Step.approval.detail` (server `askDetail`) carries the card's

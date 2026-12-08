@@ -1,18 +1,18 @@
 // Local Claude Code on the page (docs/decisions/20261208-dev-mode-local-claude.md): where the composer offers it, and
 // what a turn that could not run says. The server decides every turn (chat/dev-agent.ts devAgentOff); the page only
 // leaves it out where it cannot run, and puts the desktop app's reason into words with what to do.
-import { DEV_AGENT_BRIDGE_VERSION } from '@mycel/shared'
+import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
 import type { ApiErrorBody, Chat } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 
 /**
  * Whether this chat may offer Local Claude Code: the person's own private chat (not shared, a room's side chat or
- * confidential; not a guest), open in a desktop app that runs it (its pane version, DEV_AGENT_BRIDGE_VERSION). A linked
+ * confidential; not a guest), open in a desktop app that runs it (its pane version, TERMINAL_BRIDGE_VERSION_DEV_AGENT). A linked
  * folder and an installed `claude` are the app's to check when the message is sent (localEngineErrorKey).
  */
 export function localEngineHere(o: { chat: Pick<Chat, 'deletedAt' | 'shared' | 'sideRoomId' | 'confidential'> | null | undefined; guest: boolean; allConfidential: boolean; paneVersion: number }): boolean {
   const c = o.chat
-  return !!c && !c.deletedAt && !c.shared && !c.sideRoomId && !c.confidential && !o.guest && !o.allConfidential && o.paneVersion >= DEV_AGENT_BRIDGE_VERSION
+  return !!c && !c.deletedAt && !c.shared && !c.sideRoomId && !c.confidential && !o.guest && !o.allConfidential && o.paneVersion >= TERMINAL_BRIDGE_VERSION_DEV_AGENT
 }
 
 /** the desktop app's reasons a run did not start (desktop/src/main/dev-agent.ts NO and run()), each with what to do */
