@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 10:48
 - Branch: `feat/app-sets-up-chrome-local`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (the app ships and runs the local helper), `web/src/components/settings/ChromeLink.tsx` (one row),
   `web/src/i18n`. Why: the owner, 12-08, "트리나 앱 깔면 같이 되게 해줘": one install, like Aside, instead of a second
   installer for the person's own AI apps.
@@ -89,4 +89,8 @@ keeps one trust path.
 
 ## Result
 
-(at the end)
+PR #1266. First version bundled the helper; after the owner's review the app carries only the pin and downloads the
+one file it needs (chrome-v0.13.4, the newest published chrome release). No extension change, no workflow change.
+Real checks, each with a made-up HOME/profile and the download really from the release: a packaged Mac arm64 build
+(the real Claude Code connected to the downloaded helper) and a Windows build on the QA laptop. First start set
+everything up, switch off removed exactly that. Open: the NSIS uninstall step is not walked by hand.
