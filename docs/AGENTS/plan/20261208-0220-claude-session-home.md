@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 02:20
 - Branch: `feat/claude-session-home`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (recent sessions across folders, the folder panel, linking a session's folder), `shared/` (bridge types), `web/` (the Home list, review dialog reuse, removing the hidden icon and offer card). Why: in QA on Dec 8 nobody could find the feature from #1223, so it needs entry points people see (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, because it adds visible desktop and web entry points behind optional bridge methods
 
@@ -68,4 +68,17 @@ desktop e2e for the terminal specs, and web e2e for the Home list.
 
 ## Result
 
-To be filled in at the end.
+Built as planned.
+
+- **Home:** "Continue from Claude Code on this computer" lists sessions from the last 48 h, at most 8. Continue:
+  1. creates an empty chat (`POST /api/chats`);
+  2. links the session's folder (`linkClaudeSessionFolder`);
+  3. sends the summary;
+  4. opens the chat.
+- **Folder panel:** shows up to 5 sessions of the linked folder, or a hint when there are none.
+- **Removed:** the hidden header icon and the empty-chat offer card.
+
+Differences from the plan:
+- There was no existing way to link a folder to a chat that isn't shown, so the desktop app gained
+  `TerminalHost.linkChatFolder`. It copies how the folder question saves a folder.
+- If the chat's project already has another folder linked, linking keeps the old one.

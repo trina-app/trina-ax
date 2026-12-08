@@ -349,6 +349,7 @@ function panel(p: FolderPanelView): HTMLElement {
   if (p.linkAsk) out.push(linkQuestion(p.linkAsk))
   if (p.sync) out.push(syncBlock(p))
   if (p.github) out.push(githubBlock(p))
+  if (p.claude) out.push(claudeBlock(p.claude))
   out.push(h('div', { class: 'rc-section' }, tr('panel.running')))
   if (!p.running.length) out.push(h('div', { class: 'rc-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
   for (const r of p.running) {
@@ -361,6 +362,26 @@ function panel(p: FolderPanelView): HTMLElement {
       h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-running-stop', onclick: () => ui.term.stop(r.id) }, icon('stop', 'rc-btn-icon'), tr('panel.stop'))))
   }
   return h('section', { class: 'rc-card rc-panel', role: 'dialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-panel' }, ...out)
+}
+
+/** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md): a click asks the team page
+ * to open that session's review; none: how to get one */
+function claudeBlock(list: NonNullable<FolderPanelView['claude']>): HTMLElement {
+  const rows = list.length
+    ? list.map((x) => h('button', { type: 'button', class: 'rc-run rc-claude', 'data-testid': 'term-claude-session', 'data-session': x.id, title: x.title ?? '', onclick: () => ui.term.claudeOpen(x.id) },
+      h('span', { class: 'rc-run-words' }, serverText(x.title ?? tr('panel.claudeUntitled'), 60)),
+      h('span', { class: 'rc-sub' }, ago(x.updatedAt))))
+    : [h('div', { class: 'rc-empty', 'data-testid': 'term-claude-none' }, tr('panel.claudeNone'))]
+  return h('div', { 'data-testid': 'term-claude-sessions' }, h('div', { class: 'rc-section' }, tr('panel.claude')), ...rows)
+}
+
+/** "5 min ago", "3 h ago", "2 d ago" */
+function ago(iso: string): string {
+  const min = Math.floor((Date.now() - Date.parse(iso)) / 60_000)
+  if (!Number.isFinite(min) || min < 1) return tr('panel.agoNow')
+  if (min < 60) return tr('panel.agoMin', { n: String(min) })
+  if (min < 48 * 60) return tr('panel.agoHours', { n: String(Math.floor(min / 60)) })
+  return tr('panel.agoDays', { n: String(Math.floor(min / 1440)) })
 }
 
 /** the first link's question (send the folder's files; both sides hold files), in plain words, GitHub mode first for a
