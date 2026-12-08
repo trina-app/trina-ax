@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 08:48
 - Branch: `fix/windows-chrome-cold-start-focus`
-- Status: in progress
+- Status: done
 - Where: desktop/src/common/chrome-profiles.ts (how the app starts the browser). Why: the foreground is lost when
   Chrome starts, not when the app tries to take it back (docs/REPOSITORY-RULES.md: desktop code in desktop/)
 - Version impact: patch (a fix in the desktop app, no new setting or interface)
@@ -73,4 +73,15 @@ docs/decisions/20261208-windows-chrome-cold-start-focus.md
 
 ## Result
 
-(filled in at the end)
+Real runs on the LG gram (Windows 11, Chrome 158.0.8127.108, Profile 3, extension 0.13.4), the signed 0.46.0 app with
+this branch's `dist/`, qa.trina.app as qa-member, the foreground logged every 250 ms by a logger with no window:
+
+| run | chrome.exe | online | answer | foreground |
+|---|---|---|---|---|
+| 1 | +4.5 s | +7.2 s | +9.9 s | Trina, keyboard included, the whole run |
+| 2 | +4.0 s | +6.1 s | +10.2 s | Trina, the whole run |
+| 3 | +3.7 s | +5.5 s | +8.6 s | Trina, the whole run |
+| Notepad (switch at +1.6 s, before chrome.exe) | +3.3 s | +5.1 s | +9.5 s | Notepad, the whole run: neither Trina nor Chrome came in front |
+| control: released 0.46.0 | +4.1 s | +7.7 s | +12.8 s | Chrome "New Tab" 0.6 s after chrome.exe, kept it |
+
+Chrome's start-up window stayed minimised in the taskbar; the wake window never showed in a 250 ms sample.
