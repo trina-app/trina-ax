@@ -20,7 +20,7 @@ import { AlertCircle, Check, FileText, Info, Lock, Search } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ANSWER_NOTE_MAX, answerNote, answerShareCut, ROOM_FILES_MAX, uuidv7, type AnswerShareFile, type AnswerSharePlace, type AnswerShareProvenance, type Room, type ShareAnswerToRoomResult } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
-import { errorText } from '../../lib/api'
+import { ApiError, errorText } from '../../lib/api'
 import { navigateTo } from '../../lib/nav'
 import { matchRooms } from '../../lib/roomRefs'
 import { aiName } from '../../lib/tabs'
@@ -134,7 +134,10 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
       // the video's MP4 was not ready: it went as its page (review of #363)
       if (r.videoAsPage) toast({ level: 'info', text: t('shareRoom.videoAsPage') })
     } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      // not sent for old answers some people cannot see: the server's text names the room and what to do, longer than
+      // an error's usual few seconds
+      const long = e instanceof ApiError && e.body.params?.reason === 'answer_share_hidden'
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')), ...(long ? { ms: 20_000 } : {}) })
       setBusy(false)
     }
   }
