@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 10:48
 - Branch: `feat/app-sets-up-chrome-local`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (the app ships and runs the local helper), `web/src/components/settings/ChromeLink.tsx` (one row),
   `web/src/i18n`. Why: the owner, 12-08, "트리나 앱 깔면 같이 되게 해줘": one install, like Aside, instead of a second
   installer for the person's own AI apps.
@@ -80,4 +80,7 @@ the row.
 
 ## Result
 
-(at the end)
+Built as planned: PR #1266. The pin is `chrome-v0.13.4` (the newest published chrome release). No extension change was
+needed. Real check on a packaged Mac build and a Windows build on the QA laptop, each with a made-up HOME/profile:
+first start added the MCP entries, host manifests (Windows: HKCU keys), skills and the mark. Switch off removed exactly
+those. Open: the Developer ID signing of the Mac helpers is checked only by the next mac-app.yml run.
