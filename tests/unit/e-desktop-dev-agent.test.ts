@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_HEADER, type DevAgentEvents } from '@mycel/shared/api/dev-agent'
-import { approvalText, cliVersionOf, DEV_APPROVE_TOOL, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type DevAgentHttp } from '../../desktop/src/common/dev-agent'
+import { approvalText, cliVersionOf, DEV_APPROVE_TOOL, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type DevAgentHttp } from '../../desktop/src/common/dev-agent'
 import { DevAgent } from '../../desktop/src/main/dev-agent'
 import { LocalEngines } from '../../desktop/src/main/local-engines'
 
@@ -120,7 +120,38 @@ describe('the permission prompt tool', () => {
   })
 })
 
+describe('Auto-edit: an edit inside the chat\'s folder runs without a card (decided in the app)', () => {
+  test.skipIf(process.platform === 'win32')('inside by its real path only; never .git or .claude, a symlink out, `..`, a relative path or another tool', () => {
+    const root = tmp()
+    const folder = path.join(root, 'shop')
+    fs.mkdirSync(path.join(folder, 'src'), { recursive: true })
+    fs.mkdirSync(path.join(root, 'outside'))
+    fs.symlinkSync(path.join(root, 'outside'), path.join(folder, 'link'))
+    fs.symlinkSync('/etc/hosts', path.join(folder, 'hosts'))
+    expect(editInFolder('Edit', { file_path: path.join(folder, 'src/a.ts') }, folder)).toBe(true)
+    expect(editInFolder('Write', { file_path: path.join(folder, 'new/b.ts') }, folder)).toBe(true)
+    expect(editInFolder('MultiEdit', { file_path: path.join(folder, 'src/a.ts') }, folder)).toBe(true)
+    expect(editInFolder('NotebookEdit', { notebook_path: path.join(folder, 'n.ipynb') }, folder)).toBe(true)
+    for (const p of [path.join(root, 'outside/x'), '/etc/hosts', path.join(folder, '../outside/x'), `${folder}/src/../../outside/x`, path.join(folder, 'link/x'), path.join(folder, 'hosts'),
+      path.join(folder, '.git/hooks/pre-commit'), path.join(folder, '.GIT/config'), path.join(folder, '.claude/settings.json'), path.join(folder, 'src/.claude/settings.local.json'), 'src/a.ts', folder, `${folder}x/a.ts`]) {
+      expect(editInFolder('Write', { file_path: p }, folder)).toBe(false)
+    }
+    expect(editInFolder('Bash', { command: 'ls', file_path: path.join(folder, 'a') }, folder)).toBe(false)
+    expect(editInFolder('Edit', { path: path.join(folder, 'a') }, folder)).toBe(false)
+    expect(editInFolder('Edit', { file_path: 7 }, folder)).toBe(false)
+  })
+})
+
 describe('event batches', () => {
+  test('the heartbeat: an empty batch, or what waits', async () => {
+    const got: DevAgentEvents[] = []
+    const pipe = new EventPipe(async (b) => { got.push(b); return { status: 200, body: {} } }, { flushMs: 10_000 })
+    pipe.beat()
+    pipe.line('a')
+    pipe.beat()
+    await pipe.end({ exitCode: 0 })
+    expect(got).toEqual([{ seq: 0, lines: [] }, { seq: 1, lines: ['a'] }, { seq: 2, done: { exitCode: 0 } }])
+  })
   test('batches by count and time, seq from 0 and strictly increasing, the end last', async () => {
     const got: DevAgentEvents[] = []
     const pipe = new EventPipe(async (b) => { got.push(b); return { status: 200, body: { accepted: true, next: b.seq + 1 } } }, { flushMs: 20, maxLines: 3 })
@@ -186,6 +217,7 @@ process.stdin.on('end', async () => {
   const r = { cwd: process.cwd(), args, msg, pid: process.pid, env: { key: process.env.ANTHROPIC_API_KEY, auth: process.env.ANTHROPIC_AUTH_TOKEN ?? null, oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, base } }
   fs.writeFileSync(rec, JSON.stringify(r))
   if (msg === 'SLEEP') { await new Promise((ok) => setTimeout(ok, 60000)); return }
+  if (msg.startsWith('WAIT ')) await new Promise((ok) => setTimeout(ok, Number(msg.slice(5))))
   const m = await fetch(base + '/v1/messages?beta=true', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'dummy-local', authorization: 'Bearer leak', 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: 'm', stream: true, messages: [{ role: 'user', content: msg }] }) })
   r.model = { status: m.status, type: m.headers.get('content-type'), text: await m.text() }
   const c = await fetch(base + '/v1/messages/count_tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
@@ -194,7 +226,8 @@ process.stdin.on('end', async () => {
   r.wrong = wrong.status
   const rpc = (id, method, params) => fetch(mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })
   await (await rpc(0, 'initialize', { protocolVersion: '2025-06-18' })).text()
-  const call = await rpc(1, 'tools/call', { name: 'approve', arguments: { tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: 'toolu_9' } })
+  const approveArgs = msg.startsWith('APPROVE ') ? JSON.parse(msg.slice(8)) : { tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: 'toolu_9' }
+  const call = await rpc(1, 'tools/call', { name: 'approve', arguments: approveArgs })
   const sse = await call.text()
   r.approve = JSON.parse(JSON.parse(sse.split('\n').find((l) => l.startsWith('data: ')).slice(6)).result.content[0].text)
   fs.writeFileSync(rec, JSON.stringify(r))
@@ -206,6 +239,7 @@ process.stdin.on('end', async () => {
 function fakeTeam(o: { ask?: () => object } = {}) {
   const calls: { path: string; headers: Record<string, string>; body: string }[] = []
   const events: DevAgentEvents[] = []
+  let tokens = 0
   const http: DevAgentHttp = {
     post: async (p, body, headers) => {
       const text = typeof body === 'string' ? body : Buffer.from(body).toString('utf8')
@@ -222,20 +256,21 @@ function fakeTeam(o: { ask?: () => object } = {}) {
         return Response.json({ accepted: true, next: ev.seq + 1 })
       }
       if (p.endsWith('/ask')) return Response.json(o.ask ? o.ask() : { behavior: 'allow' })
+      if (p.endsWith('/token')) { tokens++; return Response.json({ token: `mdv_renewed_${tokens}_0123456789abcdef`, expiresAt: new Date(Date.now() + 900_000).toISOString() }) }
       return new Response('no', { status: 404 })
     },
   }
   return { http, calls, events }
 }
 
-function setup() {
+function setup(o: { heartbeatMs?: number; renewMs?: number } = {}) {
   const bin = tmp(), userData = tmp(), folder = path.join(tmp(), 'shop')
   fs.mkdirSync(folder)
   fs.writeFileSync(path.join(bin, 'fake.cjs'), FAKE)
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake.cjs')}" "$@"\n`, { mode: 0o755 })
   const record = path.join(tmp(), 'record.json')
   const engines = new LocalEngines({ userData, home: tmp(), searchPath: () => [bin], env: { ...process.env, FAKE_RECORD: record, ANTHROPIC_AUTH_TOKEN: 'person-token', CLAUDE_CODE_OAUTH_TOKEN: 'oauth' } })
-  const agent = new DevAgent({ userData, engines, pipe: { flushMs: 20 } })
+  const agent = new DevAgent({ userData, engines, pipe: { flushMs: 20 }, ...o })
   cleanup.push(() => agent.stopAll())
   return { agent, folder, record, userData, engines }
 }
@@ -316,6 +351,41 @@ describe('the runner (fake claude, fake team)', () => {
     const alive = () => { try { process.kill(pid, 0); return true } catch { return false } }
     await until(() => !alive(), 5000)
     expect(agent.stop(TURN)).toBe(false)
+  })
+
+  test.skipIf(process.platform === 'win32')('Auto-edit: an edit inside the folder is allowed by the app with no ask; one outside is asked in the chat', async () => {
+    const { agent, folder, record } = setup()
+    const inside = fakeTeam()
+    await agent.run('c', runArgs({ message: 'APPROVE ' + JSON.stringify({ tool_name: 'Edit', input: { file_path: path.join(folder, 'a.ts'), old_string: 'x', new_string: 'y' } }) }), { http: inside.http, folder: { folder } })
+    await until(() => !!doneOf(inside.events))
+    expect(JSON.parse(fs.readFileSync(record, 'utf8')).approve.behavior).toBe('allow')
+    expect(inside.calls.some((c) => c.path.endsWith('/ask'))).toBe(false)
+    await until(() => agent.running === 0)
+    const outside = fakeTeam({ ask: () => ({ behavior: 'deny', message: 'The user said no.' }) })
+    await agent.run('c', runArgs({ message: 'APPROVE ' + JSON.stringify({ tool_name: 'Write', input: { file_path: path.join(path.dirname(folder), 'evil.sh'), content: 'x' } }) }), { http: outside.http, folder: { folder } })
+    await until(() => !!doneOf(outside.events))
+    expect(JSON.parse(fs.readFileSync(record, 'utf8')).approve.behavior).toBe('deny')
+    expect(outside.calls.some((c) => c.path.endsWith('/ask'))).toBe(true)
+    // Ask mode: even an edit inside the folder is asked
+    await until(() => agent.running === 0)
+    const ask = fakeTeam()
+    await agent.run('c', runArgs({ mode: 'ask', message: 'APPROVE ' + JSON.stringify({ tool_name: 'Edit', input: { file_path: path.join(folder, 'a.ts') } }) }), { http: ask.http, folder: { folder } })
+    await until(() => !!doneOf(ask.events))
+    expect(ask.calls.some((c) => c.path.endsWith('/ask'))).toBe(true)
+  })
+
+  test.skipIf(process.platform === 'win32')('while the CLI runs: a heartbeat batch, and a fresh dev token that the next model call carries', async () => {
+    const { agent, folder } = setup({ heartbeatMs: 60, renewMs: 150 })
+    const team = fakeTeam()
+    const tokenPath = `/api/dev-agent/turns/${TURN}/token`
+    await agent.run('c', runArgs({ message: 'WAIT 600', tokenPath }), { http: team.http, folder: { folder } })
+    await until(() => !!doneOf(team.events))
+    expect(team.events.some((e) => 'lines' in e && e.lines.length === 0)).toBe(true)
+    expect(team.calls.some((c) => c.path === tokenPath)).toBe(true)
+    const model = team.calls.find((c) => c.path.startsWith('/api/dev-proxy/v1/messages?'))!
+    expect(model.headers[DEV_TOKEN_HEADER]).toStartWith('mdv_renewed_')
+    // a token path that is not the turn's own: refused before anything
+    expect((await agent.run('c', runArgs({ tokenPath: '/api/admin/x/token' }), { http: team.http, folder: { folder } })).error).toStartWith('bad_call')
   })
 
   test('refusals: no folder, no claude, a CLI too old, a malformed call', async () => {

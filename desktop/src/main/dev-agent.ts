@@ -15,9 +15,9 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_PROXY_BODY_MAX, DevAgentAskResult, DevAgentRunArgs } from '@mycel/shared/api/dev-agent'
+import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_HEARTBEAT_MS, DEV_PROXY_BODY_MAX, DEV_TOKEN_RENEW_MS, DevAgentAskResult, DevAgentRunArgs, DevAgentToken } from '@mycel/shared/api/dev-agent'
 import type { AppBrowserResult } from '@mycel/shared/api/browser-app'
-import { answerHeaders, approvalText, cliVersionOf, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpCallResult, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type ApproveArgs, type DevAgentHttp, type EventPipeOptions } from '../common/dev-agent'
+import { answerHeaders, approvalText, cliVersionOf, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpCallResult, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type ApproveArgs, type DevAgentHttp, type EventPipeOptions } from '../common/dev-agent'
 import type { EngineLaunch } from '../common/local-engine'
 
 /** what the runner needs of main/local-engines.ts (the same search, environment, checks and stop as the Chrome engines) */
@@ -41,6 +41,9 @@ export interface DevAgentDeps {
   pipe?: EventPipeOptions
   /** tests: an ask's whole wait (default DEV_AGENT_ASK_MAX_MS and a little) */
   askMaxMs?: number
+  /** tests: the heartbeat (default DEV_AGENT_HEARTBEAT_MS) and the token's renewal (default DEV_TOKEN_RENEW_MS) */
+  heartbeatMs?: number
+  renewMs?: number
 }
 
 /** the call's context the window checked: the team, the person signed in (never ids from the call), the chat's folder */
@@ -52,6 +55,10 @@ export interface DevAgentContext {
 interface Run {
   turnId: string
   chatId: string
+  /** the chat's folder by its real path (Auto-edit's edits inside it run without a card: common/dev-agent.ts editInFolder) */
+  folder: string
+  /** the turn's dev token now (renewed while the CLI runs) */
+  token: string
   child: ChildProcessWithoutNullStreams | null
   server: http.Server | null
   mcpFile: string | null
@@ -59,6 +66,9 @@ interface Run {
   stopped: string | null
   ended: boolean
   timer: ReturnType<typeof setTimeout> | null
+  /** the heartbeat and the token's renewal */
+  beat: ReturnType<typeof setInterval> | null
+  renew: ReturnType<typeof setTimeout> | null
 }
 
 const STDERR_KEEP = 4000
@@ -87,14 +97,15 @@ export class DevAgent {
     const p = DevAgentRunArgs.safeParse(raw)
     if (!p.success) return fail('bad_call: Malformed Local Claude Code call.')
     const a = p.data
-    if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask')) return fail('bad_call: Unexpected paths.')
+    if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask') || (a.tokenPath !== undefined && !turnPathOk(a.tokenPath, a.turnId, 'token'))) return fail('bad_call: Unexpected paths.')
     if ([...this.runs.values()].some((r) => r.chatId === a.chatId) || this.runs.has(a.turnId)) return fail(NO.busy)
-    const run: Run = { turnId: a.turnId, chatId: a.chatId, child: null, server: null, mcpFile: null, aborts: new Set(), stopped: null, ended: false, timer: null }
+    const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null }
     // the chat's slot is taken from here (a second call waits for none of this)
     this.runs.set(a.turnId, run)
     try {
       if ('no' in ctx.folder) return this.release(run, fail(NO[ctx.folder.no]))
       const cwd = ctx.folder.folder
+      try { run.folder = fs.realpathSync(cwd) } catch { return this.release(run, fail(NO.no_folder)) }
       const found = await this.d.engines.locate('claude-code')
       if (!found) return this.release(run, fail(NO.no_claude))
       if ('refused' in found) return this.release(run, fail(`no_claude: ${found.refused}`.slice(0, 500)))
@@ -162,6 +173,8 @@ export class DevAgent {
   private cleanup(run: Run) {
     run.ended = true
     if (run.timer) clearTimeout(run.timer)
+    if (run.beat) clearInterval(run.beat)
+    if (run.renew) clearTimeout(run.renew)
     for (const c of run.aborts) c.abort()
     run.aborts.clear()
     if (run.server) { try { run.server.closeAllConnections(); run.server.close() } catch {} run.server = null }
@@ -214,7 +227,14 @@ export class DevAgent {
     child.stdin.end(stdinMessage(a.message))
     run.timer = setTimeout(() => this.stop(run.turnId, 'too long'), this.d.backstopMs ?? 2 * 60 * 60_000)
     run.timer.unref?.()
+    // while the process lives: a heartbeat (a long silent command is not a stalled turn) and a fresh dev token before
+    // this one ends
+    run.beat = setInterval(() => pipe.beat(), this.d.heartbeatMs ?? DEV_AGENT_HEARTBEAT_MS)
+    run.beat.unref?.()
+    if (a.tokenPath) this.scheduleRenew(run, a.tokenPath, team, this.d.renewMs ?? DEV_TOKEN_RENEW_MS)
     child.once('close', (code, signal) => {
+      if (run.beat) { clearInterval(run.beat); run.beat = null }
+      if (run.renew) { clearTimeout(run.renew); run.renew = null }
       take(dec.end() + '\n')
       const tail = errTail.trim().split('\n').slice(-3).join('\n').slice(-480)
       const error = run.stopped ? run.stopped : code !== 0 ? (tail || (signal ? `ended by ${signal}` : `exit ${code ?? '?'}`)) : undefined
@@ -222,6 +242,27 @@ export class DevAgent {
         .catch(() => {})
         .finally(() => this.cleanup(run))
     })
+  }
+
+  /** A fresh dev token from the team in `ms` (POST tokenPath); a failed try tries again in 30 s (the old token still
+   * works until its end, and a turn the team ended refuses the events anyway). */
+  private scheduleRenew(run: Run, tokenPath: string, team: DevAgentHttp, ms: number) {
+    run.renew = setTimeout(async () => {
+      run.renew = null
+      if (run.ended || run.stopped) return
+      const c = new AbortController()
+      run.aborts.add(c)
+      const t = setTimeout(() => c.abort(), 30_000)
+      let next = Math.min(ms, 30_000)
+      try {
+        const res = await team.post(tokenPath, '{}', { 'content-type': 'application/json', accept: 'application/json' }, c.signal)
+        const r = res.ok ? DevAgentToken.safeParse(await res.json().catch(() => null)) : null
+        if (r?.success) { run.token = r.data.token; next = ms }
+        else this.log('local claude token not renewed', res.status)
+      } catch (err) { this.log('local claude token not renewed', String(err).slice(0, 200)) } finally { clearTimeout(t); run.aborts.delete(c) }
+      if (!run.ended && !run.stopped) this.scheduleRenew(run, tokenPath, team, next)
+    }, ms)
+    run.renew.unref?.()
   }
 
   /** one request on the run's loopback server */
@@ -237,7 +278,7 @@ export class DevAgent {
     run.aborts.add(c)
     res.on('close', () => { if (!res.writableFinished) c.abort() })
     try {
-      const up = await team.post(devProxyTarget(a.proxyPath, r.route, r.search), body, forwardHeaders(req.headers, a.token), c.signal)
+      const up = await team.post(devProxyTarget(a.proxyPath, r.route, r.search), body, forwardHeaders(req.headers, run.token), c.signal)
       res.writeHead(up.status, answerHeaders(up.headers))
       if (up.body) {
         const reader = up.body.getReader()
@@ -270,7 +311,11 @@ export class DevAgent {
     res.write(': asking\n\n')
     const ping = setInterval(() => res.write(': waiting\n\n'), 15_000)
     try {
-      const text = step.args ? await this.ask(run, a, team, step.args) : approvalText({ behavior: 'deny', message: 'Malformed permission request.' }, {})
+      // Auto-edit: an edit inside the chat's folder runs without a card (decided here, where the folder is known); any
+      // other call, an edit outside it too, is asked in the chat
+      const text = !step.args ? approvalText({ behavior: 'deny', message: 'Malformed permission request.' }, {})
+        : a.mode === 'auto-edit' && editInFolder(step.args.tool, step.args.input, run.folder) ? approvalText({ behavior: 'allow' }, step.args.input)
+        : await this.ask(run, a, team, step.args)
       res.end(`event: message\ndata: ${JSON.stringify(mcpCallResult(step.id, text))}\n\n`)
     } finally { clearInterval(ping) }
   }

@@ -5,6 +5,8 @@
 // The arguments never hold the person's words (stdin only), the dev token or the forwarder's secret path (the MCP
 // config is a file of mode 0600 in the app's data, the base URL is in the environment).
 import { timingSafeEqual } from 'node:crypto'
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
+import { insideFolder } from './terminal-rules'
 import type { DevAgentAskResult, DevAgentEvents, DevAgentMode } from '@mycel/shared/api/dev-agent'
 import { DEV_TOKEN_HEADER } from '@mycel/shared/api/dev-agent'
 
@@ -158,6 +160,30 @@ export function approvalText(r: Pick<DevAgentAskResult, 'behavior' | 'message'> 
   return JSON.stringify({ behavior: 'deny', message: (r?.message ?? 'The user did not allow it.').slice(0, 500) })
 }
 
+/** the CLI's tools that change a file, and the input field that names it */
+export const EDIT_TOOL_PATHS: Readonly<Record<string, string>> = { Edit: 'file_path', MultiEdit: 'file_path', Write: 'file_path', NotebookEdit: 'notebook_path' }
+/** folders inside the project the app never lets an edit into without a card: git's own (hooks run code) and Claude
+ * Code's settings (they widen its permissions and add hooks) */
+const GUARDED_DIRS = /^(\.git|\.claude)$/i
+
+/**
+ * Auto-edit, decided here (the app knows the chat's folder; the team server does not): this edit call may run without a
+ * card. Only an edit tool whose path is absolute, with no `..` step, inside `folder` by its real path (no symlink on the
+ * way: terminal-rules.ts insideFolder; `folder` is the folder's real path) and not under `.git` or `.claude`. Anything
+ * else goes to the team as an ask.
+ */
+export function editInFolder(tool: string, input: Record<string, unknown>, folder: string): boolean {
+  const key = EDIT_TOOL_PATHS[tool]
+  const p = key ? input[key] : undefined
+  if (typeof p !== 'string' || !p || p.length > 4096 || p.includes('\0') || !isAbsolute(p) || !folder || !isAbsolute(folder)) return false
+  if (p.split(/[\\/]/).includes('..')) return false
+  const abs = resolve(normalize(p))
+  const rel = relative(folder, abs)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
+  if (rel.split(sep).some((seg) => GUARDED_DIRS.test(seg))) return false
+  return insideFolder(abs, folder)
+}
+
 /** the JSON-RPC result of tools/call */
 export const mcpCallResult = (id: string | number, text: string) => ({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } })
 
@@ -202,6 +228,13 @@ export class EventPipe {
     this.bytes += l.length
     if (this.pending.length >= (this.o.maxLines ?? 50) || this.bytes >= (this.o.maxBytes ?? 4 * 1024 * 1024)) this.flush()
     else if (!this.timer) this.timer = setTimeout(() => this.flush(), this.o.flushMs ?? 100)
+  }
+
+  /** the heartbeat while the CLI runs (DEV_AGENT_HEARTBEAT_MS): what is waiting goes now, or an empty batch */
+  beat() {
+    if (this.dead) return
+    if (this.pending.length) return this.flush()
+    this.enqueue({ lines: [] })
   }
 
   flush() {
@@ -261,7 +294,7 @@ export function sessionIdOf(line: string): string | null {
 }
 
 /** the path the server named for this turn's events or asks: exactly its own, never another */
-export function turnPathOk(path: string, turnId: string, what: 'events' | 'ask'): boolean {
+export function turnPathOk(path: string, turnId: string, what: 'events' | 'ask' | 'token'): boolean {
   return path === `/api/dev-agent/turns/${turnId}/${what}`
 }
 
