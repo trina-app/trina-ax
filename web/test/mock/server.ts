@@ -546,6 +546,8 @@ export class MockServer {
    * chat's mode, and the answers its open asks wait for (by turn and ask id) */
   localClaude = false
   devModes = new Map<string, 'ask' | 'auto-edit' | 'full'>()
+  /** Local Claude Code: the next checkpoint number per chat (the desktop app's refs/mycel/checkpoints/<chat>/<n>) */
+  devCheckpointN = new Map<string, number>()
   devAsks = new Map<string, (a: { allow: boolean; always: boolean }) => void>()
   autoAvailable = (u: User) => u.role !== 'guest' && this.settings.roomAlwaysAllow !== false && (this.settings.autoMode ?? 'off') !== 'off'
   autoOn = (u: User) => this.autoAvailable(u) && (this.autoModes.get(u.id) ?? this.settings.autoMode === 'default')
@@ -865,6 +867,7 @@ export class MockServer {
     this.autoRecent = []
     this.localClaude = false
     this.devModes = new Map()
+    this.devCheckpointN = new Map()
     this.devAsks = new Map()
     this.schedules = []
     this.scheduleRuns = new Map()
@@ -3080,6 +3083,14 @@ export class MockServer {
       pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset, text: piece } })
       await sleep(10)
     }
+    // what the turn changed in the folder (the desktop app's summary: server chat/dev-checkpoints.ts takeChanges),
+    // its checkpoints numbered per chat as the app numbers them
+    if (allowed) {
+      const n = this.devCheckpointN.get(chatId) ?? 0
+      this.devCheckpointN.set(chatId, n + 2)
+      const files = [{ path: 'src/checkout.ts', status: 'M' as const, add: 12, del: 3 }, { path: 'tests/checkout.test.ts', status: 'A' as const, add: 40, del: 0 }, { path: 'src/old-cart.ts', status: 'D' as const, add: 0, del: 18 }]
+      put({ id: 'changes', kind: 'tool', tool: 'changes', label: 'Changes · 3', status: 'ok', startedAt: now(), endedAt: now(), changes: { before: n, after: n + 1, files, count: 3, add: 52, del: 21 } })
+    }
     end('done')
   }
 
@@ -3933,6 +3944,23 @@ export class MockServer {
       if (c.body.mode === 'full' && c.body.confirmFull !== true) fail('validation', 400, 'full access needs confirmFull')
       this.devModes.set(chat!.id, c.body.mode)
       return { mode: c.body.mode, always: [] }
+    },
+    // Undo of a Local Claude Code answer's changes (server routes/dev-checkpoints.ts): it and every later answer say Undone
+    devChangesUndone: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)
+      const answers = this.messages.filter((m) => m.chatId === chat!.id && m.role === 'assistant')
+      const at = answers.findIndex((m) => m.id === c.params.messageId)
+      if (at < 0 || !answers[at]!.steps.some((s) => s.id === 'changes' && s.changes)) fail('not_found', 404)
+      const ids: string[] = []
+      for (const m of answers.slice(at)) {
+        const st = m.steps.find((s) => s.id === 'changes' && s.changes && !s.undone)
+        if (!st) continue
+        const next = { ...st, undone: true as const }
+        m.steps = m.steps.map((s) => (s.id === 'changes' ? next : s))
+        ids.push(m.id)
+        this.publish({ type: 'message.step', data: { chatId: chat!.id, messageId: m.id, step: next } })
+      }
+      return { messageIds: ids }
     },
     devAgentAnswer: (c) => {
       const r = this.devAsks.get(`${c.params.turnId}:${c.params.askId}`) ?? fail('not_found', 404)

@@ -271,6 +271,8 @@ export type DesktopDictationEvent =
   | { id: number; event: 'done' }
   | { id: number; event: 'error'; code: string }
 
+/** DesktopBridge.checkpoints' version (Local Claude Code's diff and Undo: docs/decisions/20261208-local-claude-checkpoints.md) */
+export const DEV_CHECKPOINTS_BRIDGE_VERSION = 1
 /** DesktopBridge.terminalChat's version (the chat's folder chip, the run card over the composer, a run's output) */
 export const TERMINAL_CHAT_BRIDGE_VERSION = 1
 export interface DesktopBox { x: number; y: number; width: number; height: number }

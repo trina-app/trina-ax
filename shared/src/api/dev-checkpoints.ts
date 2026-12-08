@@ -6,44 +6,16 @@
 import { z } from 'zod'
 import { Uuid7 } from '../ids'
 import { endpoint } from './endpoint'
+import { DevTurnChanges } from './entities'
 
 /** checkpoints kept per chat in a folder; older refs are deleted */
 export const CHECKPOINT_KEEP = 50
-/** files a Changes step lists one by one; the rest are only counted */
-export const CHANGES_LIST_MAX = 200
+export { CHANGES_LIST_MAX } from './entities'
 /** the oldest `claude` whose `--resume-session-at` (with `--fork-session`) cuts a conversation back, as tested */
 export const REWIND_MIN_CLI = '2.1.339'
 
-/** Why a turn ran without checkpoints (the step says so): not a git repository, too many untracked files, git took
- * longer than its time, the folder is refused (home, app data), or git failed. */
-export const DevChangesSkip = z.enum(['not_git', 'too_big', 'timeout', 'refused_folder', 'failed'])
-export type DevChangesSkip = z.infer<typeof DevChangesSkip>
-
-/** One changed file, relative to the linked folder: M changed, A added, D deleted, R renamed (`from` its old path).
- * `binary`: no line counts. */
-export const DevChangeFile = z.object({
-  path: z.string().min(1).max(1024),
-  from: z.string().max(1024).optional(),
-  status: z.enum(['M', 'A', 'D', 'R']),
-  add: z.number().int().min(0),
-  del: z.number().int().min(0),
-  binary: z.literal(true).optional(),
-}).strict()
-export type DevChangeFile = z.infer<typeof DevChangeFile>
-
-/** What one turn changed in the folder (POST .../changes; Step.changes). `before`/`after`: the turn's checkpoint numbers
- * in the chat (null: none was written). `count`, `add`, `del`: all files and lines (the list may stop at
- * CHANGES_LIST_MAX). No file content. */
-export const DevTurnChanges = z.object({
-  before: z.number().int().min(0).nullable(),
-  after: z.number().int().min(0).nullable(),
-  files: z.array(DevChangeFile).max(CHANGES_LIST_MAX),
-  count: z.number().int().min(0),
-  add: z.number().int().min(0),
-  del: z.number().int().min(0),
-  skipped: DevChangesSkip.optional(),
-}).strict()
-export type DevTurnChanges = z.infer<typeof DevTurnChanges>
+// the Changes step's types live with Step (entities.ts: the Chrome extension bundles that file, not this one)
+export { DevChangeFile, DevChangesSkip, DevTurnChanges } from './entities'
 
 /** the desktop app posts a turn's changes here (derived from the turn id, as the events path) */
 export const devChangesPath = (turnId: string) => `/api/dev-agent/turns/${turnId}/changes`
@@ -73,7 +45,6 @@ export type DevUndoResult = { ok: true } | { ok: false; code: 'changed'; files: 
 /** no_folder: the chat has no linked folder here; gone: the checkpoint was pruned or the folder is another repository;
  * busy: Local Claude Code runs in the chat now; failed: git failed */
 export type DevCheckpointError = 'no_folder' | 'gone' | 'busy' | 'failed'
-export const DEV_CHECKPOINTS_BRIDGE_VERSION = 1
 
 export const DEV_CHECKPOINTS = {
   devAgentChanges: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/changes', auth: 'user', owner: 'B', body: DevTurnChanges, response: z.object({ ok: z.literal(true) }), summary: 'Local Claude Code: the desktop app sends what a turn of this person changed in the linked folder (paths and line counts, no content), while the turn runs or just after it ended; shown as the Changes step.' }),

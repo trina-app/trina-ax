@@ -211,8 +211,11 @@ describe('destructive actions go through lib/destructive.ts', () => {
   /** confirm dialogs in web/src after 2026-11-26 (74 before, 5 now asked by the helper's one call): never more (undo, not
    * a new confirm). +1: auto mode's opt-in intro (Settings, #586), a choice to turn something on, not a destructive ask.
    * A new confirm raises this only with that kind of reason. +1: Local Claude Code's Full access (DevModePicker.tsx), the
-   * second confirm its decision asks for before nothing asks (docs/decisions/20261208-dev-mode-local-claude.md). */
-  const CONFIRMS = 71
+   * second confirm its decision asks for before nothing asks (docs/decisions/20261208-dev-mode-local-claude.md). +2: Local
+   * Claude Code's Undo of an answer's folder changes (DevChanges.tsx): it rewrites files on the person's computer that no
+   * app Undo can bring back, and its second ask lists files the person changed themselves (docs/decisions/
+   * 20261208-local-claude-checkpoints.md). */
+  const CONFIRMS = 73
   const count = sources.reduce((n, s) => n + (s.text.match(/confirmDialog\(/g)?.length ?? 0), 0)
   test(`web/src asks at most ${CONFIRMS} confirms (now ${count})`, () => {
     expect(count).toBeLessThanOrEqual(CONFIRMS)
