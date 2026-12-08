@@ -21,10 +21,14 @@
   - The desktop app runs the stock `claude` program found on the computer, in the linked folder, with its own tools
     and the folder's settings. Its model calls go to a loopback forwarder in the app, which sends them through the
     team session to the server's dev proxy route. The team's key or subscription never leaves the server.
-  - The dev proxy accepts only `dev` tokens: one per turn and person, revoked at the end of the turn and on Stop. It
-    keeps the model proxy's budget and per-person usage, without the engine peer check and the team-tool name lockdown.
+  - The dev proxy accepts only `dev` tokens: per turn and person, 15 minutes each and renewed by the app while the CLI
+    runs, revoked at the end of the turn, on Stop and when an admin switches the engine off. It keeps the model proxy's
+    budget and per-person usage (counted there only: never from the CLI's own lines), without the engine peer check
+    and the team-tool name lockdown.
   - Permission modes per chat: Ask (default), Auto-edit, Full access (a second confirm). Asks show as cards in the
-    chat. This takes the same server-trust risk as Auto mode
+    chat. Auto-edit is decided in the app, which knows the folder: an edit inside it by its real path (not `.git` or
+    `.claude`) runs, any other is asked; "Always allow" is never a bare edit rule, and runners, wrappers, network and
+    destructive commands get an exact-line rule only. This takes the same server-trust risk as Auto mode
     ([20261206-terminal-auto-mode](20261206-terminal-auto-mode.md)).
   - Each turn is checkpointed as a hidden git ref in the folder; the chat shows the diff and can roll the files back.
   - One `ai.devmode` audit row per turn, without content.

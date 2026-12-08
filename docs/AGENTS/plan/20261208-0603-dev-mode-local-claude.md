@@ -103,6 +103,26 @@ Shipped as stacked PRs into `dev`, each green on its own:
      tools/call answers as an event stream with a comment every 15 s while the person decides.
    - stdin carries the one message and then closes: the CLI ends after the turn (mid-turn steering is for later).
    - The app reports pane version `DEV_AGENT_BRIDGE_VERSION` only where its terminal runs (never a store build).
+   Review fixes (2026-12-08):
+   - Usage and cost of a Local Claude Code turn come only from the dev proxy route (the broker); the CLI's own
+     `result` lines are never counted (they come from the person's computer), and the parser takes a cost only as a
+     finite amount of 0 or more.
+   - The dev token lives 15 minutes (`DEV_TOKEN_TTL_MS`), not the launcher's 12 hours: the app renews it every 10
+     minutes through `POST /api/dev-agent/turns/:turnId/token` (the owner's running turn only); the previous one ends
+     30 s later, so a model call sent just before still lands.
+   - Auto-edit is decided in the app (`desktop/src/common/dev-agent.ts` `editInFolder`): an Edit, MultiEdit, Write or
+     NotebookEdit whose absolute path, by its real path with no symlink or `..`, is inside the chat's folder and not
+     under `.git` or `.claude` runs without a card; anything else goes to the server, which no longer allows edits by
+     tool name. "Always allow" stores no rule for an edit tool (a bare `Edit` would cover every file), and for
+     runners, shells, wrappers, the network and destructive commands (python, node, bash, npx, env, sudo, curl, ssh,
+     rm, mv, chmod, `git push`/`reset`/`clean`, installs, ...) only the exact line `Bash(<command>)`; a prefix rule
+     never covers such a line.
+   - The app sends an empty events batch every 60 s while the CLI runs; any batch resets the turn's 15-minute stall
+     guard, so a long silent command does not end the turn (the app's 2-hour backstop stays).
+   - An ask sent again under an askId already used must name the same tool and input (stable JSON), else it is denied.
+   - Admin › Engines switching the engine off stops its running turns and refuses its routes at once. A schedule,
+     Slack or any other turn that is not the person's own send runs a Local Claude Code chat on the team default
+     engine (the "engine is off" step says so) instead of failing every run.
 4. **Web:** "Local Claude Code" in `EngineMenu` (only when the gate passes), the mode picker in the composer, the approval
    card in the chat, steps for Bash, Edit and Write with their inputs, i18n in all app languages, `docs/CONNECTIONS.md` if the engine list there
    needs it, `changes/dev-mode-local-claude.md`.
@@ -124,7 +144,13 @@ event and approval model follows T3 Code (MIT) as a reference; no T3 names, prom
   only works for that turn and person. Prompt injection from file contents can still ask for a run; in Ask mode the
   person sees it on the card.
 - **Proxy exposure:** the dev route is reachable through the relay. It accepts only `dev` tokens, only for a turn that
-  is running, from the session of the person who owns it; tokens are revoked at turn end and on Stop.
+  is running, from the session of the person who owns it, while the engine is on; a token lives 15 minutes (the app
+  renews it while the CLI runs) and is revoked at turn end, on Stop and when the engine is switched off.
+- **Usage from the person's computer:** the CLI's stream lines are the person's to forge, so a turn's tokens and cost
+  are counted only by the dev proxy route, never from those lines.
+- **Auto-edit reach:** the app allows only edits inside the chat's folder by their real path (no symlink, `..`, `.git`
+  or `.claude`); an edit elsewhere is a card. The app is trusted for its own computer; the server never allows an edit
+  by tool name alone.
 - **Subscription accounts:** the team chose to allow a Claude subscription behind the proxy for this internal
   experiment. Anthropic's terms treat Pro and Max as personal accounts; the decision records this and the engine stays
   off by default on customer servers.
