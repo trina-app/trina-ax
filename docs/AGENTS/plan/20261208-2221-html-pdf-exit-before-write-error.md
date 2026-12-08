@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 22:21
 - Branch: `fix/html-pdf-exit-before-write-error`
-- Status: in progress
+- Status: done
 - Where: `server/src/files/html-pdf.ts`. Why: a race drops merge-queue runs (tests/unit/html-pdf.test.ts "half a message and an exit") and hides why a real browser stopped
 - Version impact: patch (a print that fails because the browser stopped now names its exit code and last stderr lines)
 
@@ -38,3 +38,7 @@ A write failure while the browser lives (none known) now fails the print 1 s lat
 
 ## Result
 
+As planned. A new test makes the race certain: a fake browser closes its input, answers message 1 (so the server's
+second write meets a closed pipe), writes a line to stderr and exits 3 after 0.3 s. Before the fix it failed 10 of 10
+with "the browser closed" (the message CI saw); after, 10 of 10 pass with "stopped (3)" and the stderr line. The old
+crash test passes 40 of 40 runs.
