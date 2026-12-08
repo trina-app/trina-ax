@@ -66,40 +66,93 @@ function addAlways(db: Database, chatId: string, userId: string, rule: string) {
 }
 
 // ---------------- what an ask covers ----------------
-/** the CLI's tools that change files in the folder (Auto-edit lets them run) */
+/** the CLI's tools that change files in the folder. Auto-edit lets them run only inside the chat's folder, and the
+ * desktop app decides that (it knows the folder: desktop/src/common/dev-agent.ts editInFolder); one that reaches the
+ * server was outside it (or not readable for certain) and is asked. Never an "Always allow" rule (a bare `Edit` would
+ * cover every file on the computer). */
 export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 /** shell syntax that chains or substitutes commands: such a line is never covered by a prefix rule */
 const CHAINED = /[;&|`<>]|\$\(|\n/
 
-/** The "Always allow" rule a yes on this call would add, as Claude Code writes its rules: `Bash(<prefix>:*)` for a
- * command (its program and a subcommand word: `npm run`, `git status`), the tool's name for anything else. null: none
- * offered (a chained command: only this one runs). */
+/** Programs that run code they are given (a script, `-c`, stdin), wrap another command, or reach another computer:
+ * a prefix rule would cover anything, so "Always allow" keeps the exact line only. The same families as the terminal's
+ * never-a-prefix lists (desktop/src/common/terminal-rules.ts RUNNERS and NEVER_CMDS, run-risk.ts INTERPRETERS, WEB,
+ * REMOTES), which the server cannot import. */
+const EXACT_PROGRAMS: ReadonlySet<string> = new Set([
+  // runners and shells
+  'node', 'nodejs', 'python', 'python2', 'python3', 'py', 'pythonw', 'ruby', 'perl', 'php', 'deno', 'bun', 'lua', 'luajit', 'rscript', 'r', 'osascript',
+  'tclsh', 'wish', 'expect', 'jshell', 'irb', 'julia', 'swift', 'java', 'dotnet', 'pwsh', 'powershell', 'cmd',
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh',
+  // package runners and installers (an install runs the package's own scripts)
+  'npx', 'bunx', 'pnpx', 'uvx', 'pipx', 'pip', 'pip3', 'uv', 'brew', 'gem', 'corepack',
+  // wrappers: the command they run is the rest of the line
+  'eval', 'exec', 'source', '.', 'sudo', 'doas', 'su', 'pkexec', 'runas', 'env', 'xargs', 'parallel', 'watch', 'nohup', 'nice', 'ionice',
+  'time', 'timeout', 'command', 'builtin', 'setsid', 'flock', 'chroot', 'caffeinate', 'script', 'unbuffer', 'stdbuf', 'make', 'gmake',
+  // the network and other computers
+  'curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat', 'netcat', 'telnet', 'socat', 'ftp',
+  // destructive or changing what runs
+  'rm', 'rmdir', 'unlink', 'shred', 'srm', 'trash', 'rimraf', 'mv', 'cp', 'dd', 'truncate', 'ln', 'chmod', 'chown', 'chgrp', 'chflags', 'xattr',
+  'kill', 'killall', 'pkill', 'launchctl', 'systemctl', 'crontab', 'defaults', 'diskutil', 'mkfs', 'mount', 'umount', 'docker', 'kubectl',
+  'find', 'sed', 'awk', 'tee', 'git-filter-repo',
+])
+/** subcommands of these programs that run code, install, change history or reach another repository: exact line only */
+const EXACT_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
+  git: new Set(['push', 'reset', 'clean', 'checkout', 'restore', 'rebase', 'branch', 'tag', 'stash', 'rm', 'mv', 'filter-branch', 'gc', 'prune', 'reflog',
+    'update-ref', 'remote', 'config', 'submodule', 'pull', 'fetch', 'clone', 'merge', 'cherry-pick', 'revert', 'am', 'apply', 'switch', 'worktree', 'commit', 'bisect', 'hook', 'daemon', 'credential']),
+  npm: new Set(['i', 'install', 'ci', 'add', 'update', 'up', 'upgrade', 'uninstall', 'remove', 'rm', 'link', 'ln', 'exec', 'x', 'publish', 'unpublish', 'config', 'set', 'init', 'create', 'rebuild']),
+  pnpm: new Set(['i', 'install', 'add', 'update', 'up', 'upgrade', 'remove', 'rm', 'link', 'dlx', 'exec', 'publish', 'config', 'create']),
+  go: new Set(['run', 'install', 'get', 'generate', 'tool']),
+  cargo: new Set(['install', 'run', 'script']),
+  yarn: new Set(['add', 'install', 'upgrade', 'up', 'remove', 'link', 'dlx', 'exec', 'publish', 'config', 'create']),
+}
+
+/** a word that is a version-numbered runner (`python3.12`, `node22`) */
+const VERSIONED_RUNNER = /^(python|pythonw|perl|ruby|lua|php|node)\d+(\.\d+)*$/
+
+/** The "Always allow" rule a yes on this call would add, as Claude Code writes its rules: `Bash(<prefix>:*)` for a plain
+ * command (its program and a subcommand word: `npm run`, `git status`); the exact line `Bash(<command>)` for a runner,
+ * wrapper, network or destructive program, a program named by a path, and the subcommands above; the tool's name for
+ * anything else. null: none offered (a chained command: only this one runs; an edit: see EDIT_TOOLS). */
 export function alwaysRuleFor(tool: string, input: unknown): string | null {
+  if (EDIT_TOOLS.has(tool)) return null
   if (tool !== 'Bash') return /^[A-Za-z][\w.-]{0,99}$/.test(tool) ? tool : null
   const cmd = typeof (input as { command?: unknown } | null)?.command === 'string' ? (input as { command: string }).command.trim() : ''
   if (!cmd || CHAINED.test(cmd)) return null
   const words = cmd.split(/\s+/)
   const prog = words[0]!
   if (!/^[\w./@+-]{1,100}$/.test(prog)) return null
-  const sub = words[1] && /^[a-z][\w:-]{0,40}$/.test(words[1]) ? ` ${words[1]}` : ''
-  return `Bash(${prog}${sub}:*)`
+  const name = prog.toLowerCase()
+  const sub = words[1] && /^[a-z][\w:-]{0,40}$/.test(words[1]) ? words[1] : ''
+  const exact = prog.includes('/') || EXACT_PROGRAMS.has(name) || VERSIONED_RUNNER.test(name) || (!!EXACT_SUBCOMMANDS[name] && (!sub || EXACT_SUBCOMMANDS[name]!.has(sub)))
+    // a word that is a flag of the program's own before its subcommand (`git -C x`, `npm --prefix`): exact too
+    || (!!EXACT_SUBCOMMANDS[name] && !!words[1]?.startsWith('-'))
+  if (exact) {
+    // (a line that ends like a prefix rule would read as one; a line too long for the rule column is not kept)
+    if (cmd.length > 290 || /:\*$/.test(cmd)) return null
+    return `Bash(${cmd})`
+  }
+  return `Bash(${prog}${sub ? ` ${sub}` : ''}:*)`
 }
 
-/** A rule of the chat covers this call: the tool's name, or for a command a `Bash(<prefix>:*)` that it starts with
- * (never a chained command). */
+/** A rule of the chat covers this call: the tool's name (never an edit tool), for a command a `Bash(<prefix>:*)` that it
+ * starts with, or `Bash(<command>)` that is exactly it (never a chained command). A prefix rule never covers a line
+ * that alwaysRuleFor would keep exact (a rule stored before that list, or one written by hand). */
 export function ruleCovers(rule: string, tool: string, input: unknown): boolean {
+  if (EDIT_TOOLS.has(tool)) return false
   if (tool !== 'Bash') return rule === tool
-  const m = /^Bash\((.+):\*\)$/.exec(rule)
   const cmd = typeof (input as { command?: unknown } | null)?.command === 'string' ? (input as { command: string }).command.trim() : ''
-  if (!m || !cmd || CHAINED.test(cmd)) return false
-  return cmd === m[1] || cmd.startsWith(`${m[1]} `)
+  if (!cmd || CHAINED.test(cmd)) return false
+  const m = /^Bash\((.+):\*\)$/.exec(rule)
+  if (m) return (cmd === m[1] || cmd.startsWith(`${m[1]} `)) && alwaysRuleFor('Bash', { command: cmd }) === `Bash(${m[1]}:*)`
+  const e = /^Bash\((.+)\)$/.exec(rule)
+  return !!e && e[1] === cmd
 }
 
-/** The server's own answer to an ask without the person: the mode or a rule allows it (the CLI is started with the mode,
- * so this is the second check), else null (the person is asked). */
+/** The server's own answer to an ask without the person: Full access or a rule of the chat allows it, else null (the
+ * person is asked). */
 export function autoAllowed(settings: DevAgentChatSettings, tool: string, input: unknown): 'mode' | 'rule' | null {
   if (settings.mode === 'full') return 'mode'
-  if (settings.mode === 'auto-edit' && EDIT_TOOLS.has(tool)) return 'mode'
+  // (Auto-edit: an edit inside the folder never gets here, the app allowed it; one that does is outside: asked)
   return settings.always.some((r) => ruleCovers(r, tool, input)) ? 'rule' : null
 }
 
@@ -110,6 +163,19 @@ export function askPreview(tool: string, input: unknown): string {
   let s = pick ?? ''
   if (!pick) { try { s = JSON.stringify(input) ?? '' } catch { s = '' } }
   return `${tool}${s ? ` · ${s}` : ''}`.replace(/\s+/g, ' ').slice(0, 2000)
+}
+
+/** JSON with object keys sorted (the same call's input asked again may list its keys in another order) */
+export function stableJson(v: unknown): string {
+  const seen = new WeakSet<object>()
+  const norm = (x: unknown): unknown => {
+    if (!x || typeof x !== 'object') return x
+    if (seen.has(x)) return null
+    seen.add(x)
+    if (Array.isArray(x)) return x.map(norm)
+    return Object.fromEntries(Object.keys(x).sort().map((k) => [k, norm((x as Record<string, unknown>)[k])]))
+  }
+  try { return JSON.stringify(norm(v)) ?? '' } catch { return '' }
 }
 
 // ---------------- one turn's run ----------------
@@ -129,6 +195,10 @@ export interface DevAgentHost {
   updateAsk(stepId: string, approval: NonNullable<Step['approval']>): void
   /** an ask is open (true) or none is any more (false): the turn's stall guard waits meanwhile */
   waiting(on: boolean): void
+  /** a batch came (an empty one is the app's heartbeat): the turn's stall guard counts it as a sign of life */
+  alive?(): void
+  /** a fresh dev token for the run (POST .../token); null: none */
+  renewToken?(): { token: string; expiresAt: string } | null
   /** hides secrets in a preview */
   redact(s: string): string
   now?: () => number
@@ -149,6 +219,12 @@ export class DevAgentRun {
 
   private now() { return (this.h.now ?? Date.now)() }
   get done(): DevAgentDone | null { return this.ended }
+  /** a fresh dev token, while the run goes on */
+  renewToken(): { token: string; expiresAt: string } | null {
+    if (this.ended) return null
+    return this.h.renewToken?.() ?? null
+  }
+
   get openAsks(): number { return [...this.asks.values()].filter((a) => a.state === 'pending').length }
 
   /** One batch of lines (or the end). A batch already taken is ignored (`accepted` false); a gap is refused (the app
@@ -158,9 +234,10 @@ export class DevAgentRun {
     if (this.ended) return 'ended'
     if (ev.seq > this.next) return 'gap'
     this.next++
+    this.h.alive?.()
     if ('lines' in ev) {
       for (const l of ev.lines) this.countTool(l)
-      this.h.onLines(ev.lines)
+      if (ev.lines.length) this.h.onLines(ev.lines)
     } else this.finish(ev.done)
     return { accepted: true, next: this.next }
   }
@@ -200,6 +277,9 @@ export class DevAgentRun {
   async ask(a: DevAgentAsk, settings: DevAgentChatSettings): Promise<DevAgentAskResult> {
     if (this.ended) return { behavior: 'deny', message: 'The answer has ended.' }
     let ask = this.asks.get(a.askId)
+    // an askId asked again stands for the same call only: another tool or input under it is refused (never the earlier
+    // call's answer for a different one)
+    if (ask && (ask.tool !== a.tool || stableJson(ask.input) !== stableJson(a.input))) return { behavior: 'deny', message: 'This permission request does not match the earlier one with its id.' }
     if (!ask) {
       const auto = autoAllowed({ ...settings, mode: this.mode }, a.tool, a.input)
       const approval = { askId: a.askId, tool: a.tool.slice(0, 100), input: this.h.redact(askPreview(a.tool, a.input)) }

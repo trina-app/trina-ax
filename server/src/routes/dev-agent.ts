@@ -2,6 +2,7 @@
 // (docs/decisions/20261208-dev-mode-local-claude.md; contract: shared/src/api/dev-agent.ts):
 //   POST /api/dev-agent/turns/:turnId/events            the desktop app: the CLI's stream-json lines, or its end
 //   POST /api/dev-agent/turns/:turnId/ask               the desktop app: a permission prompt (long-polls, `pending`)
+//   POST /api/dev-agent/turns/:turnId/token             the desktop app: a fresh dev token (the previous one ends soon)
 //   POST /api/dev-agent/turns/:turnId/asks/:askId/answer the page: the person's answer on the card
 //   GET/PUT /api/chats/:id/dev-agent                    the chat's permission mode
 //   POST /api/dev-proxy/v1/messages(/count_tokens)      the CLI's model calls (through the app's forwarder)
@@ -15,10 +16,13 @@ import { getChatRuntime, type ChatRuntime } from '../chat/runtime'
 import { devAgentSettings, setDevAgentMode } from '../chat/dev-agent'
 import { apiError, DEV_TOKEN_FAMILY, tokenRow, type AdmittedRow } from '../proxy/model-proxy'
 import { audit } from '../admin/audit'
+import { engineOn } from '../admin/engine-choice'
 import type { TurnExec } from '../chat/turn'
 
-/** the person's own running Local Claude Code turn, or null */
-export function ownDevTurn(rt: Pick<ChatRuntime, 'execFor'>, turnId: string, userId: string): TurnExec | null {
+/** the person's own running Local Claude Code turn, or null (also while Admin › Engines has the engine off: switching it
+ * off stops its turns, chat/runtime.ts stopLocalClaudeTurns, and refuses here at once) */
+export function ownDevTurn(rt: Pick<ChatRuntime, 'execFor' | 'ctx'>, turnId: string, userId: string): TurnExec | null {
+  if (!engineOn(rt.ctx, 'local-claude')) return null
   const exec = rt.execFor(turnId)
   if (!exec || exec.spec.userId !== userId || !exec.devAgent || exec.status !== 'running' || exec.stopReason) return null
   return exec
@@ -29,7 +33,7 @@ export function ownDevTurn(rt: Pick<ChatRuntime, 'execFor'>, turnId: string, use
  * whose session sent it, for a Local Claude Code turn of theirs that runs now. A server turn's `mpx_` token, another
  * person's, an ended or stopped turn's: refused. Returns the row as the Claude path's (its AI connection) or a refusal.
  */
-export function admitDev(db: Database, rt: Pick<ChatRuntime, 'execFor'>, tok: string | null | undefined, userId: string): AdmittedRow | Response {
+export function admitDev(db: Database, rt: Pick<ChatRuntime, 'execFor' | 'ctx'>, tok: string | null | undefined, userId: string): AdmittedRow | Response {
   const t = (tok ?? '').trim()
   if (!t) return apiError(401, 'authentication_error', 'missing dev token')
   const row = tokenRow(db, t)
@@ -73,6 +77,14 @@ export const devAgentRoutes: RouteModule = {
       const exec = turnOf(params.turnId, auth.user.id)
       return exec.devAgent!.ask(body, devAgentSettings(ctx.db, exec.spec.chatId))
     }, { jsonLimit: 1024 * 1024 })
+
+    // a fresh dev token while the CLI runs (DEV_TOKEN_RENEW_MS): the same turn, person and AI connection
+    kit.handle(API.devAgentToken, ({ params, auth }) => {
+      const exec = turnOf(params.turnId, auth.user.id)
+      const r = exec.devAgent!.renewToken()
+      if (!r) fail('not_found')
+      return r!
+    })
 
     kit.handle(API.devAgentAnswer, ({ params, body, auth }) => {
       const exec = turnOf(params.turnId, auth.user.id)

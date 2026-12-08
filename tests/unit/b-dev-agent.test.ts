@@ -122,6 +122,18 @@ describe('events: the CLI\'s lines through ClaudeStreamParser', () => {
     expect(parser.sessionId).toBe('sess-1')
     expect(run.summary().tools).toEqual({ Bash: 1 })
   })
+  test('the parser takes a cost only as a finite amount of 0 or more', () => {
+    const costOf = (c: unknown, m?: unknown) => {
+      const p = new ClaudeStreamParser()
+      const u = p.push(line({ type: 'result', subtype: 'success', total_cost_usd: c, usage: {}, ...(m !== undefined ? { modelUsage: { x: { inputTokens: 1, outputTokens: 1, costUSD: m } } } : {}) })).find((e) => e.type === 'usage') as Extract<EngineEvent, { type: 'usage' }>
+      return u
+    }
+    expect(costOf(-1e9).costUsd).toBeUndefined()
+    expect(costOf(Number.NaN).costUsd).toBeUndefined()
+    expect(costOf('5').costUsd).toBeUndefined()
+    expect(costOf(0.25).costUsd).toBe(0.25)
+    expect(costOf(0.25, -3).byModel![0]!.costUsd).toBeUndefined()
+  })
   test('the end: wait() resolves with what the app said; later batches are refused', async () => {
     const { h } = host()
     const run = new DevAgentRun(h, 'ask')
@@ -175,6 +187,31 @@ describe('asks: the card in the chat', () => {
     expect(cards.at(-1)!.approval.state).toBe('expired')
     expect(run.summary().asks.expired).toBe(1)
   })
+  test('an askId asked again with another tool or input is refused, never the earlier answer', async () => {
+    const { h } = host()
+    const run = new DevAgentRun(h, 'ask')
+    const p = run.ask({ askId: 'r1', tool: 'Bash', input: { command: 'ls', description: 'list' } }, devAgentSettings(db, 'c-bob-none'))
+    run.answer('r1', true, false)
+    expect(await p).toEqual({ behavior: 'allow' })
+    // the same call (its keys in another order): the same answer
+    expect(await run.ask({ askId: 'r1', tool: 'Bash', input: { description: 'list', command: 'ls' } }, devAgentSettings(db, 'c-bob-none'))).toEqual({ behavior: 'allow' })
+    expect(await run.ask({ askId: 'r1', tool: 'Bash', input: { command: 'rm -rf ~' } }, devAgentSettings(db, 'c-bob-none'))).toMatchObject({ behavior: 'deny' })
+    expect(await run.ask({ askId: 'r1', tool: 'Write', input: { command: 'ls', description: 'list' } }, devAgentSettings(db, 'c-bob-none'))).toMatchObject({ behavior: 'deny' })
+  })
+  test('a batch, an empty one too (the heartbeat), is a sign of life; the token is renewed only while the run goes on', () => {
+    let alive = 0
+    let renewed = 0
+    const { h, events } = host({ alive: () => { alive++ }, renewToken: () => { renewed++; return { token: 'mdv_x', expiresAt: 'x' } } })
+    const run = new DevAgentRun(h, 'ask')
+    expect(run.ingest({ seq: 0, lines: [] })).toEqual({ accepted: true, next: 1 })
+    expect(run.ingest({ seq: 1, lines: [] })).toEqual({ accepted: true, next: 2 })
+    expect(alive).toBe(2)
+    expect(events).toEqual([])
+    expect(run.renewToken()).toEqual({ token: 'mdv_x', expiresAt: 'x' })
+    run.finish({ exitCode: 0 })
+    expect(run.renewToken()).toBeNull()
+    expect(renewed).toBe(1)
+  })
   test('Stop: the run ends, an open ask becomes a no, a new one is refused', async () => {
     const { h } = host({ askPollMs: 5_000 })
     const run = new DevAgentRun(h, 'ask')
@@ -195,7 +232,9 @@ describe('the chat\'s mode and rules', () => {
     setDevAgentMode(db, 'c-bob', 'bob', 'full')
     expect(devAgentSettings(db, 'c-bob').mode).toBe('full')
     expect(autoAllowed({ mode: 'ask', always: [] }, 'Edit', {})).toBeNull()
-    expect(autoAllowed({ mode: 'auto-edit', always: [] }, 'Edit', {})).toBe('mode')
+    // Auto-edit: the app allows an edit inside the folder itself; one that reaches the server was outside it: asked
+    expect(autoAllowed({ mode: 'auto-edit', always: [] }, 'Edit', { file_path: '/Users/me/.zshrc' })).toBeNull()
+    expect(autoAllowed({ mode: 'auto-edit', always: [] }, 'Write', { file_path: '/etc/hosts' })).toBeNull()
     expect(autoAllowed({ mode: 'auto-edit', always: [] }, 'Bash', { command: 'ls' })).toBeNull()
     expect(autoAllowed({ mode: 'full', always: [] }, 'Bash', { command: 'rm -rf /' })).toBe('mode')
   })
@@ -203,11 +242,37 @@ describe('the chat\'s mode and rules', () => {
     expect(alwaysRuleFor('Bash', { command: 'git status --short' })).toBe('Bash(git status:*)')
     expect(alwaysRuleFor('Bash', { command: 'ls -la' })).toBe('Bash(ls:*)')
     expect(alwaysRuleFor('Bash', { command: 'ls; rm x' })).toBeNull()
-    expect(alwaysRuleFor('Edit', { file_path: 'a' })).toBe('Edit')
+    // never a bare rule for an edit (it would cover every file on the computer)
+    for (const t of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) expect(alwaysRuleFor(t, { file_path: '/x/a' })).toBeNull()
+    expect(alwaysRuleFor('WebFetch', { url: 'https://x' })).toBe('WebFetch')
     expect(ruleCovers('Bash(git status:*)', 'Bash', { command: 'git status' })).toBe(true)
     expect(ruleCovers('Bash(git status:*)', 'Bash', { command: 'git statusx' })).toBe(false)
     expect(ruleCovers('Bash(git status:*)', 'Bash', { command: 'git status $(rm x)' })).toBe(false)
-    expect(ruleCovers('Edit', 'Edit', {})).toBe(true)
+    // a bare Edit rule stored before covers nothing now
+    expect(ruleCovers('Edit', 'Edit', {})).toBe(false)
     expect(ruleCovers('Edit', 'Write', {})).toBe(false)
+    expect(ruleCovers('WebFetch', 'WebFetch', {})).toBe(true)
+  })
+  test('runners, wrappers, the network and destructive commands: the exact line only', () => {
+    expect(alwaysRuleFor('Bash', { command: 'python3 x.py' })).toBe('Bash(python3 x.py)')
+    expect(alwaysRuleFor('Bash', { command: 'rm -rf dist' })).toBe('Bash(rm -rf dist)')
+    for (const c of ['node build.js', 'bun x.ts', 'python3.12 a.py', 'bash run.sh', 'sh -c ls', 'npx create-x', 'bunx foo', 'env FOO=1 ls', 'xargs rm', 'sudo ls', 'ssh host', 'curl https://x', 'mv a b', 'chmod 777 a', 'dd if=a of=b', './script.sh', '/usr/bin/python3 a.py', 'git push origin main', 'git reset --hard', 'git clean -fdx', 'git -C /x status', 'npm install left-pad', 'npm exec x', 'go run .', 'cargo install x']) {
+      expect(alwaysRuleFor('Bash', { command: c })).toBe(`Bash(${c})`)
+    }
+    // plain programs and subcommands keep their prefix rule
+    expect(alwaysRuleFor('Bash', { command: 'npm run build' })).toBe('Bash(npm run:*)')
+    expect(alwaysRuleFor('Bash', { command: 'git diff HEAD' })).toBe('Bash(git diff:*)')
+    expect(alwaysRuleFor('Bash', { command: 'cargo test --all' })).toBe('Bash(cargo test:*)')
+    // an exact rule covers that line alone
+    expect(ruleCovers('Bash(python3 x.py)', 'Bash', { command: 'python3 x.py' })).toBe(true)
+    expect(ruleCovers('Bash(python3 x.py)', 'Bash', { command: 'python3 x.py --evil' })).toBe(false)
+    expect(ruleCovers('Bash(python3 x.py)', 'Bash', { command: 'python3 y.py' })).toBe(false)
+    // a broad prefix rule stored before (or by hand) never covers a runner or a destructive line
+    expect(ruleCovers('Bash(python3:*)', 'Bash', { command: 'python3 -c "import os"' })).toBe(false)
+    expect(ruleCovers('Bash(rm:*)', 'Bash', { command: 'rm -rf ~' })).toBe(false)
+    expect(ruleCovers('Bash(git:*)', 'Bash', { command: 'git push' })).toBe(false)
+    // a line that would read as a prefix rule, or too long for the column: none offered
+    expect(alwaysRuleFor('Bash', { command: 'rm a:*' })).toBeNull()
+    expect(alwaysRuleFor('Bash', { command: 'rm ' + 'a'.repeat(300) })).toBeNull()
   })
 })

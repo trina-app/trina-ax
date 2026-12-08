@@ -68,6 +68,15 @@ export function issueDevToken(db: Database, turnId: string, userId: string, o: {
   db.query('UPDATE turns SET credential_id = ? WHERE id = ?').run(o.credentialId, turnId)
   return token
 }
+/** A fresh dev token for the same turn, person and AI connection (POST /api/dev-agent/turns/:turnId/token): every dev
+ * token of the turn still valid ends `graceMs` from now (a model call the app sent just before stays admitted), then a
+ * new one lives `ttlMs`. */
+export function renewDevToken(db: Database, turnId: string, userId: string, o: { ttlMs: number; graceMs: number; credentialId: string }): { token: string; expiresAt: string } {
+  const cut = new Date(Date.now() + o.graceMs).toISOString()
+  db.query('UPDATE proxy_tokens SET expires_at = ? WHERE turn_id = ? AND user_id = ? AND family = ? AND revoked_at IS NULL AND expires_at > ?').run(cut, turnId, userId, DEV_TOKEN_FAMILY, cut)
+  const token = issueDevToken(db, turnId, userId, o)
+  return { token, expiresAt: new Date(Date.now() + o.ttlMs).toISOString() }
+}
 export function revokeProxyTokens(db: Database, turnId: string) {
   db.query('UPDATE proxy_tokens SET revoked_at = ? WHERE turn_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), turnId)
 }

@@ -8,12 +8,14 @@ import { jsonBody, makeCApp, type CApp } from '../lib/c-app'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { issueDevToken, issueProxyToken } from '../../server/src/proxy/model-proxy'
 import { DevAgentRun } from '../../server/src/chat/dev-agent'
+import { setEnginesEnabled } from '../../server/src/admin/settings'
 
 let a: CApp
 let chat: string, turn: string, token: string, mpx: string
 let run: DevAgentRun
 beforeAll(async () => {
   a = await makeCApp('sec-dev-proxy')
+  setEnginesEnabled(a.ctx.db, { 'local-claude': true })
   chat = a.chat('alice')
   turn = a.turn('alice', chat)
   token = issueDevToken(a.ctx.db, turn, 'alice', { ttlMs: 60_000, credentialId: 'cred-x' })
@@ -57,6 +59,15 @@ describe('a turn\'s events, asks and answers are its owner\'s', () => {
     expect((await a.req(`/api/dev-agent/turns/${turn}/events`, { ...jsonBody({ seq: 0, lines: [] }), as: 'bob' })).status).toBe(404)
     expect((await a.req(`/api/dev-agent/turns/${turn}/ask`, { ...jsonBody({ askId: 'x1', tool: 'Bash', input: { command: 'ls' } }), as: 'bob' })).status).toBe(404)
     expect((await a.req(`/api/dev-agent/turns/${turn}/asks/x1/answer`, { ...jsonBody({ allow: true }), as: 'bob' })).status).toBe(404)
+    expect((await a.req(`/api/dev-agent/turns/${turn}/token`, { method: 'POST', as: 'bob' })).status).toBe(404)
+  })
+  test('the engine switched off: every route refuses, the owner\'s too', async () => {
+    setEnginesEnabled(a.ctx.db, { 'local-claude': false })
+    try {
+      expect((await a.req(`/api/dev-agent/turns/${turn}/events`, { ...jsonBody({ seq: 0, lines: [] }), as: 'alice' })).status).toBe(404)
+      expect((await a.req(`/api/dev-agent/turns/${turn}/token`, { method: 'POST', as: 'alice' })).status).toBe(404)
+      expect((await proxyCall({ as: 'alice', tok: token })).status).toBe(401)
+    } finally { setEnginesEnabled(a.ctx.db, { 'local-claude': true }) }
   })
   test('the owner: events in order, an ask answered on the card', async () => {
     const ev = await a.json(`/api/dev-agent/turns/${turn}/events`, { ...jsonBody({ seq: 0, lines: [] }), as: 'alice' })

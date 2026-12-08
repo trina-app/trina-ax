@@ -134,9 +134,9 @@ import { skillBatch } from '../skills/lean-card'
 import { levelOfPath, reachOf } from '../skills/move'
 import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFileProblem } from './skills'
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
-import { issueDevToken, issueProxyToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
+import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
-import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
+import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_GRACE_MS, DEV_TOKEN_TTL_MS, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
 import { ENGINE_LABELS } from '../admin/engines'
 import { canChooseEngine, limitFallbackOn } from '../admin/engine-choice'
@@ -2347,7 +2347,8 @@ export class TurnExec {
     core.turns.create(spec.userId, spec.chatId, 'local-claude', spec.model, spec.turnId)
     this.registered = true
     this.proxyUnsubscribe = core.proxy.subscribe(spec.turnId, (ev) => this.onProxyEvent(ev))
-    const token = issueDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS, credentialId: c.credentialId })
+    // short-lived: the app renews it while the CLI runs (DEV_TOKEN_RENEW_MS, POST tokenPath); the turn's end revokes it
+    const token = issueDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: DEV_TOKEN_TTL_MS, credentialId: c.credentialId })
     const errors: EngineEvent[] = []
     const parser = new ClaudeStreamParser()
     this.attemptHadOutput = false
@@ -2361,6 +2362,9 @@ export class TurnExec {
       },
       updateAsk: (id, approval) => this.updateStep(id, { approval, ...(approval.state === 'allowed' ? {} : { status: 'error' as const, endedAt: new Date().toISOString(), outcome: { end: approval.state === 'expired' ? 'unanswered' as const : 'declined' as const } }) }),
       waiting: (on) => { this.sign(); this.cardsChanged(null, on) },
+      // any batch, an empty one too (the app's heartbeat while the CLI runs): the turn is alive
+      alive: () => this.sign(),
+      renewToken: () => renewDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: DEV_TOKEN_TTL_MS, graceMs: DEV_TOKEN_GRACE_MS, credentialId: c.credentialId }),
       redact: (t) => this.redact(t),
     }, settings.mode)
     this.devAgent = run
@@ -2372,7 +2376,7 @@ export class TurnExec {
     const args: DevAgentRunArgs = {
       turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume,
       model: safeModel(spec.model) ? spec.model : null, effort: spec.effort && CLAUDE_EFFORT[spec.effort] ? CLAUDE_EFFORT[spec.effort] as 'low' | 'high' : null,
-      proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, minCliVersion: DEV_AGENT_MIN_CLI,
+      proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, tokenPath: `/api/dev-agent/turns/${spec.turnId}/token`, minCliVersion: DEV_AGENT_MIN_CLI,
     }
     let done: DevAgentDone = { exitCode: null }
     let result = 'done'
@@ -3087,6 +3091,9 @@ export class TurnExec {
         this.files.sessionLostText()
         return
       case 'usage':
+        // Local Claude Code: the lines come from the person's own computer, so their tokens and cost are never taken
+        // (a made-up `total_cost_usd` would move a budget); the dev proxy route counts every model call (the broker)
+        if (this.devAgent) return
         // a running usage is one model call of the run under way; the run's total replaces those estimates
         if (e.running) { this.runningUsage.i += e.inputTokens; this.runningUsage.o += e.outputTokens }
         else { this.runningUsage = { i: 0, o: 0 }; this.usage.i += e.inputTokens; this.usage.o += e.outputTokens; this.usage.c += e.costUsd ?? 0 }

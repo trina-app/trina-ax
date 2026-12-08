@@ -33,6 +33,14 @@ export const DEV_AGENT_ASK_MAX_MS = 10 * 60_000
 /** one POST .../ask waits at most this long (the relay answers a request with no head in 100 s): `pending` means ask
  * again with the same askId */
 export const DEV_AGENT_ASK_POLL_MS = 50_000
+/** a dev token lives this long; the app gets a fresh one (POST tokenPath) every DEV_TOKEN_RENEW_MS while the CLI runs,
+ * and the previous one stops working DEV_TOKEN_GRACE_MS later (a model call sent just before the renewal still lands) */
+export const DEV_TOKEN_TTL_MS = 15 * 60_000
+export const DEV_TOKEN_RENEW_MS = 10 * 60_000
+export const DEV_TOKEN_GRACE_MS = 30_000
+/** while the CLI's process is alive the app sends an empty batch this often (a long silent command is not a stalled
+ * turn: the turn's stall guard counts any batch as a sign of life) */
+export const DEV_AGENT_HEARTBEAT_MS = 60_000
 
 /** DEVAGENT_RUN_CALL's args. `token`: the turn's dev token (DEV_TOKEN_HEADER), valid for this turn and person only and
  * revoked at its end and on Stop; never written to the CLI's environment, argv or disk (the app's forwarder adds it).
@@ -51,6 +59,8 @@ export const DevAgentRunArgs = z.object({
   proxyPath: z.literal(DEV_PROXY_PATH),
   eventsPath: z.string().max(200),
   askPath: z.string().max(200),
+  /** POST here for a fresh dev token before this one ends (DEV_TOKEN_RENEW_MS); an app that has none uses `token` alone */
+  tokenPath: z.string().max(200).optional(),
   minCliVersion: z.string().max(40),
 })
 export type DevAgentRunArgs = z.infer<typeof DevAgentRunArgs>
@@ -59,7 +69,7 @@ export const DevAgentStopArgs = z.object({ turnId: Uuid7 })
 /** one stream-json line of the CLI, as it printed it */
 const Line = z.string().max(4 * 1024 * 1024)
 /** POST /api/dev-agent/turns/:turnId/events: the CLI's lines in order (`seq` counts batches from 0; a batch sent again
- * is ignored), or its end. */
+ * is ignored), or its end. An empty `lines` is the app's heartbeat (DEV_AGENT_HEARTBEAT_MS). */
 export const DevAgentEvents = z.union([
   z.object({ seq: z.number().int().min(0), lines: z.array(Line).max(2000) }).strict(),
   z.object({
@@ -75,6 +85,9 @@ export const DevAgentEvents = z.union([
   }).strict(),
 ])
 export type DevAgentEvents = z.infer<typeof DevAgentEvents>
+/** POST /api/dev-agent/turns/:turnId/token: a fresh dev token for the running turn (the previous one ends soon after) */
+export const DevAgentToken = z.object({ token: z.string().min(20).max(200), expiresAt: z.string().max(40) })
+export type DevAgentToken = z.infer<typeof DevAgentToken>
 /** `next`: the seq the server expects next (a lower one was already taken) */
 export const DevAgentEventsResult = z.object({ accepted: z.boolean(), next: z.number().int().min(0) })
 
@@ -103,6 +116,7 @@ export const DevAgentModeBody = z.object({ mode: DevAgentMode, confirmFull: z.li
 export const DEV_AGENT = {
   devAgentEvents: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/events', auth: 'user', owner: 'B', body: DevAgentEvents, response: DevAgentEventsResult, summary: 'Local Claude Code: the desktop app sends the CLI\'s stream-json lines (or its end) of a running turn of this person.' }),
   devAgentAsk: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/ask', auth: 'user', owner: 'B', body: DevAgentAsk, response: DevAgentAskResult, summary: 'Local Claude Code: the CLI asks to run a tool; the card shows in the chat and this waits (up to 50 s per request, 10 min in all) for the person.' }),
+  devAgentToken: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/token', auth: 'user', owner: 'B', response: DevAgentToken, summary: 'Local Claude Code: the desktop app gets a fresh dev token for a running turn of this person (the previous one stops working 30 s later).' }),
   devAgentAnswer: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/asks/:askId/answer', auth: 'user', owner: 'B', body: DevAgentAnswer, response: empty, status: 204, summary: 'Local Claude Code: the person answers an ask card of their own running turn.' }),
   getDevAgentChat: endpoint({ method: 'GET', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', response: DevAgentChatSettings, summary: 'Local Claude Code: the chat\'s permission mode and its always-allowed tools (the chat\'s owner only).' }),
   setDevAgentMode: endpoint({ method: 'PUT', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', body: DevAgentModeBody, response: DevAgentChatSettings, summary: 'Local Claude Code: set the chat\'s permission mode (full access needs confirmFull).' }),

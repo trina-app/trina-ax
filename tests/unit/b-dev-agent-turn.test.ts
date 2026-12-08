@@ -8,6 +8,8 @@ import { DEV_AGENT_BRIDGE_VERSION } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { setEnginesEnabled } from '../../server/src/admin/settings'
+import { getChatRuntime } from '../../server/src/chat/runtime'
+import { turnEngine } from '../../server/src/admin/engine-choice'
 
 setDefaultTimeout(60_000)
 const WINDOW = 'win-alice-local'
@@ -103,5 +105,93 @@ describe('a turn', () => {
     await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
     expect(JSON.parse(status(r.assistantMessage.id).error!)).toMatchObject({ params: { reason: 'local_engine_off' } })
     expect(desk.frames.filter((f) => f.type === 'browser.call').length).toBe(before)
+  })
+
+  test('cost and tokens never come from the CLI\'s lines (a made-up negative cost moves no budget)', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const r = await send(chat.id)
+    const args = await started()
+    await post(args.eventsPath, { seq: 0, lines: [
+      line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'ok' } } }),
+      line({ type: 'result', subtype: 'success', session_id: 'sess-c', total_cost_usd: -1e9, usage: { input_tokens: 1e9, output_tokens: 1e9 }, modelUsage: { m: { inputTokens: 5, outputTokens: 5, costUSD: -5 } } }),
+    ] })
+    await post(args.eventsPath, { seq: 1, done: { exitCode: 0 } })
+    await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    const t = h.ctx.db.query('SELECT cost_usd AS c, input_tokens AS i, usage_source AS s FROM turns WHERE id = ?').get(args.turnId) as { c: number | null; i: number | null; s: string | null }
+    expect(t.c ?? 0).toBe(0)
+    expect(t.i ?? 0).toBe(0)
+    expect(t.s).not.toBe('engine')
+    expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM turn_models WHERE turn_id = ?").get(args.turnId) as { n: number }).n).toBe(0)
+  })
+
+  test('the dev token: 15 minutes, renewed by the app for its own running turn; the old one ends 30 s later', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const r = await send(chat.id)
+    const args = await started()
+    expect(args.tokenPath).toBe(`/api/dev-agent/turns/${args.turnId}/token`)
+    const rows = () => h.ctx.db.query("SELECT expires_at AS e FROM proxy_tokens WHERE turn_id = ? AND family = 'dev' AND revoked_at IS NULL ORDER BY expires_at").all(args.turnId) as { e: string }[]
+    const life = Date.parse(rows()[0]!.e) - Date.now()
+    expect(life).toBeLessThanOrEqual(15 * 60_000)
+    expect(life).toBeGreaterThan(14 * 60_000)
+    // another person: the same 404 as no such turn
+    expect((await h.req('bob', args.tokenPath!, { method: 'POST' })).status).toBe(404)
+    const res = await h.req('alice', args.tokenPath!, { method: 'POST' })
+    expect(res.status).toBe(200)
+    const fresh = await res.json() as { token: string; expiresAt: string }
+    expect(fresh.token.startsWith('mdv_')).toBe(true)
+    expect(fresh.token).not.toBe(args.token)
+    const all = rows()
+    expect(all.length).toBe(2)
+    expect(Date.parse(all[0]!.e) - Date.now()).toBeLessThanOrEqual(30_000)
+    expect(Date.parse(all[1]!.e) - Date.now()).toBeGreaterThan(14 * 60_000)
+    await post(args.eventsPath, { seq: 0, done: { exitCode: 0 } })
+    await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    // an ended turn: no renewal, every token revoked
+    expect((await h.req('alice', args.tokenPath!, { method: 'POST' })).status).toBe(404)
+    expect(rows().length).toBe(0)
+  })
+
+  test('the app\'s heartbeat (an empty batch) keeps a long silent command from ending the turn as stalled', async () => {
+    const rt = getChatRuntime(h.ctx)
+    const was = rt.stallTimeoutMs
+    rt.stallTimeoutMs = 2500
+    try {
+      const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+      const r = await send(chat.id)
+      const args = await started()
+      let seq = 0
+      for (let i = 0; i < 5; i++) {
+        expect((await post(args.eventsPath, { seq: seq++, lines: [] })).status).toBe(200)
+        await new Promise((ok) => setTimeout(ok, 1000))
+      }
+      expect(status(r.assistantMessage.id).status).toBe('streaming')
+      await post(args.eventsPath, { seq: seq++, done: { exitCode: 0 } })
+      await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    } finally { rt.stallTimeoutMs = was }
+  })
+
+  test('Admin turns the engine off: its running turns stop and its routes refuse', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const r = await send(chat.id)
+    const args = await started()
+    expect((await post(args.eventsPath, { seq: 0, lines: [] })).status).toBe(200)
+    await h.api('dana').call(API.updateEngines, { body: { enabled: { 'local-claude': false } } })
+    try {
+      await desk.next('browser.call', (x) => x.data.call.tool === DEVAGENT_STOP_CALL && (x.data.call.args as { turnId: string }).turnId === args.turnId)
+      await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+      expect(status(r.assistantMessage.id).status).toBe('stopped')
+      expect((await post(args.eventsPath, { seq: 1, lines: [] })).status).toBe(404)
+      expect((await h.req('alice', args.tokenPath!, { method: 'POST' })).status).toBe(404)
+    } finally { setEnginesEnabled(h.ctx.db, { 'local-claude': true }) }
+  })
+
+  test('a schedule, Slack or any turn but the person\'s own send gets the team default for a Local Claude Code chat', () => {
+    const chat = { engine: 'local-claude', model: null }
+    const p = { id: 'alice', role: 'member' } as never
+    const def = (e: EngineId) => e === 'local-claude' ? null : 'm'
+    expect(turnEngine(h.ctx as never, p, chat, {}, 'en', def, { local: true }).engine).toBe('local-claude')
+    const other = turnEngine(h.ctx as never, p, chat, {}, 'en', def)
+    expect(other.engine).not.toBe('local-claude')
+    expect(other.substitutedFrom).toBe('local-claude')
   })
 })

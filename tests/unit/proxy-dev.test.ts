@@ -7,10 +7,11 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import path from 'node:path'
 import { makeEnv } from '../lib/env'
 import { addCred, testCredCtx } from '../lib/credentials'
-import { issueDevToken, issueProxyToken, revokeProxyTokens, startModelProxy, type ProxyTurnEvent } from '../../server/src/proxy/model-proxy'
+import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, startModelProxy, type ProxyTurnEvent } from '../../server/src/proxy/model-proxy'
 import { anthropicForwarder } from '../../server/src/proxy/anthropic-forward'
 import { createBroker } from '../../server/src/credentials/broker'
 import { admitDev } from '../../server/src/routes/dev-agent'
+import { setEnginesEnabled } from '../../server/src/admin/settings'
 
 const env = makeEnv('proxy-dev')
 const KEY = 'sk-ant-api03-' + 'D'.repeat(40)
@@ -44,7 +45,8 @@ afterAll(async () => { await proxy.stop(); upstream.stop(true); env.db.close() }
 /** the runtime as admitDev reads it: these turns run as Local Claude Code */
 let running = new Set(['t-dev', 't-bob'])
 const ownerOf = (id: string) => (env.db.query('SELECT user_id FROM turns WHERE id = ?').get(id) as { user_id: string }).user_id
-const rt = { execFor: (id: string) => (running.has(id) ? { spec: { userId: ownerOf(id) }, devAgent: {}, status: 'running', stopReason: null } : undefined) } as never
+setEnginesEnabled(env.db, { 'local-claude': true })
+const rt = { ctx: { db: env.db, config: { dataDir: env.fx.data } }, execFor: (id: string) => (running.has(id) ? { spec: { userId: ownerOf(id) }, devAgent: {}, status: 'running', stopReason: null } : undefined) } as never
 
 const STOCK = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'TodoWrite', 'WebFetch', 'Task'].map((name) => ({ name, description: name, input_schema: { type: 'object' } }))
 const body = (o: { stream?: boolean } = {}) => JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 5, ...(o.stream ? { stream: true } : {}), tools: STOCK, messages: [{ role: 'user', content: 'hi' }] })
@@ -90,6 +92,19 @@ describe('admitting a dev token', () => {
     const expired = issueDevToken(env.db, 't-dev', 'alice', { ttlMs: -1, credentialId: CRED })
     expect((await devCall(expired, 'alice')).status).toBe(401)
     expect(seen).toEqual([])
+  })
+  test('refused while Admin › Engines has Local Claude Code off', async () => {
+    const tok = issueDevToken(env.db, 't-bob', 'bob', { ttlMs: 60_000, credentialId: CRED })
+    seen.length = 0
+    setEnginesEnabled(env.db, { 'local-claude': false })
+    try { expect((await devCall(tok, 'bob')).status).toBe(401) } finally { setEnginesEnabled(env.db, { 'local-claude': true }) }
+    expect(seen).toEqual([])
+  })
+  test('a renewal: the new token works, the old one ends after the grace', async () => {
+    const old = issueDevToken(env.db, 't-bob', 'bob', { ttlMs: 60_000, credentialId: CRED })
+    const fresh = renewDevToken(env.db, 't-bob', 'bob', { ttlMs: 60_000, graceMs: -1, credentialId: CRED })
+    expect((await devCall(fresh.token, 'bob')).status).toBe(200)
+    expect((await devCall(old, 'bob')).status).toBe(401)
   })
 })
 

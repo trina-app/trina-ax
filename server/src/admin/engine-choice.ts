@@ -149,16 +149,18 @@ export interface TurnEngine extends EngineModel {
 /**
  * The engine and model of a turn (send / edit / regenerate). Without a choice in the request: the chat's own, or the
  * team default when the chat's engine is off. A choice is refused for people who may not pick (unless it names what
- * they would get anyway) and for an engine that is off.
+ * they would get anyway) and for an engine that is off. `o.local`: the turn may run as Local Claude Code (a person's
+ * send, edit or regenerate: routes/chats.ts); every other turn (a schedule, Slack, a skill or onboarding run) gets the
+ * team default for a chat of that engine instead of failing every run (a step says so).
  */
-export function turnEngine(ctx: Ctx, p: Person, chat: { engine: string; model: string | null; effort?: string | null }, body: { engine?: EngineId; model?: string | null; effort?: Effort | null }, locale: Locale, defaultModelFor: (e: EngineId) => string | null): TurnEngine {
+export function turnEngine(ctx: Ctx, p: Person, chat: { engine: string; model: string | null; effort?: string | null }, body: { engine?: EngineId; model?: string | null; effort?: Effort | null }, locale: Locale, defaultModelFor: (e: EngineId) => string | null, o: { local?: boolean } = {}): TurnEngine {
   checkModel(body.model)
   const chatEngine: EngineId = chat.engine === 'codex' || chat.engine === 'api' || chat.engine === 'local-claude' ? chat.engine : 'claude-code'
   const def = teamDefault(ctx)
   // the chat's depth, else the team default (a chat from before, or one nobody chose a depth for)
   const chatEffort = Effort.safeParse(chat.effort)
   const baseEffort = chatEffort.success ? chatEffort.data : def.effort ?? null
-  const base: TurnEngine = engineOn(ctx, chatEngine)
+  const base: TurnEngine = engineOn(ctx, chatEngine) && (chatEngine !== LOCAL_ENGINE || o.local)
     ? { engine: chatEngine, model: chat.model ?? defaultModelFor(chatEngine), effort: baseEffort }
     : { ...def, effort: baseEffort, substitutedFrom: chatEngine }
   if (!canChooseEngine(ctx, p)) {

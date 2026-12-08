@@ -748,6 +748,7 @@ export const SPECS: Record<string, Spec> = {
   devAgentEvents: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/events', { seq: 0, lines: [] }), scope: 'nobody' },
   devAgentAsk: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/ask', { askId: 'a1', tool: 'Bash', input: {} }), scope: 'nobody' },
   devAgentAnswer: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/asks/a1/answer', { allow: true }), scope: 'nobody' },
+  devAgentToken: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/token', {}), scope: 'nobody' },
   getDevAgentChat: { build: (c) => c.get('/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent'), scope: 'nobody' },
   setDevAgentMode: { build: (c) => c.req('PUT', '/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent', { mode: 'ask' }), scope: 'nobody' },
   devProxyMessages: { build: (c) => c.post('/api/dev-proxy/v1/messages', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },

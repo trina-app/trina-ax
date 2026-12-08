@@ -263,7 +263,7 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
 /** The turn's engine and model: the chat's (or the team default when the admin switched it off); a choice in the
  * request only from people who may pick (admin/engine-choice.ts). */
 function pickEngine(ctx: AppContext, rt: ChatRuntime, auth: AuthInfo, chat: ChatRow, body: { engine?: EngineId; model?: string | null; effort?: Effort | null }, locale: Locale): TurnEngine {
-  return turnEngine(ctx, auth.user, chat, body, locale, (e) => rt.defaultModelFor(e))
+  return turnEngine(ctx, auth.user, chat, body, locale, (e) => rt.defaultModelFor(e), { local: true })
 }
 
 function messageInChat(rt: ChatRuntime, chatId: string, id: string): MessageRow {
