@@ -55,8 +55,8 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
   const [error, setError] = useState<string | null>(null)
   /** Undo stopped: files changed outside the answers (Undo anyway offered), or a folder in the way (nothing offered) */
   const [held, setHeld] = useState<{ code: 'changed' | 'blocked' | 'partial'; files: string[]; removes?: string[] } | null>(null)
-  /** files left out for their size that the answer changed: not undone */
-  const [tooLarge, setTooLarge] = useState<string[] | null>(null)
+  /** what Undo did not reach: files left out for their size, submodules the answer moved or edited inside */
+  const [notUndone, setNotUndone] = useState<{ tooLarge: string[]; submodules: string[] } | null>(null)
   if (!step?.changes) return null
   const c: Changes = step.changes
   const bridge = desktop()?.checkpoints
@@ -84,7 +84,7 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
         return
       }
       setHeld(null)
-      setTooLarge(r.tooLarge?.length ? r.tooLarge : null)
+      setNotUndone(r.tooLarge?.length || r.submodules?.length ? { tooLarge: r.tooLarge ?? [], submodules: r.submodules ?? [] } : null)
       await api.call(API.devChangesUndone, { params: { id: chatId, messageId } })
       toast({ level: 'success', text: t('devChanges.undoneToast') })
     } catch (e) {
@@ -111,10 +111,20 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
       {(c.files.length > LIST_FIRST && !all) && <button type="button" className="touch-hit mx-3 mb-1.5 text-xs text-accent hover:underline" onClick={() => setAll(true)} data-testid="dev-changes-all">{t('devChanges.showAll', { count: c.files.length })}</button>}
       {c.count > c.files.length && all && <p className="px-3 pb-1.5 text-xs text-faint">{t('devChanges.more', { count: c.count - c.files.length })}</p>}
       {error && <p role="alert" className="px-3 pb-2 text-xs text-danger">{error}</p>}
-      {tooLarge && (
-        <div role="status" className="mx-3 mb-2 space-y-1 rounded-lg border-l-2 border-warn bg-subtle px-2.5 py-2 text-xs text-ink" data-testid="dev-changes-too-large">
-          <p>{t('devChanges.tooLarge')}</p>
-          <ul className="max-h-24 overflow-auto font-mono">{tooLarge.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}</ul>
+      {notUndone && (
+        <div role="status" className="mx-3 mb-2 space-y-1 rounded-lg border-l-2 border-warn bg-subtle px-2.5 py-2 text-xs text-ink" data-testid="dev-changes-not-undone">
+          {notUndone.tooLarge.length > 0 && (
+            <div data-testid="dev-changes-too-large">
+              <p>{t('devChanges.tooLarge')}</p>
+              <ul className="max-h-24 overflow-auto font-mono">{notUndone.tooLarge.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}</ul>
+            </div>
+          )}
+          {notUndone.submodules.length > 0 && (
+            <div data-testid="dev-changes-submodules">
+              <p>{t('devChanges.submodules')}</p>
+              <ul className="max-h-24 overflow-auto font-mono">{notUndone.submodules.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}</ul>
+            </div>
+          )}
         </div>
       )}
       {held && (held.code === 'partial' || !undone) && (

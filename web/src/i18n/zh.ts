@@ -3190,6 +3190,7 @@ export const zh: Record<MessageKey, string> = {
   'devChanges.partialBody': "这些文件已恢复或删除，其余保持不变。请再次撤销：",
   'devChanges.willDelete': "将删除",
   'devChanges.tooLarge': "文件太大，未保存到检查点，因此未撤销：",
+  'devChanges.submodules': "未撤销：此回答移动或在内部更改的子模块（撤销无法触及）：",
   'devChanges.undoAnyway': "仍然撤销",
   'devChanges.undoneToast': "已撤销更改",
   'devChanges.error.no_folder': "此计算机上没有链接此聊天的文件夹。",

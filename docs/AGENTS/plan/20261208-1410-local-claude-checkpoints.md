@@ -108,3 +108,5 @@ Review fixes (2026-12-08):
 - Re-review: Undo plans first then applies (removals before write-backs: case-only renames), exact-case names, literal
   pathspecs; busy and the lock per repository (folders inside one another); tracked ignored files captured (the
   temporary index starts from HEAD); big files a turn changed listed as not undone; "Undo anyway" names what it deletes.
+- Final re-check: a tracked file renamed by case and edited comes back under its old name; a retry after a partial
+  Undo converges (paths already as before are done); submodules a turn moved or edited inside are listed as not undone.

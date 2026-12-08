@@ -356,6 +356,39 @@ describe('undo', () => {
     expect(r(d, tracked)).toBe('tracked\n')
   })
 
+  test('a tracked file renamed by case and edited: the turn\'s name goes, the old name and content come back', async () => {
+    const d = repo()
+    w(d, 'a.txt', 'before\n')
+    git(d, 'add', '-A'); git(d, 'commit', '-q', '-m', 'a')
+    const cp = new Checkpoints()
+    const t = await turn(d, cp, () => { fs.renameSync(path.join(d, 'a.txt'), path.join(d, 'A.txt')); w(d, 'A.txt', 'after, by the turn\n') })
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true })
+    expect(fs.readdirSync(d)).toContain('a.txt')
+    expect(fs.readdirSync(d)).not.toContain('A.txt')
+    expect(r(d, 'a.txt')).toBe('before\n')
+  })
+
+  test('submodules a turn moved or edited inside: not undone, said so', async () => {
+    const d = repo()
+    const inner = path.join(d, 'lib')
+    w(inner, 'x.txt', 'one\n')
+    git(inner, 'init', '-q', '-b', 'main')
+    git(inner, 'config', 'user.email', 't@example.com'); git(inner, 'config', 'user.name', 'T'); git(inner, 'config', 'commit.gpgsign', 'false')
+    git(inner, 'add', '-A'); git(inner, 'commit', '-q', '-m', 'one')
+    git(d, 'add', 'lib'); git(d, 'commit', '-q', '-m', 'sub')
+    const cp = new Checkpoints()
+    // edited inside
+    const t1 = await turn(d, cp, () => w(inner, 'x.txt', 'two\n'))
+    expect(await cp.undo(d, CHAT, t1.before)).toEqual({ ok: true, submodules: ['lib'] })
+    expect(r(inner, 'x.txt')).toBe('two\n')
+    // its pointer moved
+    const t2 = await turn(d, cp, () => { git(inner, 'commit', '-q', '-am', 'two') })
+    expect(await cp.undo(d, CHAT, t2.before)).toEqual({ ok: true, submodules: ['lib'] })
+    // a turn that left it alone: nothing said
+    const t3 = await turn(d, cp, () => w(d, 'src/a.ts', 'x\n'))
+    expect(await cp.undo(d, CHAT, t3.before)).toEqual({ ok: true })
+  })
+
   test('names git would read as pathspec magic or globs: planned and done like any other', async () => {
     const d = repo()
     w(d, 'a*b.txt', 'star\n')
@@ -395,9 +428,10 @@ describe('undo', () => {
       expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'partial', files: ['new.txt'] })
     } finally { fs.chmodSync(path.join(d, 'ro'), 0o755); fs.chmodSync(path.join(d, 'ro/x.txt'), 0o644) }
     expect(has(d, 'new.txt')).toBe(false)
-    // not marked undone: it can be done again (the half done is a change since the turn now: Undo anyway)
-    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'changed', files: ['new.txt'], removes: [] })
-    expect(await cp.undo(d, CHAT, t.before, true)).toEqual({ ok: true })
+    // not marked undone: a retry goes on from where it stopped (new.txt is already as it was before: done, not a
+    // conflict) and ends clean
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true })
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'gone' })
     expect(r(d, 'ro/x.txt')).toBe('one\n')
   })
 

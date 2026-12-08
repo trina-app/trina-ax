@@ -3194,6 +3194,7 @@ export const ja: Record<MessageKey, string> = {
   'devChanges.partialBody': "これらのファイルはすでに戻すか削除しました。残りはそのままです。もう一度お試しください:",
   'devChanges.willDelete': "削除",
   'devChanges.tooLarge': "チェックポイントに保存するには大きすぎるため、元に戻していないファイル:",
+  'devChanges.submodules': "元に戻していないサブモジュール: この回答が移動または中を変更したサブモジュールには、元に戻す処理が届きません:",
   'devChanges.undoAnyway': "それでも元に戻す",
   'devChanges.undoneToast': "変更を元に戻しました",
   'devChanges.error.no_folder': "このコンピューターでは、このチャットのフォルダーがリンクされていません。",

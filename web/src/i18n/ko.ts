@@ -3229,6 +3229,7 @@ export const ko = {
   'devChanges.partialBody': "이 파일들은 이미 되돌리거나 지웠고, 나머지는 그대로예요. 다시 되돌려 보세요:",
   'devChanges.willDelete': "지움",
   'devChanges.tooLarge': "체크포인트에 담기엔 너무 커서 되돌리지 못한 파일:",
+  'devChanges.submodules': "되돌리지 못한 서브모듈: 이 답변이 옮기거나 안을 바꾼 서브모듈은 되돌리기가 닿지 않아요:",
   'devChanges.undoAnyway': "그래도 되돌리기",
   'devChanges.undoneToast': "변경을 되돌렸어요",
   'devChanges.error.no_folder': "이 컴퓨터에 이 채팅의 폴더가 연결되어 있지 않아요.",

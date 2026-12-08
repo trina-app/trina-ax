@@ -3194,6 +3194,7 @@ export const es: Record<MessageKey, string> = {
   'devChanges.partialBody': "Estos archivos ya se restauraron o eliminaron; el resto sigue igual. Vuelva a deshacer:",
   'devChanges.willDelete': "se elimina",
   'devChanges.tooLarge': "No se deshicieron, demasiado grandes para guardarlos en un punto de control:",
+  'devChanges.submodules': "No deshechos: submódulos que esta respuesta movió o cambió por dentro (Deshacer no llega a ellos):",
   'devChanges.undoAnyway': "Deshacer de todos modos",
   'devChanges.undoneToast': "Cambios deshechos",
   'devChanges.error.no_folder': "La carpeta de este chat no está vinculada en este ordenador.",

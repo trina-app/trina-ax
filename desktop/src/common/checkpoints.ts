@@ -40,6 +40,8 @@ const KEPT_MAX = 2 * 1024 * 1024
 const CUT = '\0#cut'
 /** a kept entry of a file left out for its size: BIG size:mtime BIG path */
 const BIG = '\u0001'
+/** a kept entry of a submodule: SUB status-hash SUB path */
+const SUB = '\u0002'
 
 const SAFE_CHAT = /^[A-Za-z0-9_-]{1,100}$/
 const IDENTITY = { GIT_AUTHOR_NAME: 'Local Claude Code checkpoint', GIT_AUTHOR_EMAIL: 'checkpoint@localhost', GIT_COMMITTER_NAME: 'Local Claude Code checkpoint', GIT_COMMITTER_EMAIL: 'checkpoint@localhost' }
@@ -111,12 +113,12 @@ export class Checkpoints {
   private timeout() { return this.o.timeoutMs ?? CHECKPOINT_TIMEOUT_MS }
 
   /** One git command; rejects with GitTimeout past `deadline`, GitFailed on a non-zero exit (unless `ok` lists it). */
-  git(args: string[], o: { cwd: string; deadline: number; env?: NodeJS.ProcessEnv; input?: string | Buffer; max?: number; ok?: number[] }): Promise<{ code: number; out: Buffer; err: string; cut: boolean }> {
+  git(args: string[], o: { cwd: string; deadline: number; env?: NodeJS.ProcessEnv; input?: string | Buffer; max?: number; ok?: number[]; filters?: string[] }): Promise<{ code: number; out: Buffer; err: string; cut: boolean }> {
     return new Promise((resolve, reject) => {
       const left = o.deadline - Date.now()
       if (left <= 0) return reject(new GitTimeout())
       if (!this.program) return reject(new GitFailed(null, 'no git'))
-      const child = spawn(this.program, [...safeGitConfig(this.platform), ...this.filters, ...args], { cwd: o.cwd, env: { ...this.env, GIT_LITERAL_PATHSPECS: '1', ...o.env }, stdio: 'pipe', windowsHide: true, shell: false })
+      const child = spawn(this.program, [...safeGitConfig(this.platform), ...(o.filters ?? this.filters), ...args], { cwd: o.cwd, env: { ...this.env, GIT_LITERAL_PATHSPECS: '1', ...o.env }, stdio: 'pipe', windowsHide: true, shell: false })
       const parts: Buffer[] = []
       let n = 0, cut = false, err = '', timedOut = false
       const max = o.max ?? 64 * 1024 * 1024
@@ -241,8 +243,34 @@ export class Checkpoints {
       }
       const tree = (await this.text(['write-tree'], { cwd: r.cwd, deadline, env })).trim()
       if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new GitFailed(0, 'no tree')
+      // submodules: what their own status says, so a turn that edited inside one is known (Undo does not reach there)
+      const subs = await this.submoduleSigs(r, deadline, env)
+      if (subs.length && !kept.endsWith(CUT)) kept = [kept, ...subs].filter(Boolean).join('\0')
       return { tree, index, kept }
     } catch (e) { rmQuiet(index); rmQuiet(`${index}.lock`); throw e }
+  }
+
+  /** For each submodule in the folder (at most 20): `SUB <hash of its status> SUB <path>`. Its own config's filters are
+   * emptied for that call as the repository's are. A submodule git cannot read: its entry says so. */
+  private async submoduleSigs(r: Repo, deadline: number, env: NodeJS.ProcessEnv): Promise<string[]> {
+    const staged = (await this.text(['ls-files', '-s', '-z', '--', '.'], { cwd: r.cwd, deadline, env })).split('\0')
+    const subs = staged.filter((l) => l.startsWith('160000 ')).map((l) => l.slice(l.indexOf('\t') + 1)).slice(0, 20)
+    const out: string[] = []
+    for (const sub of subs) {
+      const dir = path.join(r.cwd, sub)
+      let sig = 'none'
+      if (exists(path.join(dir, '.git'))) {
+        try {
+          const f = filterOverrides(await this.text(['config', '--list', '--name-only', '-z'], { cwd: dir, deadline, filters: [] }))
+          if (f) {
+            const st = await this.git(['status', '--porcelain=v2', '-z', '--untracked-files=normal', '--ignore-submodules=all'], { cwd: dir, deadline, filters: f, max: 4 * 1024 * 1024 })
+            sig = createHash('sha256').update(st.out).digest('hex').slice(0, 16)
+          } else sig = 'unread'
+        } catch (e) { if (e instanceof GitTimeout) throw e; sig = 'unread' }
+      }
+      out.push(`${SUB}${sig}${SUB}${sub}`)
+    }
+    return out
   }
 
   /** Write the folder to the chat's next checkpoint (parent: the chat's last checkpoint, else HEAD). `turnOf`: this
@@ -316,7 +344,7 @@ export class Checkpoints {
   }
 
   /** The raw changes between two trees or commits, folder-relative. Gitlinks (nested repositories) are left out. */
-  private async raw(folder: string, from: string, to: string, deadline: number, renames: boolean): Promise<Raw[]> {
+  private async raw(folder: string, from: string, to: string, deadline: number, renames: boolean, links?: Set<string>): Promise<Raw[]> {
     const out = await this.text(['diff', '--raw', '-z', '--no-abbrev', renames ? '-M' : '--no-renames', '--relative', '--no-ext-diff', '--no-textconv', from, to, '--', '.'], { cwd: folder, deadline })
     const f = out.split('\0')
     const got: Raw[] = []
@@ -328,12 +356,12 @@ export class Checkpoints {
       if (s === 'R' || s === 'C') {
         const a = f[i + 1]!, b = f[i + 2]!
         i += 3
-        if (srcMode === '160000' || dstMode === '160000') continue
+        if (srcMode === '160000' || dstMode === '160000') { links?.add(b); continue }
         got.push(s === 'R' ? { status: 'R', path: b, from: a, srcMode, dstMode } : { status: 'A', path: b, srcMode, dstMode })
       } else {
         const p = f[i + 1]!
         i += 2
-        if (srcMode === '160000' || dstMode === '160000') continue
+        if (srcMode === '160000' || dstMode === '160000') { links?.add(p); continue }
         got.push({ status: s === 'A' || s === 'D' ? s : 'M', path: p, srcMode, dstMode })
       }
     }
@@ -405,18 +433,19 @@ export class Checkpoints {
 
   /** the paths that were on disk but not captured at checkpoint n, and the files left out for their size with their
    * size and time (null: the list was cut or is missing) */
-  private async keptAt(folder: string, chatId: string, n: number, deadline: number): Promise<{ has(p: string): boolean; big: Map<string, string> } | null> {
+  private async keptAt(folder: string, chatId: string, n: number, deadline: number): Promise<{ has(p: string): boolean; big: Map<string, string>; subs: Map<string, string> } | null> {
     const r = await this.git(['cat-file', 'blob', `${chatRefPrefix(folder, chatId)}kept/${n}`], { cwd: folder, deadline, ok: [128], max: KEPT_MAX + 64 })
     if (r.code !== 0) return null
     const s = r.out.toString('utf8')
     if (s.endsWith(CUT)) return null
-    const files = new Set<string>(), dirs: string[] = [], big = new Map<string, string>()
+    const files = new Set<string>(), dirs: string[] = [], big = new Map<string, string>(), subs = new Map<string, string>()
     for (const e of s.split('\0').filter(Boolean)) {
       if (e.startsWith(BIG)) { const end = e.indexOf(BIG, 1); const p = e.slice(end + 1); big.set(p, e.slice(1, end)); files.add(p) }
+      else if (e.startsWith(SUB)) { const end = e.indexOf(SUB, 1); subs.set(e.slice(end + 1), e.slice(1, end)) }
       else if (e.endsWith('/')) dirs.push(e)
       else files.add(e)
     }
-    return { has: (p) => files.has(p) || dirs.some((d) => p.startsWith(d)), big }
+    return { has: (p) => files.has(p) || dirs.some((d) => p.startsWith(d)), big, subs }
   }
 
   /** the chat's turns (a "before" and its "after"), oldest first, and which were undone */
@@ -457,7 +486,8 @@ export class Checkpoints {
 
       // ---- the plan: nothing on disk changes until it is whole ----
       // each turn's own changes (no renames: a rename is its old path removed and its new path added)
-      const own = await Promise.all(todo.map((t) => this.raw(folder, t.before.commit, t.after.commit, deadline, false)))
+      const links = new Set<string>()
+      const own = await Promise.all(todo.map((t) => this.raw(folder, t.before.commit, t.after.commit, deadline, false, links)))
       const touched = new Set(own.flat().map((x) => x.path))
       const kepts = await Promise.all(todo.map(async (t) => ({ before: await this.keptAt(folder, chatId, t.before.n, deadline), after: await this.keptAt(folder, chatId, t.after.n, deadline) })))
       const conflicts = new Set<string>()
@@ -495,6 +525,22 @@ export class Checkpoints {
       // outside the turns
       const nowHas = new Set((await this.text(['ls-tree', '-r', '-z', '--name-only', '--full-tree', now.tree], { cwd: folder, deadline })).split('\0').filter(Boolean).map((p) => (r!.prefix && p.startsWith(r!.prefix) ? p.slice(r!.prefix.length) : p)))
       for (const p of back) if (!nowHas.has(p) && existsExact(real, p)) conflicts.add(p)
+      // a path already as it was before the turns (absent, or its old content: a retry after a partial Undo, or the
+      // person put it back) is done, not a conflict: only what Undo will still change is listed
+      const pending = new Set([...back, ...remove])
+      for (const p of [...conflicts]) if (!pending.has(p)) conflicts.delete(p)
+      // a case-insensitive disk: a path written back whose file is there under another case of its name. When git
+      // took that file for this path (a tracked file renamed by case, maybe edited), it is the turn's: removed first,
+      // then the path written back. Any other: in the way, named as it is on disk
+      const caseRenames: string[] = []
+      const blockedNames: string[] = []
+      const removingFold = new Set(remove.map(fold))
+      for (const p of back) {
+        if (existsExact(real, p) || !exists(path.join(real, p)) || removingFold.has(fold(p))) continue
+        const q = diskName(real, p)
+        if (q && q !== p && nowHas.has(p) && !nowHas.has(q) && fs.lstatSync(path.join(real, q)).isFile()) caseRenames.push(q)
+        else blockedNames.push(q ?? p)
+      }
       if (conflicts.size && !force) {
         const files = [...conflicts].sort().slice(0, 50)
         const removing = new Set(remove)
@@ -502,9 +548,8 @@ export class Checkpoints {
       }
       // in the way, never removed: a folder where a file goes, a file where a folder must be, or another file whose name
       // differs only in case (a case-insensitive disk) that is not removed first
-      const removing = new Set(remove.map(fold))
-      const blocked = back.filter((p) => inTheWay(real, p) || (!existsExact(real, p) && exists(path.join(real, p)) && !removing.has(fold(p))))
-      if (blocked.length) return { ok: false, code: 'blocked', files: blocked.slice(0, 50) }
+      const blocked = [...back.filter((p) => inTheWay(real, p)), ...blockedNames]
+      if (blocked.length) return { ok: false, code: 'blocked', files: [...new Set(blocked)].slice(0, 50) }
       // files left out for their size that a turn changed: not undone, said so
       const tooLarge = new Set<string>()
       for (const k of kepts) {
@@ -512,11 +557,17 @@ export class Checkpoints {
         for (const [p, sig] of k.after.big) if (k.before.big.get(p) !== sig) tooLarge.add(p)
         for (const p of k.before.big.keys()) if (!k.after.big.has(p)) tooLarge.add(p)
       }
+      // submodules a turn moved (their pointer) or edited inside: Undo does not reach into them, said so
+      const submodules = new Set(links)
+      for (const k of kepts) {
+        if (!k.before || !k.after) continue
+        for (const [p, sig] of k.after.subs) if (k.before.subs.get(p) !== sig) submodules.add(p)
+      }
 
       // ---- apply: removals first (a case-only rename: the turn's name goes, then the original comes back) ----
       const done: string[] = []
       try {
-        for (const p of remove) {
+        for (const p of [...remove, ...caseRenames]) {
           const abs = path.resolve(real, p)
           if (!inside(real, abs) || !realParentInside(real, abs) || !existsExact(real, p)) continue
           if (fs.lstatSync(abs).isDirectory()) continue
@@ -539,7 +590,7 @@ export class Checkpoints {
       // those turns are undone (a later Undo of an earlier turn leaves them out)
       const prefix = chatRefPrefix(folder, chatId)
       await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: todo.map((t) => `update ${prefix}undone/${t.before.n} ${t.after.commit}\n`).join('') })
-      return tooLarge.size ? { ok: true, tooLarge: [...tooLarge].sort().slice(0, 50) } : { ok: true }
+      return { ok: true, ...(tooLarge.size ? { tooLarge: [...tooLarge].sort().slice(0, 50) } : {}), ...(submodules.size ? { submodules: [...submodules].sort().slice(0, 50) } : {}) }
     } catch {
       return { ok: false, code: 'failed' }
     } finally {
@@ -553,6 +604,21 @@ function rmQuiet(f: string) { try { fs.rmSync(f, { force: true }) } catch {} }
 function exists(p: string) { try { fs.lstatSync(p); return true } catch { return false } }
 /** a name folded as a case-insensitive disk compares it */
 const fold = (p: string) => p.normalize('NFC').toLowerCase()
+/** the name `rel` has on disk, each part as the folder lists it (a case-insensitive match); null: not there */
+function diskName(root: string, rel: string): string | null {
+  let dir = root
+  const out: string[] = []
+  for (const part of rel.split('/')) {
+    let names: string[]
+    try { names = fs.readdirSync(dir) } catch { return null }
+    const hit = names.find((n) => n.normalize('NFC') === part.normalize('NFC')) ?? names.find((n) => fold(n) === fold(part))
+    if (!hit) return null
+    out.push(hit)
+    dir = path.join(dir, hit)
+  }
+  return out.join('/')
+}
+
 /** `rel` is on disk under exactly this name, every part of it (a case-insensitive disk finds "A.txt" for "a.txt") */
 function existsExact(root: string, rel: string): boolean {
   let dir = root

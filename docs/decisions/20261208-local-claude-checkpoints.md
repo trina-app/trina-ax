@@ -37,6 +37,12 @@
     writes back second (a case-only rename on a case-insensitive disk comes back under its old name); names are
     compared exactly and paths are given to git literally. Stopped halfway, it says which files it changed and the turns
     stay not undone. Untracked files over the size cap that a turn changed are listed as not undone.
+  - What Undo does not reach, and says so: untracked files over the size cap a turn changed, and submodules a turn moved
+    or edited inside (their pointer, or their own status changed). A tracked file renamed only by letter case on a
+    case-insensitive disk (macOS, Windows) with no other change is invisible to git there (core.ignorecase) and keeps
+    its new name; renamed and edited, Undo brings back the old name and content.
+  - A retry after an Undo that stopped halfway goes on: a path already as it was before the turns is done, not a
+    conflict.
   - One run or Undo at a time per repository (any chat; a folder linked inside another counts), and one capture at a
     time per repository.
   - The CLI's conversation is cut back to the last message before the undone turn: the next turn runs with

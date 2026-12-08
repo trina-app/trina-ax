@@ -3230,6 +3230,7 @@ export const en: Record<MessageKey, string> = {
   'devChanges.partialBody': "These files were already put back or deleted; the rest is as it was. Try Undo again:",
   'devChanges.willDelete': "deleted",
   'devChanges.tooLarge': "Not undone, too large to keep in a checkpoint:",
+  'devChanges.submodules': "Not undone: submodules this answer moved or changed inside (Undo doesn't reach into them):",
   'devChanges.undoAnyway': "Undo anyway",
   'devChanges.undoneToast': "Changes undone",
   'devChanges.error.no_folder': "This chat's folder isn't linked on this computer.",

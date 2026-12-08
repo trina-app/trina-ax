@@ -3228,6 +3228,7 @@ export const id: Record<MessageKey, string> = {
   'devChanges.partialBody': "File-file ini sudah dikembalikan atau dihapus; sisanya tetap. Coba urungkan lagi:",
   'devChanges.willDelete': "dihapus",
   'devChanges.tooLarge': "Tidak diurungkan, terlalu besar untuk disimpan di checkpoint:",
+  'devChanges.submodules': "Tidak diurungkan: submodul yang dipindah atau diubah isinya oleh jawaban ini (Urungkan tidak menjangkaunya):",
   'devChanges.undoAnyway': "Tetap urungkan",
   'devChanges.undoneToast': "Perubahan diurungkan",
   'devChanges.error.no_folder': "Folder chat ini tidak tertaut di komputer ini.",

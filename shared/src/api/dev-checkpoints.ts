@@ -43,11 +43,12 @@ export type DevDiffResult = { ok: true; files: DevDiffFile[]; truncated: boolean
  * then offers "Undo anyway" (force). */
 /** `blocked`: a folder is where a file goes back (or a file where a folder must be): never removed, so nothing was
  * done. `cancelled`: the person said no on the app's own "Undo anyway" dialog. */
-/** `tooLarge`: files left out of the checkpoints for their size that a turn changed: not undone. `changed`: `removes`
+/** `tooLarge`: files left out of the checkpoints for their size that a turn changed: not undone. `submodules`: submodules a
+ * turn moved or edited inside: not undone either. `changed`: `removes`
  * names the listed files "Undo anyway" would delete (the rest it restores). `partial`: it stopped halfway; `files` were
  * already changed, and the turns are not marked undone. */
 export type DevUndoResult =
-  | { ok: true; tooLarge?: string[] }
+  | { ok: true; tooLarge?: string[]; submodules?: string[] }
   | { ok: false; code: 'changed'; files: string[]; removes?: string[] }
   | { ok: false; code: 'blocked' | 'partial'; files: string[] }
   | { ok: false; code: DevCheckpointError | 'cancelled' }
