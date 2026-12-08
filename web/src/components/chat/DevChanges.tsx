@@ -53,6 +53,8 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
   const [diffOpen, setDiffOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Undo stopped: files changed outside the answers (Undo anyway offered), or a folder in the way (nothing offered) */
+  const [held, setHeld] = useState<{ code: 'changed' | 'blocked'; files: string[] } | null>(null)
   if (!step?.changes) return null
   const c: Changes = step.changes
   const bridge = desktop()?.checkpoints
@@ -63,25 +65,22 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
   const canAct = own && !!bridge && c.before !== null && c.after !== null
   const shown = all ? c.files : c.files.slice(0, LIST_FIRST)
 
-  const undo = async () => {
+  /** Undo; `force`: the person pressed "Undo anyway" under the conflict list (the desktop app asks once more on its own
+   * dialog before it overwrites anything, main.ts confirmForce) */
+  const undo = async (force = false) => {
     if (!bridge || c.before === null || busy) return
-    if (!(await confirmDialog({ title: t('devChanges.undoTitle'), body: t('devChanges.undoBody'), confirm: t('devChanges.undoConfirm'), danger: true }))) return
+    if (!force && !(await confirmDialog({ title: t('devChanges.undoTitle'), body: t('devChanges.undoBody'), confirm: t('devChanges.undoConfirm'), danger: true }))) return
     setBusy(true)
     setError(null)
     try {
-      let r = await bridge.undo({ chatId, before: c.before })
-      if (!r.ok && r.code === 'changed') {
-        const files = r.files
-        const body = (
-          <div className="space-y-2">
-            <p>{t('devChanges.changedBody')}</p>
-            <ul className="max-h-40 overflow-auto rounded-lg border border-line bg-subtle px-2.5 py-1.5 font-mono text-xs" data-testid="dev-changes-changed">{files.map((f) => <li key={f} className="truncate">{f}</li>)}</ul>
-          </div>
-        )
-        if (!(await confirmDialog({ title: t('devChanges.changedTitle'), body, confirm: t('devChanges.undoAnyway'), danger: true }))) { setBusy(false); return }
-        r = await bridge.undo({ chatId, before: c.before, force: true })
+      const r = await bridge.undo({ chatId, before: c.before, ...(force ? { force: true } : {}) })
+      if (!r.ok) {
+        if (r.code === 'changed' || r.code === 'blocked') setHeld({ code: r.code, files: r.files })
+        else if (r.code !== 'cancelled') setError(t(ERROR[r.code]))
+        setBusy(false)
+        return
       }
-      if (!r.ok) { setError(t(r.code === 'changed' ? 'devChanges.error.failed' : ERROR[r.code])); setBusy(false); return }
+      setHeld(null)
       await api.call(API.devChangesUndone, { params: { id: chatId, messageId } })
       toast({ level: 'success', text: t('devChanges.undoneToast') })
     } catch (e) {
@@ -108,9 +107,17 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
       {(c.files.length > LIST_FIRST && !all) && <button type="button" className="touch-hit mx-3 mb-1.5 text-xs text-accent hover:underline" onClick={() => setAll(true)} data-testid="dev-changes-all">{t('devChanges.showAll', { count: c.files.length })}</button>}
       {c.count > c.files.length && all && <p className="px-3 pb-1.5 text-xs text-faint">{t('devChanges.more', { count: c.count - c.files.length })}</p>}
       {error && <p role="alert" className="px-3 pb-2 text-xs text-danger">{error}</p>}
+      {held && !undone && (
+        <div role="alert" className="mx-3 mb-2 space-y-1.5 rounded-lg border-l-2 border-danger bg-danger-soft px-2.5 py-2 text-xs text-ink" data-testid="dev-changes-held" data-code={held.code}>
+          <p className="font-medium">{t(held.code === 'changed' ? 'devChanges.changedTitle' : 'devChanges.blockedTitle')}</p>
+          <p className="text-muted">{t(held.code === 'changed' ? 'devChanges.changedBody' : 'devChanges.blockedBody')}</p>
+          <ul className="max-h-32 overflow-auto font-mono" data-testid="dev-changes-changed">{held.files.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}</ul>
+          {held.code === 'changed' && <div className="flex justify-end"><Button size="sm" variant="danger" busy={busy} disabled={busy} onClick={() => void undo(true)} data-testid="dev-changes-anyway">{t('devChanges.undoAnyway')}</Button></div>}
+        </div>
+      )}
       {c.count > 0 && (canAct ? (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-3 py-2 max-sm:flex-col-reverse max-sm:items-stretch">
-          {!undone && <Button size="sm" variant="ghost" className="max-sm:w-full" busy={busy} disabled={busy} onClick={() => void undo()} data-testid="dev-changes-undo"><RotateCcw size={13} aria-hidden />{t('devChanges.undo')}</Button>}
+          {!undone && <Button size="sm" variant="ghost" className="max-sm:w-full" busy={busy} disabled={busy} onClick={() => void undo(false)} data-testid="dev-changes-undo"><RotateCcw size={13} aria-hidden />{t('devChanges.undo')}</Button>}
           <Button size="sm" variant="secondary" className="max-sm:w-full" onClick={() => setDiffOpen(true)} data-testid="dev-changes-view"><FileDiff size={13} aria-hidden />{t('devChanges.viewDiff')}</Button>
         </div>
       ) : own && !bridge ? (

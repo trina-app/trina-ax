@@ -41,13 +41,14 @@ export class CliTail {
 
 /** `session`: the CLI's session after the turn; `resumed`: the one it went on from (null: a fresh one); `at`: the
  * message it was cut back at (after an Undo), null when it went on from the end; `last`: its last message */
-interface CliTurn { session: string | null; resumed: string | null; at?: string | null; last: string | null }
+interface CliTurn { session: string | null; resumed: string | null; at?: string | null; last: string | null; stopped?: boolean }
 
 /** Keep where the CLI's conversation stood after this turn: its session, the one it resumed, its last message. */
 export function recordCliTurn(db: Database, o: { chatId: string; userId: string; turnId: string } & CliTurn) {
+  // (stopped: the turn was cut off; its last message, when known, is still where its conversation stands)
   try {
     db.query('INSERT INTO chat_card_approvals (chat_id, user_id, kind, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(o.chatId, o.userId, CLI_KIND, o.turnId, JSON.stringify({ session: o.session, resumed: o.resumed, at: o.at ?? null, last: o.last }), new Date().toISOString())
+      .run(o.chatId, o.userId, CLI_KIND, o.turnId, JSON.stringify({ session: o.session, resumed: o.resumed, at: o.at ?? null, last: o.last, ...(o.stopped ? { stopped: true } : {}) }), new Date().toISOString())
   } catch {}
 }
 
@@ -76,9 +77,13 @@ export function rewindFor(db: Database, chatId: string, resume: string | null): 
   return { resume: null, rewind: { at: null, note: REWIND_NOTE } }
 }
 
-/** the mark is used up: the run that cut back started */
-export function clearRewind(db: Database, chatId: string) {
-  try { db.query('DELETE FROM chat_card_approvals WHERE chat_id = ? AND kind = ?').run(chatId, REWIND_KIND) } catch {}
+/** A turn after an Undo ended: it went through (the mark is used up), or failed (the next turn starts a fresh session
+ * with the note: the CLI may refuse the hidden flag). A stopped turn leaves the mark as it is. */
+export function settleRewind(db: Database, chatId: string, ok: boolean) {
+  try {
+    if (ok) db.query('DELETE FROM chat_card_approvals WHERE chat_id = ? AND kind = ?').run(chatId, REWIND_KIND)
+    else db.query('UPDATE chat_card_approvals SET detail = ? WHERE chat_id = ? AND kind = ?').run(JSON.stringify({ session: null, at: null }), chatId, REWIND_KIND)
+  } catch {}
 }
 
 // ---------------- the desktop app's changes ----------------
@@ -149,7 +154,8 @@ export function markChangesUndone(rt: ChatRuntime, userId: string, chatId: strin
   else if (undone?.resumed) {
     for (const r of rows.slice(0, at).reverse()) {
       const prev = r.turn_id ? cliTurn(rt.db, chatId, r.turn_id) : null
-      if (prev?.session === undone.resumed && prev.last) { session = undone.resumed; cut = prev.last; break }
+      // the turn just before in that session: its last message, or (a stopped turn with none known) no cut: fresh
+      if (prev?.session === undone.resumed) { if (prev.last) { session = undone.resumed; cut = prev.last } break }
     }
   }
   rt.db.transaction(() => {

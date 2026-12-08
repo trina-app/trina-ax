@@ -136,7 +136,7 @@ import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFile
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
 import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
-import { clearRewind, CliTail, recordCliTurn, rewindFor } from './dev-checkpoints'
+import { CliTail, recordCliTurn, rewindFor, settleRewind } from './dev-checkpoints'
 import { DevTeamMcp, localClaudeTools, renameTeamTools, teamContextText } from './dev-agent-team'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_GRACE_MS, DEV_TOKEN_TTL_MS, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
@@ -2419,13 +2419,13 @@ export class TurnExec {
         return
       }
       this.engineStarted = true
-      if (rw.rewind) clearRewind(rt.db, spec.chatId)
       done = await run.wait(this.abort.signal)
       this.closeThinking()
-      if (this.stopReason) { result = 'stopped'; return }
       const sid = done.sessionId ?? parser.sessionId
+      // where the CLI's conversation stands, a stopped turn's too (an Undo after it cuts back to it, or starts fresh)
+      recordCliTurn(rt.db, { chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId, session: sid && /^[A-Za-z0-9-]{1,100}$/.test(sid) ? sid : null, resumed: resume, at: resume ? rw.rewind?.at ?? null : null, last: tail.last, ...(this.stopReason ? { stopped: true } : {}) })
+      if (this.stopReason) { result = 'stopped'; return }
       if (sid && /^[A-Za-z0-9-]{1,100}$/.test(sid)) rt.db.query('UPDATE chats SET engine_session_id = ?, engine_session_leaf_id = ? WHERE id = ?').run(sid, spec.assistantId, spec.chatId)
-      recordCliTurn(rt.db, { chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId, session: sid && /^[A-Za-z0-9-]{1,100}$/.test(sid) ? sid : null, resumed: resume, at: resume ? rw.rewind?.at ?? null : null, last: tail.last })
       if (this.proxyError) { this.error = this.proxyError; result = 'proxy'; return }
       const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
       const crashed = !err && !parser.result && (done.exitCode !== 0 || !!done.error)
@@ -2433,6 +2433,9 @@ export class TurnExec {
       else if (crashed) { this.error = { code: 'conflict', message: tr('localClaudeNotStarted', L, { why: (done.error ?? `exit ${done.exitCode ?? '?'}`).slice(0, 200) }), params: { reason: 'local_engine_failed' } }; result = 'failed' }
       else if (parser.refused) { this.error = engineError('refused', L); result = 'refused' }
       if (!this.writtenText && !this.error && parser.text) this.appendText(parser.text)
+      // the cut-back is used up once a turn went through; a failed one with the cut starts fresh next time (the CLI may
+      // not take the hidden flag after all)
+      if (rw.rewind) settleRewind(rt.db, spec.chatId, !this.error)
     } finally {
       run.finish(done)
       auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: settings.mode, run, result, exitCode: done.exitCode, ...(done.cliVersion ? { cliVersion: done.cliVersion } : {}) })

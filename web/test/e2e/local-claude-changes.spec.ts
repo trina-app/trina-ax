@@ -97,13 +97,14 @@ test('desktop app: the Changes card, View diff and Undo (with Undo anyway); dark
   await page.keyboard.press('Escape')
   await expect(diff).toHaveCount(0)
 
-  // Undo: asked first (later answers too), then the file changed outside the answers, then Undo anyway
+  // Undo: asked first (later answers too); the app finds a file changed outside the answers: listed on the card with
+  // Undo anyway (the app's own dialog asks once more, faked here as a yes)
   await card.getByTestId('dev-changes-undo').click()
   await expect(page.getByRole('dialog')).toContainText('이후 답변이 바꾼 것도 함께 되돌리고')
   await page.getByRole('button', { name: '변경 되돌리기' }).click()
-  await expect(page.getByTestId('dev-changes-changed')).toContainText('README.md')
-  await page.screenshot({ path: `${SHOTS}/changes-undo-anyway-dark.png` })
-  await page.getByRole('button', { name: '그래도 되돌리기' }).click()
+  await expect(card.getByTestId('dev-changes-held')).toContainText('README.md')
+  await card.screenshot({ path: `${SHOTS}/changes-undo-anyway-dark.png` })
+  await card.getByTestId('dev-changes-anyway').click()
   await expect(card.getByTestId('dev-changes-undone')).toHaveText('되돌림')
   await expect(card.getByTestId('dev-changes-undo')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { undoCalls: unknown[] }).undoCalls)).toEqual([

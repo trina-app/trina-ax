@@ -1,71 +1,97 @@
 // Local Claude Code checkpoints (docs/decisions/20261208-local-claude-checkpoints.md): the linked folder's working tree
-// written to hidden git commits, refs/mycel/checkpoints/<chatId>/<n>, before and after each turn; the diff between two of
-// them; and Undo, which puts the folder back to one of them. No Electron import (tests drive it on a temp repository).
+// written to hidden git commits before and after each turn, the diff between two of them, and Undo of turns. No Electron
+// import (tests drive it on temporary repositories).
 //
 // The recipe follows T3 Code's (MIT; its idea, not its code): every write goes through a temporary index file
-// (GIT_INDEX_FILE), so the person's index, HEAD, branch and stash never change. Only paths inside the linked folder count;
-// nested repositories and worktrees inside it are left out (theirs to keep); ignored files are neither captured nor
-// removed. Each operation has a deadline and is skipped with a reason past it.
+// (GIT_INDEX_FILE), so the person's index, HEAD, branch and stash never change. Only paths inside the linked folder count.
+// git runs as common/git-safe.ts says (its absolute path, no GIT_* variables, nothing the repository names runs).
+//
+// Refs, per folder (its real path's hash) and chat: refs/mycel/checkpoints/<folder>/<chat>/
+//   <n>          a checkpoint (a commit); an "after" one names its turn's "before" in its subject ("… turn <m>")
+//   kept/<n>     a blob: the paths that were on disk but not captured at <n> (ignored, nested repositories, files over
+//                the size cap); Undo never removes them
+//   undone/<m>   the turn that started at checkpoint <m> was undone
+//
+// Undo touches only the paths the undone turns changed themselves (each turn's own before → after). It refuses, listing
+// them, when one of those paths changed outside the turns: between two of them, or since the last one. "Undo anyway"
+// overwrites those paths only. A file is removed only when one of the turns added it and it was not on disk before that
+// turn; never a folder, never an ignored file.
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { CHANGES_LIST_MAX, CHECKPOINT_KEEP, type DevChangeFile, type DevChangesSkip, type DevDiffFile, type DevDiffResult, type DevTurnChanges, type DevUndoResult } from '@mycel/shared/api/dev-checkpoints'
+import { filterOverrides, macHasGit, resolveGit, safeGitConfig, safeGitEnv } from './git-safe'
 
 export const CHECKPOINT_REF_ROOT = 'refs/mycel/checkpoints'
 /** one capture's (or undo's) time in all */
 export const CHECKPOINT_TIMEOUT_MS = 10_000
-/** a folder with more untracked (not ignored) files than this is not captured: too big to copy into git each turn */
+/** a folder with more untracked (not ignored) files than this is not captured */
 export const CHECKPOINT_MAX_UNTRACKED = 20_000
+/** an untracked file bigger than this is left out of the checkpoint (and kept by Undo) */
+export const CHECKPOINT_MAX_FILE = 20 * 1024 * 1024
+/** untracked files over this in all: the capture is skipped */
+export const CHECKPOINT_MAX_NEW = 200 * 1024 * 1024
 /** the full diff the page gets: per file and in all */
 export const DIFF_FILE_MAX = 256 * 1024
 export const DIFF_TOTAL_MAX = 4 * 1024 * 1024
+/** the list of paths not captured, kept per checkpoint; longer: cut, and Undo then removes no file of that turn */
+const KEPT_MAX = 2 * 1024 * 1024
+const CUT = '\0#cut'
 
 const SAFE_CHAT = /^[A-Za-z0-9_-]{1,100}$/
 const IDENTITY = { GIT_AUTHOR_NAME: 'Local Claude Code checkpoint', GIT_AUTHOR_EMAIL: 'checkpoint@localhost', GIT_COMMITTER_NAME: 'Local Claude Code checkpoint', GIT_COMMITTER_EMAIL: 'checkpoint@localhost' }
 
 export class GitTimeout extends Error { constructor() { super('git took too long') } }
 export class GitFailed extends Error { constructor(public code: number | null, public stderr: string) { super(`git failed (${code}): ${stderr.slice(0, 200)}`) } }
+class Skip extends Error { constructor(public why: DevChangesSkip) { super(why) } }
 
 export interface CheckpointOptions {
-  /** the git program (default `git` on PATH) */
+  /** the git program (tests); default: resolved from PATH's absolute entries (common/git-safe.ts resolveGit) */
   git?: string
-  /** the environment git runs in (the person's PATH); every GIT_* name is dropped from it */
+  /** the environment git is found in and runs in (the person's PATH); every GIT_* name is dropped */
   env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
   timeoutMs?: number
   maxUntracked?: number
+  maxFileBytes?: number
+  maxNewBytes?: number
   keep?: number
 }
 
-interface Repo {
-  /** the folder (real path) */
-  cwd: string
-  top: string
-  /** this repository's git dir (a linked worktree's own) */
-  gitDir: string
-  /** the person's index file */
-  index: string
-  head: string | null
-}
-
+interface Repo { cwd: string; gitDir: string; index: string; head: string | null; prefix: string }
 export type CaptureResult = { n: number; commit: string } | { skip: DevChangesSkip }
+interface Point { n: number; commit: string; turnOf: number | null }
+interface Turn { before: Point; after: Point }
+interface Raw { status: string; path: string; from?: string; srcMode: string; dstMode: string }
 
-/** git's environment: the person's, with no GIT_* (a parent git's GIT_DIR or GIT_INDEX_FILE would redirect us) */
-export function gitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {}
-  for (const [k, v] of Object.entries(base)) if (!/^GIT_/i.test(k)) env[k] = v
-  env.LC_ALL = 'C'
-  env.GIT_TERMINAL_PROMPT = '0'
-  // status and diff must not refresh (rewrite) the person's index
-  env.GIT_OPTIONAL_LOCKS = '0'
-  return env
+/** the folder's key in the refs: its real path's hash (a subfolder or a worktree of the same repository is another) */
+export const folderKey = (folder: string) => createHash('sha256').update(realOr(folder)).digest('hex').slice(0, 16)
+export const chatRefPrefix = (folder: string, chatId: string) => `${CHECKPOINT_REF_ROOT}/${folderKey(folder)}/${chatId}/`
+function realOr(p: string) { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+
+/** One capture, diff or undo at a time per folder (ref numbers, the folder's files). */
+const locks = new Map<string, Promise<unknown>>()
+function serial<T>(folder: string, fn: () => Promise<T>): Promise<T> {
+  const key = realOr(folder)
+  const prev = locks.get(key) ?? Promise.resolve()
+  const next = prev.catch(() => {}).then(fn)
+  const tail = next.catch(() => {})
+  locks.set(key, tail)
+  void tail.then(() => { if (locks.get(key) === tail) locks.delete(key) })
+  return next
 }
-
-export const chatRefPrefix = (chatId: string) => `${CHECKPOINT_REF_ROOT}/${chatId}/`
 
 export class Checkpoints {
   private env: NodeJS.ProcessEnv
-  constructor(private o: CheckpointOptions = {}) { this.env = gitEnv(o.env ?? process.env) }
+  private platform: NodeJS.Platform
+  private program: string | null = null
+  /** the repository's filter drivers, emptied (common/git-safe.ts filterOverrides) */
+  private filters: string[] = []
+  constructor(private o: CheckpointOptions = {}) {
+    this.env = safeGitEnv(o.env ?? process.env)
+    this.platform = o.platform ?? process.platform
+  }
 
   private timeout() { return this.o.timeoutMs ?? CHECKPOINT_TIMEOUT_MS }
 
@@ -74,7 +100,8 @@ export class Checkpoints {
     return new Promise((resolve, reject) => {
       const left = o.deadline - Date.now()
       if (left <= 0) return reject(new GitTimeout())
-      const child = spawn(this.o.git ?? 'git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd: o.cwd, env: { ...this.env, ...o.env }, stdio: 'pipe', windowsHide: true, shell: false })
+      if (!this.program) return reject(new GitFailed(null, 'no git'))
+      const child = spawn(this.program, [...safeGitConfig(this.platform), ...this.filters, ...args], { cwd: o.cwd, env: { ...this.env, ...o.env }, stdio: 'pipe', windowsHide: true, shell: false })
       const parts: Buffer[] = []
       let n = 0, cut = false, err = '', timedOut = false
       const max = o.max ?? 64 * 1024 * 1024
@@ -108,131 +135,180 @@ export class Checkpoints {
     return (await this.git(args, o)).out.toString('utf8')
   }
 
-  /** the repository the folder is in, or null (not one, a bare repository, the folder is inside .git) */
+  /** The repository the folder is in, with git found and the repository's filters emptied; null: not a repository (or
+   * a bare one, or the folder is inside .git). Skip: no git that may run here, or a filter it cannot empty. */
   private async repo(folder: string, deadline: number): Promise<Repo | null> {
+    if (!this.program) {
+      const g = this.o.git ?? resolveGit(this.o.env ?? process.env, [folder], this.platform)
+      if (!g) throw new Skip('failed')
+      if (!this.o.git && this.platform === 'darwin' && g === '/usr/bin/git' && !(await macHasGit())) throw new Skip('failed')
+      this.program = g
+    }
     let lines: string[]
     try {
-      lines = (await this.text(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--absolute-git-dir', '--git-path', 'index'], { cwd: folder, deadline })).split('\n')
+      lines = (await this.text(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--absolute-git-dir', '--git-path', 'index', '--show-prefix'], { cwd: folder, deadline })).split('\n')
     } catch (e) { if (e instanceof GitTimeout) throw e; return null }
     if (lines[0] !== 'true' || !lines[1] || !lines[2] || !lines[3]) return null
+    // a git found inside the repository is not ours to run
+    if (!this.o.git && insideOrSame(realOr(lines[1]), realOr(path.dirname(this.program)))) throw new Skip('failed')
+    const names = await this.text(['config', '--list', '--name-only', '-z'], { cwd: folder, deadline })
+    const f = filterOverrides(names)
+    if (!f) throw new Skip('failed')
+    this.filters = f
     const head = (await this.git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: folder, deadline, ok: [1] })).out.toString('utf8').trim() || null
     const index = path.isAbsolute(lines[3]) ? lines[3] : path.join(folder, lines[3])
-    return { cwd: folder, top: lines[1], gitDir: lines[2], index, head }
+    return { cwd: folder, gitDir: lines[2], index, head, prefix: lines[4] ?? '' }
   }
 
-  /** the chat's checkpoint numbers, oldest first */
-  async list(folder: string, chatId: string, deadline = Date.now() + this.timeout()): Promise<{ n: number; commit: string }[]> {
+  /** what a caller gets for a failure: a skip reason */
+  private skipOf(e: unknown): DevChangesSkip { return e instanceof Skip ? e.why : e instanceof GitTimeout ? 'timeout' : 'failed' }
+
+  /** the chat's checkpoints in this folder, oldest first */
+  async list(folder: string, chatId: string, deadline = Date.now() + this.timeout()): Promise<Point[]> {
     if (!SAFE_CHAT.test(chatId)) return []
-    const out = await this.text(['for-each-ref', '--format=%(refname) %(objectname)', chatRefPrefix(chatId)], { cwd: folder, deadline })
-    const got: { n: number; commit: string }[] = []
+    const out = await this.text(['for-each-ref', '--format=%(refname) %(objectname) %(contents:subject)', chatRefPrefix(folder, chatId)], { cwd: folder, deadline })
+    const got: Point[] = []
     for (const l of out.split('\n')) {
-      const m = /^refs\/mycel\/checkpoints\/[A-Za-z0-9_-]+\/(\d{1,9}) ([0-9a-f]{40,64})$/.exec(l.trim())
-      if (m) got.push({ n: Number(m[1]), commit: m[2]! })
+      const m = /^refs\/mycel\/checkpoints\/[0-9a-f]{16}\/[A-Za-z0-9_-]+\/(\d{1,9}) ([0-9a-f]{40,64}) checkpoint \S+(?: turn (\d{1,9}))?$/.exec(l.trim())
+      if (m) got.push({ n: Number(m[1]), commit: m[2]!, turnOf: m[3] !== undefined ? Number(m[3]) : null })
     }
     return got.sort((a, b) => a.n - b.n)
   }
 
-  /** Untracked files (not ignored) under the folder: nested repositories (an untracked directory with its own .git, git
-   * lists it as `dir/`) and whether there are too many to copy. */
-  private async untracked(r: Repo, deadline: number): Promise<{ nested: string[]; tooMany: boolean }> {
-    const max = this.o.maxUntracked ?? CHECKPOINT_MAX_UNTRACKED
-    const res = await this.git(['ls-files', '-o', '--exclude-standard', '-z', '--', '.'], { cwd: r.cwd, deadline, max: (max + 1) * 300 })
-    const entries = res.out.toString('utf8').split('\0').filter(Boolean)
-    const nested = entries.filter((e) => e.endsWith('/')).map((e) => e.slice(0, -1))
-    return { nested, tooMany: res.cut || entries.length - nested.length > max }
+  /** remove what a killed capture left: our temporary index files and their locks (the folder's lock is held) */
+  private clearLeftovers(r: Repo) {
+    try { for (const f of fs.readdirSync(r.gitDir)) if (f.startsWith('mycel-checkpoint-index-')) fs.rmSync(path.join(r.gitDir, f), { force: true }) } catch {}
   }
 
-  /** The folder's files as a tree in a temporary index (a copy of the person's, for its stat cache; never theirs). The
-   * caller removes `index`. */
-  private async writeTree(r: Repo, deadline: number): Promise<{ tree: string; index: string } | { skip: DevChangesSkip }> {
-    const u = await this.untracked(r, deadline)
-    if (u.tooMany) return { skip: 'too_big' }
+  /**
+   * The folder's files as a tree in a temporary index (never the person's), and
+   * what is on disk but not in it (ignored entries, nested repositories, untracked files over the size cap). The caller
+   * removes `index`.
+   */
+  private async writeTree(r: Repo, deadline: number): Promise<{ tree: string; index: string; kept: string }> {
+    const maxN = this.o.maxUntracked ?? CHECKPOINT_MAX_UNTRACKED
+    const res = await this.git(['ls-files', '-o', '--exclude-standard', '-z', '--', '.'], { cwd: r.cwd, deadline, max: (maxN + 1) * 300 })
+    const entries = res.out.toString('utf8').split('\0').filter(Boolean)
+    const nested = entries.filter((e) => e.endsWith('/'))
+    const files = entries.filter((e) => !e.endsWith('/'))
+    if (res.cut || files.length > maxN) throw new Skip('too_big')
+    const big: string[] = []
+    let total = 0
+    for (const f of files) {
+      let size = 0
+      try { size = fs.lstatSync(path.join(r.cwd, f)).size } catch { continue }
+      if (size > (this.o.maxFileBytes ?? CHECKPOINT_MAX_FILE)) big.push(f)
+      else total += size
+    }
+    if (total > (this.o.maxNewBytes ?? CHECKPOINT_MAX_NEW)) throw new Skip('too_big')
+    const ign = await this.git(['ls-files', '-o', '-i', '--exclude-standard', '--directory', '-z', '--', '.'], { cwd: r.cwd, deadline, max: KEPT_MAX })
+    let kept = [...ign.out.toString('utf8').split('\0').filter(Boolean), ...nested, ...big].join('\0')
+    if (ign.cut || kept.length > KEPT_MAX) kept = kept.slice(0, KEPT_MAX) + CUT
     const index = path.join(r.gitDir, `mycel-checkpoint-index-${randomBytes(6).toString('hex')}`)
-    try { fs.copyFileSync(r.index, index) } catch { /* no index yet (a fresh repository): git starts an empty one */ }
+    // (an empty index, not a copy of the person's: its stat cache would take a file changed in the same second at the
+    // same size as unchanged, so every file of the folder is read)
     const env = { GIT_INDEX_FILE: index }
     try {
-      const pathspec = ['.', ...u.nested.map((p) => `:(exclude,literal)${p}`)]
-      await this.git(['add', '-A', '--ignore-errors', '--', ...pathspec], { cwd: r.cwd, deadline, env, ok: [1] })
+      const pathspec = ['.', ...[...nested.map((p) => p.slice(0, -1)), ...big].map((p) => `:(exclude,literal)${p}`)]
+      // (exit 1: a file could not be read: no checkpoint rather than one that misses it)
+      const add = await this.git(['add', '-A', '--ignore-errors', '--', ...pathspec], { cwd: r.cwd, deadline, env, ok: [1] })
+      if (add.code !== 0) throw new Skip('failed')
       const tree = (await this.text(['write-tree'], { cwd: r.cwd, deadline, env })).trim()
       if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new GitFailed(0, 'no tree')
-      return { tree, index }
-    } catch (e) { rmQuiet(index); throw e }
+      return { tree, index, kept }
+    } catch (e) { rmQuiet(index); rmQuiet(`${index}.lock`); throw e }
   }
 
-  /** Write the folder to the chat's next checkpoint (parent: the chat's last checkpoint, else HEAD). */
-  async capture(folder: string, chatId: string): Promise<CaptureResult> {
+  /** Write the folder to the chat's next checkpoint (parent: the chat's last checkpoint, else HEAD). `turnOf`: this
+   * is the "after" checkpoint of the turn that started at that one. */
+  async capture(folder: string, chatId: string, turnOf?: number): Promise<CaptureResult> {
     if (!SAFE_CHAT.test(chatId)) return { skip: 'failed' }
+    return serial(folder, () => this.captureNow(folder, chatId, turnOf))
+  }
+
+  private async captureNow(folder: string, chatId: string, turnOf?: number): Promise<CaptureResult> {
     const deadline = Date.now() + this.timeout()
+    let r: Repo | null = null
     try {
-      const r = await this.repo(folder, deadline)
+      r = await this.repo(folder, deadline)
       if (!r) return { skip: 'not_git' }
+      this.clearLeftovers(r)
       const w = await this.writeTree(r, deadline)
-      if ('skip' in w) return w
       try {
-        const refs = await this.list(folder, chatId, deadline)
-        const last = refs.at(-1)
+        const prefix = chatRefPrefix(folder, chatId)
+        const last = (await this.list(folder, chatId, deadline)).at(-1)
         const parent = last?.commit ?? r.head
         const n = (last?.n ?? -1) + 1
-        const commit = (await this.text(['commit-tree', '--no-gpg-sign', w.tree, ...(parent ? ['-p', parent] : []), '-m', `checkpoint ${chatId}/${n}`], { cwd: folder, deadline, env: IDENTITY })).trim()
+        const subject = `checkpoint ${chatId}/${n}${turnOf !== undefined ? ` turn ${turnOf}` : ''}`
+        const commit = (await this.text(['commit-tree', '--no-gpg-sign', w.tree, ...(parent ? ['-p', parent] : []), '-m', subject], { cwd: folder, deadline, env: IDENTITY })).trim()
+        const blob = (await this.text(['hash-object', '-w', '--stdin'], { cwd: folder, deadline, input: w.kept })).trim()
         // (create only: an empty old value)
-        await this.git(['update-ref', `${chatRefPrefix(chatId)}${n}`, commit, ''], { cwd: folder, deadline })
+        await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: `create ${prefix}${n} ${commit}\ncreate ${prefix}kept/${n} ${blob}\n` })
         await this.prune(folder, chatId, this.o.keep ?? CHECKPOINT_KEEP, deadline).catch(() => {})
         return { n, commit }
       } finally { rmQuiet(w.index) }
     } catch (e) {
-      return { skip: e instanceof GitTimeout ? 'timeout' : 'failed' }
+      if (r) this.clearLeftovers(r)
+      return { skip: this.skipOf(e) }
     }
   }
 
-  /** Keep the chat's last `keep` checkpoints. */
+  /** Keep the chat's last `keep` checkpoints (with their kept lists and undone marks). */
   async prune(folder: string, chatId: string, keep: number, deadline = Date.now() + this.timeout()) {
     const refs = await this.list(folder, chatId, deadline)
     const old = refs.slice(0, Math.max(0, refs.length - keep))
     if (!old.length) return 0
-    await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: old.map((x) => `delete ${chatRefPrefix(chatId)}${x.n}\n`).join('') })
+    const prefix = chatRefPrefix(folder, chatId)
+    const lines = old.flatMap((x) => [`delete ${prefix}${x.n}`, `delete ${prefix}kept/${x.n}`, `delete ${prefix}undone/${x.n}`])
+    // (a ref that is not there fails the whole transaction: only those that are)
+    const have = new Set((await this.text(['for-each-ref', '--format=%(refname)', prefix], { cwd: folder, deadline })).split('\n'))
+    await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: lines.filter((l) => have.has(l.slice(7))).map((l) => `${l}\n`).join('') })
     return old.length
   }
 
-  /** Delete every checkpoint in the folder (it was unlinked), or one chat's. */
+  /** Delete this folder's checkpoints (it was unlinked), or one chat's; never another folder's. */
   async forget(folder: string, chatId?: string): Promise<number> {
-    const deadline = Date.now() + this.timeout()
     if (chatId !== undefined && !SAFE_CHAT.test(chatId)) return 0
-    const r = await this.repo(folder, deadline).catch(() => null)
-    if (!r) return 0
-    const out = await this.text(['for-each-ref', '--format=%(refname)', chatId ? chatRefPrefix(chatId) : `${CHECKPOINT_REF_ROOT}/`], { cwd: folder, deadline })
-    const refs = out.split('\n').map((l) => l.trim()).filter((l) => l.startsWith(`${CHECKPOINT_REF_ROOT}/`))
-    if (!refs.length) return 0
-    await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: refs.map((x) => `delete ${x}\n`).join('') })
-    return refs.length
+    return serial(folder, async () => {
+      const deadline = Date.now() + this.timeout()
+      const r = await this.repo(folder, deadline).catch(() => null)
+      if (!r) return 0
+      const root = chatId ? chatRefPrefix(folder, chatId) : `${CHECKPOINT_REF_ROOT}/${folderKey(folder)}/`
+      const out = await this.text(['for-each-ref', '--format=%(refname)', root], { cwd: folder, deadline })
+      const refs = out.split('\n').map((l) => l.trim()).filter((l) => l.startsWith(root))
+      if (!refs.length) return 0
+      await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: refs.map((x) => `delete ${x}\n`).join('') })
+      return refs.filter((x) => /\/\d+$/.test(x) && !/\/(kept|undone)\/\d+$/.test(x)).length
+    })
   }
 
   private async commitOf(folder: string, chatId: string, n: number, deadline: number): Promise<string | null> {
     if (!SAFE_CHAT.test(chatId) || !Number.isInteger(n) || n < 0) return null
-    const out = await this.git(['rev-parse', '--verify', '--quiet', `${chatRefPrefix(chatId)}${n}^{commit}`], { cwd: folder, deadline, ok: [1] })
+    const out = await this.git(['rev-parse', '--verify', '--quiet', `${chatRefPrefix(folder, chatId)}${n}^{commit}`], { cwd: folder, deadline, ok: [1] })
     const c = out.out.toString('utf8').trim()
     return /^[0-9a-f]{40,64}$/.test(c) ? c : null
   }
 
-  /** The raw changes between two trees or commits, folder-relative, without nested repositories (gitlinks). */
-  private async raw(folder: string, from: string, to: string, deadline: number, renames: boolean): Promise<{ status: string; path: string; from?: string }[]> {
-    const out = await this.text(['diff', '--raw', '-z', '--no-abbrev', renames ? '-M' : '--no-renames', '--relative', '--no-ext-diff', from, to, '--', '.'], { cwd: folder, deadline })
+  /** The raw changes between two trees or commits, folder-relative. Gitlinks (nested repositories) are left out. */
+  private async raw(folder: string, from: string, to: string, deadline: number, renames: boolean): Promise<Raw[]> {
+    const out = await this.text(['diff', '--raw', '-z', '--no-abbrev', renames ? '-M' : '--no-renames', '--relative', '--no-ext-diff', '--no-textconv', from, to, '--', '.'], { cwd: folder, deadline })
     const f = out.split('\0')
-    const got: { status: string; path: string; from?: string }[] = []
+    const got: Raw[] = []
     for (let i = 0; i < f.length - 1;) {
       const head = f[i]!
       if (!head.startsWith(':')) { i++; continue }
-      const [srcMode, dstMode, , , st = ''] = head.slice(1).split(' ')
+      const [srcMode = '', dstMode = '', , , st = ''] = head.slice(1).split(' ')
       const s = st[0] ?? 'M'
       if (s === 'R' || s === 'C') {
         const a = f[i + 1]!, b = f[i + 2]!
         i += 3
         if (srcMode === '160000' || dstMode === '160000') continue
-        got.push(s === 'R' ? { status: 'R', path: b, from: a } : { status: 'A', path: b })
+        got.push(s === 'R' ? { status: 'R', path: b, from: a, srcMode, dstMode } : { status: 'A', path: b, srcMode, dstMode })
       } else {
         const p = f[i + 1]!
         i += 2
         if (srcMode === '160000' || dstMode === '160000') continue
-        got.push({ status: s === 'A' || s === 'D' ? s : 'M', path: p })
+        got.push({ status: s === 'A' || s === 'D' ? s : 'M', path: p, srcMode, dstMode })
       }
     }
     return got
@@ -241,6 +317,13 @@ export class Checkpoints {
   /** What changed between two of the chat's checkpoints: files with M/A/D/R and line counts. */
   async stat(folder: string, chatId: string, before: number, after: number): Promise<DevTurnChanges> {
     const deadline = Date.now() + this.timeout()
+    try {
+      await this.repo(folder, deadline)
+      return await this.statNow(folder, chatId, before, after, deadline)
+    } catch (e) { return { before, after, files: [], count: 0, add: 0, del: 0, skipped: this.skipOf(e) } }
+  }
+
+  private async statNow(folder: string, chatId: string, before: number, after: number, deadline: number): Promise<DevTurnChanges> {
     const a = await this.commitOf(folder, chatId, before, deadline)
     const b = await this.commitOf(folder, chatId, after, deadline)
     if (!a || !b) return { before, after, files: [], count: 0, add: 0, del: 0, skipped: 'failed' }
@@ -269,10 +352,11 @@ export class Checkpoints {
   async diff(folder: string, chatId: string, before: number, after: number): Promise<DevDiffResult> {
     const deadline = Date.now() + this.timeout() * 2
     try {
+      if (!(await this.repo(folder, deadline))) return { ok: false, code: 'gone' }
       const a = await this.commitOf(folder, chatId, before, deadline)
       const b = await this.commitOf(folder, chatId, after, deadline)
       if (!a || !b) return { ok: false, code: 'gone' }
-      const st = await this.stat(folder, chatId, before, after)
+      const st = await this.statNow(folder, chatId, before, after, deadline)
       const res = await this.git(['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--relative', '--submodule=short', a, b, '--', '.'], { cwd: folder, deadline, max: DIFF_TOTAL_MAX })
       const text = res.out.toString('utf8')
       const chunks = text.split(/^(?=diff --git )/m).filter((c) => c.startsWith('diff --git '))
@@ -293,63 +377,125 @@ export class Checkpoints {
     } catch { return { ok: false, code: 'failed' } }
   }
 
+  /** the paths that were on disk but not captured at checkpoint n (null: the list was cut or is missing) */
+  private async keptAt(folder: string, chatId: string, n: number, deadline: number): Promise<{ has(p: string): boolean } | null> {
+    const r = await this.git(['cat-file', 'blob', `${chatRefPrefix(folder, chatId)}kept/${n}`], { cwd: folder, deadline, ok: [128], max: KEPT_MAX + 64 })
+    if (r.code !== 0) return null
+    const s = r.out.toString('utf8')
+    if (s.endsWith(CUT)) return null
+    const files = new Set<string>(), dirs: string[] = []
+    for (const e of s.split('\0').filter(Boolean)) (e.endsWith('/') ? dirs.push(e) : files.add(e))
+    return { has: (p) => files.has(p) || dirs.some((d) => p.startsWith(d)) }
+  }
+
+  /** the chat's turns (a "before" and its "after"), oldest first, and which were undone */
+  private async turns(folder: string, chatId: string, deadline: number): Promise<{ turns: Turn[]; undone: Set<number> }> {
+    const points = await this.list(folder, chatId, deadline)
+    const byN = new Map(points.map((p) => [p.n, p]))
+    const turns: Turn[] = []
+    for (const p of points) if (p.turnOf !== null && byN.has(p.turnOf)) turns.push({ before: byN.get(p.turnOf)!, after: p })
+    const out = await this.text(['for-each-ref', '--format=%(refname)', `${chatRefPrefix(folder, chatId)}undone/`], { cwd: folder, deadline })
+    const undone = new Set(out.split('\n').map((l) => /\/undone\/(\d+)$/.exec(l.trim())?.[1]).filter((x): x is string => !!x).map(Number))
+    return { turns, undone }
+  }
+
   /**
-   * Undo: put the folder back to checkpoint `before` (that turn and every later one undone). Refused (`changed`, with
-   * the files) when the folder differs from the chat's last checkpoint, i.e. something other than the turns changed it,
-   * unless `force`. Files the checkpoint has are written back from it through a temporary index (`read-tree`,
-   * `checkout-index`); files it lacks are removed; nested repositories, gitlinks and ignored files are never touched.
-   * Then the restored folder is captured as the chat's newest checkpoint (the next check compares with it).
+   * Undo the turn that started at checkpoint `before` and every later turn of the chat that is not undone yet. Only the
+   * paths those turns changed are put back as they were before the first of them; any of those paths that changed
+   * outside the turns (between two of them, or since the last one) is a conflict: listed, and only `force` overwrites
+   * them. A file is removed only when a turn added it and it was not on disk before that turn (and it is not ignored
+   * once the rest is back). A folder in the way of a file: refused (`blocked`), never removed.
    */
   async undo(folder: string, chatId: string, before: number, force = false): Promise<DevUndoResult> {
+    if (!SAFE_CHAT.test(chatId)) return { ok: false, code: 'gone' }
+    return serial(folder, () => this.undoNow(folder, chatId, before, force))
+  }
+
+  private async undoNow(folder: string, chatId: string, before: number, force: boolean): Promise<DevUndoResult> {
     const deadline = Date.now() + this.timeout() * 3
     let tmp: string | null = null
+    let r: Repo | null = null
     try {
-      const r = await this.repo(folder, deadline)
+      r = await this.repo(folder, deadline)
       if (!r) return { ok: false, code: 'gone' }
-      const target = await this.commitOf(folder, chatId, before, deadline)
-      if (!target) return { ok: false, code: 'gone' }
-      const last = (await this.list(folder, chatId, deadline)).at(-1)
+      this.clearLeftovers(r)
+      const { turns, undone } = await this.turns(folder, chatId, deadline)
+      const first = turns.findIndex((t) => t.before.n === before)
+      if (first < 0 || undone.has(before)) return { ok: false, code: 'gone' }
+      const todo = turns.slice(first).filter((t) => !undone.has(t.before.n))
+      // each turn's own changes (no renames: a rename is its old path removed and its new path added)
+      const own = await Promise.all(todo.map((t) => this.raw(folder, t.before.commit, t.after.commit, deadline, false)))
+      const touched = new Set(own.flat().map((x) => x.path))
+      const added = todo.map((t, i) => ({ turn: t, paths: new Set(own[i]!.filter((x) => x.status === 'A').map((x) => x.path)) }))
+      const conflicts = new Set<string>()
+      // between two of the turns: a touched path changed (the person, another chat, another program)
+      for (let i = 0; i + 1 < todo.length; i++) for (const x of await this.raw(folder, todo[i]!.after.commit, todo[i + 1]!.before.commit, deadline, false)) if (touched.has(x.path)) conflicts.add(x.path)
+      // since the last of them
       const now = await this.writeTree(r, deadline)
-      if ('skip' in now) return { ok: false, code: 'failed' }
       tmp = now.index
-      if (!force && last) {
-        const changed = await this.raw(folder, last.commit, now.tree, deadline, false)
-        if (changed.length) return { ok: false, code: 'changed', files: changed.map((c) => c.path).slice(0, 50) }
+      const last = todo.at(-1)!
+      for (const x of await this.raw(folder, last.after.commit, now.tree, deadline, false)) if (touched.has(x.path)) conflicts.add(x.path)
+      // what to do: the touched paths that differ now from before the first of the turns
+      const target = todo[0]!.before.commit
+      const back: string[] = [], remove: string[] = []
+      for (const x of await this.raw(folder, now.tree, target, deadline, false)) {
+        if (!touched.has(x.path)) continue
+        if (x.status === 'D') remove.push(x.path)
+        else back.push(x.path)
       }
-      const todo = await this.raw(folder, now.tree, target, deadline, false)
       const real = fs.realpathSync(folder)
-      // files the checkpoint lacks (the turns made them): removed, never through a symlinked folder
-      for (const x of todo.filter((t) => t.status === 'D')) {
-        const abs = path.resolve(real, x.path)
-        if (!inside(real, abs) || !realParentInside(real, abs)) continue
-        try { fs.rmSync(abs, { force: true }) } catch {}
-        pruneEmptyDirs(real, path.dirname(abs))
-      }
-      // the rest written back from the checkpoint (a temporary index: the person's stays as it was)
-      const back = todo.filter((t) => t.status !== 'D').map((t) => t.path)
+      // a touched path written back that is on disk but was not captured now (ignored, too big): changed outside the turns
+      const nowHas = new Set((await this.text(['ls-tree', '-r', '-z', '--name-only', '--full-tree', now.tree], { cwd: folder, deadline })).split('\0').filter(Boolean).map((p) => (r!.prefix && p.startsWith(r!.prefix) ? p.slice(r!.prefix.length) : p)))
+      for (const p of back) if (!nowHas.has(p) && exists(path.join(real, p))) conflicts.add(p)
+      if (conflicts.size && !force) return { ok: false, code: 'changed', files: [...conflicts].sort().slice(0, 50) }
+      // a folder (or a file where a folder must be) in the way: never removed, refused
+      const blocked = back.filter((p) => inTheWay(real, p))
+      if (blocked.length) return { ok: false, code: 'blocked', files: blocked.slice(0, 50) }
+      // write back from the target through a temporary index (the person's stays as it was)
       if (back.length) {
         const idx = path.join(r.gitDir, `mycel-checkpoint-index-${randomBytes(6).toString('hex')}`)
         try {
           await this.git(['read-tree', target], { cwd: folder, deadline, env: { GIT_INDEX_FILE: idx } })
-          // (a path that is now a directory, or a file where the checkpoint has a directory: cleared first)
-          for (const p of back) {
-            const abs = path.resolve(real, p)
-            if (!inside(real, abs) || !realParentInside(real, abs)) continue
-            try { if (fs.lstatSync(abs).isDirectory()) fs.rmSync(abs, { recursive: true, force: true }) } catch {}
-          }
           await this.git(['checkout-index', '-f', '-z', '--stdin'], { cwd: folder, deadline, env: { GIT_INDEX_FILE: idx }, input: back.map((p) => `${p}\0`).join('') })
-        } finally { rmQuiet(idx) }
+        } finally { rmQuiet(idx); rmQuiet(`${idx}.lock`) }
       }
-      rmQuiet(tmp); tmp = null
-      const cap = await this.capture(folder, chatId)
-      return 'skip' in cap ? { ok: false, code: 'failed' } : { ok: true }
+      // remove only what a turn added and was not on disk before that turn; then not what is ignored now
+      const candidates: string[] = []
+      for (const p of remove) {
+        const by = added.find((a) => a.paths.has(p))
+        if (!by) continue
+        const kept = await this.keptAt(folder, chatId, by.turn.before.n, deadline)
+        if (!kept || kept.has(p)) continue
+        candidates.push(p)
+      }
+      const ignored = new Set<string>()
+      if (candidates.length) {
+        const ci = await this.git(['check-ignore', '--no-index', '-z', '--stdin'], { cwd: folder, deadline, input: candidates.map((p) => `${p}\0`).join(''), ok: [1] })
+        for (const p of ci.out.toString('utf8').split('\0').filter(Boolean)) ignored.add(p)
+      }
+      for (const p of candidates) {
+        if (ignored.has(p)) continue
+        const abs = path.resolve(real, p)
+        if (!inside(real, abs) || !realParentInside(real, abs)) continue
+        try { if (fs.lstatSync(abs).isDirectory()) continue; fs.unlinkSync(abs) } catch { continue }
+        pruneEmptyDirs(real, path.dirname(abs))
+      }
+      // those turns are undone (a later Undo of an earlier turn leaves them out)
+      const prefix = chatRefPrefix(folder, chatId)
+      await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: todo.map((t) => `update ${prefix}undone/${t.before.n} ${t.after.commit}\n`).join('') })
+      return { ok: true }
     } catch {
       return { ok: false, code: 'failed' }
-    } finally { if (tmp) rmQuiet(tmp) }
+    } finally {
+      if (tmp) { rmQuiet(tmp); rmQuiet(`${tmp}.lock`) }
+      if (r) this.clearLeftovers(r)
+    }
   }
 }
 
 function rmQuiet(f: string) { try { fs.rmSync(f, { force: true }) } catch {} }
+function exists(p: string) { try { fs.lstatSync(p); return true } catch { return false } }
+function insideOrSame(root: string, p: string) { return p === root || inside(root, p) }
 
 /** `abs` is inside `root` (not root itself) */
 export function inside(root: string, abs: string): boolean {
@@ -364,6 +510,18 @@ function realParentInside(root: string, abs: string): boolean {
   try { const real = fs.realpathSync(dir); return real === root || inside(root, real) } catch { return false }
 }
 
+/** writing `rel` back would need a folder removed (one is where the file goes) or a file replaced by a folder (one of
+ * its parents is a file), or goes out through a symlinked folder */
+function inTheWay(root: string, rel: string): boolean {
+  const abs = path.resolve(root, rel)
+  if (!inside(root, abs) || !realParentInside(root, abs)) return true
+  try { if (fs.lstatSync(abs).isDirectory()) return true } catch {}
+  for (let d = path.dirname(abs); inside(root, d); d = path.dirname(d)) {
+    try { if (!fs.lstatSync(d).isDirectory()) return true } catch { /* not there: made */ }
+  }
+  return false
+}
+
 /** remove folders left empty by a removal, up to (not including) root */
 function pruneEmptyDirs(root: string, dir: string) {
   while (inside(root, dir)) {
@@ -374,14 +532,16 @@ function pruneEmptyDirs(root: string, dir: string) {
 
 /**
  * The person undid earlier turns (DevAgentRunArgs.rewind): the CLI's conversation is cut back to the last message kept
- * (`--resume <session> --resume-session-at <message> --fork-session`; a flag `claude --help` does not list, tested on
- * REWIND_MIN_CLI), so the next turn does not believe the undone changes are there. With no message to cut at, no session
- * or an older CLI: a fresh session whose message starts with the server's note. Returns the run's args to use and the
- * extra CLI flags.
+ * (`--resume <session> --resume-session-at <message> --fork-session`; a flag `claude --help` does not list, so the app
+ * checks that this CLI takes it: `flagOk`). With no message to cut at, no session or a CLI without it: a fresh session
+ * whose message starts with the server's note. Returns the run's args to use and the extra CLI flags.
  */
-export function withRewind<A extends { resume: string | null; message: string; rewind?: { at: string | null; note: string } | undefined }>(a: A, cliVersion: string, versionAtLeast: (v: string, min: string) => boolean, minCli: string): { a: A; extra: string[] } {
+export function withRewind<A extends { resume: string | null; message: string; rewind?: { at: string | null; note: string } | undefined }>(a: A, flagOk: boolean): { a: A; extra: string[] } {
   const rw = a.rewind
   if (!rw) return { a, extra: [] }
-  if (rw.at && a.resume && /^[A-Za-z0-9-]{1,100}$/.test(rw.at) && versionAtLeast(cliVersion, minCli)) return { a, extra: ['--resume-session-at', rw.at, '--fork-session'] }
+  if (rw.at && a.resume && /^[A-Za-z0-9-]{1,100}$/.test(rw.at) && flagOk) return { a, extra: ['--resume-session-at', rw.at, '--fork-session'] }
   return { a: { ...a, resume: null, message: rw.note ? `${rw.note}\n\n${a.message}` : a.message }, extra: [] }
 }
+
+/** the CLI's answer to `-p --resume-session-at <x>` with no --resume: it knows the flag (it asks for --resume) */
+export const rewindFlagKnown = (out: string) => /resume-session-at requires --resume/i.test(out)

@@ -24,7 +24,7 @@ import { answerHeaders, approvalText, cliVersionOf, devAgentArgs, devAgentEnv, d
 import type { EngineLaunch } from '../common/local-engine'
 import { REWIND_MIN_CLI } from '@mycel/shared/api/dev-checkpoints'
 import { withRewind } from '../common/checkpoints'
-import type { DevAgentCheckpointHooks } from './dev-checkpoints'
+import { rewindFlagOk, type DevAgentCheckpointHooks } from './dev-checkpoints'
 
 /** what the runner needs of main/local-engines.ts (the same search, environment, checks and stop as the Chrome engines) */
 export interface DevAgentEngines {
@@ -139,9 +139,15 @@ export class DevAgent {
       const flags = a.effort || a.teamContext ? await this.helpFlags(found.launch, found.program, cliVersion, baseEnv, cwd) : { effort: false, appendFile: false }
       const effortFlag = !!a.effort && flags.effort
       // undone turns: the CLI's conversation is cut back (common/checkpoints.ts withRewind); then the folder's checkpoint
-      const rw = withRewind(a, cliVersion, versionAtLeast, REWIND_MIN_CLI)
+      const cut = !!a.rewind?.at && !!a.resume && versionAtLeast(cliVersion, REWIND_MIN_CLI) && await rewindFlagOk({ spawn: this.d.spawn ?? nodeSpawn, file: found.launch.file, pre: found.launch.pre, env: devAgentEnv(baseEnv, 'http://127.0.0.1:9'), cwd, key: `${found.program} ${cliVersion}` })
+      const rw = withRewind(a, cut)
       a = rw.a
-      if (this.d.checkpoints) { await this.d.checkpoints.before(a.turnId, a.chatId, run.folder); if (run.stopped) return this.release(run, fail('stopped: Stopped.')) }
+      // (one run or Undo per folder at a time, any chat: busy)
+      if (this.d.checkpoints) {
+        if (this.d.checkpoints.busyFolder(run.folder)) return this.release(run, fail(NO.busy))
+        await this.d.checkpoints.before(a.turnId, a.chatId, run.folder)
+        if (run.stopped) return this.release(run, fail('stopped: Stopped.'))
+      }
 
       // the loopback server: the forwarder and the approve tool, under one secret path
       const secret = randomBytes(24).toString('base64url')

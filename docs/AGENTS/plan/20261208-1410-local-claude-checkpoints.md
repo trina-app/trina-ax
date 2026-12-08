@@ -94,3 +94,14 @@ Built as planned, in new files (`desktop/src/common/checkpoints.ts`, `desktop/sr
 - Step.changes' schema lives in `entities.ts` (the Chrome extension bundles it), so the extension's version is bumped
   (0.13.8) with no change to what it does.
 - Not done: deleting refs when a chat is deleted (the app is not told; the 50 cap bounds them).
+
+Review fixes (2026-12-08):
+- Undo touches only the undone turns' own paths, refuses on edits outside them (between turns, since the last, another
+  chat), never removes a file that was on disk before its turn (the kept list per checkpoint) or is ignored, never a
+  folder; "Undo anyway" asks again on the desktop app's own dialog.
+- git hardening from #1269 (common/git-safe.ts): absolute git, no GIT_*, hooks/fsmonitor/filters/external diff off.
+  The temporary index starts empty (a copy of the person's index trusted its stat cache for a same-size edit).
+- Size caps (20 MB per untracked file, 200 MB in all), add's exit 1 is a skip, leftovers of a killed capture go,
+  captures serialized per folder, one run or Undo per folder, refs namespaced by folder.
+- The cut-back flag is checked with the CLI first; the mark is used up only by a turn that went through (a failed one
+  turns it into a fresh session with the note); a stopped turn records its last message.

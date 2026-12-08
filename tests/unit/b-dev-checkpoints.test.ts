@@ -136,6 +136,34 @@ describe('Undo', () => {
     expect(b.args.rewind).toEqual({ at: null, note: REWIND_NOTE })
   })
 
+  test('a turn with the cut that fails (the CLI refused the flag): the next one starts fresh with the note; a stopped turn is recorded', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    await turn(chat.id, { session: 'sess-a', last: 'msg-a' })
+    const b = await turn(chat.id, { session: 'sess-a', last: 'msg-b', changes: CH(0, 1) })
+    expect((await post('alice', `/api/chats/${chat.id}/messages/${b.id}/changes-undone`)).status).toBe(200)
+    // the next turn tries the cut, and the CLI fails at once (no lines, an error)
+    const r = await send(chat.id)
+    const args = await started()
+    expect(args.rewind).toEqual({ at: 'msg-a', note: REWIND_NOTE })
+    await post('alice', args.eventsPath, { seq: 0, done: { exitCode: 1, error: "error: unknown option '--resume-session-at'" } })
+    await waitFor(() => msg(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    expect(msg(r.assistantMessage.id).status).toBe('error')
+    const d = await turn(chat.id, { session: 'sess-d', last: 'msg-d' })
+    expect(d.args.resume).toBeNull()
+    expect(d.args.rewind).toEqual({ at: null, note: REWIND_NOTE })
+    // used up now
+    const e = await turn(chat.id, { session: 'sess-d', last: 'msg-e' })
+    expect(e.args.rewind).toBeUndefined()
+    // a stopped turn still says where its conversation stood
+    const s = await send(chat.id)
+    const sa = await started()
+    await post('alice', sa.eventsPath, { seq: 0, lines: [line({ type: 'system', subtype: 'init', session_id: 'sess-d' }), line({ type: 'assistant', uuid: 'msg-s', message: { content: [{ type: 'text', text: 'Half' }] } })] })
+    await h.api('alice').call(API.stop, { params: { id: chat.id } })
+    await waitFor(() => msg(s.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    const rec = h.ctx.db.query("SELECT detail FROM chat_card_approvals WHERE chat_id = ? AND kind = 'devagent_cli' AND target = ?").get(chat.id, sa.turnId) as { detail: string }
+    expect(JSON.parse(rec.detail)).toMatchObject({ session: 'sess-d', last: 'msg-s', stopped: true })
+  })
+
   test('a summary without checkpoints (not a git repository) cannot be undone', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
     const a = await turn(chat.id, { session: 's', last: 'm', changes: { before: null, after: null, files: [], count: 0, add: 0, del: 0, skipped: 'not_git' } })

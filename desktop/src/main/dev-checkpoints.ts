@@ -4,12 +4,16 @@
 // (POST /api/dev-agent/turns/:turnId/changes; paths and line counts, never content). The page's bridge
 // (DesktopBridge.checkpoints, main.ts) reads a turn's full diff and undoes turns here, in the chat's own linked folder
 // only (main.ts resolves it as the runner does). No Electron import.
+import fs from 'node:fs'
+import path from 'node:path'
 import { devChangesPath, type DevChangesSkip, type DevDiffResult, type DevTurnChanges, type DevUndoResult } from '@mycel/shared/api/dev-checkpoints'
-import { Checkpoints, type CaptureResult, type CheckpointOptions } from '../common/checkpoints'
+import { Checkpoints, rewindFlagKnown, type CaptureResult, type CheckpointOptions } from '../common/checkpoints'
 import type { DevAgentHttp } from '../common/dev-agent'
 
 /** what the runner calls (main/dev-agent.ts DevAgentDeps.checkpoints) */
 export interface DevAgentCheckpointHooks {
+  /** a run or an Undo in this folder now (any chat): another run does not start there */
+  busyFolder(folder: string): boolean
   before(turnId: string, chatId: string, folder: string): Promise<void>
   after(turnId: string, team: DevAgentHttp): Promise<void>
   drop(turnId: string): void
@@ -19,6 +23,9 @@ export interface DevCheckpointsDeps {
   /** the environment git runs in (the person's PATH, as the CLI gets it) */
   env?: () => NodeJS.ProcessEnv
   log?: (msg: string, detail?: unknown) => void
+  /** the app's own dialog before "Undo anyway" overwrites files changed outside the answers (main.ts: a native
+   * dialog); false: not done. Absent (tests): no dialog */
+  confirmForce?: (files: string[]) => Promise<boolean>
   /** tests: the git recipe's options (time box, git program) */
   options?: CheckpointOptions
   /** tests: how often and how long a refused-for-now changes post is tried again */
@@ -26,26 +33,29 @@ export interface DevCheckpointsDeps {
   retries?: number
 }
 
-interface Turn { chatId: string; folder: string; before: CaptureResult }
+interface Turn { chatId: string; folder: string; before: CaptureResult | null }
+const realOf = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
 
 export class DevCheckpoints implements DevAgentCheckpointHooks {
   private turns = new Map<string, Turn>()
-  /** chats whose Undo runs now */
+  /** folders (real paths) whose Undo runs now */
   private undoing = new Set<string>()
   constructor(private d: DevCheckpointsDeps = {}) {}
 
   private cp() { return new Checkpoints({ ...this.d.options, ...(this.d.env ? { env: this.d.env() } : {}) }) }
   private log(msg: string, detail?: unknown) { this.d.log?.(msg, detail) }
 
-  /** a turn of this chat runs between its two captures, or its Undo runs */
-  busy(chatId: string): boolean {
-    return this.undoing.has(chatId) || [...this.turns.values()].some((t) => t.chatId === chatId)
+  busyFolder(folder: string): boolean {
+    const f = realOf(folder)
+    return this.undoing.has(f) || [...this.turns.values()].some((t) => t.folder === f)
   }
 
+  /** (the turn counts as running in its folder from here, before any wait: busyFolder) */
   async before(turnId: string, chatId: string, folder: string) {
-    const before = await this.cp().capture(folder, chatId)
-    if ('skip' in before) this.log('local claude: no checkpoint before the turn', before.skip)
-    this.turns.set(turnId, { chatId, folder, before })
+    const t: Turn = { chatId, folder: realOf(folder), before: null }
+    this.turns.set(turnId, t)
+    t.before = await this.cp().capture(folder, chatId)
+    if ('skip' in t.before) this.log('local claude: no checkpoint before the turn', t.before.skip)
   }
 
   drop(turnId: string) { this.turns.delete(turnId) }
@@ -64,11 +74,12 @@ export class DevCheckpoints implements DevAgentCheckpointHooks {
 
   private async changesOf(t: Turn): Promise<DevTurnChanges> {
     const none = (skipped: DevChangesSkip, before: number | null = null, after: number | null = null): DevTurnChanges => ({ before, after, files: [], count: 0, add: 0, del: 0, skipped })
+    if (!t.before) return none('failed')
     if ('skip' in t.before) return none(t.before.skip)
     const cp = this.cp()
-    const after = await cp.capture(t.folder, t.chatId)
+    const after = await cp.capture(t.folder, t.chatId, t.before.n)
     if ('skip' in after) return none(after.skip, t.before.n)
-    try { return await cp.stat(t.folder, t.chatId, t.before.n, after.n) } catch { return none('failed', t.before.n, after.n) }
+    return cp.stat(t.folder, t.chatId, t.before.n, after.n)
   }
 
   /** POST the changes; a turn that is still being written answers 409: tried again a few times */
@@ -93,17 +104,51 @@ export class DevCheckpoints implements DevAgentCheckpointHooks {
     return this.cp().diff(folder, chatId, before, after)
   }
 
+  /** Undo, refused while a run or another Undo is in this folder; "Undo anyway" only after the app's own dialog, which
+   * names the files changed outside the answers (asked again here, never taken from the page) */
   async undo(folder: string, chatId: string, before: number, force: boolean): Promise<DevUndoResult> {
     if (!validN(before)) return { ok: false, code: 'gone' }
-    if (this.busy(chatId)) return { ok: false, code: 'busy' }
-    this.undoing.add(chatId)
-    try { return await this.cp().undo(folder, chatId, before, force) } finally { this.undoing.delete(chatId) }
+    if (this.busyFolder(folder)) return { ok: false, code: 'busy' }
+    const f = realOf(folder)
+    this.undoing.add(f)
+    try {
+      const cp = this.cp()
+      if (!force) return await cp.undo(folder, chatId, before, false)
+      const check = await cp.undo(folder, chatId, before, false)
+      if (check.ok || check.code !== 'changed') return check
+      if (this.d.confirmForce && !(await this.d.confirmForce(check.files))) return { ok: false, code: 'cancelled' }
+      return await cp.undo(folder, chatId, before, true)
+    } finally { this.undoing.delete(f) }
   }
 
-  /** the folder was unlinked (or another linked in its place): its checkpoints go */
+  /** the folder was unlinked (or another linked in its place): its checkpoints go, never another folder's */
   async forgetFolder(folder: string) {
     try { await this.cp().forget(folder) } catch (err) { this.log('local claude: checkpoints not removed', String(err).slice(0, 200)) }
   }
 }
 
 const validN = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 1e9
+
+/** checked per program and version: this CLI takes the hidden --resume-session-at */
+const rewindCache = new Map<string, boolean>()
+/**
+ * Does this `claude` take `--resume-session-at` (common/checkpoints.ts withRewind)? `claude --help` does not list it, so
+ * the app asks the CLI itself: `-p --resume-session-at probe` without --resume, which a CLI that knows the flag refuses
+ * at once with "requires --resume" (one that does not says "unknown option"); its API address is a closed local port.
+ */
+export function rewindFlagOk(o: { spawn: typeof import('node:child_process').spawn; file: string; pre: string[]; env: NodeJS.ProcessEnv; cwd: string; key: string; timeoutMs?: number }): Promise<boolean> {
+  const c = rewindCache.get(o.key)
+  if (c !== undefined) return Promise.resolve(c)
+  return new Promise((resolve) => {
+    let out = ''
+    let done = false
+    const finish = (v: boolean | null) => { if (done) return; done = true; clearTimeout(t); if (v !== null) rewindCache.set(o.key, v); resolve(!!v) }
+    let child: ReturnType<typeof o.spawn>
+    try { child = o.spawn(o.file, [...o.pre, '-p', '--resume-session-at', 'probe'], { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false }) } catch { return resolve(false) }
+    const t = setTimeout(() => { try { child.kill('SIGKILL') } catch {} finish(null) }, o.timeoutMs ?? 20_000)
+    child.stdout?.on('data', (d: Buffer) => { out += d.toString('utf8') })
+    child.stderr?.on('data', (d: Buffer) => { out += d.toString('utf8') })
+    child.on('error', () => finish(null))
+    child.on('close', () => finish(rewindFlagKnown(out)))
+  })
+}

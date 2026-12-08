@@ -476,7 +476,18 @@ const dictation = new DictationHost({
 // or named pipe, on a Mac, Windows and Linux alike (docs/decisions/20261203-local-engines-winlinux.md)
 const localEngines = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
 // Local Claude Code (main/dev-agent.ts): where the terminal runs (never a store build), with the same CLI search
-const devCheckpoints = localEngines && terminal.available ? new DevCheckpoints({ env: () => localEngines.env(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
+const devCheckpoints = localEngines && terminal.available ? new DevCheckpoints({
+  env: () => localEngines.env(),
+  log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''),
+  // "Undo anyway" overwrites files changed outside the answers: asked on the app's own dialog, never only on the page
+  confirmForce: async (files) => {
+    if (!win) return false
+    const L = locale()
+    const shown = files.slice(0, 20).join('\n') + (files.length > 20 ? '\n…' : '')
+    const r = await dialog.showMessageBox(win.win, { type: 'warning', message: t(L, 'checkpoints.forceTitle'), detail: `${t(L, 'checkpoints.forceDetail')}\n\n${shown}`, buttons: [t(L, 'checkpoints.forceOk'), t(L, 'checkpoints.forceCancel')], defaultId: 1, cancelId: 1, noLink: true })
+    return r.response === 0
+  },
+}) : null
 const devAgent = localEngines && terminal.available ? new DevAgent({ userData: app.getPath('userData'), engines: localEngines, log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), ...(devCheckpoints ? { checkpoints: devCheckpoints } : {}) }) : null
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)

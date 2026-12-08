@@ -41,9 +41,11 @@ export interface DevDiffFile {
 export type DevDiffResult = { ok: true; files: DevDiffFile[]; truncated: boolean } | { ok: false; code: DevCheckpointError }
 /** Undo: `changed` lists files changed in the folder since the chat's last checkpoint (not by the AI's turns); the page
  * then offers "Undo anyway" (force). */
-export type DevUndoResult = { ok: true } | { ok: false; code: 'changed'; files: string[] } | { ok: false; code: DevCheckpointError }
-/** no_folder: the chat has no linked folder here; gone: the checkpoint was pruned or the folder is another repository;
- * busy: Local Claude Code runs in the chat now; failed: git failed */
+/** `blocked`: a folder is where a file goes back (or a file where a folder must be): never removed, so nothing was
+ * done. `cancelled`: the person said no on the app's own "Undo anyway" dialog. */
+export type DevUndoResult = { ok: true } | { ok: false; code: 'changed' | 'blocked'; files: string[] } | { ok: false; code: DevCheckpointError | 'cancelled' }
+/** no_folder: the chat has no linked folder here; gone: the checkpoint was pruned, already undone, or the folder is
+ * another one; busy: Local Claude Code runs in this folder now, or another Undo; failed: git failed */
 export type DevCheckpointError = 'no_folder' | 'gone' | 'busy' | 'failed'
 
 export const DEV_CHECKPOINTS = {

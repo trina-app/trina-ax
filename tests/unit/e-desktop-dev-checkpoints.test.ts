@@ -10,8 +10,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, type DevAgentEvents } from '@mycel/shared/api/dev-agent'
 import type { DevTurnChanges } from '@mycel/shared/api/dev-checkpoints'
-import { gitEnv, withRewind } from '../../desktop/src/common/checkpoints'
-import { versionAtLeast, type DevAgentHttp } from '../../desktop/src/common/dev-agent'
+import { withRewind } from '../../desktop/src/common/checkpoints'
+import { safeGitEnv as gitEnv } from '../../desktop/src/common/git-safe'
+import type { DevAgentHttp } from '../../desktop/src/common/dev-agent'
 import { DevAgent } from '../../desktop/src/main/dev-agent'
 import { DevCheckpoints } from '../../desktop/src/main/dev-checkpoints'
 import { LocalEngines } from '../../desktop/src/main/local-engines'
@@ -35,11 +36,14 @@ const fs = require('node:fs')
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.339 (Claude Code)'); process.exit(0) }
 if (args[0] === '--help') { console.log('  --effort <level>'); process.exit(0) }
+// the app's check for the hidden flag (main/dev-checkpoints.ts rewindFlagOk)
+if (args.includes('--resume-session-at') && !args.includes('--resume')) { console.error(process.env.FAKE_NO_REWIND ? "error: unknown option '--resume-session-at'" : 'Error: --resume-session-at requires --resume'); process.exit(1) }
 let input = ''
 process.stdin.on('data', (d) => { input += d })
-process.stdin.on('end', () => {
+process.stdin.on('end', async () => {
   const msg = JSON.parse(input.trim().split('\n')[0]).message.content[0].text
   fs.writeFileSync(process.env.FAKE_RECORD, JSON.stringify({ args, msg }))
+  if (msg.startsWith('WAIT ')) await new Promise((ok) => setTimeout(ok, Number(msg.slice(5))))
   const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
   out({ type: 'system', subtype: 'init', session_id: 'sess-2' })
   fs.writeFileSync('src/app.ts', 'export const app = 2\nexport const more = true\n')
@@ -65,7 +69,7 @@ function fakeTeam() {
   return { http, events, order, changes }
 }
 
-function setup(o: { repo: boolean }) {
+function setup(o: { repo: boolean; noRewind?: boolean }) {
   const bin = tmp(), userData = tmp(), folder = path.join(tmp(), 'shop')
   fs.mkdirSync(path.join(folder, 'src'), { recursive: true })
   fs.writeFileSync(path.join(folder, 'src/app.ts'), 'export const app = 1\n')
@@ -77,7 +81,7 @@ function setup(o: { repo: boolean }) {
   fs.writeFileSync(path.join(bin, 'fake.cjs'), FAKE)
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake.cjs')}" "$@"\n`, { mode: 0o755 })
   const record = path.join(tmp(), 'record.json')
-  const env = { ...process.env, FAKE_RECORD: record, GIT_CEILING_DIRECTORIES: path.dirname(folder) }
+  const env = { ...process.env, FAKE_RECORD: record, GIT_CEILING_DIRECTORIES: path.dirname(folder), ...(o.noRewind ? { FAKE_NO_REWIND: '1' } : {}) }
   const engines = new LocalEngines({ userData, home: tmp(), searchPath: () => [bin], env })
   const checkpoints = new DevCheckpoints({ env: () => env, retryMs: 10 })
   const agent = new DevAgent({ userData, engines, pipe: { flushMs: 20 }, checkpoints })
@@ -137,12 +141,35 @@ describe('checkpoints around a run (fake claude)', () => {
     expect(rec.msg).toBe('edit it')
   })
 
-  test('the cut-back falls back to a fresh session with the note (no message to cut at, or an older CLI)', () => {
+  test.skipIf(process.platform === 'win32')('a CLI without the hidden flag: a fresh session with the note', async () => {
+    const { agent, folder, record } = setup({ repo: true, noRewind: true })
+    const team = fakeTeam()
+    await agent.run('c1', runArgs({ resume: 'sess-x', rewind: { at: 'b1c2d3e4-0000-4000-8000-000000000001', note: 'NOTE' } }), { http: team.http, folder: { folder } })
+    await until(() => team.order.includes('done'))
+    const rec = JSON.parse(fs.readFileSync(record, 'utf8'))
+    expect(rec.args).not.toContain('--resume-session-at')
+    expect(rec.args).not.toContain('--resume')
+    expect(rec.msg).toBe('NOTE\n\nedit it')
+  })
+
+  test.skipIf(process.platform === 'win32')('one run per folder: another chat\'s run in the same folder is busy until the first ends', async () => {
+    const { agent, folder, checkpoints } = setup({ repo: true })
+    const team = fakeTeam()
+    expect((await agent.run('c1', runArgs({ message: 'WAIT 1500' }), { http: team.http, folder: { folder } })).ok).toBe(true)
+    const other = { turnId: '01900000-0000-7000-8000-0000000000da', chatId: '01900000-0000-7000-8000-0000000000db' }
+    const r2 = await agent.run('c2', runArgs({ ...other, eventsPath: `/api/dev-agent/turns/${other.turnId}/events`, askPath: `/api/dev-agent/turns/${other.turnId}/ask` }), { http: team.http, folder: { folder } })
+    expect(r2.error).toStartWith('busy')
+    // and Undo waits too
+    expect(await checkpoints.undo(folder, CHAT, 0, false)).toEqual({ ok: false, code: 'busy' })
+    await until(() => team.order.includes('done'))
+  })
+
+  test('the cut-back: with the flag; else a fresh session with the note', () => {
     const a: { resume: string | null; message: string; rewind: { at: string | null; note: string } } = { resume: 'sess', message: 'go on', rewind: { at: null, note: 'The person undid the earlier changes.' } }
-    expect(withRewind(a, '2.1.339', versionAtLeast, '2.1.339')).toEqual({ a: { ...a, resume: null, message: 'The person undid the earlier changes.\n\ngo on' }, extra: [] })
+    expect(withRewind(a, true)).toEqual({ a: { ...a, resume: null, message: 'The person undid the earlier changes.\n\ngo on' }, extra: [] })
     const b = { ...a, rewind: { at: 'm-1', note: 'N' } }
-    expect(withRewind(b, '2.1.200', versionAtLeast, '2.1.339').a).toMatchObject({ resume: null, message: 'N\n\ngo on' })
-    expect(withRewind(b, '2.1.339', versionAtLeast, '2.1.339')).toEqual({ a: b, extra: ['--resume-session-at', 'm-1', '--fork-session'] })
-    expect(withRewind({ resume: null, message: 'x' }, '2.1.339', versionAtLeast, '2.1.339')).toEqual({ a: { resume: null, message: 'x' }, extra: [] })
+    expect(withRewind(b, false).a).toMatchObject({ resume: null, message: 'N\n\ngo on' })
+    expect(withRewind(b, true)).toEqual({ a: b, extra: ['--resume-session-at', 'm-1', '--fork-session'] })
+    expect(withRewind({ resume: null, message: 'x' }, true)).toEqual({ a: { resume: null, message: 'x' }, extra: [] })
   })
 })
