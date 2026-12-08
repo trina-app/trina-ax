@@ -104,7 +104,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   const loadEngines = useEngines((s) => s.load)
   // Local Claude Code (lib/localEngine.ts localEngineNew): offered when the chat being started will be my own private
   // chat, in a desktop app that runs it
-  const localOk = localEngineNew({ shared, guest: isGuestMe(me), allConfidential: safeOps, paneVersion: desktop()?.browser.version ?? 0 }) && localEngines.length > 0
+  const localOk = localEngineNew({ shared, guest: isGuestMe(me), allConfidential: safeOps, paneVersion: desktop()?.browser?.version ?? 0 }) && localEngines.length > 0
   const engines = useMemo(() => (localOk ? [...pickable, ...localEngines] : pickable), [localOk, pickable, localEngines])
   // the engine / model are the admin's choice: only people allowed to pick see a picker and send a choice (starting
   // from their own default, Settings); everyone else sends none and gets the team default
