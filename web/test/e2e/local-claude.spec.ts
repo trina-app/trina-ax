@@ -87,8 +87,11 @@ test('desktop app: pick Local Claude Code, its mode in the box, send, the approv
   await expect(card).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   // the mode's mark and the engine's name side by side in the box's row, not over each other
-  const [m, e] = [await page.getByTestId('dev-mode-picker').boundingBox(), await page.getByTestId('engine-picker').boundingBox()]
-  expect(m!.x + m!.width).toBeLessThanOrEqual(e!.x)
+  // (polled: the phone's row lays out once the page has seen the new width)
+  await expect.poll(async () => {
+    const [m, e] = [await page.getByTestId('dev-mode-picker').boundingBox(), await page.getByTestId('engine-picker').boundingBox()]
+    return !!m && !!e && m.x + m.width <= e.x && e.x + e.width <= 390
+  }).toBe(true)
   await page.screenshot({ path: `${SHOTS}/approval-card-phone-dark.png` })
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ colorScheme: 'light' })
