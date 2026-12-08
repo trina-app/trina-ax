@@ -26,6 +26,8 @@ import { readRoom, searchRooms } from '../../server/src/rooms/reader'
 import { roomTool } from '../../server/src/connectors/remote-mcp/rooms'
 import { loadPrincipal } from '../../server/src/policy/access'
 import { readMigrations } from '../../server/src/db'
+import { hiddenRefusal } from '../../server/src/chat/answer-share'
+import type { HttpError } from '../../server/src/http/errors'
 import type { TurnFiles } from '../../server/src/files/service'
 import type { ReadSource } from '../../server/src/chat/read-scope'
 
@@ -431,11 +433,23 @@ describe('what an answer may not carry past a hidden answer', () => {
     db.query("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, 'user', 'summarize', 'done')").run(askId, chatId)
     db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'SUMMARY: H-SHARE-SECRET', 'done')").run(answerId, chatId, askId)
     db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(answerId, chatId)
+    const title = `#${(h.ctx.db.query('SELECT g.name FROM rooms r JOIN groups g ON g.id = r.group_id WHERE r.id = ?').get(roomId) as { name: string }).name}`
     for (const confirm of [undefined, 5]) {
       const r = await h.req('alice', `/api/chats/${chatId}/messages/${answerId}/share-to-room`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roomId, clientMessageId: cm(), ...(confirm !== undefined ? { confirm } : {}) }) })
       expect(r.status).toBe(409)
-      expect(await r.text()).toContain('answer_share_hidden')
+      // it says which room it read, how many cannot see part of it (never who), and what to do
+      const e = (await r.json() as { error: { message: string; params: Record<string, unknown> } }).error
+      expect(e.params).toEqual({ reason: 'answer_share_hidden', why: 'read', rooms: title, moreRooms: 0, people: 1 })
+      expect(e.message).toBe(`Not sent: this answer used '${title}', and 1 person you are sending it to cannot see some earlier answers there. Ask again in a new chat without that conversation, or write the message yourself.`)
+      expect(e.message).not.toContain('bob')
     }
+    // in Korean, and a room alice is not in is counted, never named
+    const ko = (() => { try { hiddenRefusal(db, 'alice', { kind: 'read', rooms: new Map([[roomId, new Set(['bob'])]]) }, 'ko') } catch (x) { return x as HttpError } })()!
+    expect(ko.message).toBe(`이 답은 '${title}' 방의 대화를 참고했어요. 받는 사람 중 1명은 그 방의 예전 답 일부를 볼 수 없어서 보내지 않았어요. 그 방 내용 없이 새 대화에서 다시 물어보거나, 직접 써서 보내 주세요.`)
+    const { roomId: notMine } = await teamRoom(['erin', 'bob'])
+    const two = (() => { try { hiddenRefusal(db, 'alice', { kind: 'read', rooms: new Map([[roomId, new Set(['bob'])], [notMine, new Set(['erin'])]]) }, 'ko') } catch (x) { return x as HttpError } })()!
+    expect(two.message).toStartWith(`이 답은 '${title}' 방 외 1곳의 대화를 참고했어요. 받는 사람 중 2명은`)
+    expect(two.extra.params).toEqual({ reason: 'answer_share_hidden', why: 'read', rooms: title, moreRooms: 1, people: 2 })
     expect(JSON.stringify(await timeline('bob', roomId))).not.toContain('H-SHARE-SECRET')
   })
 })
@@ -469,7 +483,19 @@ describe('found in the second PR review', () => {
     for (const confirm of [undefined, 5]) {
       const r = await shareIt(a, { roomId, ...(confirm !== undefined ? { confirm } : {}) })
       expect(r.status).toBe(409)
-      expect(await r.text()).toContain('answer_share_hidden')
+      // it says the chat read rooms without a record of which, names the room where a recipient has hidden answers
+      // (alice is in it), counts them, and says what to do
+      const e = (await r.json() as { error: { message: string; params: Record<string, unknown> } }).error
+      expect(e.params.reason).toBe('answer_share_hidden')
+      expect(e.params.why).toBe('unseen')
+      expect(e.params.people).toBeGreaterThanOrEqual(1)
+      // (bob and erin have hidden answers in rooms of earlier tests too: three named at most, the rest counted)
+      const named = String(e.params.rooms).split('\n').filter(Boolean)
+      expect(named.length).toBeGreaterThanOrEqual(1)
+      expect(named.length).toBeLessThanOrEqual(3)
+      for (const n of named) expect(e.message).toContain(`'${n}'`)
+      expect(e.message).toStartWith('Not sent: this chat read conversations earlier, but which ones was not recorded')
+      expect(e.message).toContain('Ask again in a new chat, or write the message yourself.')
     }
     expect(JSON.stringify(await timeline('bob', roomId))).not.toContain('H3-SECRET')
     // where nobody else has anything hidden anywhere (dana was there from the start), the same chat is asked about as
