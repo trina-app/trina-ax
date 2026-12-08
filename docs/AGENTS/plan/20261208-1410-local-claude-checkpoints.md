@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 14:10
 - Branch: `feat/local-claude-checkpoints`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (capture, diff, restore in the linked folder), `server/` (the Changes step, Undone, the CLI's
   cut-back), `shared/` (wire types), `web/` (the card, the diff view, Undo). Why: step 5 of
   [20261208-0603-dev-mode-local-claude.md](20261208-0603-dev-mode-local-claude.md); a developer must see what a turn
@@ -74,4 +74,23 @@ as a reference; no code, names or ref names are copied.
 
 ## Result
 
-Filled in at the end.
+Built as planned, in new files (`desktop/src/common/checkpoints.ts`, `desktop/src/main/dev-checkpoints.ts`,
+`shared/src/api/dev-checkpoints.ts`, `server/src/chat/dev-checkpoints.ts`, `server/src/routes/dev-checkpoints.ts`,
+`web/src/components/chat/DevChanges.tsx`) with a few lines in the runner, `main.ts`, `preload/app.ts`, `terminal.ts`
+(the `unlinked` hook), `turn.ts` and `Messages.tsx`. Differences and details:
+
+- The summary is its own POST (`/api/dev-agent/turns/:turnId/changes`), sent after the "after" capture and before the
+  run's end; a turn that just ended (Stop) still takes it for 5 minutes (409 while its answer is being written).
+- Capture copies the person's index file into a temporary one (stat cache only) and stages `.` of the linked folder;
+  undo writes files back with `read-tree` + `checkout-index -f` on a temporary index and removes files the checkpoint
+  lacks, so the person's index is never written (not `git restore --staged`). After an Undo the restored folder is
+  captured again, so a second Undo compares with it.
+- Cut-back: CLI 2.1.339 has a hidden `--resume-session-at <message>` (needs `--resume`); with `--fork-session` it was
+  checked by hand on 2.1.339 (a two-turn session cut back to the first answer remembered only the first turn). The
+  server keeps each turn's session, the session it resumed and its last assistant message (`chat_card_approvals` kind
+  `devagent_cli`) and, after an Undo, a mark (`devagent_rewind`) the next turn turns into `DevAgentRunArgs.rewind`.
+  No message to cut at, or a CLI older than 2.1.339: a fresh session with a note before the message.
+- Diff highlighting reuses highlight.js (already loaded lazily for code blocks), line by line.
+- Step.changes' schema lives in `entities.ts` (the Chrome extension bundles it), so the extension's version is bumped
+  (0.13.8) with no change to what it does.
+- Not done: deleting refs when a chat is deleted (the app is not told; the 50 cap bounds them).
