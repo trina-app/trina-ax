@@ -1,14 +1,14 @@
-# Dev mode: a private folder chat runs the person's own local Claude Code, on the team's AI
+# Local Claude Code: a private folder chat runs the person's own `claude`, on the team's AI
 
 - Date (UTC): 2026-12-08 06:03
 - Branch: `feat/dev-mode-local-claude`
 - Status: draft
-- Where: `server/` (team setting, dev proxy route and token family, the `local-claude` turn that receives events),
+- Where: `server/` (engine switch, dev proxy route and token family, the `local-claude` turn that receives events),
   `desktop/` (runner, loopback forwarder, approval cards, checkpoints), `shared/` (engine id, bridge and event types),
   `web/` (engine picker entry, permission mode, diff and rollback on steps). Why: the team works in Trina every day,
   including code, and today the agent edits a laptop folder through one-line `terminal_run` cards and `sed`, so
   developers leave for other tools (see docs/REPOSITORY-RULES.md)
-- Version impact: minor, because it adds a new opt-in engine and team setting; nothing changes while the setting is off
+- Version impact: minor, because it adds a new engine that is off by default; nothing changes while it is off
 
 ## Goal
 
@@ -18,14 +18,16 @@ Bash, Grep) and the folder's `CLAUDE.md`. The model calls go through the team's 
 login of their own and the team keeps usage per person and the off switch. The turn shows in the normal Trina chat:
 text, tool steps, approvals, and per turn a diff with a rollback button.
 
-People who are not developers see nothing new: the team setting is off by default and the entry needs the desktop app,
-a private chat and a linked folder.
+People who are not developers see nothing new: the engine is off by default in Admin › Engines, and even when on it is
+offered only in the desktop app, in a private chat with a linked folder, on a computer where `claude` is installed.
+There is no separate "dev mode" setting (owner, 2026-12-08: "knpa harus ada dev mode? langsung aja").
 
 ## Scope
 
 In:
-- Team setting **Dev mode (experimental)**, default off, admin only. Off hides the engine and refuses its routes.
-- Engine id `local-claude`, offered only in a private chat sent from the desktop app, with a linked folder, not for
+- Engine id `local-claude` ("Local Claude Code"), one more row in the existing engine switches (`engines.enabled`,
+  Admin › Engines), **default off** on every server; we turn it on for the QA team and our own. Off hides the engine and
+  refuses its routes. Engine id `local-claude` is offered only in a private chat sent from the desktop app, with a linked folder, not for
   guests, confidential or restricted chats, rooms, Slack, schedules or sub-agents (the same gate as `terminalOff()`).
 - **Dev proxy:** a new token family `dev` (per turn, per person, short lifetime, revoked on Stop and at turn end) and a
   route on the app's own HTTP server, `POST /api/dev-proxy/v1/messages` (and `count_tokens`), that runs the same
@@ -43,8 +45,10 @@ In:
   engine. Stop on the page kills the process group. The CLI session id is kept per chat for `--resume`.
 - **Approvals:** three modes per chat, chosen in the composer: **Ask** (default: every Bash, Edit and Write asks),
   **Auto-edit** (edits in the folder run, Bash asks), **Full access** (nothing asks; needs a second confirm). The ask
-  goes through `--permission-prompt-tool` to a small MCP tool the desktop app serves to that run, and shows on the
-  app's own card UI, as terminal cards do today. "Always allow" for a command reuses the desktop rule store.
+  goes through `--permission-prompt-tool` to a small MCP tool the desktop app serves to that run; the desktop sends it to
+  the server, and the card shows **in the chat** (Allow, Always allow for this chat, Deny), like Claude Code and T3.
+  The answer goes back the same way. This accepts the same server-trust risk as Auto mode
+  (`20261206-terminal-auto-mode.md`): a compromised team page could answer a card.
 - **Checkpoints:** before each turn the desktop writes the folder's working tree to a hidden git ref
   (`refs/mycel/checkpoints/<chat>/<n>`, temporary index, `write-tree`, `commit-tree`, `update-ref`). After the turn
   the step list gets a "Changes" step with the diff stat; the desktop shows the full diff. **Rollback** restores the
@@ -63,17 +67,16 @@ Out (later):
 
 Shipped as stacked PRs into `dev`, each green on its own:
 
-1. **Docs.** This plan, and decision `docs/decisions/20261208-dev-mode-local-claude.md` (`proposed` until the owner
-   says yes). It narrows, for this engine only, `20261129-chrome-local-engines.md` (no Trina token to a local CLI) and
+1. **Docs.** This plan, and decision `docs/decisions/20261208-dev-mode-local-claude.md`. It narrows, for this engine only, `20261129-chrome-local-engines.md` (no Trina token to a local CLI) and
    `20261130-desktop-terminal-ai.md` (every command approved on a card).
-2. **Server:** the setting in `TeamSettings` and `DEFAULT_SETTINGS` (no migration), engine id `local-claude` in
-   `shared/src/api/common.ts`, the `dev` token family and `/api/dev-proxy/*`, the `local-claude` branch in
-   `TurnExec.execute` that dispatches `devagent.run` and ingests events, Stop, audit. Admin switch in
-   `web/src/pages/admin/TeamSettings.tsx`.
-3. **Desktop:** runner and forwarder (`desktop/src/main/dev-agent.ts`), the permission MCP tool, approval cards,
-   bridge version gate, Stop.
-4. **Web:** "Local Claude Code" in `EngineMenu` (only when the gate passes), the mode picker in the composer, steps for
-   Bash, Edit and Write with their inputs, i18n in all app languages, `docs/CONNECTIONS.md` if the engine list there
+2. **Server:** engine id `local-claude` in `shared/src/api/common.ts` and in `enginesEnabled` (default off; no
+   migration), the `dev` token family and `/api/dev-proxy/*`, the `local-claude` branch in
+   `TurnExec.execute` that dispatches `devagent.run` and ingests events, Stop, audit. The approval card events. Admin row in
+   `web/src/pages/admin/Engines.tsx`.
+3. **Desktop:** runner and forwarder (`desktop/src/main/dev-agent.ts`), the permission MCP tool, bridge version gate,
+   Stop.
+4. **Web:** "Local Claude Code" in `EngineMenu` (only when the gate passes), the mode picker in the composer, the approval
+   card in the chat, steps for Bash, Edit and Write with their inputs, i18n in all app languages, `docs/CONNECTIONS.md` if the engine list there
    needs it, `changes/dev-mode-local-claude.md`.
 5. **Checkpoints:** ref capture, "Changes" step, diff view, rollback of files and of the CLI session.
 
@@ -88,15 +91,15 @@ event and approval model follows T3 Code (MIT) as a reference; no T3 names, prom
 
 ## Risks
 
-- **Security:** the local CLI has full tools in the linked folder. Limits: the team setting, the private-chat gate,
+- **Security:** the local CLI has full tools in the linked folder. Limits: the engine switch (default off), the private-chat gate,
   Ask as the default mode, Full access needs a second confirm, checkpoints, the per-turn audit row, and a token that
   only works for that turn and person. Prompt injection from file contents can still ask for a run; in Ask mode the
   person sees it on the card.
 - **Proxy exposure:** the dev route is reachable through the relay. It accepts only `dev` tokens, only for a turn that
   is running, from the session of the person who owns it; tokens are revoked at turn end and on Stop.
 - **Subscription accounts:** the team chose to allow a Claude subscription behind the proxy for this internal
-  experiment. Anthropic's terms treat Pro and Max as personal accounts; the decision records this and the setting stays
-  off on customer servers.
+  experiment. Anthropic's terms treat Pro and Max as personal accounts; the decision records this and the engine stays
+  off by default on customer servers.
 - **CLI changes:** stream-json and the permission prompt tool are CLI interfaces that can change between versions. The
   runner records the CLI version per turn and refuses versions older than a tested minimum.
 - No migration (settings are rows; `proxy_tokens` already has the columns; the family is a value). Highest on `dev`
@@ -106,7 +109,7 @@ event and approval model follows T3 Code (MIT) as a reference; no T3 names, prom
 ## Tests
 
 - `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`.
-- Unit: dev token admit and refusal (wrong person, ended turn, other family, setting off), tool-name policy for `dev`,
+- Unit: dev token admit and refusal (wrong person, ended turn, other family, engine off), tool-name policy for `dev`,
   the engine gate, event ingestion through `ClaudeStreamParser`, mode to CLI flags, checkpoint capture and restore on a
   temp repo, forwarder refusing a wrong secret path.
 - `tests/security`: the dev route without a token, with a server-engine `mpx_` token, and from another person's
