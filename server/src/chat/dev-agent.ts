@@ -7,12 +7,13 @@
 import type { Database } from 'bun:sqlite'
 import crypto from 'node:crypto'
 import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
-import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DevAgentMode, type DevAgentAllowance, type DevAgentAsk, type DevAgentAskResult, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
+import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DevAgentMode, type DevAgentAllowance, type DevAgentAsk, type DevAgentAskResult, type DevAgentAnswers, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { engineOn } from '../admin/engine-choice'
 import { isGuestUser } from '../credentials/guest-ai'
 import { confidentialChat } from '../safe-ops/confidential'
 import { teamAllowsAlways } from './always-allow'
+import { cleanAnswers, questionResult, questionsOf, QUESTIONS_SKIPPED } from './dev-agent-questions'
 import type { TurnExec } from './turn'
 
 // ---------------- the gate ----------------
@@ -251,7 +252,7 @@ export function stableJson(v: unknown): string {
 
 // ---------------- one turn's run ----------------
 export interface DevAgentDone { exitCode: number | null; sessionId?: string; cliVersion?: string; error?: string }
-interface Ask { askId: string; tool: string; input: unknown; stepId: string | null; state: 'pending' | 'allowed' | 'denied' | 'expired'; always: boolean; by: 'person' | 'mode' | 'rule' | 'timeout'; deadline: number; waiters: Set<() => void>; timer: ReturnType<typeof setTimeout> | null }
+interface Ask { askId: string; tool: string; input: unknown; stepId: string | null; state: 'pending' | 'allowed' | 'denied' | 'expired'; always: boolean; by: 'person' | 'mode' | 'rule' | 'timeout'; deadline: number; waiters: Set<() => void>; timer: ReturnType<typeof setTimeout> | null; answers?: DevAgentAnswers }
 
 /** What the run needs from its turn (chat/turn.ts runLocalClaude gives it; tests give fakes). */
 export interface DevAgentHost {
@@ -275,6 +276,8 @@ export interface DevAgentHost {
   now?: () => number
   askMaxMs?: number
   askPollMs?: number
+  /** the app's pane version: an app below TERMINAL_BRIDGE_VERSION_DEV_ASK gets question answers as a "no" with words */
+  appVersion?: number
 }
 
 export class DevAgentRun {
@@ -352,7 +355,7 @@ export class DevAgentRun {
     // call's answer for a different one)
     if (ask && (ask.tool !== a.tool || stableJson(ask.input) !== stableJson(a.input))) return { behavior: 'deny', message: 'This permission request does not match the earlier one with its id.' }
     if (!ask) {
-      const auto = autoAllowed({ ...settings, mode: this.mode }, a.tool, a.input)
+      const auto = questionsOf(a.tool, a.input) ? null : autoAllowed({ ...settings, mode: this.mode }, a.tool, a.input)
       const approval = this.approvalOf(a.askId, a.tool, a.input)
       if (auto) {
         ask = { askId: a.askId, tool: a.tool, input: a.input, stepId: null, state: 'allowed', always: false, by: auto, deadline: 0, waiters: new Set(), timer: null }
@@ -382,6 +385,9 @@ export class DevAgentRun {
    * be kept (the team's switch off, an edit, a chained command: one Always rule, the card then offers none) */
   private approvalOf(askId: string, tool: string, input: unknown) {
     const detail = this.h.redact(askDetail(tool, input))
+    // the CLI's AskUserQuestion: a question card (its questions as asked; the answers are the person's own words)
+    const questions = questionsOf(tool, input)
+    if (questions) return { askId, tool: tool.slice(0, 100), input: this.h.redact(questions[0]!.question).slice(0, 2000), questions, noAlways: true as const }
     let keepable = false
     try { keepable = alwaysRuleFor(tool, input) !== null && teamAllowsAlways(this.h.db) } catch {}
     return { askId, tool: tool.slice(0, 100), input: this.h.redact(askPreview(tool, input)), ...(detail ? { detail } : {}), ...(keepable ? {} : { noAlways: true as const }) }
@@ -389,14 +395,23 @@ export class DevAgentRun {
 
   private resultOf(a: Ask): DevAgentAskResult {
     if (a.state === 'pending') return { behavior: 'pending' }
+    if (a.answers) return a.state === 'allowed' ? questionResult(a.answers, this.h.appVersion ?? 0) : { behavior: 'deny', message: QUESTIONS_SKIPPED }
     if (a.state === 'allowed') return { behavior: 'allow', ...(a.always ? { always: true } : {}) }
     return { behavior: 'deny', message: a.state === 'expired' ? 'Nobody answered in time, so it did not run.' : 'The user said no.' }
   }
 
   /** The person's answer on the card (their own turn only: the route checks). false: no such open ask. */
-  answer(askId: string, allow: boolean, always: boolean): boolean {
+  answer(askId: string, allow: boolean, always: boolean, answers?: DevAgentAnswers): boolean {
     const a = this.asks.get(askId)
     if (!a || a.state !== 'pending') return false
+    // a question card: its answers (none: closed without answering, a no), never an Always
+    const questions = questionsOf(a.tool, a.input)
+    if (questions) {
+      const kept = allow ? cleanAnswers(questions, answers) : null
+      a.answers = kept ?? {}
+      this.settle(a, kept ? 'allowed' : 'denied', false, 'person')
+      return true
+    }
     let alwaysAdded = false
     if (allow && always) {
       const rule = alwaysRuleFor(a.tool, a.input)
@@ -415,7 +430,7 @@ export class DevAgentRun {
     if (state === 'allowed') this.answered.allowed++
     else if (state === 'expired') this.answered.expired++
     else this.answered.denied++
-    if (a.stepId) this.h.updateAsk(a.stepId, { ...this.approvalOf(a.askId, a.tool, a.input), state, ...(always ? { always: true as const } : {}) })
+    if (a.stepId) this.h.updateAsk(a.stepId, { ...this.approvalOf(a.askId, a.tool, a.input), state, ...(always ? { always: true as const } : {}), ...(a.answers && Object.keys(a.answers).length ? { answers: a.answers } : {}) })
     for (const w of [...a.waiters]) w()
     if (was === 'pending' && this.openAsks === 0) this.h.waiting(false)
   }

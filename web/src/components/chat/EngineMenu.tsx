@@ -22,7 +22,9 @@ export interface EnginePick { engine: EngineId; model: string | null }
 /** 빠르게 · 보통 · 꼼꼼하게 (docs/decisions/20261126-model-effort-choice.md): the server sends Claude Code --effort low /
  * nothing / high, Codex model_reasoning_effort low / medium / high */
 export const EFFORTS: readonly Effort[] = ['quick', 'normal', 'thorough']
-export const EFFORT_KEY: Record<Effort, MessageKey> = { quick: 'composer.effort.quick', normal: 'composer.effort.normal', thorough: 'composer.effort.thorough' }
+export const EFFORT_KEY: Record<Effort, MessageKey> = { quick: 'composer.effort.quick', normal: 'composer.effort.normal', thorough: 'composer.effort.thorough', xhigh: 'composer.level.xhigh', max: 'composer.level.max' }
+/** the picker's level names (docs/decisions/20261208-engine-picker-t3-style.md): Low · Medium · High · Extra high · Max */
+export const LEVEL_KEY: Record<Effort, MessageKey> = { quick: 'composer.level.quick', normal: 'composer.level.normal', thorough: 'composer.level.thorough', xhigh: 'composer.level.xhigh', max: 'composer.level.max' }
 
 /** One plain line under a Claude model: what it is for, in the words of how the person's connection is paid (a
  * subscription's limits, an API key's cost). Other models (Codex, the API engine) have none. */

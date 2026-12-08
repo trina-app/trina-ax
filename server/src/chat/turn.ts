@@ -136,6 +136,7 @@ import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFile
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
 import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
+import { localClaudeEffort } from './dev-agent-questions'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_GRACE_MS, DEV_TOKEN_TTL_MS, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
 import { ENGINE_LABELS } from '../admin/engines'
@@ -2365,6 +2366,8 @@ export class TurnExec {
     const errors: EngineEvent[] = []
     const parser = new ClaudeStreamParser()
     this.attemptHadOutput = false
+    // the app's pane version: what effort words and question answers it takes (TERMINAL_BRIDGE_VERSION_DEV_ASK)
+    const appVersion = rt.relay.paneVersion(spec.userId, spec.windowId!)
     const run = new DevAgentRun({
       db: rt.db, chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId,
       onLines: (lines) => { for (const l of lines) for (const e of parser.push(l)) this.onEvent(e, errors) },
@@ -2379,6 +2382,7 @@ export class TurnExec {
       alive: () => this.sign(),
       renewToken: () => renewDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: DEV_TOKEN_TTL_MS, graceMs: DEV_TOKEN_GRACE_MS, credentialId: c.credentialId }),
       redact: (t) => this.redact(t),
+      appVersion,
     }, settings.mode)
     this.devAgent = run
     // the chat's CLI session goes on only from where it ended (the same branch); else a fresh one
@@ -2388,7 +2392,7 @@ export class TurnExec {
     const resume = leafEngine === 'local-claude' ? chat.engine_session_id : null
     const args: DevAgentRunArgs = {
       turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume,
-      model: safeModel(spec.model) ? spec.model : null, effort: spec.effort && CLAUDE_EFFORT[spec.effort] ? CLAUDE_EFFORT[spec.effort] as 'low' | 'high' : null,
+      model: safeModel(spec.model) ? spec.model : null, effort: localClaudeEffort(spec.effort ?? null, spec.model ?? null, appVersion),
       proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, tokenPath: `/api/dev-agent/turns/${spec.turnId}/token`, minCliVersion: DEV_AGENT_MIN_CLI,
     }
     let done: DevAgentDone = { exitCode: null }

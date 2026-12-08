@@ -19,6 +19,38 @@ export const DevAgentMode = z.enum(['ask', 'auto-edit', 'full'])
 export type DevAgentMode = z.infer<typeof DevAgentMode>
 export const DEV_AGENT_DEFAULT_MODE: DevAgentMode = 'ask'
 
+/** `claude --effort`'s levels (CLI 2.1.339 lists these). An app of TERMINAL_BRIDGE_VERSION_DEV_ASK takes all five; an
+ * older one only low and high, so the server sends it the nearest (devAgentEffortForApp). */
+export const DEV_AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type DevAgentEffort = (typeof DEV_AGENT_EFFORTS)[number]
+/** what an older app's schema takes */
+export const DEV_AGENT_EFFORTS_V7: readonly DevAgentEffort[] = ['low', 'high']
+/** A level the app does not know (a later server's) reads as the nearest it knows, never as a failed run: a word after
+ * `max` is max, anything else none. */
+const RunEffort = z.preprocess((v) => (v === null || v === undefined ? null : typeof v === 'string' && (DEV_AGENT_EFFORTS as readonly string[]).includes(v) ? v : typeof v === 'string' && /^(x+high|ultra|maximum)$/i.test(v) ? 'max' : null), z.enum(DEV_AGENT_EFFORTS).nullable())
+
+/** The effort to send to an app of `paneVersion` (null: none). An app below TERMINAL_BRIDGE_VERSION_DEV_ASK (8) parses
+ * only low / high: medium is none (the CLI's own default), xhigh and max are high. */
+export function devAgentEffortForApp(e: DevAgentEffort | null, paneVersion: number): DevAgentEffort | null {
+  if (!e || paneVersion >= 8) return e
+  return e === 'low' ? 'low' : e === 'medium' ? null : 'high'
+}
+
+/** One question of Claude Code's AskUserQuestion tool (its input `questions`, 1-4), as the card shows it. */
+export const DevAgentQuestion = z.object({
+  question: z.string().min(1).max(1000),
+  header: z.string().max(100).optional(),
+  multiSelect: z.boolean().optional(),
+  options: z.array(z.object({ label: z.string().min(1).max(300), description: z.string().max(1000).optional() })).max(8),
+})
+export type DevAgentQuestion = z.infer<typeof DevAgentQuestion>
+/** The answers as Claude Code reads them (updatedInput.answers): the question's text → the chosen labels joined with
+ * ", " (several choices) or the typed "Other" text. */
+export const DevAgentAnswers = z.record(z.string().max(1000), z.string().max(2000))
+export type DevAgentAnswers = z.infer<typeof DevAgentAnswers>
+/** the CLI's question tool */
+export const ASK_USER_QUESTION_TOOL = 'AskUserQuestion'
+
 /** The dev proxy route: ANTHROPIC_BASE_URL of the CLI points (through the app's forwarder) here, and the CLI adds
  * /v1/messages (its /v1/messages/count_tokens the forwarder sends to /v1/messages/count-tokens). Every request carries
  * the person's session (the app's own) and the turn's dev token in DEV_TOKEN_HEADER. */
@@ -54,7 +86,7 @@ export const DevAgentRunArgs = z.object({
   message: z.string().max(200_000),
   resume: z.string().max(100).nullable(),
   model: z.string().max(100).nullable(),
-  effort: z.enum(['low', 'high']).nullable(),
+  effort: RunEffort,
   /** where the app sends things (the team's own paths, through its session) */
   proxyPath: z.literal(DEV_PROXY_PATH),
   eventsPath: z.string().max(200),
@@ -103,10 +135,15 @@ export type DevAgentAsk = z.infer<typeof DevAgentAsk>
 /** `pending`: nobody answered yet, ask again with the same askId. `allow` / `deny` as Claude Code's permission prompt
  * tool answers; `always`: the person allowed this for good (their own "Always allow" rule, in every Local Claude Code
  * chat of theirs). */
-export const DevAgentAskResult = z.object({ behavior: z.enum(['allow', 'deny', 'pending']), always: z.boolean().optional(), message: z.string().max(500).optional() })
+export const DevAgentAskResult = z.object({ behavior: z.enum(['allow', 'deny', 'pending']), always: z.boolean().optional(), message: z.string().max(2000).optional(),
+  /** AskUserQuestion answered on the card (an app of TERMINAL_BRIDGE_VERSION_DEV_ASK adds them to the call's input as
+   * `answers`; an older app gets a "deny" whose message carries them) */
+  answers: DevAgentAnswers.optional() })
 export type DevAgentAskResult = z.infer<typeof DevAgentAskResult>
 /** the person's answer on the card (the page) */
-export const DevAgentAnswer = z.object({ allow: z.boolean(), always: z.boolean().optional() }).strict()
+export const DevAgentAnswer = z.object({ allow: z.boolean(), always: z.boolean().optional(),
+  /** a question card's answers (AskUserQuestion): each asked question's text → its answer */
+  answers: DevAgentAnswers.optional() }).strict()
 
 /** a chat's Local Claude Code settings: the chat's mode, and what the person's own "Always allow" covers in all their
  * Local Claude Code chats (tool names, `Bash(<prefix>:*)`; empty while the team's "Always allow" switch is off) */

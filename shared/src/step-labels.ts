@@ -521,6 +521,8 @@ function uploadNames(files: unknown): string {
  * server shows TodoWrite as the answer's checklist). */
 export const CLI_TOOL_VERB: Readonly<Record<string, string>> = { Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Grep: 'grep', Glob: 'glob', LS: 'list', WebFetch: 'web_fetch' }
 export const CLI_BASH_VERB: T = t('명령 실행', 'Run', 'Jalankan', "実行", "Ejecutar", "运行")
+/** Claude Code's AskUserQuestion: its step line (the question card sits under it) */
+export const CLI_ASK_VERB: T = t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问")
 /** a path for a line: its end kept (the file's name is what matters), the start cut ("…/src/app.ts") */
 const clipPath = (s: unknown, n = 90) => {
   const v = String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -535,6 +537,10 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     const url = typeof a.url === 'string' ? ` · ${clip(a.url, 60)}` : ''
     if (tool === 'file_upload') return verb + uploadNames(a.files)
     return verb + url
+  }
+  if (tool === 'AskUserQuestion') {
+    const q = Array.isArray(a.questions) && a.questions[0] && typeof (a.questions[0] as { header?: unknown }).header === 'string' ? (a.questions[0] as { header: string }).header : ''
+    return `${CLI_ASK_VERB[locale]}${q ? ` · ${clip(q, 60)}` : ''}`
   }
   // Claude Code's own tools (Local Claude Code): our verbs, the path's end kept
   const cli = CLI_TOOL_VERB[tool]

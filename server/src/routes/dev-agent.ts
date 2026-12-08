@@ -88,7 +88,7 @@ export const devAgentRoutes: RouteModule = {
 
     kit.handle(API.devAgentAnswer, ({ params, body, auth }) => {
       const exec = turnOf(params.turnId, auth.user.id)
-      if (!exec.devAgent!.answer(params.askId, body.allow, body.always === true)) fail('not_found')
+      if (!exec.devAgent!.answer(params.askId, body.allow, body.always === true, body.answers)) fail('not_found')
     })
 
     const ownChat = (chatId: string, userId: string) => {

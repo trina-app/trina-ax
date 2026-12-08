@@ -7,6 +7,7 @@
 // off, e.g. office mode; on for hosted servers, settleHostedFallback, else off until an admin turns it on): the other of
 // Claude Code and Codex answers a turn whose engine has no working AI connection of the person (credentials/access.ts
 // connectionRoute) or, for Claude, hits its limit (chat/turn.ts limitFallback).
+import { claudeModelEfforts, LOCAL_CLAUDE_MODELS } from '@mycel/shared'
 import { Effort, MemberEngineChoice, UserPrefs, type EngineId, type EngineStatus, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { fail } from '../http/errors'
@@ -236,7 +237,8 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   // the API engine has one model, the one the owner set (its display name is the label)
   const api = readApiEngine(ctx.config.dataDir)
   const of = (id: EngineId) => id === 'api' && api ? { label: api.label, models: [{ id: api.model, label: api.label }] }
-    : { label: ENGINE_LABELS[id], models: id === 'claude-code' || id === 'local-claude' ? env.claudeModels ?? CLAUDE_MODELS : codexModels(env) }
+    : id === 'local-claude' ? { label: ENGINE_LABELS[id], models: localClaudeModels(anthropicGateway(ctx.config) ? env.claudeModels : undefined) }
+    : { label: ENGINE_LABELS[id], models: id === 'claude-code' ? env.claudeModels ?? CLAUDE_MODELS : codexModels(env) }
   // the same cached checks as Admin > AI engines; managed: an engine this person has no usable AI connection for is
   // left out (an engine whose only connection is assigned to a group shows only for that group's members)
   const cache = engineStatusCache(ctx)
@@ -262,7 +264,24 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   return { canChoose, defaultEngine: def.engine, defaultModel: def.model, defaultEffort: def.effort ?? null,
     // Local Claude Code: listed with `local`, so the composer offers it only where it runs (a private chat in the desktop
     // app of TERMINAL_BRIDGE_VERSION_DEV_AGENT; the turn checks again, chat/dev-agent.ts devAgentOff)
-    engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(billing.has(id) ? { billing: billing.get(id)! } : {}), ...(id === LOCAL_ENGINE ? { local: true as const } : {}) })) }
+    engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(effortOn(id) ? { efforts: engineEfforts(id) } : {}), ...(billing.has(id) ? { billing: billing.get(id)! } : {}), ...(id === LOCAL_ENGINE ? { local: true as const } : {}) })) }
+}
+
+/** The effort levels an engine takes (docs/decisions/20261208-engine-picker-t3-style.md): the server's Claude Code and
+ * Codex Low, Medium, High (Extra high and Max burn a shared subscription's limits: 20261126-model-effort-choice); Local
+ * Claude Code all five, narrowed per model (localClaudeModels). */
+export function engineEfforts(id: EngineId): Effort[] {
+  return id === 'local-claude' ? ['quick', 'normal', 'thorough', 'xhigh', 'max'] : id === 'api' ? [] : ['quick', 'normal', 'thorough']
+}
+
+/** Local Claude Code's models: with a gateway its ids (the dev proxy forwards no other), else every Claude model the
+ * team's account serves (LOCAL_CLAUDE_MODELS), each with the levels it takes where they are fewer than five. */
+export function localClaudeModels(gateway: { id: string; label: string }[] | undefined): { id: string; label: string; efforts?: Effort[] }[] {
+  const list = gateway ?? LOCAL_CLAUDE_MODELS.map((m) => ({ id: m.id, label: m.label }))
+  return list.map((m) => {
+    const e = claudeModelEfforts(m.id)
+    return e.length === 5 ? { id: m.id, label: m.label } : { id: m.id, label: m.label, efforts: e }
+  })
 }
 
 /** Own default engine / model (PATCH /api/me prefs): only for people who may pick; null clears it. */
