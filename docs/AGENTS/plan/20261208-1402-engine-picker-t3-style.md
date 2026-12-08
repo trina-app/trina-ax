@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 14:02
 - Branch: `feat/engine-picker-t3-style`
-- Status: in progress
+- Status: done
 - Where: web (composer picker), shared (engine list, effort, Local Claude Code wire), server (engine list, effort
   mapping, Local Claude Code ask), desktop common (CLI arguments, ask answer). Why: the picker is one web component; the
   model, effort and question answers travel shared → server → desktop app → `claude`.
@@ -82,4 +82,10 @@ e2e for the picker and Local Claude Code.
 
 ## Result
 
-(filled in at the end)
+Built as planned: `web/src/components/chat/ModelPicker.tsx` (rail, list, reasoning, footer; a sheet on a phone), the
+question card in `DevApproval.tsx`, `server/src/chat/dev-agent-questions.ts` (questions, answers, the effort per model
+and app), a few lines in `dev-agent.ts`, `turn.ts`, `routes/dev-agent.ts` and `desktop/src/common/dev-agent.ts`, pane
+version 8 in `desktop/src/main/main.ts`. Differences: no speed toggle (no engine has a fast mode); favourites are this
+browser's own; the AskUserQuestion step line reads "Question · <header>" (shared step-labels). The shared changes are
+Chrome extension inputs, so the extension is 0.13.8. Answer shape checked with CLI 2.1.339 against a fake API (default
+and bypassPermissions). PR: see the branch's pull request.

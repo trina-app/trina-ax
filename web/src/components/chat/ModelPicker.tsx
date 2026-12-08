@@ -296,7 +296,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
         )}
       </ul>
       {!query && total > MODELS_SHOWN && (
-        <button type="button" onClick={() => setMore((v) => !v)} className="mx-2 mb-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-hover hover:text-ink" data-testid="model-more">
+        <button type="button" onClick={() => setMore((v) => !v)} className="shrink-0 border-t border-line px-3.5 py-2 text-left text-xs text-muted hover:bg-hover hover:text-ink" data-testid="model-more">
           {t(more ? 'composer.picker.showLess' : 'composer.picker.showMore')}
         </button>
       )}
