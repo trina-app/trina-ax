@@ -343,8 +343,9 @@ export class ChromeProfilesHost {
    * with the extension in it. The browser opens the extension's wake page in the profile (`page`: the extension knows
    * it; it minimises its window or closes itself, and its message wakes the extension's worker at once), else a plain
    * window of the profile; a browser that is not running starts on the profile first and gets the wake page once it is
-   * up. The app's window takes its focus back after the open (a started browser: at its hello) and when the profile
-   * says hello, not after the person went elsewhere. No pair code,
+   * up. The browser stays behind the app (Windows: a browser that has to start opens minimised and not active, the wake
+   * page gets a window of its own; openProfile `background`). The app's window takes its focus back after the open (a
+   * started browser: at its hello) and when the profile says hello, not after the person went elsewhere. No pair code,
    * no nonce: the link is not renewed.
    */
   async open(p: { browser: unknown; dir: unknown; page?: unknown }): Promise<'opened' | 'failed'> {
@@ -362,7 +363,7 @@ export class ChromeProfilesHost {
     const isRunning = this.d.isRunning ? () => this.d.isRunning!(dataDir) : () => browserRunning(dataDir, this.env.platform)
     const running = isRunning()
     // a browser that had to start: the wake page follows its own first window (no plain window: nothing to follow)
-    const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, running, isRunning, platform: this.env.platform, ...(this.d.settleMs !== undefined ? { settleMs: this.d.settleMs } : {}), ...(p.page === true ? { url: wakePageUrl(found.id) } : { coldUrl: false }), ...(this.d.exec ? { exec: this.d.exec } : {}) })
+    const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, running, isRunning, platform: this.env.platform, background: true, ...(this.d.settleMs !== undefined ? { settleMs: this.d.settleMs } : {}), ...(p.page === true ? { url: wakePageUrl(found.id) } : { coldUrl: false }), ...(this.d.exec ? { exec: this.d.exec } : {}) })
     if (ok && back) {
       entry = { back, until: Date.now() + WAKE_FOCUS_MS }
       this.waking.set(wakeKey, entry)
