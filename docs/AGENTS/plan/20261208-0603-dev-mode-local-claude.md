@@ -93,6 +93,16 @@ Shipped as stacked PRs into `dev`, each green on its own:
      app refuses the two calls until step 3 (it reports no pane version 7 yet).
 3. **Desktop:** runner and forwarder (`desktop/src/main/dev-agent.ts`), the permission MCP tool, bridge version gate,
    Stop.
+   As built (desktop PR): pure parts in `desktop/src/common/dev-agent.ts`; the folder from `TerminalHost.chatFolder`
+   (the chat's linked folder, refused like terminal_files' folder, never asked for); team HTTP through
+   `AppWindow.devAgentHttp` (fixed to the team and address the run started on). Checked with the installed CLI 2.1.339
+   against a fake proxy: `ANTHROPIC_API_KEY=dummy-local` with `ANTHROPIC_BASE_URL` skips the sign-in;
+   `--permission-mode` takes `default`, `acceptEdits`, `bypassPermissions` (no extra flag for bypass).
+   - The permission prompt tool is an MCP server over HTTP on the same loopback server (`/<secret>/mcp`), named in an
+     `--mcp-config` file of mode 0600 under the app's data (deleted at the end), so the secret path is not in argv;
+     tools/call answers as an event stream with a comment every 15 s while the person decides.
+   - stdin carries the one message and then closes: the CLI ends after the turn (mid-turn steering is for later).
+   - The app reports pane version `DEV_AGENT_BRIDGE_VERSION` only where its terminal runs (never a store build).
 4. **Web:** "Local Claude Code" in `EngineMenu` (only when the gate passes), the mode picker in the composer, the approval
    card in the chat, steps for Bash, Edit and Write with their inputs, i18n in all app languages, `docs/CONNECTIONS.md` if the engine list there
    needs it, `changes/dev-mode-local-claude.md`.
