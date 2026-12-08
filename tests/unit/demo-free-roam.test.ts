@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, ApiClient, CSRF_HEADER, DEMO_GATE_KEY_HEADER } from '../../shared/src/api'
-import { buildSnapshot, gateLikeConfig, gitHead, hygieneProblems, SIGN_IN_TABLES, SNAPSHOT_MODEL, type Manifest } from '../../scripts/demo/free-roam/build-snapshot'
+import { buildSnapshot, gateLikeConfig, gitHead, hygieneProblems, SIGN_IN_TABLES, SNAPSHOT_MODEL, storyNow, type Manifest } from '../../scripts/demo/free-roam/build-snapshot'
 import { LEAK_PROMPTS, PUBLIC_PAGES, askLeakPrompts, maskAllowed, readSealed, scan, scanPublicPages, sealedIn } from '../../scripts/demo/free-roam/canary'
 import { HIGGSFIELD_TOOLS } from '../../server/src/demo/fakes/higgsfield'
 import { HIGGSFIELD_PICTURE, steepling } from '../../scripts/demo/steepling/make'
@@ -99,7 +99,7 @@ describe('the snapshot of Steepling (en)', () => {
       // never the build's (QA TC-5935)
       const profileAt = fs.statSync(path.join(L.team, 'skills', 'company-profile.json')).mtimeMs
       expect(profileAt).toBeLessThan(hourBefore)
-      expect(Math.abs(profileAt - (Date.parse(manifest.createdAt) - 30 * 1440 * 60_000))).toBeLessThan(10 * 60_000)
+      expect(Math.abs(profileAt - (storyNow('en', Date.parse(manifest.createdAt)) - 30 * 1440 * 60_000))).toBeLessThan(10 * 60_000)
       const profileJson = JSON.parse(fs.readFileSync(path.join(L.team, 'skills', 'company-profile.json'), 'utf8')) as { updatedAt?: string }
       expect(Math.abs(Date.parse(profileJson.updatedAt ?? '') - profileAt)).toBeLessThan(1000)
       // a file in a room message is an attachment or a named link, never a bare download address (QA TC-5884)

@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import fs from 'node:fs'
 import path from 'node:path'
 import { diskReserve } from '../../server/src/system/disk-stat'
+import { TEAM_DATA_KEY, parseTeamDataMark, setTeamDataMark, shownLevel, shownView, teamDataBytesNow, teamUsed } from '../../server/src/system/storage'
 import { ALERT_KEY, NOTICE_KEY, assertStorageRoom, assertStorageRoomForAI, cappedSnapshot, simpleFloorBytes, configureStorageGuard, GRACE_KEY, GRACE_MS, GRACE_TOLD_KEY, levelOf, reserveBytes, snapshotOf, storageRoom, storageState, treeBytes, type GuardStore, type StatFs } from '../../server/src/system/storage'
 import type { AppConfig } from '../../server/src/app-config'
 import { openDb } from '../../server/src/db'
@@ -224,6 +225,8 @@ describe('a plan smaller than the disk', () => {
   test('a restore keeps the grace state of the server', () => {
     expect(SERVER_OWN_SETTINGS).toContain(GRACE_KEY)
     expect(SERVER_OWN_SETTINGS).toContain(GRACE_TOLD_KEY)
+    // and the last measurement of the team's data: an older copy's would charge the team every disk change since
+    expect(SERVER_OWN_SETTINGS).toContain(TEAM_DATA_KEY)
   })
   test('grace cleared after the use drops: going over again gets a new grace period', () => {
     s = disk(80 * GiB, 6 * GiB)
@@ -279,6 +282,102 @@ describe('a plan smaller than the disk', () => {
   })
 })
 
+// A plan counts the team's data, not the software we install (docs/decisions/20261207-storage-counts-team-data.md):
+// a new hosted Free team showed 1.9 of 5 GB with no files (an app version, the engines and root binaries on its disk)
+describe('a plan counts the team\'s data', () => {
+  const plan = (diskGiB: number) => Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB, maxActiveMembers: 3 })
+  const MiB = 1024 * 1024
+  let s: StatFs
+  let kept: Map<string, string>
+  const real = () => snapshotOf(s)
+  beforeAll(() => {
+    kept = new Map()
+    const store: GuardStore = { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } }
+    configureStorageGuard({ root: '/', statfs: () => s, store })
+  })
+  afterEach(() => { kept.clear(); configureStorageGuard({ root: '/', statfs: () => s, store: { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } } }); setPlanForTests(undefined); setLimitsPlatformForTests(null) })
+  afterAll(() => { configureStorageGuard(null); setPlanForTests(undefined) })
+
+  test('a new Free team: 1.9 GB of software on a 5 GB disk, 10 MB of team data: the plan shows 10 MB of 5 GB', () => {
+    setPlanForTests(plan(5))
+    s = disk(4.84 * GiB - (4.84 * GiB) % 4096, 1.9 * GiB - (1.9 * GiB) % 4096)
+    // before the first measurement: statfs, as before
+    expect(teamUsed(real())).toBe(real().usedBytes)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 10 * MiB, diskUsedBytes: real().usedBytes })
+    expect(JSON.parse(kept.get(TEAM_DATA_KEY)!)).toMatchObject({ teamBytes: 10 * MiB })
+    const v = shownView(real())
+    expect(v.usedBytes).toBe(10 * MiB)
+    expect(v.totalBytes).toBe(5 * GiB)
+    expect(v.percent).toBe(0.2)
+    // free is what the real disk has (it is smaller than the plan here)
+    expect(v.freeBytes).toBe(real().freeBytes)
+    expect(shownLevel(real())).toBe('ok')
+  })
+  test('between measurements an upload counts at once (the disk\'s change since), never below 0', () => {
+    setPlanForTests(plan(5))
+    s = disk(20 * GiB, 2 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 100 * MiB, diskUsedBytes: 2 * GiB })
+    s = disk(20 * GiB, 2 * GiB + 300 * MiB)
+    expect(teamUsed(real())).toBe(400 * MiB)
+    // the prune removed a version: the figure never goes negative, and the next measurement sets it right
+    s = disk(20 * GiB, GiB)
+    expect(teamUsed(real())).toBe(0)
+  })
+  test('a restart reads the last measurement from the settings', () => {
+    setPlanForTests(plan(5))
+    s = disk(20 * GiB, 3 * GiB)
+    kept.set(TEAM_DATA_KEY, JSON.stringify({ at: '2026-12-07T10:00:00.000Z', teamBytes: 50 * MiB, diskUsedBytes: 3 * GiB }))
+    configureStorageGuard({ root: '/', statfs: () => s, store: { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } } })
+    expect(teamUsed(real())).toBe(50 * MiB)
+    // a broken value is ignored: statfs
+    expect(parseTeamDataMark('{"teamBytes":-1,"diskUsedBytes":2,"at":"x"}')).toBeNull()
+    expect(parseTeamDataMark('nope')).toBeNull()
+  })
+  test('no plan (a Mac, self-hosted): the real disk, as before', () => {
+    setPlanForTests(null)
+    s = disk(20 * GiB, 8 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 10 * MiB, diskUsedBytes: 8 * GiB })
+    expect(shownView(real())).toEqual(real())
+    expect(teamUsed(real())).toBe(8 * GiB)
+    expect(teamDataBytesNow({ get: (k) => kept.get(k) ?? null, teamRoot: '/', statfs: () => s })).toBeNull()
+  })
+  test('a real disk filled by software still warns: the level is the worse of the plan and the disk', () => {
+    setPlanForTests(plan(5))
+    s = disk(5 * GiB, 4.5 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 100 * MiB, diskUsedBytes: 4.5 * GiB })
+    expect(shownView(real()).percent).toBe(2)
+    expect(shownLevel(real())).toBe('high')
+    // and the plan's side when it is the worse one
+    s = disk(80 * GiB, 10 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 4.9 * GiB, diskUsedBytes: 10 * GiB })
+    expect(shownLevel(real())).toBe('full')
+  })
+  test('the plan\'s limit on a larger disk counts the team\'s data: 10 GB of software is not over a 5 GB plan', () => {
+    setPlanForTests(plan(5))
+    setLimitsPlatformForTests('linux')
+    s = disk(80 * GiB, 10 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: GiB, diskUsedBytes: 10 * GiB })
+    expect(storageRoom(GiB)!.ok).toBe(true)
+    expect(storageRoom(0)!.freeBytes).toBe(4 * GiB)
+    expect(kept.get(GRACE_KEY) ?? null).toBeNull()
+    // the team's data goes over: the grace period starts
+    s = disk(80 * GiB, 14.8 * GiB)
+    expect(storageRoom(0)!.ok).toBe(true)
+    expect(kept.get(GRACE_KEY)).toBeString()
+    // the hard cap is 2x the plan of team data, not of the disk
+    expect(storageRoom(5.5 * GiB)!.ok).toBe(false)
+  })
+  test('the control plane\'s figure (admin.js cloud-status): the team\'s data with a plan and a measurement, else null', () => {
+    setPlanForTests(plan(5))
+    s = disk(20 * GiB, 2 * GiB)
+    const get = (k: string) => kept.get(k) ?? null
+    expect(teamDataBytesNow({ get, teamRoot: '/', statfs: () => s })).toBeNull()
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 7 * MiB, diskUsedBytes: 2 * GiB })
+    expect(teamDataBytesNow({ get, teamRoot: '/', statfs: () => s })).toBe(7 * MiB)
+    expect(teamDataBytesNow({ get, teamRoot: '/', statfs: () => { throw new Error('EIO') } })).toBeNull()
+  })
+})
+
 describe('the monitor and the API', () => {
   let h: Harness
   let owner: Client
@@ -313,6 +412,19 @@ describe('the monitor and the API', () => {
     expect(r.planDiskGiB).toBe(50)
     expect(r.plan).toBeUndefined()
     setPlanForTests(undefined)
+  })
+  test('a measurement keeps the team\'s data: team files, trash and the database, not the rest of the disk', async () => {
+    await getOps(h.ctx)!.storage.measure()
+    // no plan: the card is the real disk, as before
+    expect((await owner.call('GET', '/api/admin/storage')).usedBytes).toBe(10 * GiB)
+    // with a plan the card shows the team's data of the plan (the disk here says 10 GB used)
+    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    try {
+      const r = await owner.call('GET', '/api/admin/storage')
+      expect(r.totalBytes).toBe(5 * GiB)
+      expect(r.usedBytes).toBeGreaterThanOrEqual(500_000 + fs.statSync(path.join(h.ctx.config.dataDir, 'app.db')).size - 4096)
+      expect(r.usedBytes).toBeLessThan(10 * 1024 * 1024)
+    } finally { setPlanForTests(undefined) }
   })
   test('files of deleted chats and rooms (kept 30 days) are counted in the team files and shown as kept', async () => {
     const sys = path.join(h.ctx.config.teamRoot, '.system')
@@ -444,6 +556,9 @@ describe('the monitor and the API', () => {
     expect((await owner.try('DELETE', '/api/files?path=' + encodeURIComponent('shared/big.bin'))).status).toBe(200)
     await ops.storage.measure()
     expect(ops.storage.status().breakdown!.other).toBeGreaterThan(5 * GiB)
+    // the rest of this test drives the use by statfs alone: forget the team's data the measurement kept
+    db.query('DELETE FROM settings WHERE key = ?').run(TEAM_DATA_KEY)
+    configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s, now: () => now, store: { get: (k) => getSetting<string | null>(db, k) ?? null, set: (k, v) => setSetting(db, k, v) } })
 
     // the use drops: the regular check clears the state with no write; a new grace period tells again, after 24 h only
     s = disk(80 * GiB, 2 * GiB)

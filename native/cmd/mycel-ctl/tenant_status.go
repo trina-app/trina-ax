@@ -143,6 +143,9 @@ type appStatusPart struct {
 	CredentialsKey      *TenantKey    `json:"credentialsKey"`
 	// decoded on its own: a bad block is dropped, never the rest of the app's part
 	Onboarding json.RawMessage `json:"onboarding"`
+	// the bytes the plan counts (the team's data, server/src/system/storage.ts): reported as resources.diskUsed instead
+	// of statfs, so the software we install is not charged to the team. null: no plan or no measurement yet
+	TeamDataBytes *float64 `json:"teamDataBytes"`
 }
 
 var (
@@ -166,6 +169,7 @@ func (t *tenant) tenantStatus(onboarding bool) TenantStatus {
 		Overall: "unknown", Checks: []TenantCheck{}, AI: TenantAI{Claude: "none", Codex: "none"},
 	}
 	s.App = appHealth(t.in.Port, 3*time.Second)
+	var teamData *float64
 	adminArgs := []string{"cloud-status"}
 	if onboarding {
 		adminArgs = append(adminArgs, "--onboarding")
@@ -205,9 +209,11 @@ func (t *tenant) tenantStatus(onboarding bool) TenantStatus {
 			if onboarding {
 				s.Onboarding = parseOnboarding(a.Onboarding)
 			}
+			teamData = a.TeamDataBytes
 		}
 	}
 	s.Resources = machineResources(t.in.Base)
+	s.Resources.DiskUsed = diskUsedOf(s.Resources.DiskUsed, teamData)
 	s.Update = TenantUpdateState{Running: updateRunning(t.e.root(".update.lock"))}
 	return s
 }
@@ -297,6 +303,15 @@ func machineResources(base string) TenantResources {
 		r.DiskTotal, r.DiskUsed = total, used
 	}
 	return r
+}
+
+// diskUsedOf: resources.diskUsed is the team's data when the app reports it (a whole, non-negative number of bytes
+// below 2^53), else statfs used.
+func diskUsedOf(statfsUsed uint64, teamData *float64) uint64 {
+	if teamData == nil || *teamData < 0 || *teamData >= 1<<53 || *teamData != *teamData {
+		return statfsUsed
+	}
+	return uint64(*teamData)
 }
 
 // psiSome10: "some avg10=1.23 …" of a /proc/pressure file (0 without PSI).

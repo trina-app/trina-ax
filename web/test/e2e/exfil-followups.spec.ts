@@ -22,7 +22,7 @@ test('the address card: one sentence and the address, its choices as buttons, wh
   const card = page.getByTestId('ask-card')
   await expect(card).toHaveAttribute('data-origin', 'server')
   await expect(card).toHaveAttribute('data-kind', 'buttons')
-  await expect(card).toContainText('AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.')
+  await expect(card).toContainText('AI가 새 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.')
   // re-QA 12-03 #18: no paragraphs in the question, no radios and no second "답하기" button (a phone showed it disabled)
   await expect(card.getByTestId('ask-note')).toContainText('앞으로 모든 대화에서 example.co.kr의 다른 페이지도 묻지 않고 열어요')
   // the all-sites risk sentence stays in the question (every app that answers the card shows it)

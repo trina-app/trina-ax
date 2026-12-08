@@ -253,8 +253,10 @@ export class ChromeComputers {
     const link = linkOf(this.db, userId, linkId)
     const where = parseAppProfile(link?.app_profile)
     if (!link || !where) return 'no_app'
-    const [win] = this.windowsOfComputer(userId, where.computer)
-    if (!win) return 'no_app'
+    const wins = this.windowsOfComputer(userId, where.computer)
+    if (!wins.length) return 'no_app'
+    // the window reach() counted: one whose app can open it (an older window listed first would answer "too old")
+    const win = wins.find((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION)) ?? wins[0]!
     const note = (outcome: WakeOutcome | ChromeComputerOutcome | 'no_answer') =>
       audit(this.db, { actor: userId, action: 'chrome.profile_open', target: linkId, detail: { ...(o.via ? { via: o.via.kind, ...(o.via.kind === 'mcp' ? { grant: o.via.grantId } : { chat: o.via.chatId }) } : {}), browser: where.browser, outcome } })
     if (!this.allow(`wake\0${linkId}`, userId, COMPUTER_LIMITS.wakesPer10Min, 10 * 60_000)) { note('limited'); return 'limited' }

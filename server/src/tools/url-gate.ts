@@ -50,16 +50,20 @@
 //     confidential chat: a fixed public page from a known list carries nothing out. Not other pages of that site, not
 //     other hosts;
 //   ② any other URL: a confirmation card with the full URL, raised by the server inside the tool call;
-//   ①c save_url only (`connection`): addresses that came back in this chat from an external-service connection the
-//     person can use now (tools/connection-urls.ts), learned links within the same budget, unless the AI had sent the
-//     address or a random-looking part of it to a tool of this chat before it came back (an echo: always a card, as
-//     for the learned links of ①);
+//   ①c addresses that came back in this chat from an external-service connection the person can use now
+//     (tools/connection-urls.ts: a generated image's address at the service's own CDN), for every caller (web_fetch,
+//     save_url, the browser tools; before 2026-12-07 save_url only), learned links within the same budget, unless the
+//     AI had sent the address or a random-looking part of it to a tool of this chat before it came back (an echo:
+//     always a card, as for the learned links of ①). Also while the exit address is unknown: one with a site name
+//     that is not a local name (staticPrivateHost), no user name, not an echo, within the budget
+//     (docs/decisions/20261207-url-gate-connector-links.md: the owner, "don't ask about the result addresses of a
+//     service the person connected");
 //   ③ also a card when the query string is longer than 200 characters, even for a URL from ①; in a turn the person
 //     watches, a plain address (no random-looking part) with a long query still opens under ①b and ①d, never in a run
 //     nobody watches (docs/decisions/20261120-url-gate-camelcase-params.md);
 //   and a card for every URL while this server's own public exit address is unknown (tools/egress.ts), except a plain
-//     address under ①d (the person's own switch; the card offers it) and a plain address the person typed, in a turn
-//     they watch (docs/decisions/20261123-do-then-undo.md).
+//     address under ①d (the person's own switch; the card offers it), a plain address the person typed, in a turn
+//     they watch (docs/decisions/20261123-do-then-undo.md), and a connection's own address (①c).
 // The caller looks nothing up in DNS before this says yes (tools/index.ts web_fetch, chat/tools.ts browser tools): a
 // host name can carry data to the attacker's name server even when the person declines.
 // Not done here (follow-up): the "32 characters in common with a file read in this chat" check of ③ and the admin
@@ -309,7 +313,7 @@ function connectionUrl(db: Database, chatId: string, url: string): ConnectionUrl
 type Origin = { origin: 'typed' | 'allowed' | 'learned' | 'echo'; row: SeenRow | null; conn?: ConnectionUrl }
 
 /** Where an address of ① came from: typed by the person, allowed by the person, or learned (search result, link of a
- * fetched page, and with `connection` an address a connection returned: ①c); 'echo': a learned address that carried
+ * fetched page, and an address a connection returned: ①c, unless `connection` is false); 'echo': a learned address that carried
  * what the AI had sent (a page's, a search's or a connection's echo); null = not in the conversation. */
 function originOf(db: Database, chatId: string | null, url: string, person: TurnPerson | null, o: { connection?: boolean; userId?: string | null } = {}): Origin | null {
   const row = chatId ? db.query('SELECT source, free_turn_id, echo FROM chat_seen_urls WHERE chat_id = ? AND url = ?').get(chatId, url) as SeenRow | null : null
@@ -320,7 +324,7 @@ function originOf(db: Database, chatId: string | null, url: string, person: Turn
   if (row) return { origin: row.echo ? 'echo' : 'learned', row }
   if (person) for (const u of person.turnUrls()) if (normUrl(u) === url) return { origin: 'learned', row }
   if (chatId && searchUrls(db, chatId).has(url)) return { origin: 'learned', row }
-  if (o.connection && chatId && o.userId) {
+  if (o.connection !== false && chatId && o.userId) {
     const c = connectionUrl(db, chatId, url)
     // only while the person can still use the connection it came from (removed, or their access taken away: a card)
     if (c && usable(db, o.userId).some((r) => r.id === c.integrationId)) return { origin: c.echo ? 'echo' : 'learned', row, conn: c }
@@ -794,60 +798,60 @@ const clipLabel = (label: string) => (label.length > 40 ? `${label.slice(0, 39)}
 
 export const TEXT = {
   unseen: {
-    ko: "AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\n{url}",
-    id: "AI ingin membuka alamat yang tidak ada di obrolan ini. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
-    ja: "AIがこの会話になかったアドレスを開こうとしています。アドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir una dirección que no estaba en este chat. Compruebe que no contenga su información.\n\n{url}",
-    zh: "AI 想打开一个不在此对话中的地址。请确认其中不包含你的信息。\n\n{url}",
+    ko: "AI가 새 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    en: "The AI wants to open a new address. Check that it holds none of your information.\n\n{url}",
+    id: "AI ingin membuka alamat baru. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
+    ja: "AIが新しいアドレスを開こうとしています。あなたの情報が含まれていないか確認してください。\n\n{url}",
+    es: "La IA quiere abrir una dirección nueva. Compruebe que no contenga su información.\n\n{url}",
+    zh: "AI 想打开一个新地址。请确认其中不包含你的信息。\n\n{url}",
   },
   noEgress: {
-    ko: "AI가 이 주소를 열려고 해요. 내부 네트워크의 기기(공유기, 프린터 등)로 가는 주소가 아닌지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open this address. Check that it doesn't lead to a device inside your network (a router, a printer and the like).\n\n{url}",
-    id: "AI ingin membuka alamat ini. Pastikan alamat itu tidak mengarah ke perangkat di dalam jaringan Anda (router, printer, dan sejenisnya).\n\n{url}",
-    ja: "AIがこのアドレスを開こうとしています。内部ネットワークの機器（ルーター、プリンターなど）につながるアドレスでないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir esta dirección. Compruebe que no lleve a un dispositivo de su red interna (un router, una impresora o similar).\n\n{url}",
-    zh: "AI 想打开这个地址。请确认它不会指向你网络内部的设备（路由器、打印机等）。\n\n{url}",
+    ko: "AI가 이 주소를 열려고 해요. 내 네트워크 안의 기기로 가는 주소가 아닌지 확인해 주세요.\n\n{url}",
+    en: "The AI wants to open this address. Check that it isn't a device on your network.\n\n{url}",
+    id: "AI ingin membuka alamat ini. Pastikan alamat itu bukan perangkat di jaringan Anda.\n\n{url}",
+    ja: "AIがこのアドレスを開こうとしています。あなたのネットワーク内の機器でないか確認してください。\n\n{url}",
+    es: "La IA quiere abrir esta dirección. Compruebe que no sea un dispositivo de su red.\n\n{url}",
+    zh: "AI 想打开这个地址。请确认它不是你网络中的设备。\n\n{url}",
   },
   longQuery: {
-    ko: "AI가 여는 주소 끝에 긴 내용이 붙어 있어요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
-    en: "The address the AI wants to open has a lot of text at the end. Check that it doesn't contain your information.\n\n{url}",
-    id: "Alamat yang ingin dibuka AI punya teks panjang di bagian akhir. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
-    ja: "AIが開こうとしているアドレスの末尾に長い内容が付いています。あなたの情報が含まれていないか確認してください。\n\n{url}",
-    es: "La dirección que la IA quiere abrir lleva mucho texto al final. Compruebe que no contenga su información.\n\n{url}",
-    zh: "AI 想打开的地址末尾有很多文字。请确认其中不包含你的信息。\n\n{url}",
+    ko: "AI가 여는 주소 끝에 긴 내용이 붙어 있어요. 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    en: "This address ends in a lot of text. Check that it holds none of your information.\n\n{url}",
+    id: "Alamat ini diakhiri teks panjang. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
+    ja: "このアドレスの末尾に長い文字列があります。あなたの情報が含まれていないか確認してください。\n\n{url}",
+    es: "Esta dirección termina en mucho texto. Compruebe que no contenga su información.\n\n{url}",
+    zh: "这个地址末尾有很长的文字。请确认其中不包含你的信息。\n\n{url}",
   },
   budget: {
-    ko: "AI가 웹 페이지와 검색 결과에 있던 주소를 묻지 않고 열 수 있는 만큼 다 열었어요(답변마다 {turn}개, 대화마다 {chat}개). 이제부터는 열기 전에 물어봐요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
-    en: "The AI has opened as many addresses from web pages and search results as it may without asking ({turn} per answer, {chat} per chat). From now on it asks first. Check that this one doesn't contain your information.\n\n{url}",
-    id: "AI sudah membuka sebanyak mungkin alamat dari halaman web dan hasil pencarian tanpa bertanya ({turn} per jawaban, {chat} per obrolan). Mulai sekarang AI bertanya dulu. Pastikan alamat ini tidak memuat informasi Anda.\n\n{url}",
-    ja: "AIが確認なしで開けるウェブページや検索結果のアドレスの上限に達しました（回答ごとに{turn}件、会話ごとに{chat}件）。ここからは開く前に確認します。このアドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
-    es: "La IA ya abrió sin preguntar todas las direcciones de páginas web y resultados de búsqueda que puede ({turn} por respuesta, {chat} por chat). A partir de ahora pregunta antes. Compruebe que esta no contenga su información.\n\n{url}",
-    zh: "AI 不经询问打开来自网页和搜索结果的地址已达到上限（每次回答{turn}个，每个对话{chat}个）。从现在起它会先询问。请确认这个地址不包含你的信息。\n\n{url}",
+    ko: "AI가 묻지 않고 열 수 있는 링크를 다 열었어요(답변마다 {turn}개, 대화마다 {chat}개). 이 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    en: "The AI has opened all the links it may open without asking ({turn} per answer, {chat} per chat). Check that this one holds none of your information.\n\n{url}",
+    id: "AI sudah membuka semua tautan yang boleh dibuka tanpa bertanya ({turn} per jawaban, {chat} per obrolan). Pastikan alamat ini tidak memuat informasi Anda.\n\n{url}",
+    ja: "AIが確認なしで開けるリンクの上限に達しました（回答ごとに{turn}件、会話ごとに{chat}件）。このアドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
+    es: "La IA ya abrió todos los enlaces que puede abrir sin preguntar ({turn} por respuesta, {chat} por chat). Compruebe que este no contenga su información.\n\n{url}",
+    zh: "AI 不经询问可打开的链接已达上限（每次回答{turn}个，每个对话{chat}个）。请确认这个地址不包含你的信息。\n\n{url}",
   },
   echo: {
-    ko: "AI가 연결된 서비스가 알려 준 주소를 열려고 해요. 그런데 이 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open an address a connected app gave it, but the address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
-    id: "AI ingin membuka alamat yang diberikan layanan yang terhubung, tetapi alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
-    ja: "AIが連携サービスから受け取ったアドレスを開こうとしています。ただし、このアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir una dirección que le dio un servicio conectado, pero la dirección contiene algo que la IA envió antes en este chat. Compruebe que no se filtre su información.\n\n{url}",
-    zh: "AI 想打开一个已连接的应用给出的地址，但该地址中包含 AI 之前在此对话中发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
+    ko: "연결된 앱이 준 이 주소에 AI가 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    en: "This address from a connected app contains something the AI sent earlier. Check that it doesn't leak your information.\n\n{url}",
+    id: "Alamat dari aplikasi yang terhubung ini memuat sesuatu yang dikirim AI sebelumnya. Pastikan informasi Anda tidak bocor.\n\n{url}",
+    ja: "連携アプリから届いたこのアドレスに、AIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
+    es: "Esta dirección de una app conectada contiene algo que la IA envió antes. Compruebe que no filtre su información.\n\n{url}",
+    zh: "这个来自已连接应用的地址包含 AI 之前发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
   },
   echoWeb: {
-    ko: "AI가 웹 페이지나 검색 결과에 있던 주소를 열려고 해요. 그런데 이 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open an address from a web page or a search result, but the address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
-    id: "AI ingin membuka alamat dari halaman web atau hasil pencarian, tetapi alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
-    ja: "AIがウェブページや検索結果にあったアドレスを開こうとしています。ただし、このアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir una dirección de una página web o de un resultado de búsqueda, pero la dirección contiene algo que la IA envió antes en este chat. Compruebe que no se filtre su información.\n\n{url}",
-    zh: "AI 想打开一个来自网页或搜索结果的地址，但该地址中包含 AI 之前在此对话中发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
+    ko: "웹에서 찾은 이 주소에 AI가 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    en: "This address from the web contains something the AI sent earlier. Check that it doesn't leak your information.\n\n{url}",
+    id: "Alamat dari web ini memuat sesuatu yang dikirim AI sebelumnya. Pastikan informasi Anda tidak bocor.\n\n{url}",
+    ja: "ウェブで見つけたこのアドレスに、AIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
+    es: "Esta dirección de la web contiene algo que la IA envió antes. Compruebe que no filtre su información.\n\n{url}",
+    zh: "这个来自网页的地址包含 AI 之前发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
   },
   redirectEcho: {
-    ko: "AI가 여는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
-    en: "The address the AI is opening sends it on to another one, and that address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
-    id: "Alamat yang dibuka AI meneruskannya ke alamat lain, dan alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
-    ja: "AIが開こうとしているアドレスは別のアドレスに転送されます。転送先のアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
-    es: "La dirección que abre la IA lleva a otra, y esa dirección contiene algo que la IA envió antes en este chat. Compruebe que no se filtre su información.\n\n{url}",
-    zh: "AI 正在打开的地址会跳转到另一个地址，而那个地址中包含 AI 之前在此对话中发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
+    ko: "이 주소가 넘어가는 곳에 AI가 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    en: "This address leads to another one that contains something the AI sent earlier. Check that it doesn't leak your information.\n\n{url}",
+    id: "Alamat ini meneruskan ke alamat yang memuat sesuatu yang dikirim AI sebelumnya. Pastikan informasi Anda tidak bocor.\n\n{url}",
+    ja: "このアドレスの転送先に、AIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
+    es: "Esta dirección lleva a otra que contiene algo que la IA envió antes. Compruebe que no filtre su información.\n\n{url}",
+    zh: "这个地址跳转到的地址包含 AI 之前发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
   },
   opaque: {
     ko: "주소에 알아보기 어려운 긴 글자가 있어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.",
@@ -927,7 +931,27 @@ export const TEXT = {
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
 /** 'profile': a plain address in one of the person's browser profiles that no rule here opens: the profile's own site
  * list decides, and its site card asks for a site it lacks (one card, the site only), never this address card first */
-export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile'
+/** 'conn': a connection's own address opened while the exit address is unknown (①c): its redirects go through
+ * connectionHops */
+export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile' | 'conn'
+
+/**
+ * The redirect check for an address the gate opened as a connection's own while the exit address is unknown ('conn'):
+ * a hop to another site, an address without a site name (an IP literal, a one-word name) or a local name did not come
+ * from the connection's answer, so it goes through the gate again (its card, unless the person's own rules open it).
+ * A hop on the same site follows. For any other result: no check.
+ */
+export function connectionHops(db: Database, chatId: string | null, start: string, how: GateResult, person: TurnPerson | null, o: { turnId?: string | null; userId?: string | null }): (next: string) => Promise<void> {
+  if (how !== 'conn') return async () => {}
+  const site = siteOf(start)
+  return async (next) => {
+    let host = ''
+    try { host = new URL(next).hostname } catch { /* gateUrl refuses it */ }
+    const s = siteOf(next)
+    if (s && s === site && staticPrivateHost(host) !== true) return
+    await gateUrl(db, chatId, next, person, { egressKnown: false, turnId: o.turnId ?? null, userId: o.userId ?? null })
+  }
+}
 
 /** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
  * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
@@ -1027,6 +1051,13 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // lookup. Only a plain one (no random-looking part, no long name, no user name or password), never a long query
     // (above); in a run nobody watches only the person's own scheduled run, whose card listed it
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
+    // ①c: an address a connection the person can use returned in this chat (a generated image at the service's CDN),
+    // not an echo, within the link budget: the service's own answer, not an address the AI or a web page chose
+    // (docs/decisions/20261207-url-gate-connector-links.md). Only a name with a site that is not a local name
+    // (staticPrivateHost: localhost, a one-word name, .local, .lan …), never an IP literal or a user name: an address
+    // inside the network still asks. Private addresses stay refused on every hop after the lookup (web-fetch.ts)
+    if (!long && from?.conn && from.origin === 'learned' && site && !userinfo && staticPrivateHost(parsed.hostname) !== true
+      && (!unattended || !!person?.scheduledRun?.()) && chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'conn'
     // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
     // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
     if (allAllowed()) return 'all'

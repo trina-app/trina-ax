@@ -749,6 +749,13 @@ func TestTenantStatus(t *testing.T) {
 	if len(res) != 7 || res["diskTotal"].(float64) <= 0 {
 		t.Fatalf("resources %v", res)
 	}
+	// the bytes the plan counts: the app's teamDataBytes becomes resources.diskUsed, never a field of its own
+	f.adminOut["cloud-status"] = `{"overall":"ok","teamDataBytes":12345}`
+	code, out, _ = tb.tctl("", "status", "--json")
+	s = jsonOf(t, out)
+	if res := s["resources"].(map[string]any); code != 0 || res["diskUsed"] != float64(12345) || s["teamDataBytes"] != nil || strings.Contains(out, "teamDataBytes") {
+		t.Fatalf("teamDataBytes: %d %s", code, out)
+	}
 	// admin.js does not answer (server account broken): still a valid status with the app's part unknown
 	f.adminErr = os.ErrPermission
 	code, out, _ = tb.tctl("", "status", "--json")
@@ -1042,5 +1049,20 @@ func TestTenantMicrosoftAppVectors(t *testing.T) {
 	}
 	if n < 8 {
 		t.Fatalf("only %d microsoft-app-set vectors", n)
+	}
+}
+
+// diskUsed: the team's data when the app reports a usable number, else statfs.
+func TestDiskUsedOf(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	nan := 0.0
+	nan = nan / nan
+	for _, c := range []struct {
+		in   *float64
+		want uint64
+	}{{nil, 900}, {f(0), 0}, {f(1.5e9), 1500000000}, {f(-1), 900}, {f(1 << 53), 900}, {&nan, 900}} {
+		if got := diskUsedOf(900, c.in); got != c.want {
+			t.Fatalf("%v: %d, want %d", c.in, got, c.want)
+		}
 	}
 }

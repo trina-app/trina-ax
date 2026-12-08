@@ -37,7 +37,7 @@ import { registerScheduleTools, SCHEDULE_TOOL_NAMES } from './schedules'
 import { registerDriveTools, DRIVE_TOOL_NAMES } from './drive'
 import { saveConnectorFile, SAVE_CONNECTOR_FILE_DESCRIPTION } from './save-connector-file'
 import { registerFileMoveTools, FILE_MOVE_TOOL_NAMES } from './file-moves'
-import { extractUrls, gateUrl, rememberUrls, TEXT as GATE_TEXT, type WebPageFailure } from './url-gate'
+import { connectionHops, extractUrls, gateUrl, rememberUrls, TEXT as GATE_TEXT, type WebPageFailure } from './url-gate'
 import { redirectGuard, webEcho } from './connection-urls'
 import { acceptLanguage, precheckTarget, webFetch, wrapExternal, type FetchOptions } from './web-fetch'
 import { renderPage } from './page-render'
@@ -421,11 +421,16 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
         }, { userId: t.user.id })
         // a turn with a narrower scope (a company profile draft) keeps every redirect hop inside it too
         const scope = t.person?.scope
-        const onRedirect = scope ? async (next: string) => {
-          const no = scope(next)
-          if (no) { why = 'off_site'; hop = next; throw new ToolError(`the page redirected outside what this chat may open: ${no}`) }
+        // a connection's own address opened while the exit address is unknown: a hop off its site asks like any address
+        const connHops = connectionHops(ctx.db, chatId, a.url, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id })
+        const onRedirect = async (next: string) => {
+          if (scope) {
+            const no = scope(next)
+            if (no) { why = 'off_site'; hop = next; throw new ToolError(`the page redirected outside what this chat may open: ${no}`) }
+          }
+          await connHops(next)
           await redirects.check(next)
-        } : redirects.check
+        }
         const r = await webFetch(a.url, { acceptLanguage: acceptLanguage(t.person?.locale ?? teamDefaultLocale(ctx.db)), ...o.fetch, blockedIps, maxChars: a.maxChars, offset: a.offset, pdftotext: ctx.engineConfig.pdftotext, onRedirect,
           // an Office file or a table from the web: read like a team file's text, the text layer only (no OCR of a stranger's file)
           extract: (name, bytes) => extractText(name, bytes, { pandoc: ctx.engineConfig.pandoc, pdftotext: ctx.engineConfig.pdftotext, ocr: ctx.engineConfig.ocr, quarantine: ctx.files.quarantine, textLayerOnly: true }, t.signal), ...(t.person?.pages?.wantsHtml ? { keepHtml: true } : {}),

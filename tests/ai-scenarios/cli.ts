@@ -37,7 +37,7 @@ const ROOT = path.resolve(import.meta.dir, '../..')
 const HOME = path.resolve(process.env.AISCEN_HOME ?? path.join(os.homedir(), '.trina-aiscen'))
 const PORT = Number(process.env.AISCEN_PORT ?? 19871)
 /** the server's own local relay: how a dev server learns its public exit address (server/src/main.ts). Without it
- * every web address the AI opens gets the "device inside your network" card, which no real install shows. */
+ * every web address the AI opens gets the "a device on your network" card, which no real install shows. */
 const RELAY_PORT = Number(process.env.AISCEN_RELAY_PORT ?? 19872)
 const BASE = `http://127.0.0.1:${PORT}`
 const DATA = path.join(HOME, 'data')

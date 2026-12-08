@@ -13,7 +13,8 @@ import { PRODUCT } from '@mycel/shared'
 import { zonedParts, zonedToUtc } from '../system/time-zone'
 import { linkOf } from './store'
 import type { ChromeLinks } from './links'
-import type { ChromeProfile } from './profiles'
+import { notConnectedFix, profileWhere, wakeNote, type ChromeProfile } from './profiles'
+import type { WakeOutcome } from './computer'
 
 export const HISTORY_TOOL = 'search_browser_history'
 const APP = PRODUCT.displayName
@@ -187,6 +188,10 @@ export interface HistoryRun {
   denied?: Set<string>
   /** once a profile answered with its history, how long the quiet pass still waits for the others (default 2 s) */
   graceMs?: number
+  /** a closed profile this search needs: the person's desktop app opens it, as for a browser call (chrome/computer.ts
+   * wake, bounded by its own limits, with the caller's stop signal and audit; docs/decisions/20261207-browser-two-states.md).
+   * Absent: a closed profile is not searched. */
+  wake?: (linkId: string) => Promise<WakeOutcome>
 }
 
 /** after the first profile answered with its history, the others get this long: a silent profile (asleep, slow, a
@@ -211,14 +216,43 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     const p = linked.find((x) => x.linkId === asked) ?? (byName.length === 1 ? byName[0] : undefined) ?? (byMail.length === 1 ? byMail[0] : undefined)
     if (!p) return fail(byName.length > 1 ? `Several browser profiles are named "${byName[0]!.label}": pass the id of the one you mean (${byName.map((x) => x.linkId).join(', ')}).` : `No browser profile named "${asked.slice(0, 80)}". The user's profiles: ${linked.map((x) => `"${x.label}"`).join(', ')}.`, 'unknown profile')
     targets = [p]
-  } else targets = linked.filter((p) => run.chrome.online(p.linkId))
+  } else {
+    targets = linked.filter((p) => run.chrome.online(p.linkId))
+    // none online: a connected one opens by itself as for a browser call (chrome/profiles.ts pickProfile): the only one on
+    // this computer; several (or only on another computer): the AI names one; none: each one's reason
+    if (!targets.length && run.wake) {
+      // a profile with history search off is never opened or offered for it (it would only say "off")
+      const historyOn = (p: ChromeProfile) => linkOf(run.db, run.userId, p.linkId)?.history_off !== 1
+      const near = linked.filter((p) => p.opens && p.here !== false && historyOn(p))
+      const openable = linked.filter((p) => p.opens && historyOn(p))
+      const off = linked.filter((p) => p.opens && !historyOn(p))
+      if (near.length === 1) targets = near
+      // only ones with it off: each says so below (never opened)
+      else if (!openable.length && off.length) targets = off
+      else if (openable.length) return fail(`The user's connected browser profiles (${openable.map((p) => `"${profileWhere(p)}"`).join(', ')}) are not in use yet: pass \`profile\` with the one to search (it opens by itself).`, 'which one')
+      else {
+        const why = linked.filter((p) => p.notConnected).slice(0, 3).map((p) => ` "${p.label}": ${notConnectedFix(p.notConnected!)}.`).join('')
+        if (why) return fail(`None of the user's browser profiles is connected now.${why}`, 'none open')
+      }
+    }
+  }
   const notes: string[] = []
   const usable: ChromeProfile[] = []
   for (const p of targets) {
     const row = linkOf(run.db, run.userId, p.linkId)
     if (!row) continue
     if (row.history_off === 1) { notes.push(`The user turned history search off for the profile "${p.label}" (Settings › AI browser › that profile). Do not ask them to turn it on unless they ask how.`); continue }
-    if (!run.chrome.online(p.linkId)) { notes.push(`The profile "${p.label}" is not open now: tell the user to open that browser profile, or search another one.`); continue }
+    if (!run.chrome.online(p.linkId)) {
+      // not connected (docs/decisions/20261207-browser-two-states.md): the one thing to tell the user, never "open it"
+      if (p.notConnected) { notes.push(`The profile "${p.label}" is not connected now: ${notConnectedFix(p.notConnected)}.`); continue }
+      if (!run.wake) { notes.push(`The profile "${p.label}" is not open now: tell the user to open that browser profile, or search another one.`); continue }
+      // the person just said no there: no window opens for a search that would not ask them
+      if (run.denied?.has(p.linkId)) { notes.push(`History search is not allowed in the profile "${p.label}": the user said no or did not answer its window a moment ago. Do not ask again now; they can allow it the next time they ask.`); continue }
+      // connected but closed: the person's desktop app opens it, then it is searched
+      const w = await run.wake(p.linkId)
+      if (w === 'stopped' || run.signal?.aborted) return fail('Cancelled.', 'cancelled')
+      if (w !== 'online') { notes.push(`The profile "${p.label}" is not connected now.${wakeNote(w)}`); continue }
+    }
     if (!run.chrome.historyReady(p.linkId)) { notes.push(`The ${APP} extension in the profile "${p.label}" is too old to search history. It updates itself from the Chrome Web Store; the user can also press Update on chrome://extensions (Developer mode).`); continue }
     usable.push(p)
   }

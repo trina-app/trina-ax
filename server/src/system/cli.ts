@@ -101,6 +101,7 @@ import { rekeyDrive } from '../integrations/google-drive/rekey'
 import { googleBrokerKey } from '../integrations/google-drive/broker'
 import { rekeyCredentials } from '../credentials/rekey'
 import { cloudIdle, cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedSpeechKey } from './cloud-tenant'
+import { configurePlan } from './limits'
 import { createResetLink } from '../auth/accounts'
 import { clearRecoveryLock, resetLinkRefused } from '../admin/handover'
 import { authOf, installAuth } from '../auth/service'
@@ -348,6 +349,8 @@ export async function main(argv: string[]): Promise<number> {
     // the hosted service's tenant commands that need the app (system/cloud-tenant.ts, run by mycel-ctl)
     case 'cloud-status': {
       const { db, mgr } = backups()
+      // the plan decides whether the team's data or statfs is reported (system/storage.ts teamDataBytesNow)
+      configurePlan({ file: layout.planFile })
       // --onboarding: add the team's first days (mycel-ctl status --json --onboarding; counted only when asked)
       try { out(cloudStatus({ db, config: cfg, dataDir: cfg.dataDir, statusDir: layout.statusDir, secretsDir: layout.secretsDir, backups: mgr.metas(), onboarding: args.includes('--onboarding') })) } finally { db.close() }
       return 0
@@ -418,8 +421,10 @@ export async function main(argv: string[]): Promise<number> {
       const r = arg(args, '--recipient')
       if (!r) throw new Error('credentials-escrow-out needs --recipient age1…')
       const res = await credentialsEscrowOut(layout.secretsDir, r)
-      // no key yet: nothing was copied
-      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, { event: 'hosting.key_copied', source: `credentials-key-v${res.keyVersion}` })
+      // no key yet: nothing was copied. The control plane takes this copy of every hosted team on day one (and after a
+      // rekey), so it is routine setup: an activity-log line only, no Inbox notice (launch QA 2026-12-07,
+      // docs/decisions/20261207-key-escrow-no-bell.md)
+      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, null)
       out(res)
       return 0
     }
@@ -480,10 +485,10 @@ export async function main(argv: string[]): Promise<number> {
 
 /**
  * The hosting service took a copy of something that is the team's (QA TC-348): the AI connections' key, a full export
- * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the key and
- * the export, a notice to the owners (Inbox, shown always). The notice's source is the audit row, or for the key its
- * version: the same key copied again (a retried job) is one notice, a new key after a rekey is told again. Called after
- * the copy was made, and never fails the command: the export's passphrase is printed only once, after this.
+ * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the export
+ * only, a notice to the owners (Inbox, shown always; its source is the audit row). The key copy and the daily backup
+ * are routine hosting work and give no notice. Called after the copy was made, and never fails the command: the
+ * export's passphrase is printed only once, after this.
  */
 async function hostingCopied(cfg: AppConfig, dbFile: string, action: 'hosting.key_escrow' | 'hosting.export' | 'hosting.offsite_backup', detail: Record<string, unknown>, notice: { event: HostingNoticeEvent; source?: string } | null): Promise<void> {
   try {

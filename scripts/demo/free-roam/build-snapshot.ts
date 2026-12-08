@@ -374,6 +374,26 @@ export async function verifySnapshot(base: string, content: DemoContent, log: (s
   }
 }
 
+/** Where each language's visitors mostly are: the story's clock is set for that zone (storyNow). */
+const STORY_ZONE: Record<string, string> = { en: 'America/New_York', es: 'America/Mexico_City', ko: 'Asia/Seoul', ja: 'Asia/Tokyo', zh: 'Asia/Shanghai', id: 'Asia/Jakarta' }
+/**
+ * The story's "now" (every seeded message, chat and mail is dated minutes before it): the build time when that is a
+ * working afternoon in the language's zone (13:00 to 18:00), else the last 17:30 there before it. The nightly build runs
+ * at 05:00 Seoul time, so a Korean copy's team wrote at 1 to 4 in the night (demo QA 12-07); now it wrote between about
+ * 13:30 and 17:30. The snapshot's own time (manifest, the checks) stays the build time.
+ */
+export function storyNow(locale: string, builtAt: number): number {
+  const zone = STORY_ZONE[locale]
+  if (!zone) return builtAt
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(builtAt))
+  const h = Number(parts.find((p) => p.type === 'hour')?.value), m = Number(parts.find((p) => p.type === 'minute')?.value)
+  const minutes = h * 60 + m
+  if (minutes >= 13 * 60 && minutes <= 18 * 60) return builtAt
+  // back to 17:30 there: today's when it is later than that, else yesterday's (whole minutes; the seconds stay)
+  const back = minutes > 17 * 60 + 30 ? minutes - (17 * 60 + 30) : minutes + 24 * 60 - (17 * 60 + 30)
+  return builtAt - back * 60_000
+}
+
 export interface BuildOptions { content: string; locale: string; out: string; name?: string; verify?: boolean; log?: (s: string) => void; now?: number }
 
 /** Build one snapshot; returns its folder (<out>/<locale>/<name>). */
@@ -407,6 +427,7 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
     // the owner's password lives only in this process: the snapshot never holds it, and nobody signs in as the owner
     const ownerPassword = crypto.randomBytes(24).toString('base64url')
     const now = o.now ?? Date.now()
+    const storyAt = storyNow(o.locale, now)
     const inst = await startInstance(base)
     try {
       let setupToken: string | null = null
@@ -416,14 +437,14 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
       if (!setupToken) throw new Error('the new server wrote no setup token')
       const seeded = await seedDemo({ baseUrl: inst.url, setupToken, company: content.seed, ownerPassword, locale: content.company.locale, log: (s) => log(s) })
       log(`seeded: ${seeded.people.length} people, ${seeded.files.length} files`)
-      const story = await seedStoryState({ baseUrl: inst.url, content, ownerPassword, now, log })
+      const story = await seedStoryState({ baseUrl: inst.url, content, ownerPassword, now: storyAt, log })
       log(`story: ${Object.keys(story.rooms).length} rooms, ${Object.keys(story.chats).length} chats, ${story.connections.length} connections`)
       // the team's default model is pinned: with the stand-in's connection kind a turn nobody chose a model for would
       // start on Opus (server/src/engine/claude.ts, that kind's default); the demo gate's model pin sends Sonnet anyway
       const owner = await ownerClient(inst.url, content.company.owner.username, ownerPassword)
       await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL, defaultEffort: 'quick' } }) // 빠르게: lighter answers, more visitors per day
       log(`team default model: ${SNAPSHOT_MODEL}`)
-      writeFakesAt(content.dir, content.fakes, path.join(base, SNAPSHOT_FAKES), now)
+      writeFakesAt(content.dir, content.fakes, path.join(base, SNAPSHOT_FAKES), storyAt)
     } catch (e) {
       if (e instanceof ApiError) log(`the server said: ${JSON.stringify(e.body).slice(0, 400)}`)
       log(inst.output().slice(-2000))
@@ -439,7 +460,7 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
       codeVersion: codeVersion(), locale: o.locale, createdAt: new Date(now).toISOString(), config: SNAPSHOT_CONFIG, demoFile: SNAPSHOT_DEMO_FILE,
       content: { id: content.company.id, hash: contentHash(contentDir) }, git: gitHead(), checks: null,
     }
-    if (o.verify !== false) manifest.checks = await verifySnapshot(base, content, log, { builtAt: now, ...(o.content === 'steepling' ? { floors: STEEPLING_FLOORS } : {}) })
+    if (o.verify !== false) manifest.checks = await verifySnapshot(base, content, log, { builtAt: storyAt, ...(o.content === 'steepling' ? { floors: STEEPLING_FLOORS } : {}) })
 
     // into place: the gate takes <out>/<locale>/<name>/{manifest.json, base/}
     const staging = path.join(work, 'snapshot')

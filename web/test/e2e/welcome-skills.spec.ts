@@ -69,7 +69,7 @@ test('the setup walk: the skills step offers only the skills Trina prepared; one
   await expect(page.getByTestId('welcome-progress')).toContainText('5/5 팀원 초대')
   await page.getByTestId('invite-step-done').click()
   // 준비 끝났어요, once: the steps summed up (내 스킬 done with the skill that went in), no first result; 내 설정 시작 → Home
-  await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+  await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
   await expect(page.getByTestId('welcome-done-make')).toHaveCount(0)
   await expect(page.locator('[data-testid="welcome-done-row"][data-step="skills"]')).toHaveAttribute('data-state', 'done')
   await page.getByTestId('welcome-done-home').click()

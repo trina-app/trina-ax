@@ -21,8 +21,15 @@
 // cap of 2x the plan's bytes applies at all times. The real-disk check above still applies. When usage drops under the
 // limit writes work again at once. The grace state itself clears only under 80% of the plan's bytes, so a small dip
 // (a backup prune, a temporary file) does not give a new 7 days; an upgrade clears it too, because the cap rises.
-// Local backups count in `used`, so a full backup stops when the plan leaves no room for it (system/backup.ts), as on a
-// real disk of that size.
+//
+// With a plan, `used` is the team's data, not the disk (docs/decisions/20261207-storage-counts-team-data.md): the
+// team folder (with the AI chats' files and the files kept 30 days), the files in conversations, the folder sync's
+// history, file versions, the trash and the database file. The software we install (app versions, engines, root
+// binaries), models, local backups and the OS are ours and are not charged: a new Free team used to show 1.9 GB of
+// 5 GB with no files. The hourly measurement keeps team data and the disk's used bytes at that moment (TEAM_DATA_KEY);
+// in between, team data = that value + what the disk's use changed since (a new upload counts at once). Until the
+// first measurement, and without a plan (a Mac, self-hosted), `used` is statfs as before. The real disk's reserve
+// applies all the same, and the level shown is the worse of the plan's view and the real disk.
 //
 // What uses the space (Admin > System) is measured 5 minutes after start and then hourly, walking the folders with a
 // pause every 1000 entries: team (the team folder without .system, with the AI chats' files and the files of deleted
@@ -59,6 +66,9 @@ export const GRACE_KEY = 'system.storageOverSince'
 export const GRACE_TOLD_KEY = 'system.storageGraceToldAt'
 export const GRACE_MS = 7 * 24 * 3600_000
 export const HARD_CAP_FACTOR = 2
+/** the last measurement of the team's data: { at, teamBytes, diskUsedBytes } (diskUsedBytes: statfs used then) */
+export const TEAM_DATA_KEY = 'system.storageTeamData'
+export interface TeamDataMark { at: string; teamBytes: number; diskUsedBytes: number }
 
 export interface StatFs { bsize: number | bigint; blocks: number | bigint; bfree: number | bigint; bavail: number | bigint }
 export interface Snapshot { totalBytes: number; freeBytes: number; usedBytes: number; percent: number }
@@ -115,6 +125,8 @@ export interface GuardStore { get(key: string): string | null; set(key: string, 
 interface GuardConf { root: string; statfs: (p: string) => StatFs; enforce: () => boolean; store: GuardStore; now: () => number }
 let guard: GuardConf | null = null
 let cached: { at: number; s: Snapshot } | null = null
+/** TEAM_DATA_KEY as last read or written (undefined: not read yet) */
+let mark: TeamDataMark | null | undefined
 
 function memoryStore(): GuardStore {
   const m = new Map<string, string>()
@@ -126,6 +138,38 @@ function memoryStore(): GuardStore {
 export function configureStorageGuard(c: { root: string; statfs?: (p: string) => StatFs; enforce?: () => boolean; store?: GuardStore; now?: () => number } | null) {
   guard = c ? { root: c.root, statfs: c.statfs ?? ((p) => diskStat(p)), enforce: c.enforce ?? limitsActive, store: c.store ?? memoryStore(), now: c.now ?? Date.now } : null
   cached = null
+  mark = undefined
+}
+
+export function parseTeamDataMark(v: string | null | undefined): TeamDataMark | null {
+  if (!v) return null
+  try {
+    const m = JSON.parse(v) as Partial<TeamDataMark>
+    const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0
+    return ok(m.teamBytes) && ok(m.diskUsedBytes) && typeof m.at === 'string' ? { at: m.at, teamBytes: m.teamBytes!, diskUsedBytes: m.diskUsedBytes! } : null
+  } catch { return null }
+}
+
+/** The team's data now from the last measurement and the disk's used bytes now (see the top of this file). */
+export function teamDataFrom(m: TeamDataMark, diskUsedNow: number): number {
+  return Math.max(0, Math.round(m.teamBytes + diskUsedNow - m.diskUsedBytes))
+}
+
+/** Keep a measurement (StorageMonitor.measure). */
+export function setTeamDataMark(m: TeamDataMark) {
+  mark = m
+  guard?.store.set(TEAM_DATA_KEY, JSON.stringify(m))
+}
+
+function teamDataMark(): TeamDataMark | null {
+  if (mark === undefined) mark = guard ? parseTeamDataMark(guard.store.get(TEAM_DATA_KEY)) : null
+  return mark
+}
+
+/** What the plan counts: the team's data with a plan and a measurement, else statfs used. */
+export function teamUsed(real: Snapshot): number {
+  const m = planDiskBytes() !== null ? teamDataMark() : null
+  return m ? teamDataFrom(m, real.usedBytes) : real.usedBytes
 }
 
 /** statfs of the team folder (30 s cache); null when not configured or unreadable. */
@@ -142,12 +186,40 @@ function capOf(real: Snapshot): number | null {
   return plan !== null && plan < real.totalBytes ? plan : null
 }
 
-/** The view every reader uses: the plan's bytes as the total when the disk is larger. `used` stays the real value. */
+/** The view writes are judged by: the plan's bytes as the total when the disk is larger, `used` = what the plan counts
+ * (teamUsed). Else the real disk. */
 export function planView(real: Snapshot): Snapshot {
   const cap = capOf(real)
-  if (cap === null) return real
+  return cap === null ? real : viewOf(real, cap)
+}
+
+function viewOf(real: Snapshot, total: number): Snapshot {
+  const used = teamUsed(real)
   // 100 at most: at the hard cap the real ratio is 200 (StorageStatus.percent)
-  return { totalBytes: cap, usedBytes: real.usedBytes, freeBytes: Math.min(real.freeBytes, Math.max(0, cap - real.usedBytes)), percent: Math.min(100, Math.round((real.usedBytes / cap) * 1000) / 10) }
+  return { totalBytes: total, usedBytes: used, freeBytes: Math.min(real.freeBytes, Math.max(0, total - used)), percent: total > 0 ? Math.min(100, Math.round((used / total) * 1000) / 10) : 0 }
+}
+
+/** The view people see (the storage card, the control plane's figure): with a plan, the team's data of the plan's bytes
+ * (a plan not smaller than the disk too); without a plan the real disk, as planView. */
+export function shownView(real: Snapshot): Snapshot {
+  const plan = planDiskBytes()
+  return plan === null ? planView(real) : viewOf(real, plan)
+}
+
+/** The worse level of the view and the real disk: a disk filled by something the plan does not count still warns. */
+export function shownLevel(real: Snapshot): StorageLevel {
+  const a = levelOf(shownView(real).percent), b = levelOf(real.percent)
+  const rank = { ok: 0, warn: 1, high: 2, full: 3 } as const
+  return rank[a] >= rank[b] ? a : b
+}
+
+/** The team's data now for the control plane (admin.js cloud-status, run by mycel-ctl): null without a plan or a
+ * measurement, or when the disk cannot be read; mycel-ctl then reports statfs. */
+export function teamDataBytesNow(o: { get: (k: string) => string | null; teamRoot: string; statfs?: (p: string) => StatFs }): number | null {
+  if (planDiskBytes() === null) return null
+  const m = parseTeamDataMark(o.get(TEAM_DATA_KEY))
+  if (!m) return null
+  try { return teamDataFrom(m, snapshotOf((o.statfs ?? diskStat)(o.teamRoot)).usedBytes) } catch { return null }
 }
 
 /** The capped view of storageSnapshot (same cache). */
@@ -178,8 +250,9 @@ function syncOverSince(real: Snapshot): number | null {
   const since = readOverSince()
   if (cap === null) return since === null ? null : writeOverSince(null)
   const now = guard!.now()
-  if (since === null) return isOver(real.usedBytes, cap) ? writeOverSince(now) : null
-  if (real.usedBytes < cap * (WARN_PERCENT / 100)) return writeOverSince(null)
+  const used = teamUsed(real)
+  if (since === null) return isOver(used, cap) ? writeOverSince(now) : null
+  if (used < cap * (WARN_PERCENT / 100)) return writeOverSince(null)
   // written while the clock was ahead: the grace period must not grow by that error
   return since > now ? writeOverSince(now) : since
 }
@@ -190,8 +263,9 @@ function refusedBy(real: Snapshot, bytes: number, since: number | null, pending 
   if (real.freeBytes - bytes < reserveBytes(real.totalBytes)) return true
   const cap = capOf(real)
   if (cap === null) return false
-  if (real.usedBytes + bytes + pending > cap * HARD_CAP_FACTOR) return true
-  return isOver(real.usedBytes, cap) && since !== null && guard!.now() >= since + GRACE_MS
+  const used = teamUsed(real)
+  if (used + bytes + pending > cap * HARD_CAP_FACTOR) return true
+  return isOver(used, cap) && since !== null && guard!.now() >= since + GRACE_MS
 }
 
 /** Is there room for `bytes` more? null = not enforced here (a Mac without a plan, no guard). The write paths call this:
@@ -216,7 +290,7 @@ export function storageState(): { writesRefused: boolean; graceEndsAt: string | 
   const s = guard && storageSnapshot(true)
   if (!guard || !s) return { writesRefused: false, graceEndsAt: null }
   const cap = capOf(s)
-  const since = cap !== null && isOver(s.usedBytes, cap) ? readOverSince() : null
+  const since = cap !== null && isOver(teamUsed(s), cap) ? readOverSince() : null
   return { writesRefused: guard.enforce() && refusedBy(s, 0, since), graceEndsAt: since === null ? null : new Date(since + GRACE_MS).toISOString() }
 }
 
@@ -378,6 +452,12 @@ export class StorageMonitor {
       m.other = s ? Math.max(0, s.usedBytes - known) : 0
       this.breakdown = m
       this.measuredAt = new Date(this.now()).toISOString()
+      // what the plan counts (the top of this file): the team's own data and the database file
+      if (s) {
+        let db = 0
+        try { const st = fs.statSync(path.join(d, 'app.db')); db = st.blocks !== undefined ? st.blocks * 512 : st.size } catch {}
+        setTeamDataMark({ at: this.measuredAt, teamBytes: m.team + rooms + projectHistory + m.history + m.trash + db, diskUsedBytes: s.usedBytes })
+      }
     })().finally(() => { this.measuring = null }))
   }
 
@@ -407,12 +487,14 @@ export class StorageMonitor {
     const since = syncOverSince(real)
     // a state kept after a dip under the limit tells nobody: the team is not over now
     if (since !== null && isOver(s.usedBytes, s.totalBytes) && this.tellGrace(s, since, refusedBy(real, 0, since))) return true
-    if (levelOf(s.percent) === 'ok') return false
-    this.keepNotice(s.percent)
+    // the worse of what the plan counts and the real disk (shownLevel)
+    const percent = Math.max(shownView(real).percent, real.percent)
+    if (levelOf(percent) === 'ok') return false
+    this.keepNotice(percent)
     const last = getSetting<string>(this.o.db, ALERT_KEY)
     if (last && this.now() - Date.parse(last) < ALERT_EVERY_MS) return false
     setSetting(this.o.db, ALERT_KEY, new Date(this.now()).toISOString())
-    const p = Math.floor(s.percent)
+    const p = Math.floor(percent)
     this.o.audit({ percent: s.percent, freeBytes: s.freeBytes, totalBytes: s.totalBytes })
     this.o.notify({ ko: ALERT.ko(p), en: ALERT.en(p), id: ALERT.id(p), ja: ALERT.ja(p), es: ALERT.es(p), zh: ALERT.zh(p) })
     return true
@@ -439,12 +521,14 @@ export class StorageMonitor {
   /** GET /api/admin/storage */
   status(): StorageStatus {
     const state = storageState()
-    const s = cappedSnapshot() ?? { totalBytes: 0, freeBytes: 0, usedBytes: 0, percent: 0 }
+    const real = storageSnapshot()
+    // with a plan: the team's data of the plan's bytes (the top of this file)
+    const s = real ? shownView(real) : { totalBytes: 0, freeBytes: 0, usedBytes: 0, percent: 0 }
     const disk = planDiskBytes()
     return {
       totalBytes: s.totalBytes, usedBytes: s.usedBytes, freeBytes: s.freeBytes, percent: s.percent,
       // where the disk check uses the absolute floor, under it the card says what the check says (QA TC-209)
-      level: s.totalBytes > 0 && this.o.absoluteRule?.() && s.freeBytes < absoluteFloor(s.totalBytes) ? 'full' : levelOf(s.percent),
+      level: s.totalBytes > 0 && this.o.absoluteRule?.() && s.freeBytes < absoluteFloor(s.totalBytes) ? 'full' : real ? shownLevel(real) : levelOf(s.percent),
       reserveBytes: reserveBytes(s.totalBytes),
       writesRefused: state.writesRefused, graceEndsAt: state.graceEndsAt,
       breakdown: this.breakdown, measuredAt: this.measuredAt,

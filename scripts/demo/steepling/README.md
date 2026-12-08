@@ -31,7 +31,7 @@ The cast, names, company, project, skills, files and pictures come from `scripts
   Carter (designer, part-time) in Marketing; Tom, Nadia Rahman (customer care) in Operations; Aiko (Sales); Omar (Online
   shop). The demo people are Mina (`newHire`, the visitor's start) and Daniel (`ceo`, "Switch person"); the owner is
   never one (docs/decisions/20261205-demo-named-file-and-switch.md). The demo gate cuts each copy's people to its
-  `pool.switchPersonas` (Mina alone when that is empty). Ben, Nadia and Grace have no photo (initials).
+  `pool.switchPersonas` (Mina alone when that is empty).
 - **Projects**: the story's "Yuzu Ginger launch campaign" (channel Launch day), and Customer voice (Tom; reviews CSV and
   the October summary), Café partners (Aiko; the partner cafés CSV, the winter menu card), Social calendar (Leo; the
   calendar, the last six weeks of posts, hashtag rules). Each has its private channel and one shared AI chat.
