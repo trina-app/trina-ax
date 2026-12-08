@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 20:07
 - Branch: `fix/local-claude-admin-row`
-- Status: in progress
+- Status: done
 - Where: web (pages/admin/Engines.tsx, i18n), server (admin/engines.ts texts, chat/i18n.ts). Why: UI findings on the row
   that #1264 added (walk of 0.47.0).
 - Version impact: patch — wording and one switch state on an existing row; no API or data change.
@@ -51,3 +51,7 @@ Six languages (i18n-completeness, i18n-still-english). Phone page of the engine 
 i18n tests.
 
 ## Result
+
+Done as planned. The badge of a server that can't run it is "Not available here" (KO "사용할 수 없음"); no Claude account
+keeps the shared "Sign-in needed" badge, like the Claude Code row. Shots of the fixed row (KO/EN, light/dark, 390 px) were
+taken against a private QA-Acme copy, in local-login and managed mode.
