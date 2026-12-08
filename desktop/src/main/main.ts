@@ -437,6 +437,8 @@ const terminal = new TerminalHost({
   // Auto mode's facts and the person's value, through the app's own request (the run card's link, the one-time question)
   autoFacts: (team) => autoFactsCached(team),
   autoSave: (team, mode) => autoSaveOf(team, mode),
+  // the folder panel's "This computer": the plain name the team page tells its server, never the hostname
+  computerName: () => deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }).name,
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -614,6 +616,9 @@ async function autoSaveOf(team: string, mode: 'ask' | 'auto'): Promise<void> {
 }
 
 const fromTerm = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.term.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
+/** the folder panel's own view (docs/decisions/20261208-folder-side-panel.md) or the run card's: the panel's buttons; a
+ * run's answer is taken only from the card's (fromTerm) */
+const fromPanel = (e: IpcMainEvent | IpcMainInvokeEvent) => fromTerm(e) || Boolean(win && e.sender === win.side.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromFindBar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.findBar.view.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
   Boolean(
@@ -651,7 +656,7 @@ const claudeData = () => claudeDataDir({ env: process.env, home: homedir() })
 function registerIpc() {
   ipcMain.on('ui:strings', (e) => {
     const L = locale()
-    e.returnValue = fromShell(e) || fromChrome(e) || fromHostbar(e) || fromFindBar(e) || fromTerm(e) ? { locale: L, strings: STRINGS[L] } : null
+    e.returnValue = fromShell(e) || fromChrome(e) || fromHostbar(e) || fromFindBar(e) || fromPanel(e) ? { locale: L, strings: STRINGS[L] } : null
   })
   // welcome / team list
   ipcMain.handle('ui:welcome-state', (e) => (fromShell(e) ? win!.welcomeState() : null))
@@ -694,7 +699,7 @@ function registerIpc() {
   let folderPicking = false
   // the run card and the folder panel (main/terminal.ts, ui/terminal.ts): only their own page answers a run, never the
   // team page or a site (docs/decisions/20261206-terminal-pane-removed.md)
-  ipcMain.handle('ui:term-state', (e) => (fromTerm(e) ? terminal.state() : null))
+  ipcMain.handle('ui:term-state', (e) => (fromPanel(e) ? terminal.state() : null))
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
@@ -711,24 +716,24 @@ function registerIpc() {
   ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the card's page asks for its height (its content); the panel closes (Escape, its ✕)
   ipcMain.on('ui:term-size', (e, h: unknown) => fromTerm(e) && typeof h === 'number' && win!.cardSize(h))
-  ipcMain.on('ui:term-panel-close', (e) => fromTerm(e) && terminal.openPanel(false))
+  ipcMain.on('ui:term-panel-close', (e) => fromPanel(e) && terminal.openPanel(false))
   // "Asked in the chat '…'": open that chat
   ipcMain.on('ui:term-open-chat', (e, chatId: unknown) => fromTerm(e) && typeof chatId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(chatId) && void win?.openPage(`/c/${chatId}`))
   // the folder panel's Stop (Ctrl-C, then the run ends with what it started), for the person signed in now
   ipcMain.on('ui:term-stop', (e, id: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string' || !win) return
+    if (!fromPanel(e) || typeof id !== 'string' || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.stopFromPanel(id, { team, me }) })
   })
   // the folder panel: the first link's question (send / combine, the team's files, not now, GitHub mode)
   ipcMain.on('ui:term-link-answer', (e, choice: unknown) => {
-    if (!fromTerm(e) || !win) return
+    if (!fromPanel(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.answerLink(team, me, choice, win!.syncHttp()).catch(() => {}) })
   })
   // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
-  ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
+  ipcMain.on('ui:term-unlink', (e) => fromPanel(e) && terminal.unlinkFromPanel())
   // the folder panel's Claude Code session (one it shows): the team page opens its review; the panel closes
   ipcMain.on('ui:term-claude-open', (e, id: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string' || id.length > 100 || !terminal.claudeShown(id) || !win?.app) return
+    if (!fromPanel(e) || typeof id !== 'string' || id.length > 100 || !terminal.claudeShown(id) || !win?.app) return
     if (!win.app.webContents.isDestroyed()) win.app.webContents.send('bridge:terminal-claude-open', id)
     terminal.openPanel(false)
   })
@@ -736,24 +741,32 @@ function registerIpc() {
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
   // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
   ipcMain.on('ui:term-use-github', (e) => {
-    if (!fromTerm(e) || !win) return
+    if (!fromPanel(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.useGitHub(team, me, win!.syncHttp()).catch(() => {}) })
   })
   // GitHub mode: an admin's "Switch back to normal sync" on the GitHub line (confirmed on the bar; the server checks the role)
   ipcMain.on('ui:term-reset-github', (e) => {
-    if (!fromTerm(e) || !win) return
+    if (!fromPanel(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.resetGitHub(team, me, win!.syncHttp()).catch(() => {}) })
   })
-  ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
+  // the folder panel's Open in Finder / Explorer / Files: the chat's linked folder as the app knows it (never a path
+  // from a page)
+  ipcMain.on('ui:term-reveal', (e) => {
+    // taken only once the panel has been where it is for its moment (review M1), as Unlink and Stop
+    if (!fromPanel(e) || !terminal.panelSettled()) return
+    const f = terminal.folder()
+    if (f.chosen && f.path && !f.missing && existsSync(f.path)) void shell.openPath(f.path)
+  })
+  ipcMain.on('ui:term-copy', (e, text: unknown) => fromPanel(e) && typeof text === 'string' && clipboard.writeText(text))
   // the folder sync's Get: the videos, pictures and large files that are only on the team (main/sync/engine.ts)
   ipcMain.on('ui:term-sync-media', (e) => {
-    if (!fromTerm(e) || !win) return
+    if (!fromPanel(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.syncGetMedia(team, me, win!.syncHttp()).catch(() => {}) })
   })
   // the folder panel's Choose folder / Change: the folder linked to the shown chat's project on this computer
   ipcMain.on('ui:term-folder', async (e) => {
     const project = terminal.shownProject
-    if (!fromTerm(e) || !win || !project) return
+    if (!fromPanel(e) || !win || !project) return
     if (folderPicking) { win.win.focus(); return }
     folderPicking = true
     try {

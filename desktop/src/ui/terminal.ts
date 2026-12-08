@@ -15,6 +15,9 @@ import type { UiKey } from '../common/i18n'
 import { h, locale, onLocaleChange, tr, ui } from './dom'
 
 const root = document.getElementById('root')!
+/** this page is the folder panel's own view (folder-panel.html: docked on the right or a sheet), else the run card's
+ * (docs/decisions/20261208-folder-side-panel.md) */
+const SIDE = document.body.classList.contains('side')
 let state: TermState | null = null
 
 // ------------------------------------------------------------------ icons (one stroke, drawn here; no glyphs)
@@ -29,6 +32,12 @@ const ICONS: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
   pick: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  computer: 'M4 5h16v11H4zM9 20h6M12 16v4',
+  branch: 'M6 4v12M6 16a2 2 0 1 0 0 4a2 2 0 0 0 0-4M18 4a2 2 0 1 0 0 4a2 2 0 0 0 0-4M18 8c0 5-6 4-12 8',
+  diff: 'M12 4v8M8 8h8M8 18h8',
+  open: 'M14 4h6v6M20 4l-9 9M18 14v5H5V6h5',
+  unlink: 'M9 15l6-6M10 6l1-1a4 4 0 0 1 6 6l-1 1M14 18l-1 1a4 4 0 0 1-6-6l1-1',
+  file: 'M7 3h7l4 4v14H7zM14 3v4h4',
 }
 function icon(name: keyof typeof ICONS, cls = 'rc-icon'): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -332,36 +341,80 @@ function githubCard(q: RunQuestion): HTMLElement {
 
 // ------------------------------------------------------------------ the folder panel
 
+/** A row in the panel's sections (T3 Code's thread details anatomy): icon, label, muted meta on the right. A button
+ * when it does something. */
+function row(o: { icon: keyof typeof ICONS; label: string | Node; meta?: (Node | string | null)[]; testid?: string; title?: string; onclick?: () => void; cls?: string }): HTMLElement {
+  const kids = [icon(o.icon, 'fp-row-icon'), h('span', { class: 'fp-row-label' }, o.label), ...(o.meta?.length ? [h('span', { class: 'fp-row-meta' }, ...o.meta)] : [])]
+  const attrs = { class: `fp-row${o.cls ? ` ${o.cls}` : ''}`, ...(o.testid ? { 'data-testid': o.testid } : {}), ...(o.title ? { title: o.title } : {}) }
+  return o.onclick ? h('button', { type: 'button', ...attrs, onclick: o.onclick }, ...kids) : h('div', attrs, ...kids)
+}
+
+/** a section: a small muted heading, then its rows; a hairline above every section but the first */
+function section(title: string, testid: string, ...rows: (Node | null)[]): HTMLElement {
+  return h('section', { class: 'fp-section', 'data-testid': testid, 'aria-label': title }, h('h3', { class: 'fp-heading' }, title), ...rows)
+}
+
+/** "Open in Finder", "Open in File Explorer", "Open in Files" */
+const openKey = (): UiKey => /Mac/i.test(navigator.platform) ? 'panel.openFinder' : /Win/i.test(navigator.platform) ? 'panel.openExplorer' : 'panel.openFiles'
+
+/** The folder panel (docs/decisions/20261208-folder-side-panel.md): a card docked on the right of the team page, or a
+ * sheet over a scrim in a narrow window. This computer (its folder, Change, Unlink, Open in Finder, the folder sync and
+ * the first link's question as a compact notice), Git, Claude Code sessions, Running. */
 function panel(p: FolderPanelView): HTMLElement {
   buttons.length = 0
   const close = h('button', { type: 'button', class: 'rc-icon-btn', 'data-testid': 'term-panel-close', 'aria-label': tr('panel.close'), title: tr('panel.close'), onclick: () => ui.term.panelClose() }, icon('close'))
-  const head = h('div', { class: 'rc-head' }, icon('folder', 'rc-head-icon'), h('div', { class: 'rc-titles' }, h('div', { class: 'rc-title', id: 'rc-title' }, p.all ? tr('panel.title') : p.name ?? tr('panel.noFolder'))), close)
+  const head = h('div', { class: 'fp-head' }, h('div', { class: 'fp-title', id: 'rc-title' }, p.all ? tr('panel.title') : p.name ?? tr('panel.noFolder')), close)
   const out: (Node | null)[] = [head]
   if (!p.all || p.project !== null) {
-    if (p.chosen && p.folder) out.push(h('div', { class: 'rc-path', 'data-testid': 'term-folder' }, p.folder))
-    else if (p.missing) out.push(h('div', { class: 'rc-risk', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
+    const rows: (Node | null)[] = []
+    if (p.computer) rows.push(row({ icon: 'computer', label: p.computer, testid: 'term-computer' }))
+    // the folder: its name, and under it its path in one mono line cut in the middle (its start and end are what a person
+    // checks; the whole path is the title)
+    if (p.chosen && p.folder) rows.push(row({ icon: 'folder', label: h('span', { class: 'fp-folder-text' }, h('span', { class: 'fp-folder-name' }, p.name ?? p.folder), h('code', { class: 'fp-path', 'data-testid': 'term-folder', title: p.folder }, middle(p.folder, 36))), cls: 'fp-folder' }))
+    else if (p.missing) rows.push(h('div', { class: 'rc-risk fp-note', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
+    if (p.linkAsk) rows.push(linkQuestion(p.linkAsk))
+    if (p.chosen && p.folder && !p.missing) rows.push(row({ icon: 'open', label: tr(openKey()), testid: 'term-folder-reveal', onclick: () => ui.term.reveal() }))
     if (p.project !== null) {
-      out.push(h('div', { class: 'rc-actions rc-actions-start' },
-        h('button', { type: 'button', class: 'rc-btn', 'data-testid': 'term-folder-change', onclick: () => ui.term.chooseFolder() }, p.chosen ? tr('panel.change') : tr('panel.choose')),
-        p.chosen ? h('button', { type: 'button', class: 'rc-btn rc-quiet', 'data-testid': 'term-folder-unlink', title: tr('panel.unlinkNote'), onclick: () => ui.term.unlink() }, tr('panel.unlink')) : null))
+      rows.push(row({ icon: 'pick', label: p.chosen ? tr('panel.change') : tr('panel.choose'), testid: 'term-folder-change', onclick: () => ui.term.chooseFolder() }))
+      if (p.chosen) rows.push(row({ icon: 'unlink', label: tr('panel.unlink'), testid: 'term-folder-unlink', title: tr('panel.unlinkNote'), onclick: () => ui.term.unlink() }))
     }
+    if (p.sync) rows.push(syncBlock(p))
+    if (p.github) rows.push(githubBlock(p))
+    out.push(section(tr('panel.thisComputer'), 'term-computer-section', ...rows))
   }
-  if (p.linkAsk) out.push(linkQuestion(p.linkAsk))
-  if (p.sync) out.push(syncBlock(p))
-  if (p.github) out.push(githubBlock(p))
+  if (p.git && !p.all) out.push(gitBlock(p.git))
   if (p.claude) out.push(claudeBlock(p.claude))
-  out.push(h('div', { class: 'rc-section' }, tr('panel.running')))
-  if (!p.running.length) out.push(h('div', { class: 'rc-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
+  const running: Node[] = []
+  if (!p.running.length) running.push(h('div', { class: 'rc-empty fp-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
   for (const r of p.running) {
-    out.push(h('div', { class: 'rc-run', 'data-testid': 'term-running', 'data-run': r.id },
+    running.push(h('div', { class: 'rc-run fp-run', 'data-testid': 'term-running', 'data-run': r.id },
       h('span', { class: `rc-dot${r.waiting ? ' rc-dot-wait' : ''}`, 'aria-hidden': 'true' }),
       h('div', { class: 'rc-run-text' },
         h('div', { class: 'rc-run-words' }, tr(WORDS_KEY[r.words]), r.otherChat ? h('span', { class: 'rc-tag' }, tr('panel.otherChat')) : null),
-        h('code', { class: 'rc-run-cmd', title: r.command }, middle(r.command, 60)),
+        h('code', { class: 'rc-run-cmd', title: r.command }, middle(r.command, 40)),
         r.waiting ? h('div', { class: 'rc-sub rc-wait' }, tr('panel.waiting')) : null),
       h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-running-stop', onclick: () => ui.term.stop(r.id) }, icon('stop', 'rc-btn-icon'), tr('panel.stop'))))
   }
-  return h('section', { class: 'rc-card rc-panel', role: 'dialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-panel' }, ...out)
+  out.push(section(tr('panel.running'), 'term-running-section', ...running))
+  const card = h('aside', { class: 'fp-card', role: 'complementary', 'aria-labelledby': 'rc-title', 'data-testid': 'term-panel' }, ...out)
+  return card
+}
+
+/** the Git section: the branch (ahead / behind its upstream), Changes (+N −N against HEAD), the first changed files */
+function gitBlock(g: NonNullable<FolderPanelView['git']>): HTMLElement {
+  const ab: Node[] = []
+  if (g.upstream && g.ahead) ab.push(h('span', { title: tr('panel.ahead', { n: String(g.ahead) }) }, `↑${g.ahead}`))
+  if (g.upstream && g.behind) ab.push(h('span', { title: tr('panel.behind', { n: String(g.behind) }) }, `↓${g.behind}`))
+  const branch = row({ icon: 'branch', label: g.branch ?? tr('panel.detached'), meta: ab, testid: 'term-git-branch', title: g.branch ?? '' })
+  const stat: (Node | string)[] = []
+  if (g.changed) {
+    if (g.insertions !== undefined) stat.push(h('span', { class: 'fp-add' }, `+${g.insertions}`), h('span', { class: 'fp-del' }, `\u2212${g.deletions ?? 0}`))
+  }
+  const changes = row({ icon: 'diff', label: g.changed ? tr('panel.changes') : tr('panel.noChanges'), meta: stat, testid: 'term-git-changes', title: g.changed ? tr('panel.changedFiles', { n: String(g.changed) }) : '' })
+  const files = g.files.map((f) => h('div', { class: 'fp-file', 'data-testid': 'term-git-file', 'data-kind': f.kind },
+    h('span', { class: 'fp-file-path', title: f.path }, middle(f.path, 34)), h('span', { class: `fp-kind fp-kind-${f.kind === '??' ? 'new' : f.kind}` }, f.kind)))
+  const more = g.changed > g.files.length ? h('div', { class: 'fp-file fp-more' }, tr('panel.moreFiles', { n: String(g.changed - g.files.length) })) : null
+  return section(tr('panel.git'), 'term-git', branch, changes, files.length ? h('div', { class: 'fp-files', 'data-testid': 'term-git-files' }, ...files, more) : null)
 }
 
 /** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md): a click asks the team page
@@ -371,8 +424,8 @@ function claudeBlock(list: NonNullable<FolderPanelView['claude']>): HTMLElement 
     ? list.map((x) => h('button', { type: 'button', class: 'rc-run rc-claude', 'data-testid': 'term-claude-session', 'data-session': x.id, title: x.title ?? '', onclick: () => ui.term.claudeOpen(x.id) },
       h('span', { class: 'rc-run-words' }, serverText(x.title ?? tr('panel.claudeUntitled'), 60)),
       h('span', { class: 'rc-sub' }, ago(x.updatedAt))))
-    : [h('div', { class: 'rc-empty', 'data-testid': 'term-claude-none' }, tr('panel.claudeNone'))]
-  return h('div', { 'data-testid': 'term-claude-sessions' }, h('div', { class: 'rc-section' }, tr('panel.claude')), ...rows)
+    : [h('div', { class: 'rc-empty fp-empty', 'data-testid': 'term-claude-none' }, tr('panel.claudeNone'))]
+  return section(tr('panel.claude'), 'term-claude-sessions', ...rows)
 }
 
 /** "5 min ago", "3 h ago", "2 d ago" */
@@ -388,17 +441,18 @@ function ago(iso: string): string {
  * git folder */
 function linkQuestion(q: NonNullable<FolderPanelView['linkAsk']>): HTMLElement {
   const title = q.kind === 'sync-first' ? tr('sync.firstAsk', { count: String(q.count ?? 0), size: sizeText(q.bytes ?? 0), folder: teamPlace(q.folder) }) : tr('sync.bothAsk', { folder: teamPlace(q.folder) })
-  const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn${primary ? ' rc-primary' : ''}`, 'data-testid': testid, onclick: () => ui.term.linkAnswer(choice) }, label)
+  const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn rc-small${primary ? ' rc-primary' : ''}`, 'data-testid': testid, onclick: () => ui.term.linkAnswer(choice) }, label)
   const choices = q.kind === 'sync-first'
     ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr(q.git ? 'link.useTrina' : 'sync.send'), 'term-link-yes', 'yes', !q.git)]
     : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr('sync.useTeam'), 'term-link-team', 'team'), b(tr('sync.combine'), 'term-link-yes', 'yes', !q.git)]
   if (q.git) choices.push(b(tr('link.useGitHub'), 'term-link-github', 'github', true))
-  return h('div', { class: 'rc-block', 'data-testid': 'term-link-ask', 'data-kind': q.kind },
-    h('div', { class: 'rc-block-title' }, title),
-    q.git ? h('div', { class: 'rc-sub' }, tr('link.git')) : null,
-    q.kind === 'sync-both' ? h('div', { class: 'rc-sub' }, tr('link.combineNote')) : null,
-    q.kind === 'sync-both' ? h('div', { class: 'rc-sub' }, tr('link.teamNote', { moved: tr('sync.beforeLinking', { name: q.name ?? '' }) })) : null,
-    h('div', { class: 'rc-actions rc-wrap' }, ...choices))
+  // a compact notice in "This computer" (the owner, 12-08: it was a big card at the top of the panel); the notes are
+  // under the notice's own Details, the three choices stay as they were
+  const notes = [q.git ? tr('link.git') : null, q.kind === 'sync-both' ? tr('link.combineNote') : null, q.kind === 'sync-both' ? tr('link.teamNote', { moved: tr('sync.beforeLinking', { name: q.name ?? '' }) }) : null].filter((x): x is string => !!x)
+  return h('div', { class: 'fp-notice', 'data-testid': 'term-link-ask', 'data-kind': q.kind, role: 'group', 'aria-label': title },
+    h('div', { class: 'fp-notice-text' }, h('span', { class: 'fp-notice-dot', 'aria-hidden': 'true' }), h('span', { class: 'fp-notice-title', title }, title)),
+    notes.length ? h('details', { class: 'rc-details fp-notice-more' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...notes.map((n) => h('div', { class: 'rc-sub' }, n))) : null,
+    h('div', { class: 'fp-notice-actions' }, ...choices))
 }
 
 /** "85 MB", "412 KB" */
@@ -458,7 +512,7 @@ function syncBlock(p: FolderPanelView): HTMLElement {
   const more = items.length ? h('details', { class: 'rc-details', 'data-testid': 'term-sync-more' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('sync.details')), ...items.map((x) => h('div', { class: 'rc-sync-item' }, h('span', {}, x.text), ...(x.get ? [get()] : [])))) : null
   if (more) more.addEventListener('toggle', reportSize)
   const github = v.canGitHub && state?.ask?.kind !== 'sync-github' ? h('button', { type: 'button', class: 'rc-link', 'data-testid': 'term-sync-github', onclick: () => ui.term.useGitHub() }, tr('github.switchLink')) : null
-  return h('div', { class: 'rc-block', 'data-testid': 'term-sync' }, h('div', { class: 'rc-sync-head' }, ...head), more, github)
+  return h('div', { class: 'fp-line', 'data-testid': 'term-sync' }, h('div', { class: 'rc-sync-head' }, ...head), more, github)
 }
 
 /** GitHub mode's line (main/terminal.ts githubView) */
@@ -469,7 +523,7 @@ function githubBlock(p: FolderPanelView): HTMLElement {
   if (g.gone) text = tr('github.gone')
   else if (g.signedOut) text = g.mine ? tr('github.signedOutMine') : g.linker ? tr('github.signedOut', { name: g.linker }) : tr('github.signedOutOther')
   const clone = g.clone && !g.gone ? g.clone : null
-  return h('div', { class: 'rc-block', 'data-testid': 'term-github' },
+  return h('div', { class: 'fp-line', 'data-testid': 'term-github' },
     h('span', { class: 'rc-sync-text', 'data-testid': 'term-github-text' }, text),
     clone ? h('code', { class: 'rc-code', 'data-testid': 'term-github-clone' }, clone) : null,
     clone ? h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-github-copy', onclick: (e: Event) => { ui.term.copy(clone); (e.currentTarget as HTMLElement).textContent = tr('github.copied') } }, tr('github.copy')) : null,
@@ -480,6 +534,8 @@ function githubBlock(p: FolderPanelView): HTMLElement {
 
 /** the card's height to the main process (its place over the page follows its content) */
 function reportSize() {
+  // the panel's own view is as tall as the window: nothing to ask for
+  if (SIDE) return
   requestAnimationFrame(() => {
     // the card's whole height (its scroll height: a panel capped by the window still asks for all of it) and the room
     // around it for its shadow
@@ -506,8 +562,9 @@ function watchSize(card: HTMLElement) {
 window.addEventListener('resize', () => reportSize())
 
 function render() {
+  if (SIDE) return renderSide()
   const s = state
-  if (!s || (!s.ask && !s.panel)) {
+  if (!s || !s.ask) {
     askId = ''
     askShown = ''
     askOffer = []
@@ -526,16 +583,21 @@ function render() {
     root.replaceChildren(card)
     if (changed) lockAsk(card)
     else if (locked) { card.dataset.locked = 'true'; for (const b of buttons) b.disabled = true }
-  } else {
-    askId = ''
-    // a panel drawn again for a change keeps where it was scrolled to (a short window: Stop is further down)
-    const was = root.querySelector<HTMLElement>('[data-testid="term-panel"]')?.scrollTop ?? 0
-    const next = panel(s.panel!)
-    root.replaceChildren(next)
-    if (was) next.scrollTop = was
-    if (panelLocked) panelButtons(false)
   }
   reportSize()
+}
+
+/** the folder panel's view: the panel, or nothing; in a narrow window a scrim under the sheet closes it */
+function renderSide() {
+  const p = state?.panel
+  if (!p) { root.replaceChildren(); return }
+  // a panel drawn again for a change keeps where it was scrolled to (a short window: Stop is further down)
+  const was = root.querySelector<HTMLElement>('[data-testid="term-panel"]')?.scrollTop ?? 0
+  const next = panel(p)
+  const scrim = h('div', { class: 'fp-scrim', 'data-testid': 'term-panel-scrim', 'aria-hidden': 'true', onclick: () => ui.term.panelClose() })
+  root.replaceChildren(scrim, next)
+  if (was) next.scrollTop = was
+  if (panelLocked) panelButtons(false)
 }
 
 // Escape: Don't run on the card (the main process takes it as a no once the question has been on the screen a moment;
@@ -544,6 +606,7 @@ function render() {
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   e.preventDefault()
+  if (SIDE) { if (state?.panel) ui.term.panelClose(); return }
   if (state?.ask) { if (askId && root.querySelector('[data-testid="term-ask-deny"]')) ui.term.escape(askId, askShown) }
   else if (state?.panel) ui.term.panelClose()
 })
@@ -553,7 +616,8 @@ window.addEventListener('focus', () => {
 })
 
 ui.term.onMoment((id) => {
-  if (id === 'panel') return lockPanel()
+  if (id === 'panel') return SIDE ? lockPanel() : undefined
+  if (SIDE) return
   const card = root.querySelector<HTMLElement>('[data-testid="term-ask"]')
   if (card && id === askId) lockAsk(card)
 })

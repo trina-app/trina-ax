@@ -1,8 +1,9 @@
 // The chat's folder on this computer, one quiet chip in the chat's header (desktop app only;
 // docs/decisions/20261206-terminal-pane-removed.md and 20261206-chat-folder-first.md). It shows the folder's name (never
 // its path), a dot when something needs the person (the folder is gone, sync stopped for a reason, a first-link question
-// waits, a run waits for input) and how many programs the AI left running. A press opens the desktop app's own folder
-// panel under it: change or unlink the folder, its sync, GitHub mode, Stop. Nothing when the chat has no folder, nothing
+// waits, a run waits for input) and how many programs the AI left running. A press opens (or closes) the desktop app's
+// own folder panel, docked on the right of the page (docs/decisions/20261208-folder-side-panel.md): change or unlink the
+// folder, its sync, GitHub mode, Git, Stop. The chip shows it pressed while the panel is open. Nothing when the chat has no folder, nothing
 // to link one to and nothing running.
 import { Folder } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -32,8 +33,9 @@ export function FolderChip({ compact }: { compact?: boolean }) {
   }
   return (
     <Tooltip label={tip}>
-      <button ref={ref} type="button" onClick={open} aria-label={tip} aria-haspopup="dialog"
-        className="relative inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-ink pointer-coarse:min-h-11"
+      <button ref={ref} type="button" onClick={open} aria-label={tip} aria-expanded={chip.open === true}
+        data-open={chip.open ? 'true' : undefined}
+        className="relative inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-ink data-[open=true]:bg-hover data-[open=true]:text-ink pointer-coarse:min-h-11"
         data-testid="chat-folder-chip">
         <Folder size={14} aria-hidden className="shrink-0" />
         {!compact && <span className="truncate" data-testid="chat-folder-name">{label}</span>}
