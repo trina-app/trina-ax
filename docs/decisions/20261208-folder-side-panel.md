@@ -35,7 +35,7 @@
 - **Why:** a side panel that pushes the chat aside reads as part of the window (T3 Code, Claude Code desktop); a card
   over the answer hid what the person was reading. Git status is what a person checks after the AI changed files.
 - **Left out:** dragging the panel's width; keeping open or closed across restarts; Open in VS Code.
-- **Tests:** `tests/unit/e-git-summary.test.ts`, `tests/unit/e-run-card-place.test.ts` (sidePanelRect),
+- **Tests:** `tests/unit/e-git-summary.test.ts`, `tests/unit/e-run-card.test.ts` (sidePanelLayout),
   `desktop/e2e/folder-side-panel.spec.ts`, `desktop/e2e/terminal.spec.ts`, `desktop/e2e/terminal-ai.spec.ts`,
   `desktop/e2e/folder-sync.spec.ts`, `web/test/unit/folder-chip-open.test.tsx`.
 - **Version impact:** minor, a visible change of an existing panel and a new section; no protocol break (an optional

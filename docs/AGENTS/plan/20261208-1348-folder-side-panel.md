@@ -72,7 +72,7 @@ New: [docs/decisions/20261208-folder-side-panel.md](../../decisions/20261208-fol
 ## Tests
 
 `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`; `tests/unit/e-git-summary.test.ts`
-(new), `tests/unit/e-run-card*.test.ts`, `tests/unit/windows-cadence.test.ts`; `bun run --cwd web test`; desktop e2e
+(new), `tests/unit/e-run-card.test.ts`, `tests/unit/windows-cadence.test.ts`; `bun run --cwd web test`; desktop e2e
 `terminal.spec.ts`, `terminal-ai.spec.ts`, `folder-sync.spec.ts` and a new docked / narrow spec with screenshots.
 
 ## Result
