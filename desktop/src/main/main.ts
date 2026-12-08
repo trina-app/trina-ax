@@ -83,6 +83,7 @@ import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
 import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
+import { ChromeLocalSetup } from './chrome-local'
 import { LocalEngines } from './local-engines'
 import { DevAgent } from './dev-agent'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
@@ -478,6 +479,11 @@ const devAgent = localEngines && terminal.available ? new DevAgent({ userData: a
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: (done) => keepAppFocus(done), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
+// <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the app itself with the
+// local helper it carries (main/chrome-local.ts, docs/decisions/20261208-app-sets-up-chrome-local.md): not a store build
+const chromeLocal = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
+  ? new ChromeLocalSetup({ userData: app.getPath('userData'), execPath: process.execPath, appPath: app.getAppPath(), dev, appVersion: app.getVersion(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') })
+  : null
 /** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
  * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md, Windows too:
  * ./focus-back.ts). Nothing when the person was elsewhere. */
@@ -815,7 +821,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? (devAgent ? TERMINAL_BRIDGE_VERSION_DEV_AGENT : TERMINAL_BRIDGE_VERSION_AUTO) : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? (devAgent ? TERMINAL_BRIDGE_VERSION_DEV_AGENT : TERMINAL_BRIDGE_VERSION_AUTO) : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -957,6 +963,8 @@ function registerIpc() {
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
   ipcMain.handle('bridge:chrome-profiles-open', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.open(p as { browser: unknown; dir: unknown; page?: unknown }) : 'failed'))
   ipcMain.on('bridge:chrome-pair-answer', (e, id: unknown, r: unknown) => { if (fromApp(e)) chromeProfiles?.answer(e.sender, id, r) })
+  ipcMain.handle('bridge:chrome-local-get', (e) => (fromApp(e) && chromeLocal?.available() ? chromeLocal.state() : null))
+  ipcMain.handle('bridge:chrome-local-set', (e, on: unknown) => (fromApp(e) && chromeLocal?.available() && typeof on === 'boolean' ? chromeLocal.set(on) : null))
   // a refused microphone is turned on again in the system's settings (a fixed address; the page names nothing): macOS
   // System Settings › Privacy & Security › Microphone, Windows Settings › Privacy & security › Microphone
   ipcMain.on('bridge:mic-settings', (e) => {
@@ -1417,6 +1425,9 @@ if (primary) {
     if (launchSendTo?.length) void receiveSendTo(launchSendTo)
     launchSendTo = null
     updater.start()
+    // the local helper for the person's own AI apps: set up after the window is up, in the background (first run, after
+    // an update, a day later; nothing when the person turned it off)
+    if (chromeLocal) setTimeout(() => void chromeLocal.ensure().catch((err) => console.warn('[desktop] chrome-local setup failed', String((err as Error)?.message ?? err))), 5000)
     // still the old version after the update was installed twice on quit: one plain line with the download page
     if (updateFailed) void updater.offerDownload(updateFailed)
   })

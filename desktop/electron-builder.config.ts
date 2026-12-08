@@ -12,6 +12,8 @@ import { DESKTOP_APP_ID } from './src/common/app-id'
 const A = PRODUCT.artifactBase
 /** Linux: the program's name, its AppArmor profile (/etc/apparmor.d/<it>) and its menu entry (<it>.desktop) */
 export const LINUX_EXECUTABLE = A.toLowerCase()
+/** <app> in Chrome's local helpers next to a Mac app's program, one per processor (src/main/chrome-local.ts) */
+export const CHROME_LOCAL_HELPER = /^trina-chrome-(arm64|x64)$/
 
 export default {
   // the shortcuts carry it as their AppUserModelID; main.ts gives the running app the same one (src/common/app-id.ts),
@@ -68,9 +70,15 @@ export default {
     // The <app> in Chrome extension's native messaging helper (desktop/native/chrome-host/build.sh): Chrome starts it
     // for our extension ids and it relays to the running app's socket (desktop/src/common/chrome-pair.ts)
     // The terminal dock's pty helper (desktop/native/term/build.sh mac, one universal file; docs/decisions/20261130-desktop-terminal.md)
-    extraFiles: [{ from: 'native-build/dictation', to: 'MacOS/dictation' }, { from: 'native-build/chrome-host', to: 'MacOS/chrome-host' }, { from: 'native-build/term/darwin-universal/mycel-term', to: 'MacOS/mycel-term' }],
-    // they are universal already, so the arm64 and x64 apps hold the same files: @electron/universal takes them as they are
-    x64ArchFiles: 'Contents/MacOS/{dictation,chrome-host,mycel-term}',
+    // <app> in Chrome's local helper for the person's own AI apps, one per processor (a bun program cannot be one
+    // universal file): the chrome-v release's files, pinned and checked by scripts/chrome-local-fetch.ts; the app copies
+    // the newer one to ~/.trina-chrome and runs its install (src/main/chrome-local.ts,
+    // docs/decisions/20261208-app-sets-up-chrome-local.md)
+    extraFiles: [{ from: 'native-build/dictation', to: 'MacOS/dictation' }, { from: 'native-build/chrome-host', to: 'MacOS/chrome-host' }, { from: 'native-build/term/darwin-universal/mycel-term', to: 'MacOS/mycel-term' },
+      { from: 'native-build/chrome-local/darwin-arm64/trina-chrome', to: 'MacOS/trina-chrome-arm64' }, { from: 'native-build/chrome-local/darwin-x64/trina-chrome', to: 'MacOS/trina-chrome-x64' }],
+    // they are universal already (the two trina-chrome files: each the same in both), so the arm64 and x64 apps hold the
+    // same files: @electron/universal takes them as they are
+    x64ArchFiles: 'Contents/MacOS/{dictation,chrome-host,mycel-term,trina-chrome-arm64,trina-chrome-x64}',
     extraResources: Object.entries({ en: 'en', ko: 'ko', 'zh-Hans': 'zh-Hans', zh_CN: 'zh-Hans', ja: 'ja', es: 'es', es_419: 'es', id: 'id' })
       .map(([folder, lang]) => ({ from: `build-resources/mac-infoplist/${lang}.strings`, to: `${folder}.lproj/InfoPlist.strings` })),
   },
@@ -96,9 +104,12 @@ export default {
     // the terminal dock's pty helper beside the app's program (desktop/native/term/build.sh win), and voice input's
     // worker (desktop/native/whisper/build.sh win, which fails without its toolchain;
     // docs/decisions/20261203-on-device-dictation-windows.md). Both .exe files are signed with the app.
+    // <app> in Chrome's local helper (scripts/chrome-local-fetch.ts: the chrome-v release's exe, signed there already;
+    // scripts/win-sign.ts does not sign it again)
     extraFiles: [
       { from: 'native-build/term/windows-${arch}/mycel-term.exe', to: 'mycel-term.exe' },
       { from: 'native-build/whisper/windows-${arch}/mycel-whisper.exe', to: 'mycel-whisper.exe' },
+      { from: 'native-build/chrome-local/windows-${arch}/trina-chrome.exe', to: 'trina-chrome.exe' },
     ],
     // Authenticode signing with SSL.com eSigner, only when the release job sets MYCEL_WIN_SIGN_PROVIDER
     // (scripts/win-sign.ts, docs/RELEASE-CI.md 11장); otherwise unsigned as before. No publisherName: electron-updater
@@ -130,8 +141,9 @@ export default {
     target: [{ target: 'deb', arch: ['x64', 'arm64'] }, { target: 'AppImage', arch: ['x64', 'arm64'] }],
     category: 'Office',
     executableName: LINUX_EXECUTABLE,
-    // the terminal dock's pty helper beside the app's program, per processor (desktop/native/term/build.sh linux)
-    extraFiles: [{ from: 'native-build/term/linux-${arch}/mycel-term', to: 'mycel-term' }],
+    // the terminal dock's pty helper beside the app's program, per processor (desktop/native/term/build.sh linux), and
+    // <app> in Chrome's local helper (scripts/chrome-local-fetch.ts)
+    extraFiles: [{ from: 'native-build/term/linux-${arch}/mycel-term', to: 'mycel-term' }, { from: 'native-build/chrome-local/linux-${arch}/trina-chrome', to: 'trina-chrome' }],
     // the menu entry's file name (and its StartupWMClass) follows extraMetadata.desktopName, as Electron's app_id does
     syncDesktopName: true,
     artifactName: `${A}-\${version}-linux-\${arch}.\${ext}`,

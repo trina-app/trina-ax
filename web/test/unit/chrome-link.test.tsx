@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
+import { ChromeLinkSettings, ChromeLinkView, ChromeLocalRow, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { ConnectChrome, ConnectChromeDone, browserProfileTag, chromeCancelHref, chromeDoneHref, PROFILE_TAG_KEY, readChallenge } from '../../src/pages/ConnectChrome'
 import { answerComputerAsk, linkedNotice } from '../../src/lib/chromeAppLink'
@@ -43,6 +43,45 @@ describe('where "Your Chrome" shows', () => {
     expect(settingsTabs(browserTabShown(false, undefined, false, true)).some((x) => x.id === 'browser')).toBe(true)
     expect(settingsTabs(browserTabShown(false, undefined, false, false)).some((x) => x.id === 'browser')).toBe(false)
     expect(settingsTabs(browserTabShown(false, undefined, false, true), false, false, true).some((x) => x.id === 'browser')).toBe(false)
+  })
+})
+
+describe('Settings › AI browser › Also use in Claude Code · Codex · the Claude app (docs/decisions/20261208-app-sets-up-chrome-local.md)', () => {
+  const row = (state: Parameters<typeof ChromeLocalRow>[0]['state'], saving = false) => renderToStaticMarkup(<ChromeLocalRow state={state} saving={saving} onToggle={noop} />)
+  test('one switch, on by default, and the apps it was added to under it', () => {
+    const html = row({ on: true, busy: false, apps: [{ app: 'claude', state: 'added' }, { app: 'codex', state: 'added' }, { app: 'claude-desktop', state: 'absent' }] })
+    expect(html).toContain(inMarkup(translate('en', 'settings.chrome.localTitle')))
+    expect(html).toContain('data-testid="chrome-local-switch"')
+    expect(html).toMatch(/data-testid="chrome-local-switch"[^>]* checked=""/)
+    expect(html).toContain(translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code, Codex' }))
+    // lean: the one switch, no button
+    expect(html.match(/type="checkbox"/g)?.length).toBe(1)
+    expect(html).not.toContain('<button')
+  })
+  test('the Claude app by its name; none found says only that; while it runs, "Setting up…"', () => {
+    expect(row({ on: true, busy: false, apps: [{ app: 'claude-desktop', state: 'added' }] })).toContain(translate('en', 'settings.chrome.localAdded', { apps: translate('en', 'settings.chrome.localClaudeApp') }))
+    const none = row({ on: true, busy: false, apps: [{ app: 'claude', state: 'absent' }, { app: 'codex', state: 'absent' }, { app: 'claude-desktop', state: 'absent' }] })
+    expect(none).toContain(translate('en', 'settings.chrome.localNone'))
+    expect(none).not.toContain(translate('en', 'settings.chrome.localAdded', { apps: '' }).trim())
+    expect(row({ on: true, busy: true, apps: null })).toContain(translate('en', 'settings.chrome.localWorking'))
+    expect(row(null)).toContain(translate('en', 'settings.chrome.localWorking'))
+    expect(row({ on: true, busy: false, apps: [{ app: 'codex', state: 'failed' }] })).toContain(inMarkup(translate('en', 'settings.chrome.localFailed', { apps: 'Codex' })))
+  })
+  test('off: the switch off and no line under it', () => {
+    const html = row({ on: false, busy: false, apps: null })
+    expect(html).not.toMatch(/data-testid="chrome-local-switch"[^>]* checked=""/)
+    expect(html).not.toContain('data-testid="chrome-local-apps"')
+  })
+  test('Korean: the owner\'s words', () => {
+    expect(translate('ko', 'settings.chrome.localTitle')).toBe('Claude Code · Codex · Claude 앱에서도 쓰기')
+    expect(translate('ko', 'settings.chrome.localNone')).toBe('AI 앱을 찾지 못했어요')
+    expect(translate('ko', 'settings.chrome.localAdded', { apps: 'Claude Code, Codex' })).toBe('Claude Code, Codex에 추가됨')
+  })
+  test('in the section only when the desktop app offers it', () => {
+    const data = { links: [] }
+    expect(view(data, true)).not.toContain('data-testid="chrome-local"')
+    const html = renderToStaticMarkup(<ChromeLinkView data={data} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} local={{ state: { on: true, busy: false, apps: [] }, saving: false, onToggle: noop }} />)
+    expect(html).toContain('data-testid="chrome-local"')
   })
 })
 

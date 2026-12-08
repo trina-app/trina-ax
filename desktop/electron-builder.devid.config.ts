@@ -22,20 +22,31 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import base from './electron-builder.config'
+import base, { CHROME_LOCAL_HELPER } from './electron-builder.config'
 import { MAC_TEAM_ID, macShareExtension } from './src/common/share-in'
 
 const TEAM_ID = MAC_TEAM_ID
 const SHARE_APPEX = `${macShareExtension().executable}.appex`
 
-/** afterPack: the extension inside the packed (universal) app, signed by the team; the helpers
- * in Contents/MacOS signed ad hoc */
+/* <app> in Chrome's local helpers (CHROME_LOCAL_HELPER; src/main/chrome-local.ts): bun programs, which need JIT and
+ * unsigned executable memory under the hardened runtime, and nothing more (the chrome release's sign-mac job signs them
+ * the same way). Signed here with the Developer ID and left alone by electron-builder (signIgnore), whose one
+ * entitlementsInherit file is the Electron helpers' and must not grow. */
+const CHROME_LOCAL_ID = 'app.trina.chrome-local'
+
+/** afterPack: the extension inside the packed (universal) app, signed by the team; the local helpers signed by the team
+ * with their own entitlements; the other helpers in Contents/MacOS signed ad hoc */
 function signShareExtension(ctx: { appOutDir: string; packager: { appInfo: { productFilename: string }; info: { projectDir: string } } }) {
   // the per-arch builds before the universal merge are thrown away (the merge rewrites the Info.plist anyway)
   if (ctx.appOutDir.endsWith('-temp')) return
   const app = path.join(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`)
+  const identity = `Developer ID Application: Trina Inc. (${TEAM_ID})`
   for (const helper of readdirSync(path.join(app, 'Contents', 'MacOS'))) {
-    if (helper !== ctx.packager.appInfo.productFilename) execFileSync('codesign', ['--force', '--sign', '-', path.join(app, 'Contents', 'MacOS', helper)], { stdio: 'inherit' })
+    const file = path.join(app, 'Contents', 'MacOS', helper)
+    if (CHROME_LOCAL_HELPER.test(helper)) {
+      execFileSync('codesign', ['--force', '--options', 'runtime', '--timestamp', '--entitlements', path.join(ctx.packager.info.projectDir, 'build-resources', 'entitlements.mac.chrome-local.plist'), '--identifier', CHROME_LOCAL_ID, '--sign', identity, file], { stdio: 'inherit' })
+      execFileSync('codesign', ['--verify', '--strict', file], { stdio: 'inherit' })
+    } else if (helper !== ctx.packager.appInfo.productFilename) execFileSync('codesign', ['--force', '--sign', '-', file], { stdio: 'inherit' })
   }
   const appex = path.join(app, 'Contents', 'PlugIns', SHARE_APPEX)
   if (!existsSync(appex)) throw new Error(`no ${SHARE_APPEX} in the packed app: run native/share-extension/build.sh first`)
@@ -62,7 +73,9 @@ export default {
     extraFiles: [...base.mac.extraFiles, { from: `native-build/share/${SHARE_APPEX}`, to: `PlugIns/${SHARE_APPEX}` }],
     // universal already (build.sh), like the helpers in Contents/MacOS (the base config's list, with the terminal's
     // mycel-term): a universal file that is not named here stops @electron/universal ("same in both x64 and arm64")
-    x64ArchFiles: `Contents/{MacOS/{dictation,chrome-host,mycel-term},PlugIns/${SHARE_APPEX}/Contents/MacOS/*}`,
+    x64ArchFiles: `Contents/{MacOS/{dictation,chrome-host,mycel-term,trina-chrome-arm64,trina-chrome-x64},PlugIns/${SHARE_APPEX}/Contents/MacOS/*}`,
+    // signed in afterPack with their own entitlements (CHROME_LOCAL_HELPER); the app's signature then seals them
+    signIgnore: ['/Contents/MacOS/trina-chrome-(arm64|x64)$'],
     // "Developer ID Application: Trina Inc. (YWW96288YY)"; electron-builder adds the certificate type itself
     identity: `Trina Inc. (${TEAM_ID})`,
     type: 'distribution',

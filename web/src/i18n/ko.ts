@@ -2463,6 +2463,12 @@ export const ko = {
   // Settings › AI browser › Your Chrome and the extension's Connect page (components/settings/ChromeLink.tsx, pages/ConnectChrome.tsx)
   "settings.chrome.title": "내 브라우저",
   "settings.chrome.intro": "AI가 내 Chrome, Edge, Brave를 쓸 수 있어요. 로그인해 둔 사이트도 그대로 써요.",
+  "settings.chrome.localTitle": "Claude Code · Codex · Claude 앱에서도 쓰기",
+  "settings.chrome.localAdded": "{apps}에 추가됨",
+  "settings.chrome.localFailed": "{apps}에 추가하지 못했어요",
+  "settings.chrome.localNone": "AI 앱을 찾지 못했어요",
+  "settings.chrome.localWorking": "설정하는 중…",
+  "settings.chrome.localClaudeApp": "Claude 앱",
   "settings.chrome.how": "연결하려면 Chrome에 {product}를 설치하고(Edge, Brave도 돼요), 그 Chrome에서 {host}를 연 뒤 도구 막대의 {product} 아이콘을 눌러 연결을 누르세요.",
   "settings.chrome.online": "연결됨",
   "settings.chrome.lastUsed": "마지막 사용 {when}",

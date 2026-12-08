@@ -129,6 +129,21 @@ export function signFile(file: string, s: WinSignSettings, deps = { run: spawnSy
   }
 }
 
+/** <app> in Chrome's local helper (scripts/chrome-local-fetch.ts): the chrome-v release signed it already (its own
+ * release job, the same certificate), and its sha256 is pinned; it is signed here only when it carries no valid,
+ * timestamped signature (docs/decisions/20261208-app-sets-up-chrome-local.md) */
+export function signedAlready(file: string, check: (file: string) => SignatureState = checkSignature): boolean {
+  if (path.win32.basename(file).toLowerCase() !== 'trina-chrome.exe') return false
+  try {
+    const sig = check(file)
+    if (sig.status === 'Valid' && sig.timestamped) {
+      console.log(`already signed: ${file} (${sig.subject})`)
+      return true
+    }
+  } catch { /* signed below */ }
+  return false
+}
+
 /** what electron-builder's `win` gets: nothing (unsigned) or the signing hook, one SHA-256 signature per file */
 export function winSignOptions(env: Record<string, string | undefined> = process.env): Record<string, unknown> {
   const s = winSignSettings(env)
@@ -138,7 +153,7 @@ export function winSignOptions(env: Record<string, string | undefined> = process
     signtoolOptions: {
       // one signature per file: eSigner signs with SHA-256 (no SHA-1 dual signature)
       signingHashAlgorithms: ['sha256'],
-      sign: (task: { path: string }) => signFile(task.path, s),
+      sign: (task: { path: string }) => { if (!signedAlready(task.path)) signFile(task.path, s) },
     },
   }
 }

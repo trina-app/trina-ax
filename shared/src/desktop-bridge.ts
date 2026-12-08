@@ -623,6 +623,17 @@ export interface DesktopBridge {
     clearSites(): Promise<DesktopBrowserSettings | null>
   }
   /**
+   * <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the desktop app itself
+   * with the local helper it carries (docs/decisions/20261208-app-sets-up-chrome-local.md): Settings › AI browser's one
+   * switch and what the last setup found. Optional: older apps, store builds and builds without the helper lack it.
+   */
+  chromeLocal?: {
+    /** null: the app cannot set it up in this run */
+    get(): Promise<DesktopChromeLocal | null>
+    /** on: set up now; off: remove exactly what the setup added. Resolves when done. */
+    set(on: boolean): Promise<DesktopChromeLocal | null>
+  }
+  /**
    * App-led linking of the <app> in Chrome extension (shared/src/chrome-native.ts,
    * docs/decisions/20261128-chrome-app-led-linking.md): the browser profiles on this computer and one way to link each.
    * Optional: older desktop apps, store builds and computers where the app cannot use it lack it (the page then shows
@@ -652,6 +663,16 @@ export interface DesktopBridge {
      * 20261205-chrome-install-connects-itself.md): the page keeps that profile's key on the link. Older apps lack it. */
     onProfileKnown?(cb: (k: { linkId: string; appProfile: string }) => void): () => void
   }
+}
+
+/** The desktop app's setup of <app> in Chrome for the person's own AI apps (DesktopBridge.chromeLocal) */
+export interface DesktopChromeLocal {
+  /** the switch (on unless the person turned it off) */
+  on: boolean
+  /** a setup or a removal runs now */
+  busy: boolean
+  /** what the last setup found per app (null: none yet, or off) */
+  apps: { app: 'claude' | 'codex' | 'claude-desktop'; state: 'added' | 'absent' | 'failed' }[] | null
 }
 
 /** One browser profile of this computer (Local State `profile.info_cache`). */
