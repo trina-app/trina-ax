@@ -375,6 +375,8 @@ export const adminRoutes: RouteModule = {
       const enabled = { ...enginesEnabled(ctx.db), ...body.enabled }
       const def = body.defaultEngine ?? s.defaultEngine
       if (!enabled[def] || (def === 'codex' && codexOffHere(ctx))) fail('conflict', msg('engineDisabled', locale))
+      // Local Claude Code answers only private chats sent from the desktop app: never the team default
+      if (body.defaultEngine === 'local-claude') fail('validation', undefined, { fields: { 'body.defaultEngine': 'Local Claude Code cannot be the team default' } })
       if (body.defaultEngine === 'codex' && codexIsBeta(ctx)) fail('conflict', msg('codexBetaDefault', locale))
       if (body.memberChoice) {
         const groups = new Set(listGroups(ctx).map((g) => g.id))

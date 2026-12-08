@@ -52,7 +52,9 @@ export const useEngines = create<EnginesState>((set, get) => ({
         if (e.billing) billing[e.id] = e.billing
       }
       failed = false
-      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, billing })
+      // Local Claude Code (`local`) is offered only where it runs: the composer's picker for it comes with the chat UI
+      // (plan 20261208-0603-dev-mode-local-claude.md step 4); until then it is not listed
+      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.filter((e) => !e.local).map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, billing })
     }, () => {
       if (gen !== generation) return
       failed = true

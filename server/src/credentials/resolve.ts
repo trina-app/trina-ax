@@ -18,6 +18,9 @@ import { isCreditLimit, ROW_COLS, SUBSCRIPTION, unusable, type CredRow, type Unu
 export type Family = 'anthropic' | 'openai'
 export type CredEngine = 'claude-code' | 'codex'
 export const FAMILY_OF: Record<CredEngine, Family> = { 'claude-code': 'anthropic', codex: 'openai' }
+/** The AI connections an engine's turn runs on: Local Claude Code (the person's own `claude` behind the dev proxy,
+ * chat/dev-agent.ts) on Claude Code's; the API engine on none (its own key). */
+export const credEngineOf = (e: import('@mycel/shared/api').EngineId): CredEngine | null => (e === 'codex' ? 'codex' : e === 'api' ? null : 'claude-code')
 export const KINDS_OF: Record<Family, CredentialKind[]> = { anthropic: ['anthropic-oauth', 'anthropic-api-key'], openai: ['chatgpt', 'openai-api-key'] }
 export const familyOfKind = (k: CredentialKind): Family => (k === 'anthropic-oauth' || k === 'anthropic-api-key' ? 'anthropic' : 'openai')
 

@@ -14,7 +14,7 @@ import { codexBetaAllowed, codexIsBeta, safeModel, type EngineConfs } from '../c
 import { allowedCredentialKinds, anthropicGateway, isManaged } from '../app-config'
 import { isHosted } from '../system/deployment'
 import { audit } from './audit'
-import { resolveCredential } from '../credentials/resolve'
+import { credEngineOf, resolveCredential } from '../credentials/resolve'
 import { tr } from '../chat/i18n'
 import { enginesEnabled, getSetting, getTeamSettings, setSetting } from './settings'
 import { CLAUDE_MODELS, ENGINE_LABELS, codexModels, engineEnv, engineStatusCache } from './engines'
@@ -97,10 +97,15 @@ export function canChooseEngine(ctx: Pick<AppContext, 'db'>, p: Person): boolean
   return !!ctx.db.query(`SELECT 1 FROM group_members WHERE user_id = ? AND group_id IN (${c.groupIds.map(() => '?').join(',')}) LIMIT 1`).get(p.id, ...c.groupIds)
 }
 
-/** engines this person may pick: on, and (production Codex beta) the owner or someone the owner picked */
+/** engines this person may pick: on, and (production Codex beta) the owner or someone the owner picked. Local Claude
+ * Code (the person's own `claude` on their computer, chat/dev-agent.ts) never for a guest */
 export function choosableEngines(ctx: Ctx, p: Person): EngineId[] {
-  return (['claude-code', 'codex', 'api'] as EngineId[]).filter((id) => engineOn(ctx, id) && !(id === 'codex' && codexIsBeta(ctx) && !codexBetaAllowed(ctx.db, p)))
+  return (['claude-code', 'codex', 'api', 'local-claude'] as EngineId[]).filter((id) => engineOn(ctx, id) && !(id === 'codex' && codexIsBeta(ctx) && !codexBetaAllowed(ctx.db, p)) && !(id === 'local-claude' && p.role === 'guest'))
 }
+
+/** Local Claude Code is never a default (the team's, a person's own): it answers only a private chat sent from the
+ * desktop app, so a chat started anywhere else would get no answer (docs/decisions/20261208-dev-mode-local-claude.md) */
+export const LOCAL_ENGINE: EngineId = 'local-claude'
 
 export function teamDefault(ctx: Pick<AppContext, 'db'>): EngineModel {
   const s = getTeamSettings(ctx.db)
@@ -119,7 +124,7 @@ export function personalDefault(ctx: Ctx, p: Person): EngineModel {
   if (canChooseEngine(ctx, p)) {
     const prefs = prefsOf(ctx, p.id)
     const effort = prefs.effort ?? def.effort ?? null
-    if (prefs.engine && engineOn(ctx, prefs.engine)) return { engine: prefs.engine, model: prefs.model && safeModel(prefs.model) ? prefs.model : null, effort }
+    if (prefs.engine && prefs.engine !== LOCAL_ENGINE && engineOn(ctx, prefs.engine)) return { engine: prefs.engine, model: prefs.model && safeModel(prefs.model) ? prefs.model : null, effort }
     return { ...def, effort }
   }
   return def
@@ -148,7 +153,7 @@ export interface TurnEngine extends EngineModel {
  */
 export function turnEngine(ctx: Ctx, p: Person, chat: { engine: string; model: string | null; effort?: string | null }, body: { engine?: EngineId; model?: string | null; effort?: Effort | null }, locale: Locale, defaultModelFor: (e: EngineId) => string | null): TurnEngine {
   checkModel(body.model)
-  const chatEngine: EngineId = chat.engine === 'codex' || chat.engine === 'api' ? chat.engine : 'claude-code'
+  const chatEngine: EngineId = chat.engine === 'codex' || chat.engine === 'api' || chat.engine === 'local-claude' ? chat.engine : 'claude-code'
   const def = teamDefault(ctx)
   // the chat's depth, else the team default (a chat from before, or one nobody chose a depth for)
   const chatEffort = Effort.safeParse(chat.effort)
@@ -229,7 +234,7 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   // the API engine has one model, the one the owner set (its display name is the label)
   const api = readApiEngine(ctx.config.dataDir)
   const of = (id: EngineId) => id === 'api' && api ? { label: api.label, models: [{ id: api.model, label: api.label }] }
-    : { label: ENGINE_LABELS[id], models: id === 'claude-code' ? env.claudeModels ?? CLAUDE_MODELS : codexModels(env) }
+    : { label: ENGINE_LABELS[id], models: id === 'claude-code' || id === 'local-claude' ? env.claudeModels ?? CLAUDE_MODELS : codexModels(env) }
   // the same cached checks as Admin > AI engines; managed: an engine this person has no usable AI connection for is
   // left out (an engine whose only connection is assigned to a group shows only for that group's members)
   const cache = engineStatusCache(ctx)
@@ -238,8 +243,9 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   // how this person's connection is paid, for the model hints (a subscription's limits or an API key's cost)
   const billing = new Map<EngineId, 'limit' | 'cost'>()
   const ready = await readyEngines(choosableEngines(ctx, p), problems, async (id) => {
-    if (managed && id !== 'api') {
-      const r = resolveCredential(ctx.db, { userId: p.id, engine: id, allowedKinds: allowed })
+    const cred = credEngineOf(id)
+    if (managed && cred) {
+      const r = resolveCredential(ctx.db, { userId: p.id, engine: cred, allowedKinds: allowed })
       if (!r.ok) return 'not_logged_in'
       billing.set(id, r.kind === 'anthropic-api-key' || r.kind === 'openai-api-key' ? 'cost' : 'limit')
       return 'ok'
@@ -248,11 +254,13 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   }, () => ctx.services.realtime.publishEach(() => ENGINE_CHOICE_CHANGED))
   // a gateway or the API engine is paid per use. The depth: Claude Code (--effort, which the pinned version has; an
   // engine without it just runs without the flag, engine/claude.ts claudeKnowsEffort) and Codex, not the API engine
-  if (anthropicGateway(ctx.config)) billing.set('claude-code', 'cost')
+  if (anthropicGateway(ctx.config)) { billing.set('claude-code', 'cost'); billing.set('local-claude', 'cost') }
   billing.set('api', 'cost')
-  const effortOn = (id: EngineId) => id === 'codex' || id === 'claude-code'
+  const effortOn = (id: EngineId) => id === 'codex' || id === 'claude-code' || id === 'local-claude'
   return { canChoose, defaultEngine: def.engine, defaultModel: def.model, defaultEffort: def.effort ?? null,
-    engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(billing.has(id) ? { billing: billing.get(id)! } : {}) })) }
+    // Local Claude Code: listed with `local`, so the composer offers it only where it runs (a private chat in the desktop
+    // app of DEV_AGENT_BRIDGE_VERSION; the turn checks again, chat/dev-agent.ts devAgentOff)
+    engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(billing.has(id) ? { billing: billing.get(id)! } : {}), ...(id === LOCAL_ENGINE ? { local: true as const } : {}) })) }
 }
 
 /** Own default engine / model (PATCH /api/me prefs): only for people who may pick; null clears it. */
@@ -260,5 +268,6 @@ export function filterEnginePrefs(ctx: Pick<AppContext, 'db'>, p: Person, prefs:
   const out = { ...prefs }
   if (!canChooseEngine(ctx, p)) { delete out.engine; delete out.model; delete out.effort; return out }
   if (out.model !== undefined && out.model !== null && !safeModel(out.model)) fail('validation', undefined, { fields: { 'body.prefs.model': 'not a model name' } })
+  if (out.engine === LOCAL_ENGINE) fail('validation', undefined, { fields: { 'body.prefs.engine': 'Local Claude Code cannot be a default engine' } })
   return out
 }

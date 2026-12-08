@@ -3120,6 +3120,7 @@ export const ja: Record<MessageKey, string> = {
   'engines.mode.api-key': "APIキー · {provider}",
   'engines.experimental': "試験機能",
   'engines.experimentalHint': "APIエンジンはまだ試験機能です。回答、ツール、費用はほかのエンジンと異なる場合があります。",
+  'engines.localClaudeHint': "デスクトップアプリからフォルダーをつないだ自分だけのチャットで、各自のコンピューターにあるClaude Codeをチームの Claude アカウントで動かします。初期設定ではオフです。",
   'engines.beta': "ベータ",
   'engines.betaHint': "このサーバーで検証中です。オーナーとオーナーが追加した人のみ利用でき、チームの既定には設定できません。",
   'engines.choice': "エンジンを選べる人",

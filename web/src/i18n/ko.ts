@@ -3155,6 +3155,7 @@ export const ko = {
   'engines.mode.api-key': 'API 키 · {provider}',
   'engines.experimental': '실험 기능',
   'engines.experimentalHint': 'API 엔진은 아직 실험 기능이에요. 답변·도구·비용이 다른 엔진과 다를 수 있어요.',
+  'engines.localClaudeHint': "데스크톱 앱에서 폴더를 연결한 개인 채팅에서, 각자의 컴퓨터에 있는 Claude Code를 팀의 Claude 계정으로 실행해요. 기본은 꺼져 있어요.",
   'engines.beta': '베타',
   'engines.betaHint': '이 서버에서 아직 시험 중이에요: 팀장과 팀장이 추가한 사람만 쓸 수 있고, 팀 기본 엔진으로 정할 수 없어요.',
   'engines.choice': '엔진 선택 권한',

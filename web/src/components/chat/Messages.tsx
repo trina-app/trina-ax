@@ -1018,10 +1018,10 @@ export function answeredByName(m: Pick<ViewMessage, 'engine' | 'model'>, models:
   const engine = m.engine as EngineId | null
   const list = engine ? models[engine] ?? [] : []
   // the server keeps the id the AI reported: an alias ("sonnet") or a full id ("claude-sonnet-4-5-…")
-  const hit = m.model ? list.find((x) => x.id === m.model) ?? (engine === 'claude-code' ? list.find((x) => m.model!.includes(x.id)) : undefined) : undefined
+  const hit = m.model ? list.find((x) => x.id === m.model) ?? (engine === 'claude-code' || engine === 'local-claude' ? list.find((x) => m.model!.includes(x.id)) : undefined) : undefined
   const ai = engine ? ENGINE_LABEL[engine] : undefined
   // (a gateway's model has no display name: its label is the id, and "Claude claude-…" would say it twice)
-  if (hit) return ai && engine === 'claude-code' && hit.label !== hit.id && !hit.label.startsWith(ai) ? `${ai} ${hit.label}` : hit.label
+  if (hit) return ai && (engine === 'claude-code' || engine === 'local-claude') && hit.label !== hit.id && !hit.label.startsWith(ai) ? `${ai} ${hit.label}` : hit.label
   return ai ?? m.model ?? null
 }
 

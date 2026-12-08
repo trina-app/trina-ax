@@ -3156,6 +3156,7 @@ export const en: Record<MessageKey, string> = {
   'engines.mode.api-key': 'API key · {provider}',
   'engines.experimental': 'Experimental',
   'engines.experimentalHint': 'The API engine is still experimental: answers, tools and costs can differ from the other engines.',
+  'engines.localClaudeHint': "Runs each person's own Claude Code on their computer, in a private chat sent from the desktop app with a linked folder, on the team's Claude accounts. Off by default.",
   'engines.beta': 'Beta',
   'engines.betaHint': 'Still being tested on this server: only the owner (and people the owner adds) can use it, and it cannot be the team default.',
   'engines.choice': 'Who picks the engine',

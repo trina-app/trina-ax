@@ -3120,6 +3120,7 @@ export const es: Record<MessageKey, string> = {
   'engines.mode.api-key': "Clave de API · {provider}",
   'engines.experimental': "Experimental",
   'engines.experimentalHint': "El motor API sigue siendo experimental: sus respuestas, herramientas y costos pueden diferir de otros motores.",
+  'engines.localClaudeHint': "Ejecuta el Claude Code de cada persona en su propio ordenador, en un chat privado enviado desde la aplicación de escritorio con una carpeta vinculada, con las cuentas de Claude del equipo. Desactivado de forma predeterminada.",
   'engines.beta': "Beta",
   'engines.betaHint': "Aún se está probando en este servidor: solo pueden usarlo el propietario y las personas que añada, y no puede ser el predeterminado del equipo.",
   'engines.choice': "Quién elige el motor",

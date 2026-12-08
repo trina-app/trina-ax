@@ -3116,6 +3116,7 @@ export const zh: Record<MessageKey, string> = {
   "engines.mode.api-key": "API密钥 · {provider}",
   "engines.experimental": "实验性",
   "engines.experimentalHint": "API引擎仍处于实验阶段：回答、工具和费用可能与其他引擎不同。",
+  "engines.localClaudeHint": "在从桌面应用发送、并关联了文件夹的个人聊天中，用团队的Claude账号运行每个人电脑上自己的Claude Code。默认关闭。",
   "engines.beta": "Beta",
   "engines.betaHint": "仍在这台服务器上测试中：只有所有者（以及所有者添加的人）可以使用，且不能设为团队默认。",
   "engines.choice": "谁来选择引擎",

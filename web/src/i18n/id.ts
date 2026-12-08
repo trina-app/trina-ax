@@ -3154,6 +3154,7 @@ export const id: Record<MessageKey, string> = {
   'engines.mode.api-key': 'Kunci API · {provider}',
   'engines.experimental': 'Eksperimental',
   'engines.experimentalHint': 'Mesin API masih eksperimental: jawaban, alat, dan biaya bisa berbeda dari mesin lain.',
+  'engines.localClaudeHint': "Menjalankan Claude Code milik tiap orang di komputernya sendiri, di chat pribadi yang dikirim dari aplikasi desktop dengan folder tertaut, memakai akun Claude tim. Mati secara bawaan.",
   'engines.beta': 'Beta',
   'engines.betaHint': 'Masih diuji di server ini: hanya owner (dan orang yang ditambahkan owner) yang bisa memakainya, dan tidak bisa menjadi mesin bawaan tim.',
   'engines.choice': 'Siapa memilih mesin',
