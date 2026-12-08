@@ -231,7 +231,17 @@ function useChromeLocal(): { state: DesktopChromeLocal | null; saving: boolean; 
  * AI browser folded into 트리나에게 허용한 것, pages/BrowserSettings.tsx) or a server without browser links */
 export function ChromeLocalSettings() {
   const local = useChromeLocal()
-  return local ? <section className="mb-8 border-t border-line" data-testid="chrome-link-local-only"><ChromeLocalRow {...local} /></section> : null
+  // this computer's browsers, as the wide page reads them: none found, the line says it works once one is installed
+  // (a narrow window shows no "no browser" note of its own; walk of PR #1270)
+  const cp = desktop()?.chromeProfiles
+  const [profiles, setProfiles] = useState<DesktopBrowserProfile[] | null>(null)
+  useEffect(() => {
+    if (!cp) return
+    let live = true
+    void cp.list().then((ps) => { if (live) setProfiles(ps) }, () => {})
+    return () => { live = false }
+  }, [cp])
+  return local ? <section className="mb-8 border-t border-line" data-testid="chrome-link-local-only"><ChromeLocalRow {...local} noBrowser={profiles?.length === 0} /></section> : null
 }
 
 /** The desktop app's list of this computer's browser profiles: Connect on each one not linked yet, Connect all. */
@@ -575,7 +585,7 @@ export function ChromeLinkSettings() {
     })
   }, [cp, waiting, profiles, data, read, connecting, t])
   // an older server without browser links: only the row for the person's own AI apps (the app's, no server)
-  if (absent) return localRow ? <section className="mb-8" data-testid="chrome-link-local-only"><ChromeLocalRow {...localRow} /></section> : null
+  if (absent) return localRow ? <section className="mb-8" data-testid="chrome-link-local-only"><ChromeLocalRow {...localRow} noBrowser={!!cp && profiles?.length === 0} /></section> : null
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
   const onDisconnect = async (l: ChromeLink) => {
     setBusy(`unlink:${l.id}`)
