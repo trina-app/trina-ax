@@ -2468,6 +2468,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.localFailed": "Couldn't add to {apps}",
   "settings.chrome.localNone": "No AI apps found",
   "settings.chrome.localWorking": "Setting up…",
+  "settings.chrome.localOffline": "Sets itself up once you're online",
   "settings.chrome.localClaudeApp": "the Claude app",
   "settings.chrome.how": "To connect, install {product} in Chrome (Edge and Brave work too), open {host} in that Chrome, click the {product} icon in the toolbar, then Connect.",
   "settings.chrome.online": "Connected",

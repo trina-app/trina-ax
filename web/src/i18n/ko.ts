@@ -2468,6 +2468,7 @@ export const ko = {
   "settings.chrome.localFailed": "{apps}에 추가하지 못했어요",
   "settings.chrome.localNone": "AI 앱을 찾지 못했어요",
   "settings.chrome.localWorking": "설정하는 중…",
+  "settings.chrome.localOffline": "인터넷 연결 후 자동으로 설정돼요",
   "settings.chrome.localClaudeApp": "Claude 앱",
   "settings.chrome.how": "연결하려면 Chrome에 {product}를 설치하고(Edge, Brave도 돼요), 그 Chrome에서 {host}를 연 뒤 도구 막대의 {product} 아이콘을 눌러 연결을 누르세요.",
   "settings.chrome.online": "연결됨",

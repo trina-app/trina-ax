@@ -2439,6 +2439,7 @@ export const es: Record<MessageKey, string> = {
   "settings.chrome.localFailed": "No se pudo añadir a {apps}",
   "settings.chrome.localNone": "No se encontraron apps de IA",
   "settings.chrome.localWorking": "Configurando…",
+  "settings.chrome.localOffline": "Se configurará solo cuando haya conexión a internet",
   "settings.chrome.localClaudeApp": "la app de Claude",
   "settings.chrome.how": "Para conectarlo, instale {product} en Chrome (también funciona en Edge y Brave), abra {host} en ese Chrome, haga clic en el icono de {product} en la barra de herramientas y luego en Conectar.",
   "settings.chrome.online": "Conectado",

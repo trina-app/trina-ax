@@ -2467,6 +2467,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.localFailed": "Tidak bisa ditambahkan ke {apps}",
   "settings.chrome.localNone": "Tidak ada aplikasi AI yang ditemukan",
   "settings.chrome.localWorking": "Menyiapkan…",
+  "settings.chrome.localOffline": "Akan disiapkan otomatis setelah terhubung ke internet",
   "settings.chrome.localClaudeApp": "aplikasi Claude",
   "settings.chrome.how": "Untuk menghubungkan, pasang {product} di Chrome (Edge dan Brave juga bisa), buka {host} di Chrome itu, klik ikon {product} di bilah alat, lalu Hubungkan.",
   "settings.chrome.online": "Terhubung",

@@ -480,9 +480,10 @@ const chromeProfiles = (process.platform === 'darwin' || process.platform === 'w
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: (done) => keepAppFocus(done), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
 // <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the app itself with the
-// local helper it carries (main/chrome-local.ts, docs/decisions/20261208-app-sets-up-chrome-local.md): not a store build
+// local helper it downloads from the pinned chrome release (main/chrome-local.ts, docs/decisions/
+// 20261208-app-sets-up-chrome-local.md): not a store build
 const chromeLocal = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
-  ? new ChromeLocalSetup({ userData: app.getPath('userData'), execPath: process.execPath, appPath: app.getAppPath(), dev, appVersion: app.getVersion(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') })
+  ? new ChromeLocalSetup({ userData: app.getPath('userData'), dev, appVersion: app.getVersion(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') })
   : null
 /** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
  * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md, Windows too:
@@ -1426,8 +1427,12 @@ if (primary) {
     launchSendTo = null
     updater.start()
     // the local helper for the person's own AI apps: set up after the window is up, in the background (first run, after
-    // an update, a day later; nothing when the person turned it off)
-    if (chromeLocal) setTimeout(() => void chromeLocal.ensure().catch((err) => console.warn('[desktop] chrome-local setup failed', String((err as Error)?.message ?? err))), 5000)
+    // an update; then checked every hour, which acts only after a failed download or a day; nothing when it is off)
+    if (chromeLocal) {
+      const check = () => void chromeLocal.ensure().catch((err) => console.warn('[desktop] chrome-local setup failed', String((err as Error)?.message ?? err)))
+      setTimeout(check, 5000)
+      setInterval(check, 60 * 60_000).unref()
+    }
     // still the old version after the update was installed twice on quit: one plain line with the download page
     if (updateFailed) void updater.offerDownload(updateFailed)
   })

@@ -2436,6 +2436,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.localFailed": "无法添加到 {apps}",
   "settings.chrome.localNone": "未找到 AI 应用",
   "settings.chrome.localWorking": "正在设置…",
+  "settings.chrome.localOffline": "连接互联网后会自动设置",
   "settings.chrome.localClaudeApp": "Claude 应用",
   "settings.chrome.how": "连接方法：在 Chrome 中安装 {product}（Edge 和 Brave 也可以），在该 Chrome 中打开 {host}，点击工具栏中的 {product} 图标，然后点击“连接”。",
   "settings.chrome.online": "已连接",

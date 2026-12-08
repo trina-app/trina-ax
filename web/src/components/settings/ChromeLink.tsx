@@ -166,7 +166,7 @@ const LOCAL_APP_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
 
 /** "Use in Claude Code · Codex · the Claude app" (docs/decisions/20261208-app-sets-up-chrome-local.md): the desktop app
  * sets up <app> in Chrome for the person's own AI apps by itself; one switch, on by default, and one line under it: the
- * apps it was added to, or that none was found. Nothing else (the extension's popup keeps the details). */
+ * apps it was added to, that none was found, or (its download failed) that it sets itself up once online. Nothing else (the extension's popup keeps the details). */
 export function ChromeLocalRow({ state, saving, onToggle }: { state: DesktopChromeLocal | null; saving: boolean; onToggle(on: boolean): void }) {
   const t = useT()
   const on = state?.on ?? true
@@ -176,6 +176,7 @@ export function ChromeLocalRow({ state, saving, onToggle }: { state: DesktopChro
   const failed = (state?.apps ?? []).filter((a) => a.state === 'failed').map((a) => name(a.app))
   const line = !on ? null
     : saving || !state || state.busy ? t('settings.chrome.localWorking')
+    : state.offline ? t('settings.chrome.localOffline')
     : [added.length ? t('settings.chrome.localAdded', { apps: list(added) }) : null, failed.length ? t('settings.chrome.localFailed', { apps: list(failed) }) : null].filter(Boolean).join(' · ') || t('settings.chrome.localNone')
   return (
     <div className="mb-4" data-testid="chrome-local">

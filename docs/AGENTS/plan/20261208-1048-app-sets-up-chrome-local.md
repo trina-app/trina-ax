@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 10:48
 - Branch: `feat/app-sets-up-chrome-local`
-- Status: done
+- Status: in progress
 - Where: `desktop/` (the app ships and runs the local helper), `web/src/components/settings/ChromeLink.tsx` (one row),
   `web/src/i18n`. Why: the owner, 12-08, "트리나 앱 깔면 같이 되게 해줘": one install, like Aside, instead of a second
   installer for the person's own AI apps.
@@ -78,9 +78,15 @@ Out:
 `tests/unit/e-desktop-chrome-local.test.ts` (new), the chrome-local and desktop config tests, and the web unit test for
 the row.
 
+## Change after review (the owner on PR #1266, 2026-12-08)
+
+Do not bundle the helper: the app carries only the pin (`helper.json`) and, on first run or when the pin changes,
+downloads only this computer's file from the release, checks size and sha256 before running anything, and retries at
+the next start or the hourly check when offline (Settings: "Sets itself up once you're online"). Reverted: the dist
+scripts' fetch, the Mac signing of bundled helpers, the win-sign skip and the packaging rules. Reason: about +190 MB on
+a Mac and +110 MB on Windows and Linux per download; the app needs the network anyway, and the pin in the signed app
+keeps one trust path.
+
 ## Result
 
-Built as planned: PR #1266. The pin is `chrome-v0.13.4` (the newest published chrome release). No extension change was
-needed. Real check on a packaged Mac build and a Windows build on the QA laptop, each with a made-up HOME/profile:
-first start added the MCP entries, host manifests (Windows: HKCU keys), skills and the mark. Switch off removed exactly
-those. Open: the Developer ID signing of the Mac helpers is checked only by the next mac-app.yml run.
+(at the end)

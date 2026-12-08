@@ -67,6 +67,12 @@ describe('Settings › AI browser › Also use in Claude Code · Codex · the Cl
     expect(row(null)).toContain(translate('en', 'settings.chrome.localWorking'))
     expect(row({ on: true, busy: false, apps: [{ app: 'codex', state: 'failed' }] })).toContain(inMarkup(translate('en', 'settings.chrome.localFailed', { apps: 'Codex' })))
   })
+  test('the download failed (offline): one plain line that it sets itself up once online', () => {
+    const html = row({ on: true, busy: false, apps: null, offline: true })
+    expect(html).toContain(inMarkup(translate('en', 'settings.chrome.localOffline')))
+    expect(html).not.toContain(translate('en', 'settings.chrome.localNone'))
+    expect(translate('ko', 'settings.chrome.localOffline')).toBe('인터넷 연결 후 자동으로 설정돼요')
+  })
   test('off: the switch off and no line under it', () => {
     const html = row({ on: false, busy: false, apps: null })
     expect(html).not.toMatch(/data-testid="chrome-local-switch"[^>]* checked=""/)
