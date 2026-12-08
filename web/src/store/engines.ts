@@ -5,7 +5,8 @@ import { create } from 'zustand'
 import type { Effort, EngineId } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
 
-type Models = { id: string; label: string }[]
+/** `efforts`: the levels this model takes where they are fewer than its engine's (Local Claude Code) */
+type Models = { id: string; label: string; efforts?: Effort[] }[]
 
 interface EnginesState {
   loaded: boolean
@@ -22,6 +23,8 @@ interface EnginesState {
   defaultEffort: Effort | null
   /** the engines that take a depth (빠르게 · 보통 · 꼼꼼하게: Claude Code, Codex; not the API engine) */
   effort: Partial<Record<EngineId, boolean>>
+  /** the levels each engine takes, lowest first (an older server: Low, Medium, High for an engine with `effort`) */
+  efforts: Partial<Record<EngineId, Effort[]>>
   /** how this person's connection of an engine is paid, for the model hints: a subscription's limits or an API key's cost */
   billing: Partial<Record<EngineId, 'limit' | 'cost'>>
   load: (force?: boolean) => Promise<void>
@@ -36,7 +39,7 @@ let failed = false
 /** bumped by reset: an answer to a request made before it (the last person's) is dropped */
 let generation = 0
 
-const EMPTY = { loaded: false, canChoose: false, engines: [] as EngineId[], local: [] as EngineId[], models: {}, defaultEngine: 'claude-code' as EngineId, defaultModel: null, defaultEffort: null, effort: {}, billing: {} }
+const EMPTY = { loaded: false, canChoose: false, engines: [] as EngineId[], local: [] as EngineId[], models: {}, defaultEngine: 'claude-code' as EngineId, defaultModel: null, defaultEffort: null, effort: {}, efforts: {}, billing: {} }
 
 export const useEngines = create<EnginesState>((set, get) => ({
   ...EMPTY,
@@ -48,20 +51,21 @@ export const useEngines = create<EnginesState>((set, get) => ({
       if (gen !== generation) return
       const models: EnginesState['models'] = {}
       const effort: EnginesState['effort'] = {}
+      const efforts: EnginesState['efforts'] = {}
       const billing: EnginesState['billing'] = {}
       for (const e of r.engines) {
         models[e.id] = e.models
-        if (e.effort) effort[e.id] = true
+        if (e.effort) { effort[e.id] = true; efforts[e.id] = e.efforts ?? ['quick', 'normal', 'thorough'] }
         if (e.billing) billing[e.id] = e.billing
       }
       failed = false
       // Local Claude Code (`local`) apart: offered only where it runs (a new chat, Settings' default and "retry with
       // another model" never list it)
-      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.filter((e) => !e.local).map((e) => e.id), local: r.engines.filter((e) => e.local).map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, billing })
+      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.filter((e) => !e.local).map((e) => e.id), local: r.engines.filter((e) => e.local).map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, efforts, billing })
     }, () => {
       if (gen !== generation) return
       failed = true
-      set({ loaded: true, canChoose: false, engines: [], local: [], models: {}, effort: {}, billing: {} })
+      set({ loaded: true, canChoose: false, engines: [], local: [], models: {}, effort: {}, efforts: {}, billing: {} })
     }).finally(() => {
       if (loading === run) loading = null
     })

@@ -63,7 +63,8 @@ import { QueueFull, stopAndSendQueued, useSendQueue } from '../store/sendQueue'
 import { toast } from '../store/ui'
 import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
-import { DevModePicker } from '../components/chat/DevModePicker'
+import { DevModePicker, useDevMode } from '../components/chat/DevModePicker'
+import { showsEnginePicker } from '../components/chat/EngineMenu'
 import { localEngineHere } from '../lib/localEngine'
 import { changeChat, trashChat, useChatActions } from '../components/chat/chatActions'
 import { AssistantMessage, UserMessage } from '../components/chat/Messages'
@@ -251,6 +252,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const localHere = localEngineHere({ chat, guest: guestHere, allConfidential: !!me.server.allChatsConfidential, paneVersion: desktop()?.browser.version ?? 0 })
   const engines = useMemo(() => (localHere && localEngines.length ? [...pickable, ...localEngines] : pickable), [localHere, pickable, localEngines])
   const localChat = localHere && chat?.engine === 'local-claude'
+  // its permission mode: in the AI picker's footer (docs/decisions/20261208-engine-picker-t3-style.md)
+  const devMode = useDevMode(localChat ? chatId : null)
   const [claudeOpen, setClaudeOpen] = useState<string | null>(null)
   useEffect(() => {
     setClaudeOpen(null)
@@ -1002,7 +1005,10 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}
             models={models}
-            tools={localChat ? <DevModePicker chatId={chatId} /> : undefined}
+            // the picker's footer holds the mode; a person without the picker keeps it in the row
+            // (no picker: the person may not pick, or only one model is on offer, or the engine list did not load)
+            tools={localChat && !(choose && rights.creator && showsEnginePicker(engines, models)) ? <DevModePicker chatId={chatId} /> : undefined}
+            devMode={localChat ? devMode : undefined}
             autoPill={!localChat}
             placeholder={t('chat.reply')}
             footer={t('chat.footerAi')}

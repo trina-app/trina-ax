@@ -4,7 +4,7 @@
 // access needs a second confirm, and the server takes it only with `confirmFull`. The server keeps the mode per chat
 // (GET/PUT /api/chats/:id/dev-agent) and decides every ask; this control only shows and changes it.
 import clsx from 'clsx'
-import { ChevronDown, FilePen, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { ChevronUp, FilePen, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { DevAgentChatSettings, DevAgentMode } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
@@ -30,7 +30,10 @@ export async function changeDevMode(chatId: string, mode: DevAgentMode, confirmF
   return api.call(API.setDevAgentMode, { params: { id: chatId }, body: mode === 'full' ? { mode, confirmFull: true as const } : { mode } })
 }
 
-export function DevModePicker({ chatId }: { chatId: string }) {
+/** The chat's mode, read once per chat (unreadable: Ask, the server's own default; the server decides every ask anyway),
+ * and a change that asks the second confirm for Full access. Kept by the composer, so the picker's footer and the mark
+ * on its button agree, and a confirm outlives the picker closing. */
+export function useDevMode(chatId: string | null) {
   const t = useT()
   const locale = useLocale()
   const [mode, setMode] = useState<DevAgentMode | null>(null)
@@ -38,13 +41,13 @@ export function DevModePicker({ chatId }: { chatId: string }) {
   useEffect(() => {
     let live = true
     setMode(null)
-    // (unreadable: shown as Ask, the server's own default; the server decides every ask anyway)
+    if (!chatId) return
     api.call(API.getDevAgentChat, { params: { id: chatId } }).then((s) => { if (live) setMode(s.mode) }, () => { if (live) setMode('ask') })
     return () => { live = false }
   }, [chatId])
   const now = mode ?? 'ask'
   const pick = async (m: DevAgentMode) => {
-    if (busy || m === now) return
+    if (!chatId || busy || m === now) return
     setBusy(true)
     try {
       const saved = await changeDevMode(chatId, m, () => confirmDialog({
@@ -63,11 +66,19 @@ export function DevModePicker({ chatId }: { chatId: string }) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally { setBusy(false) }
   }
-  const Icon = ICON[now]
-  const label = t(DEV_MODE_KEY[now].label)
+  return { mode: now, loaded: mode !== null, busy, pick }
+}
+export type DevMode = ReturnType<typeof useDevMode>
+
+/** The picker footer's mode menu, like T3 Code's "Full access ⌃": the mode's mark and name; Ask, Auto-edit and Full
+ * access with a line each (docs/decisions/20261208-engine-picker-t3-style.md). */
+export function DevModeMenu({ dev }: { dev: DevMode }) {
+  const t = useT()
+  const Icon = ICON[dev.mode]
+  const label = t(DEV_MODE_KEY[dev.mode].label)
   const items: MenuItem[] = DEV_MODES.map((m) => {
     const I = ICON[m]
-    return { label: t(DEV_MODE_KEY[m].label), hint: t(DEV_MODE_KEY[m].hint), checked: m === now, icon: <I size={14} aria-hidden className="shrink-0" />, onSelect: () => void pick(m), testId: `dev-mode-${m}` }
+    return { label: t(DEV_MODE_KEY[m].label), hint: t(DEV_MODE_KEY[m].hint), checked: m === dev.mode, icon: <I size={14} aria-hidden className="shrink-0" />, onSelect: () => void dev.pick(m), testId: `dev-mode-${m}` }
   })
   return (
     <MenuButton
@@ -75,14 +86,33 @@ export function DevModePicker({ chatId }: { chatId: string }) {
       tip={t('devAgent.mode.title')}
       heading={t('devAgent.mode.title')}
       items={items}
-      // (a phone's row is narrow beside the engine's name: the mark alone there; its name is the button's label)
-      icon={<><Icon size={13} aria-hidden className="shrink-0" /><span className="max-sm:hidden">{label}</span><ChevronDown size={12} aria-hidden className="shrink-0 max-sm:hidden" /></>}
+      icon={<><Icon size={13} aria-hidden className="shrink-0" /><span>{label}</span><ChevronUp size={12} aria-hidden className="shrink-0" /></>}
       compact
       bare
-      buttonClassName={clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs max-sm:px-2 font-medium whitespace-nowrap transition',
-        now === 'full' ? 'border-danger/50 text-danger' : now === 'auto-edit' ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink',
-        (busy || mode === null) && 'opacity-60')}
+      buttonClassName={clsx('touch-hit inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap transition',
+        dev.mode === 'full' ? 'border-danger/50 text-danger' : dev.mode === 'auto-edit' ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink',
+        (dev.busy || !dev.loaded) && 'opacity-60')}
       testId="dev-mode-picker"
     />
   )
+}
+
+/** The mark on the picker's button while the mode lets something run without a card (Auto-edit, Full access): read
+ * only, the menu is in the picker's footer. Ask has none. */
+export function DevModeMark({ mode }: { mode: DevAgentMode }) {
+  const t = useT()
+  if (mode === 'ask') return null
+  const Icon = ICON[mode]
+  return (
+    <span className={clsx('inline-flex shrink-0 items-center', mode === 'full' ? 'text-danger' : 'text-accent')} data-testid="dev-mode-mark" data-mode={mode}>
+      <Icon size={12} aria-hidden />
+      <span className="sr-only">{t(DEV_MODE_KEY[mode].label)}</span>
+    </span>
+  )
+}
+
+/** The mode as its own control in the box's row (a composer without the picker: the person may not pick the engine). */
+export function DevModePicker({ chatId }: { chatId: string }) {
+  const dev = useDevMode(chatId)
+  return <DevModeMenu dev={dev} />
 }

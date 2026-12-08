@@ -760,6 +760,16 @@ export const Step = z.object({
     /** no "Always allow" on the card: one cannot be kept for this call (the team's "Always allow" switch is off, an
      * edit, a chained command) */
     noAlways: z.literal(true).optional(),
+    /** the CLI's AskUserQuestion (docs/decisions/20261208-engine-picker-t3-style.md): the card asks these questions
+     * (header, question, options with a line each, several choices, an "Other" text) instead of Allow / Deny */
+    questions: z.array(z.object({
+      question: z.string().max(1000),
+      header: z.string().max(100).optional(),
+      multiSelect: z.boolean().optional(),
+      options: z.array(z.object({ label: z.string().max(300), description: z.string().max(1000).optional() })).max(8),
+    })).max(4).optional(),
+    /** what the person answered (question → answer), once answered */
+    answers: z.record(z.string().max(1000), z.string().max(2000)).optional(),
   }).optional(),
   /** the AI's to-do list for this answer (todo_write, like Claude Code's TodoWrite): one step per answer, its list
    * replaced in place on each call and kept with the answer. Apps show it as a checklist card, not as a step line;

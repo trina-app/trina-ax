@@ -47,6 +47,13 @@ Component-specific scope:
   including the copyright notice and this permission notice in all copies or
   substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
   WITHOUT WARRANTY OF ANY KIND.
+- The composer's AI picker (web/src/components/chat/ModelPicker.tsx) follows
+  the layout of T3 Code's model picker (github.com/pingdotgg/t3code,
+  apps/web/src/components/chat/ModelPickerContent.tsx and its sidebar), MIT
+  License, Copyright (c) 2026 T3 Tools Inc.: a rail of providers, a searchable
+  model list and a reasoning column. The code, words and marks are this
+  repository's own; no T3 name, logo or icon is used. The same MIT permission
+  notice as above applies to the parts of the layout taken from it.
 
 This is not a complete third-party notice bundle or a certification that
 all distribution requirements have been met. See docs/THIRD-PARTY-NOTICES.md.

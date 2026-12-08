@@ -136,6 +136,7 @@ import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFile
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
 import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
+import { localClaudeEffort } from './dev-agent-questions'
 import { DevTeamMcp, localClaudeTools, renameTeamTools, teamContextText } from './dev-agent-team'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_GRACE_MS, DEV_TOKEN_TTL_MS, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
@@ -2367,6 +2368,8 @@ export class TurnExec {
     const errors: EngineEvent[] = []
     const parser = new ClaudeStreamParser()
     this.attemptHadOutput = false
+    // the app's pane version: what effort words and question answers it takes (TERMINAL_BRIDGE_VERSION_DEV_ASK)
+    const appVersion = rt.relay.paneVersion(spec.userId, spec.windowId!)
     const run = new DevAgentRun({
       db: rt.db, chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId,
       // (the CLI names the team tools mcp__mycel_team__*: read as the turn's own mcp__team__*)
@@ -2382,6 +2385,7 @@ export class TurnExec {
       alive: () => this.sign(),
       renewToken: () => renewDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: DEV_TOKEN_TTL_MS, graceMs: DEV_TOKEN_GRACE_MS, credentialId: c.credentialId }),
       redact: (t) => this.redact(t),
+      appVersion,
     }, settings.mode)
     this.devAgent = run
     // the team's tools and context (docs/decisions/20261208-local-claude-team-tools.md): the server engine's own set for
@@ -2395,7 +2399,7 @@ export class TurnExec {
     const resume = leafEngine === 'local-claude' ? chat.engine_session_id : null
     const args: DevAgentRunArgs = {
       turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume,
-      model: safeModel(spec.model) ? spec.model : null, effort: spec.effort && CLAUDE_EFFORT[spec.effort] ? CLAUDE_EFFORT[spec.effort] as 'low' | 'high' : null,
+      model: safeModel(spec.model) ? spec.model : null, effort: localClaudeEffort(spec.effort ?? null, spec.model ?? null, appVersion),
       proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, tokenPath: `/api/dev-agent/turns/${spec.turnId}/token`, minCliVersion: DEV_AGENT_MIN_CLI,
       ...(team ? { mcpPath: `/api/dev-agent/turns/${spec.turnId}/mcp`, teamContext: team.context } : {}),
     }

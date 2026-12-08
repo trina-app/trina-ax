@@ -72,6 +72,7 @@
 import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
+import type { Effort } from '@mycel/shared/api'
 import { cleanRecommended } from '@mycel/shared/api'
 import type { FileListStatus } from '@mycel/shared/api'
 import { WideningAnswer } from '@mycel/shared/api'
@@ -136,7 +137,7 @@ import { MockPlugins } from './plugins'
 import { GOOGLE_APP_IDS as GOOGLE_APP_LIST, MockGoogleApps } from './googleApps'
 import type { GoogleAppId } from '@mycel/shared/api'
 import { isGoogleRequestable, isRequestableService, SERVICE_REQUESTS_PER_DAY, type RequestableService } from '@mycel/shared/api'
-import { catalogAt as catalogAtUrl } from '@mycel/shared'
+import { catalogAt as catalogAtUrl, claudeModelEfforts, LOCAL_CLAUDE_MODELS } from '@mycel/shared'
 import { packExample, viewerExample } from '../../../server/src/onboarding/skill-examples'
 import { placeholderTitle } from '../../../server/src/chat/title'
 import { planStatus, statusOut } from '../../../server/src/auth/status-plan'
@@ -545,8 +546,10 @@ export class MockServer {
   /** Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): switched on (POST /__test/local-claude), each
    * chat's mode, and the answers its open asks wait for (by turn and ask id) */
   localClaude = false
+  /** the answers of the last question card (GET /__test/dev-answers) */
+  lastDevAnswers: Record<string, string> | null = null
   devModes = new Map<string, 'ask' | 'auto-edit' | 'full'>()
-  devAsks = new Map<string, (a: { allow: boolean; always: boolean }) => void>()
+  devAsks = new Map<string, (a: { allow: boolean; always: boolean; answers?: Record<string, string> }) => void>()
   autoAvailable = (u: User) => u.role !== 'guest' && this.settings.roomAlwaysAllow !== false && (this.settings.autoMode ?? 'off') !== 'off'
   autoOn = (u: User) => this.autoAvailable(u) && (this.autoModes.get(u.id) ?? this.settings.autoMode === 'default')
   autoState = (u: User): MyAutoMode => ({ available: this.autoAvailable(u), on: this.autoOn(u), team: this.settings.roomAlwaysAllow === false ? 'off' : this.settings.autoMode ?? 'off', recent: this.autoRecent })
@@ -3047,6 +3050,28 @@ export class MockServer {
       assistant.error = { code: 'conflict', message: "Claude Code couldn't run on your computer: no_folder: This chat has no folder linked on this computer. Link a folder to the chat first.", params: { reason: 'local_engine_not_started', code: 'no_folder' } }
       return end('error')
     }
+    // the CLI's AskUserQuestion (docs/decisions/20261208-engine-picker-t3-style.md): a question card on the call's step;
+    // the answers come back and the answer names them
+    if (/local-ask/.test(prompt)) {
+      const askId = 'ask-q'
+      const questions = [
+        { question: 'Which database?', header: 'DB', multiSelect: false, options: [{ label: 'Postgres', description: 'A server database' }, { label: 'SQLite', description: 'One file next to the app' }] },
+        { question: 'Which extras?', header: 'Extras', multiSelect: true, options: [{ label: 'Auth', description: 'Sign-in' }, { label: 'Cache' }] },
+      ]
+      const q: Step = { id: 'tu-ask', kind: 'tool', tool: 'AskUserQuestion', label: stepLabel('AskUserQuestion', { questions }, 'ko', new Set()), status: 'running', startedAt: now(), endedAt: null }
+      const approval = { askId, tool: 'AskUserQuestion', input: questions[0]!.question, questions, noAlways: true as const }
+      put({ ...q, approval: { ...approval, state: 'pending' } })
+      const answer = await new Promise<{ allow: boolean; answers?: Record<string, string> } | null>((resolve) => {
+        const tick = setInterval(() => { if (this.stopped.has(turnId)) { clearInterval(tick); resolve(null) } }, 50)
+        this.devAsks.set(`${turnId}:${askId}`, (a) => { clearInterval(tick); resolve(a) })
+      })
+      if (!answer) return end('stopped')
+      this.lastDevAnswers = answer.allow ? answer.answers ?? null : null
+      put({ ...q, status: answer.allow ? 'ok' : 'error', endedAt: now(), approval: { ...approval, state: answer.allow ? 'allowed' : 'denied', ...(answer.allow && answer.answers ? { answers: answer.answers } : {}) } })
+      assistant.content = answer.allow ? `Going with ${Object.values(answer.answers ?? {}).join(' and ')}.` : 'Okay, I will pick for you.'
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: assistant.content } })
+      return end('done')
+    }
     const at = now()
     put({ id: 'tu-read', kind: 'tool', tool: 'Read', label: stepLabel('Read', { file_path: '/Users/test/shop/package.json' }, 'ko', new Set()), status: 'ok', startedAt: at, endedAt: at })
     const command = 'bun test tests/checkout.test.ts'
@@ -3473,8 +3498,9 @@ export class MockServer {
         canChoose, defaultEngine: this.settings.defaultEngine, defaultModel: this.settings.defaultModel, defaultEffort: this.settings.defaultEffort ?? null,
         // like the server: Claude Code and Codex take a depth (빠르게 · 보통 · 꼼꼼하게), the API engine none
         // Local Claude Code: listed with `local` (server admin/engine-choice.ts chatEnginesFor), never for a guest
-        engines: canChoose ? [...e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api' })),
-          ...(this.localClaude && c.user.role !== 'guest' ? [{ id: 'local-claude' as const, label: 'Local Claude Code', models: e.engines[0]!.models, effort: true, local: true as const }] : [])] : [],
+        // (the levels per engine and, for Local Claude Code, per model: docs/decisions/20261208-engine-picker-t3-style.md)
+        engines: canChoose ? [...e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api', ...(x.id !== 'api' ? { efforts: ['quick', 'normal', 'thorough'] as Effort[] } : {}) })),
+          ...(this.localClaude && c.user.role !== 'guest' ? [{ id: 'local-claude' as const, label: 'Local Claude Code', models: LOCAL_CLAUDE_MODELS.map((m) => { const ef = claudeModelEfforts(m.id); return { id: m.id, label: m.label, ...(ef.length < 5 ? { efforts: ef } : {}) } }), effort: true, efforts: ['quick', 'normal', 'thorough', 'xhigh', 'max'] as Effort[], local: true as const }] : [])] : [],
       }
     },
     createChat: (c) => {
@@ -3937,7 +3963,7 @@ export class MockServer {
     devAgentAnswer: (c) => {
       const r = this.devAsks.get(`${c.params.turnId}:${c.params.askId}`) ?? fail('not_found', 404)
       this.devAsks.delete(`${c.params.turnId}:${c.params.askId}`)
-      r!({ allow: c.body.allow, always: c.body.always === true })
+      r!({ allow: c.body.allow, always: c.body.always === true, ...(c.body.answers ? { answers: c.body.answers } : {}) })
       return { status: 204, body: undefined }
     },
     answerTurn: (c) => {
@@ -7255,6 +7281,7 @@ export class MockServer {
     else if (p === '/__test/memory') this.memories.push({ id: uuidv7(), text: String(body.text), sourceChatId: null, createdAt: now() })
     else if (p === '/__test/ai-allowances') this.aiAllowances = ((body.items as unknown[]) ?? []).map((a) => AiAllowance.parse(a))
     else if (p === '/__test/local-claude') this.localClaude = body.on !== false
+    else if (p === '/__test/dev-answers' && req.method === 'GET') return Response.json({ answers: this.lastDevAnswers })
     else if (p === '/__test/auto-mode') { if (body.team) this.settings.autoMode = body.team as 'off' | 'allowed' | 'default'; this.autoRecent = ((body.recent as unknown[]) ?? []) as MyAutoMode['recent'] }
     // a server event as the server would send it (a room's change card for a turn the spec's page.route answers; a
     // room's room.message.updated after a refused post)

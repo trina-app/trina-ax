@@ -162,6 +162,11 @@ export const TERMINAL_BRIDGE_VERSION_AUTO = 6
  * (older apps never get it). A pane (terminal) version step like TERMINAL_BRIDGE_VERSION_AUTO, not a bridge of its own:
  * an app of 7 has everything of 6. */
 export const TERMINAL_BRIDGE_VERSION_DEV_AGENT = 7
+/** The pane version of a desktop app whose Local Claude Code takes every effort level (DevAgentRunArgs.effort: low,
+ * medium, high, xhigh, max) and the answers of the CLI's AskUserQuestion (DevAgentAskResult.answers;
+ * docs/decisions/20261208-engine-picker-t3-style.md). An older app gets low / high / none, and the answers as a "no"
+ * whose message carries them. An app of 8 has everything of 7. */
+export const TERMINAL_BRIDGE_VERSION_DEV_ASK = 8
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

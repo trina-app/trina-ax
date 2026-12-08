@@ -7,7 +7,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 import { insideFolder } from './terminal-rules'
-import type { DevAgentAskResult, DevAgentEvents, DevAgentMode } from '@mycel/shared/api/dev-agent'
+import type { DevAgentAskResult, DevAgentEffort, DevAgentEvents, DevAgentMode } from '@mycel/shared/api/dev-agent'
 import { DEV_TEAM_MCP_SERVER, DEV_TOKEN_HEADER } from '@mycel/shared/api/dev-agent'
 
 /** the app's MCP server for the run (one tool, `approve`): the CLI's --permission-prompt-tool */
@@ -26,7 +26,7 @@ const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/
 /** The CLI's argument list. Only fixed flags, a model and session id that match a plain pattern (never a dash first),
  * the effort when this CLI has --effort, and the MCP config's file path. `--mcp-config` takes several values, so a flag
  * always follows it. */
-export function devAgentArgs(o: { mode: DevAgentMode; model: string | null; effort: 'low' | 'high' | null; resume: string | null; mcpConfig: string; effortFlag: boolean; teamTools?: boolean; contextFile?: string | null }): string[] {
+export function devAgentArgs(o: { mode: DevAgentMode; model: string | null; effort: DevAgentEffort | null; resume: string | null; mcpConfig: string; effortFlag: boolean; teamTools?: boolean; contextFile?: string | null }): string[] {
   const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--mcp-config', o.mcpConfig, '--permission-prompt-tool', DEV_APPROVE_TOOL, '--permission-mode', PERMISSION_MODE[o.mode]]
   // the team's tools run without the CLI's own prompt: each one's card on the team server decides (as for the server
@@ -184,9 +184,11 @@ export function mcpStep(msg: unknown): McpStep {
   }
 }
 
-/** The permission prompt tool's answer as Claude Code reads it: allow with the input unchanged, or deny with words. */
-export function approvalText(r: Pick<DevAgentAskResult, 'behavior' | 'message'> | null, input: Record<string, unknown>): string {
-  if (r?.behavior === 'allow') return JSON.stringify({ behavior: 'allow', updatedInput: input })
+/** The permission prompt tool's answer as Claude Code reads it: allow with the input unchanged, or deny with words. The
+ * answers to the CLI's AskUserQuestion go into its input as `answers` (question → chosen labels joined with ", "), the
+ * shape Claude Code 2.1.x reads (docs/decisions/20261208-engine-picker-t3-style.md). */
+export function approvalText(r: Pick<DevAgentAskResult, 'behavior' | 'message' | 'answers'> | null, input: Record<string, unknown>): string {
+  if (r?.behavior === 'allow') return JSON.stringify({ behavior: 'allow', updatedInput: r.answers ? { ...input, answers: r.answers } : input })
   return JSON.stringify({ behavior: 'deny', message: (r?.message ?? 'The user did not allow it.').slice(0, 500) })
 }
 

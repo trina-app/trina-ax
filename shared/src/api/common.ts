@@ -157,10 +157,23 @@ export type Access = z.infer<typeof Access>
 /** Engine ids as stored in chats.engine / turns.engine. */
 export const EngineId = z.enum(['claude-code', 'codex', 'api', 'local-claude'])
 export type EngineId = z.infer<typeof EngineId>
-/** How hard the AI thinks (docs/decisions/20261126-model-effort-choice.md): 빠르게 · 보통 · 꼼꼼하게. Claude Code takes
- * `--effort low` / no flag / `--effort high`; Codex `model_reasoning_effort` low / medium / high. null or absent = not
- * chosen (보통: Claude Code gets no flag, Codex medium). */
-export const Effort = z.enum(['quick', 'normal', 'thorough'])
+/** How hard the AI thinks (docs/decisions/20261126-model-effort-choice.md, 20261208-engine-picker-t3-style.md): Low ·
+ * Medium · High (stored as quick · normal · thorough, their first names) and, for Local Claude Code, Extra high · Max.
+ * Claude Code takes `--effort low` / no flag / `--effort high`; Codex `model_reasoning_effort` low / medium / high (xhigh
+ * and max are high there); Local Claude Code `--effort low|medium|high|xhigh|max`. null or absent = not chosen (Medium:
+ * Claude Code gets no flag, Codex medium). */
+export const Effort = z.enum(['quick', 'normal', 'thorough', 'xhigh', 'max'])
+/** the levels in order, lowest first */
+export const EFFORT_LEVELS: readonly Effort[] = ['quick', 'normal', 'thorough', 'xhigh', 'max']
+/** Claude Code's own word for a level (`--effort`) */
+export const CLI_EFFORT: Record<Effort, 'low' | 'medium' | 'high' | 'xhigh' | 'max'> = { quick: 'low', normal: 'medium', thorough: 'high', xhigh: 'xhigh', max: 'max' }
+/** The nearest level of `allowed` to `e` (the lower one on a tie); null when `allowed` is empty. */
+export function nearestEffort(e: Effort, allowed: readonly Effort[]): Effort | null {
+  if (!allowed.length) return null
+  if (allowed.includes(e)) return e
+  const at = EFFORT_LEVELS.indexOf(e)
+  return [...allowed].sort((a, b) => Math.abs(EFFORT_LEVELS.indexOf(a) - at) - Math.abs(EFFORT_LEVELS.indexOf(b) - at) || EFFORT_LEVELS.indexOf(a) - EFFORT_LEVELS.indexOf(b))[0]!
+}
 export type Effort = z.infer<typeof Effort>
 export const Theme = z.enum(['system', 'light', 'dark'])
 export type Theme = z.infer<typeof Theme>
