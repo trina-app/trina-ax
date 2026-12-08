@@ -64,6 +64,7 @@ import { toast } from '../store/ui'
 import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
 import { DevModePicker, useDevMode } from '../components/chat/DevModePicker'
+import { showsEnginePicker } from '../components/chat/EngineMenu'
 import { localEngineHere } from '../lib/localEngine'
 import { changeChat, trashChat, useChatActions } from '../components/chat/chatActions'
 import { AssistantMessage, UserMessage } from '../components/chat/Messages'
@@ -1005,7 +1006,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             engines={engines}
             models={models}
             // the picker's footer holds the mode; a person without the picker keeps it in the row
-            tools={localChat && !(choose && rights.creator) ? <DevModePicker chatId={chatId} /> : undefined}
+            // (no picker: the person may not pick, or only one model is on offer, or the engine list did not load)
+            tools={localChat && !(choose && rights.creator && showsEnginePicker(engines, models)) ? <DevModePicker chatId={chatId} /> : undefined}
             devMode={localChat ? devMode : undefined}
             autoPill={!localChat}
             placeholder={t('chat.reply')}

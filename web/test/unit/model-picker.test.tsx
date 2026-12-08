@@ -84,6 +84,17 @@ describe('the parts', () => {
     } finally { await box.unmount() }
   })
 
+  test('another engine: the level goes along as the nearest it takes (Max becomes High on the server engine)', async () => {
+    const picks: EngineChoice[] = []
+    const box = await composer({ engines: ['claude-code', 'local-claude'], engine: { engine: 'local-claude', model: 'claude-opus-5-5', effort: 'max' }, picks })
+    try {
+      await box.click('engine-picker')
+      await box.click('rail-claude-code')
+      await box.click(box.get('model-list').querySelector('[data-testid="model-option"]')!)
+      expect(picks).toEqual([{ engine: 'claude-code', model: 'opus', effort: 'thorough' }])
+    } finally { await box.unmount() }
+  })
+
   test('search: every word in the name or id; nothing found says so', async () => {
     const box = await composer({ engines: ['claude-code', 'local-claude'], engine: { engine: 'local-claude', model: null }, picks: [] })
     try {
@@ -97,8 +108,22 @@ describe('the parts', () => {
     } finally { await box.unmount() }
   })
 
-  test('⌘1…⌘4 pick the first four; Enter picks the highlighted one', async () => {
+  test('in a browser: no ⌘ hints and ⌘1 is left to the browser (its tabs)', async () => {
     const picks: EngineChoice[] = []
+    const box = await composer({ engines: ['claude-code', 'local-claude'], engine: { engine: 'local-claude', model: null }, picks })
+    try {
+      await box.click('engine-picker')
+      expect(box.get('model-list').querySelectorAll('kbd')).toHaveLength(0)
+      await key(box, '1', { metaKey: true })
+      expect(picks).toHaveLength(0)
+      // a modal dialog
+      expect(box.get('engine-list').getAttribute('aria-modal')).toBe('true')
+    } finally { await box.unmount() }
+  })
+
+  test('the desktop app: ⌘1…⌘4 pick the first four; Enter picks the highlighted one', async () => {
+    const picks: EngineChoice[] = []
+    g.mycelDesktop = { bridgeVersion: 1 }
     const box = await composer({ engines: ['claude-code', 'local-claude'], engine: { engine: 'local-claude', model: null }, picks })
     try {
       await box.click('engine-picker')
@@ -113,7 +138,7 @@ describe('the parts', () => {
       await key(box, 'ArrowDown')
       await key(box, 'Enter')
       expect(picks.at(-1)).toMatchObject({ model: 'claude-sonnet-5-5' })
-    } finally { await box.unmount() }
+    } finally { delete g.mycelDesktop; await box.unmount() }
   })
 
   test('a star keeps a model in the favourites tab', async () => {

@@ -7,8 +7,8 @@ import { claudeModelEfforts, LOCAL_CLAUDE_MODELS, TERMINAL_BRIDGE_VERSION_DEV_AG
 import { ChatEngines, DevAgentAnswer, DevAgentAskResult, devAgentEffortForApp, DevAgentRunArgs, Effort, nearestEffort, type Step } from '@mycel/shared/api'
 import { makeEnv } from '../lib/env'
 import { DevAgentRun, type DevAgentHost } from '../../server/src/chat/dev-agent'
-import { cleanAnswers, localClaudeEffort, questionResult, questionsOf } from '../../server/src/chat/dev-agent-questions'
-import { engineEfforts, localClaudeModels } from '../../server/src/admin/engine-choice'
+import { cleanAnswers, localClaudeEffort, OLD_APP_MESSAGE_MAX, questionProblem, questionResult, questionsOf, shownQuestions } from '../../server/src/chat/dev-agent-questions'
+import { clampEffort, engineEfforts, localClaudeModels } from '../../server/src/admin/engine-choice'
 import { CLAUDE_EFFORT } from '../../server/src/engine/claude'
 import { CODEX_REASONING } from '../../server/src/engine/codex'
 import { effortOf } from '../../server/src/chat/runtime'
@@ -45,6 +45,14 @@ describe('levels', () => {
     expect(engineEfforts('codex')).toEqual(['quick', 'normal', 'thorough'])
     expect(engineEfforts('api')).toEqual([])
     expect(engineEfforts('local-claude')).toEqual(['quick', 'normal', 'thorough', 'xhigh', 'max'])
+  })
+  test('a level kept for an engine is the nearest it takes: a Max does not follow the chat to the server engines', () => {
+    expect(clampEffort('claude-code', 'max')).toBe('thorough')
+    expect(clampEffort('codex', 'xhigh')).toBe('thorough')
+    expect(clampEffort('local-claude', 'max')).toBe('max')
+    expect(clampEffort('claude-code', 'quick')).toBe('quick')
+    expect(clampEffort('api', 'max')).toBeNull()
+    expect(clampEffort('claude-code', null)).toBeNull()
   })
   test('what each Claude model takes', () => {
     expect(claudeModelEfforts('claude-opus-5-5')).toHaveLength(5)
@@ -124,14 +132,47 @@ describe('AskUserQuestion', () => {
     expect(questionsOf('AskUserQuestion', { foo: 1 })).toBeNull()
   })
   test('answers are kept to the questions asked', () => {
-    expect(cleanAnswers(QUESTIONS, { 'Which database?': ' SQLite ', 'Other?': 'x', 'Which extras?': '' })).toEqual({ 'Which database?': 'SQLite' })
-    expect(cleanAnswers(QUESTIONS, {})).toBeNull()
+    const shown = shownQuestions(QUESTIONS, (s) => s)
+    expect(cleanAnswers(QUESTIONS, shown, { 'Which database?': ' SQLite ', 'Other?': 'x', 'Which extras?': '' })!.answers).toEqual({ 'Which database?': 'SQLite' })
+    expect(cleanAnswers(QUESTIONS, shown, {})).toBeNull()
+  })
+  test('a long question: the card shows it cut, the answer goes back under its whole text', () => {
+    const long = `${'Which of these should the checkout use '.repeat(40)}?`
+    const qs = questionsOf('AskUserQuestion', { questions: [{ question: long, options: [{ label: 'A' }, { label: 'B' }] }] })!
+    expect(qs[0]!.question).toBe(long)
+    const shown = shownQuestions(qs, (s) => s)
+    expect(shown[0]!.question.length).toBeLessThanOrEqual(1000)
+    expect(cleanAnswers(qs, shown, { [shown[0]!.question]: 'B' })!.answers).toEqual({ [long]: 'B' })
+  })
+  test('every word of the card is redacted (a token in an option\'s line too); the chosen label goes back as asked', () => {
+    const redact = (s: string) => s.replace(/sk-[A-Za-z0-9]+/g, '•••')
+    const qs = questionsOf('AskUserQuestion', { questions: [{ question: 'Use key sk-abc123?', header: 'sk-head1', options: [{ label: 'Yes sk-lab1', description: 'Calls with sk-desc999' }, { label: 'No' }] }] })!
+    const shown = shownQuestions(qs, redact)
+    expect(JSON.stringify(shown)).not.toContain('sk-')
+    expect(shown[0]!.options[0]!.description).toBe('Calls with •••')
+    const r = cleanAnswers(qs, shown, { [shown[0]!.question]: 'Yes •••' })!
+    expect(r.answers).toEqual({ 'Use key sk-abc123?': 'Yes sk-lab1' })
+  })
+  test('questions that read the same: the same text twice is refused; the same after cutting stays apart', () => {
+    const same = { questions: [{ question: 'Pick one?', options: [{ label: 'A' }] }, { question: 'Pick one?', options: [{ label: 'B' }] }] }
+    expect(questionProblem('AskUserQuestion', same)).toContain('same text')
+    const a = `${'x'.repeat(1200)}a`, b = `${'x'.repeat(1200)}b`
+    const qs = questionsOf('AskUserQuestion', { questions: [{ question: a, options: [{ label: 'A' }] }, { question: b, options: [{ label: 'B' }] }] })!
+    const shown = shownQuestions(qs, (s) => s)
+    expect(shown[0]!.question).not.toBe(shown[1]!.question)
+    expect(cleanAnswers(qs, shown, { [shown[0]!.question]: 'A', [shown[1]!.question]: 'B' })!.answers).toEqual({ [a]: 'A', [b]: 'B' })
+    expect(questionProblem('AskUserQuestion', { foo: 1 })).toContain('could not be shown')
+    expect(questionProblem('Bash', { foo: 1 })).toBeNull()
   })
   test('an app of TERMINAL_BRIDGE_VERSION_DEV_ASK gets the answers; an older one a no whose words carry them', () => {
     expect(questionResult({ 'Which database?': 'SQLite' }, TERMINAL_BRIDGE_VERSION_DEV_ASK)).toEqual({ behavior: 'allow', answers: { 'Which database?': 'SQLite' } })
     const old = questionResult({ 'Which database?': 'SQLite' }, TERMINAL_BRIDGE_VERSION_DEV_AGENT)
     expect(old.behavior).toBe('deny')
     expect(old.message).toContain('"Which database?"="SQLite"')
+    // an older app's DevAgentAskResult takes 500 characters at most: a long answer is cut, never lost
+    const long = questionResult({ 'Which database?': 'x'.repeat(3000) }, TERMINAL_BRIDGE_VERSION_DEV_AGENT)
+    expect(long.message!.length).toBeLessThanOrEqual(OLD_APP_MESSAGE_MAX)
+    expect(long.message).toContain('Which database?')
   })
   test('the app\'s answer to the CLI: the questions and the answers in updatedInput, as Claude Code 2.1.x reads them', () => {
     const input = { questions: QUESTIONS }
@@ -188,6 +229,28 @@ describe('AskUserQuestion', () => {
     const r2 = await run2.ask({ askId: 'q3', tool: 'AskUserQuestion', input: { questions: QUESTIONS } }, { mode: 'ask', always: [] })
     expect(r2.behavior).toBe('deny')
     expect(r2.message).toContain('"Which database?"="Postgres"')
+  })
+  test('an AskUserQuestion the card cannot show is a "no" with why, even in Full access with an Always rule for it', async () => {
+    const { h, cards } = host()
+    const run = new DevAgentRun(h, 'full')
+    const r = await run.ask({ askId: 'q5', tool: 'AskUserQuestion', input: { questions: 'nope' } }, { mode: 'full', always: ['AskUserQuestion'] })
+    expect(r.behavior).toBe('deny')
+    expect(r.message).toContain('could not be shown')
+    const dup = await run.ask({ askId: 'q6', tool: 'AskUserQuestion', input: { questions: [QUESTIONS[0], QUESTIONS[0]] } }, { mode: 'full', always: ['AskUserQuestion'] })
+    expect(dup.behavior).toBe('deny')
+    expect(cards).toHaveLength(0)
+  })
+  test('the card stored in the step is redacted, every field', async () => {
+    const { h, cards } = host({ redact: (s) => s.replace(/sk-[A-Za-z0-9]+/g, '•••') })
+    const run = new DevAgentRun(h, 'ask')
+    void run.ask({ askId: 'q7', tool: 'AskUserQuestion', input: { questions: [{ question: 'Key sk-q1?', header: 'sk-h1', options: [{ label: 'sk-l1', description: 'uses sk-secret42' }] }] } }, { mode: 'ask', always: [] })
+    await Bun.sleep(5)
+    expect(JSON.stringify(cards[0]!.approval)).not.toContain('sk-')
+    run.answer('q7', true, false, { 'Key •••?': '•••' })
+    const r = await run.ask({ askId: 'q7', tool: 'AskUserQuestion', input: { questions: [{ question: 'Key sk-q1?', header: 'sk-h1', options: [{ label: 'sk-l1', description: 'uses sk-secret42' }] }] } }, { mode: 'ask', always: [] })
+    // the CLI gets the answer under the question as asked, the label as asked
+    expect(r).toEqual({ behavior: 'allow', answers: { 'Key sk-q1?': 'sk-l1' } })
+    expect(JSON.stringify(cards.at(-1)!.approval)).not.toContain('sk-')
   })
   test('an answer with nothing for any question asked is a no (the card cannot send it)', async () => {
     const { h } = host()

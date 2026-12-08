@@ -16,7 +16,7 @@ import type { AppEnv } from '../http/env'
 import type { AuthInfo } from '../services'
 import { fail, HttpError } from '../http/errors'
 import { newId } from '../db'
-import { getChatRuntime, installChatRuntime, type ChatRuntime } from '../chat/runtime'
+import { effortOf, getChatRuntime, installChatRuntime, type ChatRuntime } from '../chat/runtime'
 import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow, type MessageRow } from '../chat/store'
 import { hideTitle } from '../chat/title'
 import { isInternalChat, notInternalChat } from '../chat/internal-chats'
@@ -40,7 +40,7 @@ import { tr } from '../chat/i18n'
 import { cardAnswer, notOption } from '../chat/card-answer'
 import { answersToSave, answerWords, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
 import { noLongerMember } from '../chat/project-joins'
-import { chatEnginesFor, checkChatEngineChange, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
+import { chatEnginesFor, checkChatEngineChange, clampEffort, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
 import { budgetBlock } from '../admin/budgets'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
@@ -662,7 +662,10 @@ export const chatsRoutes: RouteModule = {
       if (body.engine !== undefined) { sets.push('engine = ?'); args.push(body.engine) }
       if (body.model !== undefined) { sets.push('model = ?'); args.push(body.model) }
       else if (body.engine !== undefined && body.engine !== chat.engine) sets.push('model = NULL')
-      if (body.effort !== undefined) { sets.push('effort = ?'); args.push(body.effort) }
+      // the level kept for the chat's engine after this change: the nearest it takes (a stale Max does not follow the
+      // chat from Local Claude Code to the server's engines: docs/decisions/20261208-engine-picker-t3-style.md)
+      const effortNext = body.effort !== undefined ? body.effort ?? null : body.engine !== undefined && body.engine !== chat.engine ? effortOf(chat.effort) : undefined
+      if (effortNext !== undefined) { sets.push('effort = ?'); args.push(clampEffort((body.engine ?? chat.engine) as EngineId, effortNext)) }
       // "Detach to top level": a fork of mine leaves the chat it sits under in my history (chat/fork.ts; migration 463).
       // Only where it rows: not its last activity (the list keeps its place by date)
       const detach = body.forkParent === null && !!chat.fork_parent && chat.user_id === auth.user.id

@@ -21,21 +21,24 @@
   - a rail of the engines this person may use, favourites first. Each engine has its mark (Local Claude Code: Claude's
     with a laptop) and one line on hover and above the list: "Runs on the team's server" / "Runs on this computer
     (Claude Code)" / "Your team's own AI service";
-  - the rail's engine's models: search, a tick on the current one, ⌘1…⌘4 (Ctrl elsewhere) for the first four, a star
+  - the rail's engine's models: search, a tick on the current one, ⌘1…⌘4 (Ctrl elsewhere) for the first four in the
+    desktop app only (in a browser those keys switch tabs), a star
     (favourites are this browser's own), "Show more" past six; the billing hint stays under each Claude model;
   - "Reasoning": the levels the current model really takes (from the server, per engine and per model);
   - a footer with the permission mode: Local Claude Code's Ask / Auto-edit / Full access (Full access keeps its second
     confirm; same API, GET/PUT /api/chats/:id/dev-agent), or the server engine's Auto mode pill as it was;
   - the button reads "<model> · <level>" with the engine's mark, and a small read-only mark while Auto-edit, Full access
     or Auto is on. The separate pills leave the box's row while the picker is there; without a picker (someone who may
-    not pick) they stay in the row.
+    not pick, one model on offer, the engine list did not load) they stay in the row. The panel and the phone sheet are
+    modal dialogs that keep Tab inside.
   - Unchanged: who may pick (`canChooseEngine`), when the picker shows (`showsEnginePicker`; one engine: no rail, its
     models with "Default model"), disabled engines hidden, guests as before, "retry with another model" and Settings.
   - A speed (fast / standard) toggle is left out: no Trina engine has a fast mode to pick.
 - **Rule, levels:** stored as `quick | normal | thorough | xhigh | max` (the first three keep their meaning; no
   migration, the columns are TEXT), shown as Low · Medium · High · Extra high · Max. GET /api/engines sends `efforts`
   per engine and per model where fewer. The server's Claude Code and Codex keep Low / Medium / High (a stored Extra high
-  or Max runs as high there). Local Claude Code takes all five, narrowed per model (`claudeModelEfforts`: Opus and
+  or Max runs as high there). A level is kept as the nearest the chat's engine takes, by the server when it stores it
+  and by the picker when it switches engine, so a Max does not follow the chat to the server engines. Local Claude Code takes all five, narrowed per model (`claudeModelEfforts`: Opus and
   Sonnet 4.6 have no Extra high, Opus 4.5 stops at High, Haiku 4.5 has none), passed as `claude --effort
   low|medium|high|xhigh|max` (CLI 2.1.339's `--help` lists these; an unknown value only warns). Not chosen: no flag.
 - **Rule, Local Claude Code models:** the Claude models the dev proxy forwards to the team's account (Opus 5.5, Sonnet
@@ -52,7 +55,10 @@
   bypassPermissions modes) the model then got `Your questions have been answered: "Which database?"="SQLite", "Which
   extras?"="Auth, Cache". You can now continue with these answers in mind.` An older app (7) would drop the answers, so
   it gets a "deny" whose message carries them (the model reads them as an error result); Skip is a "deny" saying the
-  person did not answer.
+  person did not answer, at most 500 characters (the old app's limit). The card's words (question, header, every option
+  and its line) pass the redactor and are cut for the step; the answers go back under the question's and the option's
+  text as asked. A call the card cannot show (malformed input, two questions with the same text) is a "no" with why,
+  whatever the mode or an "Always allow" rule says.
 - **Why:** one place for every choice, the engine's name and where it runs said once, and the levels each model really
   has. The answers in Claude Code's own shape let the CLI go on as it does in a terminal.
 - **Left out:** a fast mode; an admin list of the Claude models the account may use (a model the account cannot serve

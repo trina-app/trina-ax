@@ -10,6 +10,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { nearestEffort, type Effort, type EngineId } from '@mycel/shared/api'
 import { useT, type MessageKey } from '../../i18n'
 import { usePopoverFit } from '../../lib/popoverFit'
+import { isDesktop } from '../../lib/desktop'
 import { useOverlayEntry } from '../../lib/backCloses'
 import { ENGINE_LABEL, LEVEL_KEY, modelHintKey } from './EngineMenu'
 import { Tooltip } from '../Tooltip'
@@ -140,6 +141,18 @@ export function ModelPicker(p: ModelPickerProps) {
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', esc) }
   }, [open])
   const close = () => { setOpen(false); button.current?.focus() }
+  // a phone's sheet: the keyboard (and a screen reader) goes into it as it opens
+  useEffect(() => { if (open && p.phone) panel.current?.focus({ preventScroll: true }) }, [open, p.phone])
+  /** Tab stays inside the open picker (aria-modal): from the last control to the first and back */
+  const trap = (e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || !panel.current) return
+    const all = [...panel.current.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null || el === document.activeElement)
+    if (!all.length) return
+    const first = all[0]!, last = all.at(-1)!
+    const at = document.activeElement
+    if (e.shiftKey && (at === first || at === panel.current)) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && (at === last || at === panel.current)) { e.preventDefault(); first.focus() }
+  }
   return (
     <div className="relative">
       <button
@@ -162,13 +175,13 @@ export function ModelPicker(p: ModelPickerProps) {
       {open && (p.phone ? (
         <>
           <div aria-hidden className="fixed inset-0 z-30 bg-black/40" onClick={() => setOpen(false)} />
-          <div ref={panel} role="dialog" aria-label={t('composer.engine')} className="fixed inset-x-0 bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-lg" data-testid="engine-list" data-layout="sheet">
+          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-lg" data-testid="engine-list" data-layout="sheet">
             <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
           </div>
         </>
       ) : (
-        <div ref={panel} role="dialog" aria-label={t('composer.engine')} style={fit.style} data-side={fit.side}
-          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg" data-testid="engine-list" data-layout="panel">
+        <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} style={fit.style} data-side={fit.side}
+          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg" data-testid="engine-list" data-layout="panel">
           <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
         </div>
       ))}
@@ -195,9 +208,15 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
   const levels = levelsFor(currentEngine, p.current.model, p.models, p.efforts)
   const levelNow = nearestEffort(p.current.effort ?? p.teamEffort ?? 'normal', levels)
   const mac = isMac()
+  // ⌘1…⌘4 only in the desktop app: in a browser they switch Chrome's tabs
+  const keys = isDesktop() && !p.phone
 
   const pickModel = (engine: EngineId, model: string | null) => {
-    p.onPick({ engine, model, ...(p.current.effort !== undefined ? { effort: p.current.effort } : {}) })
+    // the level goes along, the nearest the new engine takes (a Max picked for Local Claude Code becomes High on the
+    // server's engines; the server keeps it so too)
+    const engineLevels = p.efforts?.[engine] ?? []
+    const effort = p.current.effort && engine !== p.current.engine && engineLevels.length ? nearestEffort(p.current.effort, engineLevels) : p.current.effort
+    p.onPick({ engine, model, ...(effort !== undefined ? { effort } : {}) })
     p.onDone()
   }
   const pickLevel = (e: Effort) => p.onPick({ engine: p.current.engine, model: p.current.model, effort: e })
@@ -209,7 +228,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
   }
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); p.onEscape(); return }
-    if ((e.metaKey || e.ctrlKey) && /^[1-9]$/.test(e.key)) {
+    if (keys && (e.metaKey || e.ctrlKey) && /^[1-9]$/.test(e.key)) {
       const n = Number(e.key) - 1
       if (n < SHORTCUTS && rows[n]) { e.preventDefault(); pickModel(rows[n]!.engine, rows[n]!.model.id) }
       return
@@ -270,7 +289,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
           return (
             <li key={`${engine}:${model.id}`} className={clsx('group flex items-center rounded-lg', i === active && !p.phone && 'bg-hover', on && 'bg-accent-soft')}>
               <button id={`${listId}-${i}`} type="button" role="option" aria-selected={on} onClick={() => pickModel(engine, model.id)} onMouseEnter={() => setActive(i)}
-                aria-keyshortcuts={i < SHORTCUTS ? `${mac ? 'Meta' : 'Control'}+${i + 1}` : undefined}
+                aria-keyshortcuts={keys && i < SHORTCUTS ? `${mac ? 'Meta' : 'Control'}+${i + 1}` : undefined}
                 className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left max-md:min-h-11" data-testid="model-option" data-model={model.id} data-engine={engine}>
                 {tab === 'fav' && <EngineMark engine={engine} />}
                 <span className="min-w-0 flex-1">
@@ -278,7 +297,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
                   {h && <span className="block truncate text-xs text-faint">{h}</span>}
                 </span>
                 {on && <Check size={14} aria-hidden className="shrink-0 text-accent-text" />}
-                {i < SHORTCUTS && !p.phone && <kbd className="shrink-0 font-mono text-xs text-faint tabular-nums">{mac ? '⌘' : 'Ctrl+'}{i + 1}</kbd>}
+                {keys && i < SHORTCUTS && <kbd className="shrink-0 font-mono text-xs text-faint tabular-nums">{mac ? '⌘' : 'Ctrl+'}{i + 1}</kbd>}
               </button>
               <Tooltip label={t(fav ? 'composer.picker.unstar' : 'composer.picker.star', { model: model.label })}>
                 <button type="button" onClick={() => star(engine, model.id)} aria-pressed={fav}

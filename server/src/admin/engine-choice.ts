@@ -8,7 +8,7 @@
 // Claude Code and Codex answers a turn whose engine has no working AI connection of the person (credentials/access.ts
 // connectionRoute) or, for Claude, hits its limit (chat/turn.ts limitFallback).
 import { claudeModelEfforts, LOCAL_CLAUDE_MODELS } from '@mycel/shared'
-import { Effort, MemberEngineChoice, UserPrefs, type EngineId, type EngineStatus, type Locale } from '@mycel/shared/api'
+import { Effort, MemberEngineChoice, nearestEffort, UserPrefs, type EngineId, type EngineStatus, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { fail } from '../http/errors'
 import { codexBetaAllowed, codexIsBeta, safeModel, type EngineConfs } from '../chat/engines'
@@ -171,11 +171,11 @@ export function turnEngine(ctx: Ctx, p: Person, chat: { engine: string; model: s
     return base
   }
   const effort = body.effort !== undefined ? body.effort ?? null : base.effort ?? null
-  if (body.engine === undefined && body.model === undefined) return { ...base, effort }
+  if (body.engine === undefined && body.model === undefined) return { ...base, effort: clampEffort(base.engine, effort) }
   const engine = body.engine ?? base.engine
   if (!engineOn(ctx, engine)) engineOff(ctx, locale, p, engine)
   const model = body.model !== undefined ? body.model ?? null : engine === base.engine ? base.model : null
-  return { engine, model, effort, ...(base.substitutedFrom && engine === base.engine ? { substitutedFrom: base.substitutedFrom } : {}) }
+  return { engine, model, effort: clampEffort(engine, effort), ...(base.substitutedFrom && engine === base.engine ? { substitutedFrom: base.substitutedFrom } : {}) }
 }
 
 /** A new chat's engine and model (POST /api/chats). */
@@ -192,7 +192,7 @@ export function newChatEngine(ctx: Ctx, p: Person, body: { engine?: EngineId; mo
   const engine = body.engine ?? mine.engine
   const model = body.model !== undefined ? body.model ?? null : body.engine !== undefined && body.engine !== mine.engine ? null : mine.model
   const effort = body.effort !== undefined ? body.effort ?? null : mine.effort ?? null
-  return { engine, model, effort }
+  return { engine, model, effort: clampEffort(engine, effort) }
 }
 
 /** PATCH /api/chats/:id engine / model: refused for people who may not pick (unless unchanged) and for an engine that is off. */
@@ -270,6 +270,13 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
 /** The effort levels an engine takes (docs/decisions/20261208-engine-picker-t3-style.md): the server's Claude Code and
  * Codex Low, Medium, High (Extra high and Max burn a shared subscription's limits: 20261126-model-effort-choice); Local
  * Claude Code all five, narrowed per model (localClaudeModels). */
+/** A level kept for an engine: the nearest it takes (a Max picked for Local Claude Code does not follow the chat to the
+ * server's Claude Code or Codex); an engine with no levels keeps none. */
+export function clampEffort(engine: EngineId, e: Effort | null | undefined): Effort | null {
+  if (!e) return null
+  return nearestEffort(e, engineEfforts(engine))
+}
+
 export function engineEfforts(id: EngineId): Effort[] {
   return id === 'local-claude' ? ['quick', 'normal', 'thorough', 'xhigh', 'max'] : id === 'api' ? [] : ['quick', 'normal', 'thorough']
 }
