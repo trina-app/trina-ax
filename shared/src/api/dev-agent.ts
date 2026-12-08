@@ -38,6 +38,16 @@ export const DEV_AGENT_ASK_POLL_MS = 50_000
 export const DEV_TOKEN_TTL_MS = 15 * 60_000
 export const DEV_TOKEN_RENEW_MS = 10 * 60_000
 export const DEV_TOKEN_GRACE_MS = 30_000
+/** the team context's size limit (DevAgentRunArgs.teamContext) */
+export const DEV_TEAM_CONTEXT_MAX = 40_000
+/** the MCP server name the app gives the team's tools in the CLI: the CLI calls them `mcp__mycel_team__<name>` (the
+ * server reads them as its own `mcp__team__<name>`). The CLI's own permission prompt never asks for them
+ * (--allowedTools): each one's own card on the team server decides, as for the server engine */
+export const DEV_TEAM_MCP_SERVER = 'mycel_team'
+export const DEV_TEAM_TOOL_PREFIX = `mcp__${DEV_TEAM_MCP_SERVER}__`
+/** one MCP message of the CLI to the team tools (JSON-RPC 2.0); a tool call answers as an event stream */
+export const DEV_TEAM_MCP_MAX = 24 * 1024 * 1024
+
 /** while the CLI's process is alive the app sends an empty batch this often (a long silent command is not a stalled
  * turn: the turn's stall guard counts any batch as a sign of life) */
 export const DEV_AGENT_HEARTBEAT_MS = 60_000
@@ -66,6 +76,13 @@ export const DevAgentRunArgs = z.object({
    * to keep (--resume-session-at with --fork-session); with none, or a CLI older than REWIND_MIN_CLI, the app starts a
    * fresh session and puts `note` before the message */
   rewind: z.object({ at: z.string().regex(/^[A-Za-z0-9-]{1,100}$/).nullable(), note: z.string().max(1000) }).optional(),
+  /** the team's tools for this turn (docs/decisions/20261208-local-claude-team-tools.md): the app serves them to the CLI
+   * as MCP server DEV_TEAM_MCP_SERVER and forwards each message here (POST, the turn's dev token). Absent: an older
+   * server, no team tools */
+  mcpPath: z.string().max(200).optional(),
+  /** the team's context for the CLI's instructions (company profile, team skills, connected services): the app passes it
+   * with --append-system-prompt-file (a file of mode 0600 in its data, deleted at the end). Absent: none */
+  teamContext: z.string().max(DEV_TEAM_CONTEXT_MAX).optional(),
 })
 export type DevAgentRunArgs = z.infer<typeof DevAgentRunArgs>
 export const DevAgentStopArgs = z.object({ turnId: Uuid7 })
@@ -123,6 +140,7 @@ export const DEV_AGENT = {
   devAgentEvents: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/events', auth: 'user', owner: 'B', body: DevAgentEvents, response: DevAgentEventsResult, summary: 'Local Claude Code: the desktop app sends the CLI\'s stream-json lines (or its end) of a running turn of this person.' }),
   devAgentAsk: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/ask', auth: 'user', owner: 'B', body: DevAgentAsk, response: DevAgentAskResult, summary: 'Local Claude Code: the CLI asks to run a tool; the card shows in the chat and this waits (up to 50 s per request, 10 min in all) for the person.' }),
   devAgentToken: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/token', auth: 'user', owner: 'B', response: DevAgentToken, summary: 'Local Claude Code: the desktop app gets a fresh dev token for a running turn of this person (the previous one stops working 30 s later).' }),
+  devAgentTeamMcp: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/mcp', auth: 'user', owner: 'B', body: binary(DEV_TEAM_MCP_MAX), response: stream(false), summary: 'Local Claude Code: one MCP message (JSON-RPC 2.0) of the CLI to the team\'s tools of a running turn of this person, with the turn\'s dev token; a tool call answers as an event stream (keep-alive comments while a card waits).' }),
   devAgentAnswer: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/asks/:askId/answer', auth: 'user', owner: 'B', body: DevAgentAnswer, response: empty, status: 204, summary: 'Local Claude Code: the person answers an ask card of their own running turn.' }),
   getDevAgentChat: endpoint({ method: 'GET', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', response: DevAgentChatSettings, summary: 'Local Claude Code: the chat\'s permission mode and the person\'s always-allowed tools (the chat\'s owner only).' }),
   setDevAgentMode: endpoint({ method: 'PUT', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', body: DevAgentModeBody, response: DevAgentChatSettings, summary: 'Local Claude Code: set the chat\'s permission mode (full access needs confirmFull).' }),

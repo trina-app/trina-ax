@@ -5,7 +5,10 @@
 // - a loopback server on 127.0.0.1 (a random port, a per-run secret path) that forwards the CLI's model calls to the
 //   team's dev proxy route through the team session with the turn's dev token (never in the CLI's environment, argv or
 //   on disk), streaming the answer back, and serves the permission prompt tool (MCP over HTTP, one tool `approve`)
-//   whose asks go to the team (the card in the chat) and back;
+//   whose asks go to the team (the card in the chat) and back; and the team's tools (MCP server `mycel_team`), each
+//   message forwarded to the turn's MCP route on the team server with the dev token, the answer streamed back
+//   (docs/decisions/20261208-local-claude-team-tools.md); the team's context goes in a 0600 file for
+//   --append-system-prompt-file, deleted at the end;
 // - the CLI's stdout lines to the team in batches (common/dev-agent.ts EventPipe), then its end.
 // One run per chat. Stop, the app quitting, the team refusing the events or the backstop end its process group.
 // No Electron import (tests drive it directly with a fake `claude` and a fake team).
@@ -15,9 +18,9 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_HEARTBEAT_MS, DEV_PROXY_BODY_MAX, DEV_TOKEN_RENEW_MS, DevAgentAskResult, DevAgentRunArgs, DevAgentToken } from '@mycel/shared/api/dev-agent'
+import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_HEARTBEAT_MS, DEV_PROXY_BODY_MAX, DEV_TEAM_MCP_MAX, DEV_TOKEN_RENEW_MS, DevAgentAskResult, DevAgentRunArgs, DevAgentToken } from '@mycel/shared/api/dev-agent'
 import type { AppBrowserResult } from '@mycel/shared/api/browser-app'
-import { answerHeaders, approvalText, cliVersionOf, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpCallResult, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type ApproveArgs, type DevAgentHttp, type EventPipeOptions } from '../common/dev-agent'
+import { answerHeaders, approvalText, cliVersionOf, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasAppendFileFlag, hasEffortFlag, mcpCallResult, mcpStep, sessionIdOf, stdinMessage, teamMcpHeaders, turnPathOk, versionAtLeast, type ApproveArgs, type DevAgentHttp, type EventPipeOptions } from '../common/dev-agent'
 import type { EngineLaunch } from '../common/local-engine'
 import { REWIND_MIN_CLI } from '@mycel/shared/api/dev-checkpoints'
 import { withRewind } from '../common/checkpoints'
@@ -67,6 +70,8 @@ interface Run {
   child: ChildProcessWithoutNullStreams | null
   server: http.Server | null
   mcpFile: string | null
+  /** the team context's file (--append-system-prompt-file), deleted at the end */
+  contextFile: string | null
   aborts: Set<AbortController>
   stopped: string | null
   ended: boolean
@@ -77,6 +82,8 @@ interface Run {
 }
 
 const STDERR_KEEP = 4000
+/** the per-run files under <userData>/dev-agent (written below with these names) */
+export const STALE_RUN_FILE = /^(mcp-[0-9a-f]{16}\.json|context-[0-9a-f]{16}\.md)$/
 const NO = {
   no_claude: 'no_claude: Claude Code (`claude`) is not installed on this computer, or the app cannot find it. Install it, then send again.',
   no_folder: 'no_folder: This chat has no folder linked on this computer. Link a folder to the chat first.',
@@ -87,8 +94,17 @@ const NO = {
 export class DevAgent {
   private runs = new Map<string, Run>()
   /** Windows: no process groups; the program's PID tree is ended (local-engines endTree) */
-  private effortCache = new Map<string, boolean>()
-  constructor(private d: DevAgentDeps) {}
+  private helpCache = new Map<string, { effort: boolean; appendFile: boolean }>()
+  constructor(private d: DevAgentDeps) { this.sweep() }
+
+  /** At start (no run yet): the run files a crash left behind (an MCP config naming a dead loopback's secret path, the
+   * team context), only names this runner writes */
+  private sweep() {
+    const dir = path.join(this.d.userData, 'dev-agent')
+    let names: string[] = []
+    try { names = fs.readdirSync(dir) } catch { return }
+    for (const n of names) if (STALE_RUN_FILE.test(n)) { try { fs.rmSync(path.join(dir, n), { force: true }) } catch {} }
+  }
 
   private win() { return (this.d.platform ?? process.platform) === 'win32' }
   private log(msg: string, detail?: unknown) { this.d.log?.(msg, detail) }
@@ -102,9 +118,9 @@ export class DevAgent {
     const p = DevAgentRunArgs.safeParse(raw)
     if (!p.success) return fail('bad_call: Malformed Local Claude Code call.')
     let a = p.data
-    if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask') || (a.tokenPath !== undefined && !turnPathOk(a.tokenPath, a.turnId, 'token'))) return fail('bad_call: Unexpected paths.')
+    if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask') || (a.tokenPath !== undefined && !turnPathOk(a.tokenPath, a.turnId, 'token')) || (a.mcpPath !== undefined && !turnPathOk(a.mcpPath, a.turnId, 'mcp'))) return fail('bad_call: Unexpected paths.')
     if ([...this.runs.values()].some((r) => r.chatId === a.chatId) || this.runs.has(a.turnId)) return fail(NO.busy)
-    const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null }
+    const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, contextFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null }
     // the chat's slot is taken from here (a second call waits for none of this)
     this.runs.set(a.turnId, run)
     try {
@@ -120,7 +136,8 @@ export class DevAgent {
       if (!cliVersion) return this.release(run, fail(NO.no_claude))
       if (!versionAtLeast(cliVersion, a.minCliVersion)) return this.release(run, fail(`cli_too_old: Claude Code ${cliVersion} is older than ${a.minCliVersion}. Update it (claude update), then send again.`))
       if (run.stopped) return this.release(run, fail('stopped: Stopped.'))
-      const effortFlag = a.effort ? await this.effortOk(found.launch, found.program, cliVersion, baseEnv, cwd) : false
+      const flags = a.effort || a.teamContext ? await this.helpFlags(found.launch, found.program, cliVersion, baseEnv, cwd) : { effort: false, appendFile: false }
+      const effortFlag = !!a.effort && flags.effort
       // undone turns: the CLI's conversation is cut back (common/checkpoints.ts withRewind); then the folder's checkpoint
       const rw = withRewind(a, cliVersion, versionAtLeast, REWIND_MIN_CLI)
       a = rw.a
@@ -139,9 +156,16 @@ export class DevAgent {
       const dir = path.join(this.d.userData, 'dev-agent')
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       run.mcpFile = path.join(dir, `mcp-${randomBytes(8).toString('hex')}.json`)
-      fs.writeFileSync(run.mcpFile, devMcpConfig(port, secret), { mode: 0o600, flag: 'wx' })
+      const teamTools = !!a.mcpPath
+      fs.writeFileSync(run.mcpFile, devMcpConfig(port, secret, teamTools), { mode: 0o600, flag: 'wx' })
+      // the team's context (company profile, team skills, connected services) after the CLI's own instructions and the
+      // folder's CLAUDE.md; only where this CLI takes it from a file
+      if (a.teamContext && flags.appendFile) {
+        run.contextFile = path.join(dir, `context-${randomBytes(8).toString('hex')}.md`)
+        fs.writeFileSync(run.contextFile, a.teamContext, { mode: 0o600, flag: 'wx' })
+      }
 
-      const args = [...devAgentArgs({ mode: a.mode, model: a.model, effort: a.effort, resume: a.resume, mcpConfig: run.mcpFile, effortFlag }), ...rw.extra]
+      const args = [...devAgentArgs({ mode: a.mode, model: a.model, effort: a.effort, resume: a.resume, mcpConfig: run.mcpFile, effortFlag, teamTools, contextFile: run.contextFile }), ...rw.extra]
       const env = devAgentEnv(baseEnv, `http://127.0.0.1:${port}/${secret}`)
       const child = (this.d.spawn ?? nodeSpawn)(found.launch.file, [...found.launch.pre, ...args], { cwd, env, stdio: 'pipe', detached: !this.win(), windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
       run.child = child
@@ -188,17 +212,19 @@ export class DevAgent {
     run.aborts.clear()
     if (run.server) { try { run.server.closeAllConnections(); run.server.close() } catch {} run.server = null }
     if (run.mcpFile) { try { fs.rmSync(run.mcpFile, { force: true }) } catch {} run.mcpFile = null }
+    if (run.contextFile) { try { fs.rmSync(run.contextFile, { force: true }) } catch {} run.contextFile = null }
     if (this.runs.get(run.turnId) === run) this.runs.delete(run.turnId)
     this.d.checkpoints?.drop(run.turnId)
   }
 
-  private async effortOk(l: EngineLaunch, program: string, version: string, env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
+  /** what this CLI's --help names: --effort, --append-system-prompt-file (kept per program and version) */
+  private async helpFlags(l: EngineLaunch, program: string, version: string, env: NodeJS.ProcessEnv, cwd: string): Promise<{ effort: boolean; appendFile: boolean }> {
     const key = `${program} ${version}`
-    const c = this.effortCache.get(key)
+    const c = this.helpCache.get(key)
     if (c !== undefined) return c
     const help = await this.d.engines.check(l, ['--help'], env, cwd)
-    const ok = !!help && hasEffortFlag(help.out)
-    if (help) this.effortCache.set(key, ok)
+    const ok = { effort: !!help && hasEffortFlag(help.out), appendFile: !!help && hasAppendFileFlag(help.out) }
+    if (help) this.helpCache.set(key, ok)
     return ok
   }
 
@@ -282,14 +308,20 @@ export class DevAgent {
     const r = forwarderRoute(req.method, req.url, secret)
     // a browser page never reaches it (it sends an Origin); only the CLI does
     if (!r || req.headers.origin || run.ended) { req.resume(); return notFound() }
-    const body = await readBody(req, r.route === 'mcp' ? 1024 * 1024 : DEV_PROXY_BODY_MAX)
+    // (the team's tools only when the team named their route for this turn)
+    if (r.route === 'team-mcp' && !a.mcpPath) { req.resume(); return notFound() }
+    const body = await readBody(req, r.route === 'mcp' ? 1024 * 1024 : r.route === 'team-mcp' ? DEV_TEAM_MCP_MAX : DEV_PROXY_BODY_MAX)
     if (!body) { if (!res.headersSent) res.writeHead(413); return res.end() }
     if (r.route === 'mcp') return this.mcp(run, a, team, body, res)
     const c = new AbortController()
     run.aborts.add(c)
     res.on('close', () => { if (!res.writableFinished) c.abort() })
     try {
-      const up = await team.post(devProxyTarget(a.proxyPath, r.route, r.search), body, forwardHeaders(req.headers, run.token), c.signal)
+      // a model call to the dev proxy route, or an MCP message to the turn's team tools: either way the team session and
+      // the turn's dev token, the answer streamed back as it comes
+      const up = r.route === 'team-mcp'
+        ? await team.post(a.mcpPath!, body, teamMcpHeaders(req.headers, run.token), c.signal)
+        : await team.post(devProxyTarget(a.proxyPath, r.route, r.search), body, forwardHeaders(req.headers, run.token), c.signal)
       res.writeHead(up.status, answerHeaders(up.headers))
       if (up.body) {
         const reader = up.body.getReader()
