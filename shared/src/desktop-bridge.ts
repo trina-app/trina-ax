@@ -284,7 +284,8 @@ export interface DesktopFolderChip {
   canLink: boolean
   /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
    * saved value (they can differ). Absent: an older app */
-  auto?: boolean  /** the app's folder panel is open (docked on the right of the page: docs/decisions/20261208-folder-side-panel.md); the
+  auto?: boolean
+  /** the app's folder panel is open (docked on the right of the page: docs/decisions/20261208-folder-side-panel.md); the
    * chip shows it pressed. Absent: closed, or an older app */
   open?: boolean
 }

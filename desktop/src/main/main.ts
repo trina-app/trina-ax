@@ -752,7 +752,8 @@ function registerIpc() {
   // the folder panel's Open in Finder / Explorer / Files: the chat's linked folder as the app knows it (never a path
   // from a page)
   ipcMain.on('ui:term-reveal', (e) => {
-    if (!fromPanel(e)) return
+    // taken only once the panel has been where it is for its moment (review M1), as Unlink and Stop
+    if (!fromPanel(e) || !terminal.panelSettled()) return
     const f = terminal.folder()
     if (f.chosen && f.path && !f.missing && existsSync(f.path)) void shell.openPath(f.path)
   })

@@ -31,6 +31,15 @@
   both, and `git diff HEAD --shortstat` for the Changes row (+N −N; untracked files are listed, not counted). Never
   in the home folder, a folder above it, the app data, or a repository whose top is one of those. Read when
   the panel opens, when the folder changes and when one of the chat's runs ends.
+- **Rule, the folder is not trusted (review of #1269):** git is run by its absolute path, found in PATH's absolute entries
+  only, never the working folder (Windows runs a `git.exe` there first), the linked folder or its repository. The app's
+  `GIT_*` variables are taken out; `GIT_OPTIONAL_LOCKS=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_NO_LAZY_FETCH=1`, no prompts.
+  Every command gets `core.fsmonitor=false`, `core.untrackedCache=false`, an empty `diff.external` and credential
+  helper, `protocol.allow=never`; diff runs with `--no-ext-diff --no-textconv`, both ignore submodules. A repository
+  whose own config (local, worktree) names a filter program, a diff command or textconv, or includes other config, is
+  not read. The Mac's command line tools are checked again after a minute.
+- **Rule, the moment:** the panel's buttons (Open in Finder too) count a second after it was placed, moved, or showed
+  another chat.
 - **Rule, Open in Finder:** opens the chat's linked folder as the app knows it; the page cannot name a path.
 - **Why:** a side panel that pushes the chat aside reads as part of the window (T3 Code, Claude Code desktop); a card
   over the answer hid what the person was reading. Git status is what a person checks after the AI changed files.

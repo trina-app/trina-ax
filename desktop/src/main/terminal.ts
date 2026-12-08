@@ -602,6 +602,9 @@ export class TerminalHost {
     this.team = t
     this.chat = c
     this.tell()
+    // the open panel now shows another chat's folder, Unlink and Stop: its moment starts again, so a press meant for the
+    // panel before cannot land on the new one (review of #1269)
+    if (this.panelOpen) this.markPanelShown()
   }
 
   /** The folder linked to the shown chat's project on this computer: `chosen` when it is there; `missing` when one was

@@ -122,6 +122,25 @@ describe('a step that fails says so, with Try again', () => {
 describe('the first link\'s question waits in the folder panel, never on the card', () => {
   type Asker = (a: { kind: string; count?: number; bytes?: number; folder: string; name?: string }) => Promise<string>
   const askerOf = (t: TerminalHost, folder: string) => (t as unknown as { syncAsker(c: { callId: string }, k: string, me: string, f: string): Asker }).syncAsker({ callId: 'c1' }, `team/A/${CHAT}`, 'A', folder)
+  // review of #1269: the panel stays open (docked) across chats; another chat's Unlink and Stop are where the last
+  // chat's were, so a press right after the switch is not taken
+  test('another chat shown under the open panel: its moment starts again, an Unlink or Stop right after is not taken', async () => {
+    const { t } = setup(() => ({ status: 404, body: null }))
+    t.markPanelShown()
+    await Bun.sleep(1100)
+    expect(t.panelSettled()).toBe(true)
+    const moments: unknown[] = []
+    ;(t as unknown as { o: { send: (c: string, p: unknown) => void } }).o.send = (c, p) => { if (c === 'term:moment') moments.push(p) }
+    t.setContext('team', '01900000-0000-7000-8000-0000000000cc', { id: '01900000-0000-7000-8000-0000000000dd', name: 'Other' })
+    expect(moments).toEqual(['panel'])
+    expect(t.panelSettled()).toBe(false)
+    expect(t.unlinkFromPanel()).toBe(false)
+    expect(await t.stopFromPanel('t1', { team: 'team', me: 'A' })).toBeNull()
+    // the same chat again with its project (no change): no new moment
+    await Bun.sleep(1100)
+    t.setContext('team', '01900000-0000-7000-8000-0000000000cc', { id: '01900000-0000-7000-8000-0000000000dd', name: 'Other' })
+    expect(t.panelSettled()).toBe(true)
+  })
   test('the sync waits (no answer), the panel holds the question with a dot on the chip; only the panel\'s answer goes to the next sync', async () => {
     const { t, http, folder } = setup(() => ({ status: 404, body: null }))
     const ask = askerOf(t, folder)
