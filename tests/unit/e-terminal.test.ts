@@ -145,7 +145,17 @@ describe('wiring', () => {
   test('only the run card page reaches the runs: every ui:term-* handler checks fromTerm', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
-    for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
+    // the folder panel's own view (docs/decisions/20261208-folder-side-panel.md) reaches only the panel's buttons
+    // (fromPanel: that view or the card's); every answer to a run, a folder question or the card's size: the card only
+    const CARD_ONLY = ['ui:term-close', 'ui:term-answer', 'ui:term-escape', 'ui:term-folder-choice', 'ui:term-folder-pick', 'ui:term-folder-new', 'ui:term-auto-mode', 'ui:term-size', 'ui:term-open-chat', 'ui:term-pick-repo']
+    for (const p of parts) {
+      const head = p.split('\n').slice(0, 4).join('\n')
+      const ch = /'(ui:term-[\w-]+)'/.exec(p)![1]!
+      if (CARD_ONLY.includes(ch)) expect(head, ch).toMatch(/fromTerm\(e\)/)
+      else expect(head, ch).toMatch(/fromTerm\(e\)|fromPanel\(e\)/)
+      expect(head, ch).not.toMatch(CARD_ONLY.includes(ch) ? /fromPanel\(e\)/ : /^$/)
+    }
+    expect(main).toMatch(/const fromPanel = \(e[^)]*\) => fromTerm\(e\) \|\| Boolean\(win && e\.sender === win\.side\.webContents/)
     // the team page reaches the person's rules (list, remove; never an add), the chip, the composer's place, the folder
     // panel, a run's output and the linked folder's Claude Code sessions (read-only); never a run's input
     // (e-terminal-guard.test.ts: none of them answers)

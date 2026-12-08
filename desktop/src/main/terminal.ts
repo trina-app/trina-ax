@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type GitSummary, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
@@ -36,6 +36,7 @@ import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api
 import { TERMINAL_VERDICT_PATH, TerminalVerdictRecord } from '@mycel/shared/api/terminal-auto'
 import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
 import { claudeDataDir, listClaudeSessions } from '../common/claude-sessions'
+import { gitSummary } from './git-summary'
 
 export { readOneLink } from './sync/read'
 
@@ -174,6 +175,8 @@ export interface TerminalHostOptions {
   /** save the mode the app's own card chose as the person's value (PUT /api/ai-allowances/auto-mode), so the team
    * server's Auto turn and the page's pill follow it */
   autoSave?: (team: string, mode: TermAutoMode) => Promise<void>
+  /** this computer's plain name for the folder panel (main/device-info.ts; never the hostname) */
+  computerName?: () => string
   /** test seam: how long the one-time question waits before the run card comes (default AUTO_FIRST_WAIT_MS) */
   autoFirstWaitMs?: number
 }
@@ -599,6 +602,9 @@ export class TerminalHost {
     this.team = t
     this.chat = c
     this.tell()
+    // the open panel now shows another chat's folder, Unlink and Stop: its moment starts again, so a press meant for the
+    // panel before cannot land on the new one (review of #1269)
+    if (this.panelOpen) this.markPanelShown()
   }
 
   /** The folder linked to the shown chat's project on this computer: `chosen` when it is there; `missing` when one was
@@ -1229,9 +1235,35 @@ export class TerminalHost {
       ...(v ? { sync: v } : {}),
       running: this.running(all),
       ...(root && this.available ? this.claudeView(root) : {}),
+      ...(root && !f.missing ? this.gitView(root) : {}),
+      ...(this.o.computerName ? { computer: this.o.computerName() } : {}),
       all,
     }
   }
+
+  /** the folder panel's Git section of the linked folder (main/git-summary.ts): read when the panel opens, the folder
+   * changes or one of the chat's runs ends; shown once read (docs/decisions/20261208-folder-side-panel.md) */
+  private gitRead: { folder: string; summary: GitSummary | null } | undefined
+  private gitReading: string | null = null
+  private gitAgain = false
+  private gitView(root: string): { git?: GitSummary } {
+    const had = this.gitRead?.folder === root ? this.gitRead.summary : undefined
+    if ((had === undefined || this.gitAgain) && this.gitReading !== root) {
+      this.gitReading = root
+      this.gitAgain = false
+      const home = realFolder(homedir())
+      void gitSummary(root, { home, roots: appDataRoots(home) }).catch(() => null).then((summary) => {
+        if (this.gitReading !== root) return
+        this.gitReading = null
+        const before = JSON.stringify(this.gitRead)
+        this.gitRead = { folder: root, summary }
+        if (this.panelOpen && JSON.stringify(this.gitRead) !== before) this.tell()
+      })
+    }
+    return had ? { git: had } : {}
+  }
+  /** how many of the shown chat's runs ran at the last state: one fewer, a run ended (the Git section reads again) */
+  private runsBefore = 0
 
   /** the folder panel's Claude Code sessions of the linked folder (read once each time the panel opens or the folder
    * changes; the panel shows them when read) */
@@ -1318,6 +1350,7 @@ export class TerminalHost {
       running,
       canLink: !!this.project,
       auto,
+      ...(this.panelOpen ? { open: true } : {}),
     }
   }
 
@@ -1328,6 +1361,8 @@ export class TerminalHost {
     // the folder's Claude Code sessions are read again each time it opens
     this.claudeList = undefined
     this.claudeReading = null
+    // and its git state
+    this.gitAgain = true
     // not shown until the app window placed it (markPanelShown)
     this.panelShownAt = undefined
     this.tell()
@@ -1377,6 +1412,9 @@ export class TerminalHost {
 
   private lastChip = ''
   private tell() {
+    const runs = this.available && this.chat ? this.running(false).length : 0
+    if (runs < this.runsBefore) this.gitAgain = true
+    this.runsBefore = runs
     this.o.send('term:state', this.state())
     const c = this.chip()
     const j = JSON.stringify(c)

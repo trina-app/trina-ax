@@ -2032,3 +2032,304 @@ body.term {
     transition: none;
   }
 }
+
+/* The folder panel's own view (folder-panel.html; docs/decisions/20261208-folder-side-panel.md): one card docked on the
+   right of the team page, or a sheet over a scrim in a narrow window. The look follows T3 Code's thread details card
+   (MIT, see NOTICE): a 16px-round card, sections of 8px padding split by hairlines, small muted headings, 32px rows of
+   icon + label + muted meta on the right, 13px text, a faint hover fill. In the app's own tokens. */
+:root {
+  --diff-add: #15803d;
+  --diff-del: #b91c1c;
+  --row-hover: rgb(0 0 0 / 0.035);
+  --hairline: color-mix(in srgb, var(--line) 65%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --diff-add: #4ade80;
+    --diff-del: #f87171;
+    --row-hover: rgb(255 255 255 / 0.08);
+  }
+}
+.side #root {
+  position: fixed;
+  inset: 0;
+  padding: 0;
+}
+/* docked: the view is the card's column, painted as the page's canvas around the card */
+body.term.side {
+  background: var(--bg);
+}
+.fp-scrim {
+  display: none;
+}
+.fp-card {
+  position: absolute;
+  inset: 12px 12px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  user-select: none;
+  box-shadow: 0 1px 2px rgb(20 17 15 / 0.05);
+}
+:lang(ko) .fp-card {
+  word-break: keep-all;
+}
+.fp-card > * {
+  flex-shrink: 0;
+}
+/* a sheet: the view covers the page's column; a scrim over the page, the card on the right (T3 Code's popover width) */
+@media (min-width: 330px) {
+  html:has(> body.term.side),
+  body.term.side {
+    background: transparent;
+  }
+  .fp-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgb(14 12 11 / 0.32);
+  }
+  .fp-card {
+    left: auto;
+    width: min(320px, calc(100vw - 48px));
+    box-shadow: 0 12px 32px -8px rgb(20 17 15 / 0.35), 0 2px 8px -2px rgb(20 17 15 / 0.18);
+  }
+}
+.fp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px 6px 18px;
+}
+.fp-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+.fp-section {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 8px 10px;
+  border-top: 1px solid var(--hairline);
+}
+.fp-heading {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin: 0 0 2px;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 80%, transparent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+button.fp-row {
+  cursor: pointer;
+}
+button.fp-row:hover:not(:disabled) {
+  background: var(--row-hover);
+  color: var(--text);
+}
+button.fp-row:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.fp-row-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fp-row-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-row-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 60%;
+  padding-left: 8px;
+  color: var(--muted);
+  font: 500 12px/1 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+.fp-folder {
+  align-items: flex-start;
+  height: auto;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+.fp-folder .fp-row-icon {
+  margin-top: 1px;
+}
+.fp-folder-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fp-folder-name,
+.fp-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-path {
+  color: var(--muted);
+  font: 400 11.5px/1.4 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  user-select: text;
+}
+.fp-add {
+  color: var(--diff-add);
+}
+.fp-del {
+  color: var(--diff-del);
+}
+.fp-files {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0 0 26px;
+}
+.fp-file {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 10px;
+  color: var(--muted);
+  font: 12px/1.4 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+}
+.fp-file-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--text) 80%, transparent);
+  user-select: text;
+}
+.fp-kind {
+  flex: none;
+  font-weight: 600;
+}
+.fp-kind-A,
+.fp-kind-new {
+  color: var(--diff-add);
+}
+.fp-kind-D {
+  color: var(--diff-del);
+}
+.fp-kind-M,
+.fp-kind-R {
+  color: var(--warn);
+}
+.fp-more {
+  font-family: inherit;
+}
+.fp-empty,
+.fp-note {
+  padding: 4px 10px 2px;
+}
+.fp-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 6px 10px;
+}
+.fp-line .rc-sync-head {
+  width: 100%;
+}
+/* the first link's question, compact: a dot, one or two lines, the choices as small buttons */
+.fp-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.fp-notice-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.fp-notice-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fp-notice-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.fp-notice-more {
+  padding-left: 14px;
+}
+.fp-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 14px;
+}
+.fp-run {
+  padding: 4px 10px;
+}
+.fp-card .rc-claude {
+  width: 100%;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.fp-card .rc-claude:hover,
+.fp-card .rc-claude:focus-visible {
+  background: var(--row-hover);
+}
