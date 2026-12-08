@@ -156,6 +156,12 @@ export const TERMINAL_BRIDGE_VERSION_SYNC = 4
 // (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
 // both, so Auto's sheet and block card sit in that app's trusted run card)
 export const TERMINAL_BRIDGE_VERSION_AUTO = 6
+/** The pane version of a desktop app that runs Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): it
+ * takes DEVAGENT_RUN_CALL / DEVAGENT_STOP_CALL, starts the person's own `claude` in the chat's linked folder, sends its
+ * stream-json lines to the server and serves its permission prompts. The server offers the engine only to such a window
+ * (older apps never get it). A pane (terminal) version step like TERMINAL_BRIDGE_VERSION_AUTO, not a bridge of its own:
+ * an app of 7 has everything of 6. */
+export const TERMINAL_BRIDGE_VERSION_DEV_AGENT = 7
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
@@ -593,8 +599,9 @@ export interface DesktopBridge {
     /** Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): 매번 묻기 / 자동 on the app's own card; the page
      * only opens it (the composer's pill, the one-time question). `first`: the one-time question (null when it was shown
      * on this computer already); `team`: the team value; `off`: why the AI's connection cannot use Auto. Resolves to the
-     * mode chosen (null: no answer); the page then saves it as the person's own value. Absent: an older app. */
-    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' }): Promise<'ask' | 'auto' | null>
+     * mode chosen (null: no answer); the page then saves it as the person's own value. `at`: the pill's box in the page's
+     * CSS pixels, so the sheet opens beside it (an older app ignores it and places the sheet like a run card). */
+    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection'; at?: DesktopBox }): Promise<'ask' | 'auto' | null>
     /** the local Claude Code sessions of the shown chat's linked folder (docs/decisions/20261207-continue-claude-session.md); folder null = the chat has no linked folder */
     claudeSessions?(): Promise<{ folder: string | null; sessions: ClaudeSessionInfo[] }>
     /** a deterministic summary of one of those sessions, or null */
@@ -615,6 +622,17 @@ export interface DesktopBridge {
     setAccess(v: 'ask' | 'all'): Promise<DesktopAccessOutcome>
     removeSite(host: string): Promise<DesktopBrowserSettings | null>
     clearSites(): Promise<DesktopBrowserSettings | null>
+  }
+  /**
+   * <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the desktop app itself
+   * with the local helper it carries (docs/decisions/20261208-app-sets-up-chrome-local.md): Settings › AI browser's one
+   * switch and what the last setup found. Optional: older apps, store builds and builds without the helper lack it.
+   */
+  chromeLocal?: {
+    /** null: the app cannot set it up in this run */
+    get(): Promise<DesktopChromeLocal | null>
+    /** on: set up now; off: remove exactly what the setup added. Resolves when done. */
+    set(on: boolean): Promise<DesktopChromeLocal | null>
   }
   /**
    * App-led linking of the <app> in Chrome extension (shared/src/chrome-native.ts,
@@ -646,6 +664,21 @@ export interface DesktopBridge {
      * 20261205-chrome-install-connects-itself.md): the page keeps that profile's key on the link. Older apps lack it. */
     onProfileKnown?(cb: (k: { linkId: string; appProfile: string }) => void): () => void
   }
+}
+
+/** The desktop app's setup of <app> in Chrome for the person's own AI apps (DesktopBridge.chromeLocal) */
+export interface DesktopChromeLocal {
+  /** the switch (on unless the person turned it off) */
+  on: boolean
+  /** a setup or a removal runs now */
+  busy: boolean
+  /** what the last setup found per app (null: none yet, or off) */
+  apps: { app: 'claude' | 'codex' | 'claude-desktop'; state: 'added' | 'absent' | 'failed' }[] | null
+  /** the program could not be downloaded yet (no internet or a server error): it sets itself up once online. Older
+   * apps also said it for a file that did not match. */
+  offline?: boolean
+  /** the downloaded file did not match the pin (size or sha256): being online does not fix it. Older apps never say it. */
+  checkFailed?: boolean
 }
 
 /** One browser profile of this computer (Local State `profile.info_cache`). */

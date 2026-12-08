@@ -615,6 +615,37 @@ export class TerminalHost {
     return f.chosen && f.path ? realFolder(f.path) : null
   }
 
+  /** Local Claude Code (main/dev-agent.ts): the real path of the folder linked to a chat on this computer (the shown
+   * chat's project, else the chat's project as the team server says), or why there is none. Never asks and never the
+   * home folder in its place; refused like terminal_files' folder: the home folder or above, a drive root, the apps'
+   * data or this app's own data. */
+  async chatFolder(team: string, chatId: string): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
+    if (!this.available || !team || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return { no: 'no_folder' }
+    let project: TermProject = team === this.team && chatId === this.chat ? this.project : undefined
+    if (project === undefined) project = (await this.o.projectOf?.(chatId).catch(() => null))?.project ?? null
+    const link = this.linkOf(team, project)
+    if (!link.chosen || !link.path) return { no: 'no_folder' }
+    const real = realFolder(link.path)
+    const home = realFolder(homedir())
+    if (homeOrAboveOf(real, home) || underAppData(real) || syncRefusedFolder(real, { home, userData: this.o.userData })) return { no: 'refused_folder' }
+    return { folder: real }
+  }
+
+  /**
+   * Local Claude Code's folder, asking for one first (Local Claude Code QA 12-08: a chat started from Home has none): the
+   * chat's linked folder (chatFolder); with none, or one that is gone, the folder question on the card, as a run asks it
+   * (recent folders, Choose folder, New folder; the answer is linked to the chat's project or the chat's own folder),
+   * then chatFolder again, so the same refusals hold (a folder picked for this run only, as the home folder, is never
+   * run in). No answer, Stop (the call's id: cancel) or a folder that could not be linked: `no_folder`.
+   */
+  async chatFolderAsk(team: string, me: string, call: { callId: string; chatId: string; turnId?: string }): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
+    const now = await this.chatFolder(team, call.chatId)
+    if (!('no' in now) || now.no !== 'no_folder' || !this.available || !me || team !== this.team) return now
+    const where = await this.runFolder(team, me, { callId: call.callId, chatId: call.chatId, ...(call.turnId ? { turnId: call.turnId } : {}), tool: 'devagent_run', args: {}, user: me }, chatKey(team, me, call.chatId)).catch(() => null)
+    if (!where || 'no' in where) return { no: 'no_folder' }
+    return this.chatFolder(team, call.chatId)
+  }
+
   private linkOf(team: string, p: TermProject): { path: string | null; chosen: boolean; missing: boolean } {
     const f = p ? this.saved.projects[projectKey(team, p.id)] : undefined
     if (!f) return { path: null, chosen: false, missing: false }

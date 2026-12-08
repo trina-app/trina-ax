@@ -47,7 +47,8 @@
 // checked (the check is no free probe of who may read what); the message then takes nothing more.
 // In a team room or the everyone room, a member who would see what it read there but for an old answer hidden from them
 // (docs/DECISIONS.md "지난 대화") is never sent it, confirmed or not (409 answer_share_hidden): the sender cannot see what
-// is at stake for them. What it used (and the files that go with it) is kept with the message (room_messages
+// is at stake for them. The refusal names the rooms behind it that the sender is in and how many people, never who, and
+// what to do (hiddenRefusal; docs/decisions/20261208-share-hidden-message.md). What it used (and the files that go with it) is kept with the message (room_messages
 // .source_scope) for those who join later, and so is each copy with the answer's links that name it: a member who cannot
 // open the team file opens the copy from the link (RoomMessage.attachedLinks, rooms/store.ts).
 // A confidential conversation (safe operations 1A) is never shared. Audited (room.answer_share) with the room as audit
@@ -70,6 +71,7 @@ import { fail, HttpError } from '../http/errors'
 import { answerEndsInFailure, type Step } from '@mycel/shared/api'
 import { mp4Available, promoVideoFile, promoVideoInfo, renderPromoVideo } from '../promo-video/render'
 import { dropWhoCanOpen } from './room-copy-words'
+import { roomTitleFor } from './room-title'
 export { dropWhoCanOpen }
 import { atLeast, loadPrincipal } from '../policy/access'
 import { authorize } from '../policy/authorize'
@@ -226,7 +228,7 @@ interface Row { link: string; rel: string | null; name: string; size: number; un
 
 /** Provenance for one choice of attached files, with what the key binds (`keys`); `hidden`: a member would see a room
  * it read but for old answers hidden from them (never sent); `kept`: what it used, for the message (later members). */
-export interface Prov { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; keys: string[]; hidden: boolean; kept: AnswerScopeKept
+export interface Prov { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; keys: string[]; hidden: boolean; hiddenWhy: HiddenWhy | null; kept: AnswerScopeKept
   /** the places that count, with who misses each and its files (chat/share-next-steps.ts: "Let them view" after a post) */
   counted?: CountedSource[] }
 
@@ -246,7 +248,11 @@ export { confirmMac }
 
 /** The provenance core, without what is particular to a room (the linked files, kept sources): who of the audience
  * misses some of what `uses` read, the places as `userId` may be told them, and what a key binds. */
-export interface Provenance { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; roomsUnseen: boolean; keys: string[]; hidden: boolean; candidates: ReadSource[]; counted: CountedSource[] }
+/** Why `hidden`: 'read', rooms it read where a member has old answers hidden from them; 'unseen', the chat read rooms
+ * without saying which, and these are the rooms where a member has old answers hidden from them (or a history not worked
+ * out yet). `rooms`: room id → those members' ids (ids only: the refusal tells the sender rooms they are in, and a count). */
+export interface HiddenWhy { kind: 'read' | 'unseen'; rooms: Map<string, Set<string>> }
+export interface Provenance { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; roomsUnseen: boolean; keys: string[]; hidden: boolean; hiddenWhy: HiddenWhy | null; candidates: ReadSource[]; counted: CountedSource[] }
 
 /** One place that counts (some of the audience can't open it, and it is not covered by the hash rule): who misses it,
  * whether the scope has it (not only the answers' own lists), and the files of it the answers read that count (all of
@@ -338,7 +344,15 @@ export function provenanceChecker(ctx: AppContext, userId: string, audience: rea
     // a member who misses a room it read only because of old answers hidden from them (or whose history is not worked
     // out): never shown it, whatever is confirmed
     const audienceSet = new Set(audience)
-    let hidden = candidates.some((s) => s.type === 'room' && [...viewersByHistory(db, s.id, undefined, s.fromSeq, userId).hiddenFrom].some((id) => audienceSet.has(id)))
+    const hiddenRead = new Map<string, Set<string>>()
+    for (const s of candidates) {
+      if (s.type !== 'room') continue
+      const ids = [...viewersByHistory(db, s.id, undefined, s.fromSeq, userId).hiddenFrom].filter((id) => audienceSet.has(id))
+      if (!ids.length) continue
+      const at = hiddenRead.get(s.id) ?? hiddenRead.set(s.id, new Set()).get(s.id)!
+      for (const id of ids) at.add(id)
+    }
+    let hiddenWhy: HiddenWhy | null = hiddenRead.size ? { kind: 'read', rooms: hiddenRead } : null
     const missing = new Set<string>()
     const places = new Map<string, { place: AnswerSharePlace; files: number; all: boolean }>()
     const keys: string[] = []
@@ -377,8 +391,9 @@ export function provenanceChecker(ctx: AppContext, userId: string, audience: rea
     // a chat that read rooms without saying which (this answer's, or the one that made an attached file): any room may be
     // in it, so a member with old answers hidden from them anywhere, or whose history is not worked out yet, is never
     // shown it either (a confirm would carry it past them)
-    if (!hidden && roomsUnseen) hidden = audience.some((id) => hiddenAnywhere(db, id))
-    return { missing, places: [...places.values()].map((x) => (x.all && x.files > 0 && (x.place.kind === 'folder' || x.place.kind === 'mine') ? { ...x.place, files: x.files } : x.place)), otherPlaces, unknown, roomsUnseen, keys: keys.sort(), hidden, candidates, counted }
+    // (docs/decisions/20261208-share-hidden-message.md: still a hard stop, never a confirm)
+    if (!hiddenWhy && roomsUnseen) { const rooms = hiddenRoomsOf(db, audience); if (rooms.size) hiddenWhy = { kind: 'unseen', rooms } }
+    return { missing, places: [...places.values()].map((x) => (x.all && x.files > 0 && (x.place.kind === 'folder' || x.place.kind === 'mine') ? { ...x.place, files: x.files } : x.place)), otherPlaces, unknown, roomsUnseen, keys: keys.sort(), hidden: !!hiddenWhy, hiddenWhy, candidates, counted }
   }
 
   return { me, rules, people, reads, myFile, hashNow, placeOf, of }
@@ -488,7 +503,7 @@ export async function answerCheck(ctx: AppContext, userId: string, to: string | 
         ...rows.filter((r) => r.rel).map((r): ReadSource => ({ type: 'name', path: r.rel! }))],
       unknown: p.unknown || p.roomsUnseen || rows.some((r) => r.rel === null),
     }
-    return { missing: p.missing, places: p.places, otherPlaces: p.otherPlaces, unknown: p.unknown, keys: p.keys, hidden: p.hidden, kept, counted: p.counted }
+    return { missing: p.missing, places: p.places, otherPlaces: p.otherPlaces, unknown: p.unknown, keys: p.keys, hidden: p.hidden, hiddenWhy: p.hiddenWhy, kept, counted: p.counted }
   }
 
   /** what an older client is told and sends back (`confirm`): nobody attached, so every row's people count */
@@ -609,12 +624,43 @@ function artifactSource(ctx: AppContext, userId: string, a: ShareArtifact): { na
 
 export type Check = Awaited<ReturnType<typeof answerCheck>>
 
-/** Has this person old answers hidden from them in some room, or a team room's or the everyone room's history not
- * worked out yet (rooms/history.ts)? */
-function hiddenAnywhere(db: Database, userId: string): boolean {
-  return !!db.query('SELECT 1 FROM room_hidden_answers WHERE user_id = ? LIMIT 1').get(userId)
-    || !!db.query(`SELECT 1 FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ? AND ${HISTORY_ROOM_SQL('r')} AND r.archived_at IS NULL
-      AND m.history_from_seq IS NULL AND m.visible_from_seq > 0 LIMIT 1`).get(userId)
+/** The rooms where these people have old answers hidden from them, or a team room's or the everyone room's history
+ * not worked out yet (rooms/history.ts): room id → which of them. */
+function hiddenRoomsOf(db: Database, people: readonly string[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  const add = (roomId: string, userId: string) => (out.get(roomId) ?? out.set(roomId, new Set()).get(roomId)!).add(userId)
+  for (const id of people) {
+    for (const r of db.query('SELECT DISTINCT room_id FROM room_hidden_answers WHERE user_id = ?').all(id) as { room_id: string }[]) add(r.room_id, id)
+    for (const r of db.query(`SELECT m.room_id FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ? AND ${HISTORY_ROOM_SQL('r')} AND r.archived_at IS NULL
+      AND m.history_from_seq IS NULL AND m.visible_from_seq > 0`).all(id) as { room_id: string }[]) add(r.room_id, id)
+  }
+  return out
+}
+
+/** How many rooms the refusal names before "and N more" */
+const HIDDEN_ROOMS_NAMED = 3
+
+/**
+ * The refusal of a share that would reach someone past old answers hidden from them (409 answer_share_hidden), in plain
+ * words: which rooms (only rooms the sender is in now, by the title in their own sidebar; others are counted, never
+ * named), how many of the people it goes to cannot see part of them (a count: who would tell their access, docs
+ * "지난 대화"), and what to do. params: `why` ('read' | 'unseen'), `rooms` (the names, one a line), `moreRooms`, `people`.
+ */
+export function hiddenRefusal(db: Database, userId: string, why: HiddenWhy | null, locale: Locale): never {
+  const names: string[] = []
+  let more = 0
+  const people = new Set<string>()
+  for (const [roomId, ids] of why?.rooms ?? []) {
+    for (const id of ids) people.add(id)
+    const room = roomRow(db, roomId)
+    if (room && names.length < HIDDEN_ROOMS_NAMED && db.query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId)) names.push(roomTitleFor(db, room, { user_id: userId }, locale))
+    else more++
+  }
+  const sep = locale === 'ja' || locale === 'zh' ? '、' : ', '
+  const listed = names.map((name) => tr('answerShareHiddenRoom', locale, { name })).join(sep)
+  const rooms = !names.length ? tr('answerShareHiddenSomeRoom', locale) : more ? `${listed} ${tr('answerShareHiddenMore', locale, { n: String(more) })}` : listed
+  const key = why?.kind === 'unseen' ? 'answerShareHiddenUnseen' : 'answerShareHidden'
+  return fail('conflict', tr(key, locale, { rooms, n: String(Math.max(1, people.size)) }), { params: { reason: 'answer_share_hidden', why: why?.kind ?? 'read', rooms: names.join('\n'), moreRooms: more, people: people.size } })
 }
 
 /** The members who cannot open a linked file that does not go with the message, or see some of that material. */
@@ -813,7 +859,7 @@ async function checkShare(ctx: AppContext, userId: string, chatId: string, answe
   const c = await answerCheck(ctx, userId, to, chatId, answer.messageId, body.slice(at), { own, ...(b.plain ? { artifacts: null } : answer.artifacts ? { artifacts: answer.artifacts } : {}) })
   const offered = new Set(c.offered)
   const shown = await c.provenance(offered)
-  if (shown.hidden) fail('conflict', tr('answerShareHidden', locale), { params: { reason: 'answer_share_hidden' } })
+  if (shown.hidden) hiddenRefusal(ctx.db, userId, shown.hiddenWhy, locale)
   // (a room with nobody else in it: nobody to miss anything)
   const applies = c.audience.length > 0 && (c.rows.some((r) => r.unable.length > 0) || shown.missing.size > 0 || shown.unknown)
   const key = confirmKeyOf(ctx, userId, keyRoom, answer.messageId, c, shown)
@@ -868,7 +914,7 @@ export async function sendShare(ctx: AppContext, userId: string, p: PreparedShar
       }
       const chosen = new Set(attach)
       const mine = await c.provenance(chosen)
-      if (mine.hidden) fail('conflict', tr('answerShareHidden', locale), { params: { reason: 'answer_share_hidden' } })
+      if (mine.hidden) hiddenRefusal(ctx.db, userId, mine.hiddenWhy, locale)
       const mineKey = confirmKeyOf(ctx, userId, keyRoomOf(room), p.messageId, c, mine)
       // the key is for the line as it reads with the files I chose (turning a switch off can bring a file's place into
       // it, an attached AI-made file what made it): the same state with another line is asked again for that choice

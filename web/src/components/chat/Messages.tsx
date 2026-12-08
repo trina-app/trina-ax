@@ -83,6 +83,7 @@ import { copyRoomIds, WithRoomNames } from '../RoomNames'
 import { fromWire, toWire } from '../../lib/roomRefs'
 import { ENGINE_LABEL, EngineOptions, type EnginePick } from './EngineMenu'
 import { EngineSheet } from './EngineSheet'
+import { usePopoverFit } from '../../lib/popoverFit'
 import { Tooltip } from '../Tooltip'
 import { useViewerItem } from '../ImageViewer'
 import { attachmentItem, chatFileItem } from '../../lib/imageViewer'
@@ -90,6 +91,8 @@ import { itemImage, teamFileLink } from '../../lib/fileMenu'
 import { useFileMenu } from '../FileMenu'
 import { ThreadLine } from '../ThreadLine'
 import { capBlankLines } from '../../lib/blankLines'
+import { ApprovalTurn } from './DevApproval'
+import { localEngineErrorKey } from '../../lib/localEngine'
 
 /** One tile per file in an answer (QA rerun E: the same file showed as three identical tiles when the AI attached it
  * again, once per change): the same attachment id, or a tile that would look the same (name, size and kind), once, the
@@ -628,7 +631,8 @@ function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false 
     switch (it.kind) {
       case 'steps':
         if (hideSteps) return null
-        return <div key={it.key} className={clsx(after && 'mt-3')}><Steps steps={it.steps} streaming={it.live} failed={m.status === 'error'} receipt={it.first ? receipt : undefined} gotPast={gotPast} triedAgain={triedAgain} /></div>
+        // (the turn a Local Claude Code card answers: DevApproval.tsx)
+        return <div key={it.key} className={clsx(after && 'mt-3')}><ApprovalTurn.Provider value={m.turnId ?? null}><Steps steps={it.steps} streaming={it.live} failed={m.status === 'error'} receipt={it.first ? receipt : undefined} gotPast={gotPast} triedAgain={triedAgain} /></ApprovalTurn.Provider></div>
       case 'note':
         return <div key={it.key} className={clsx(at(i + 1) !== 'steps' && i + 1 < items.length && 'mb-3', after && 'mt-3')} data-testid="answer-interim"><Markdown text={it.text} streaming={false} /></div>
       case 'text':
@@ -758,8 +762,10 @@ export function AssistantMessage({
   // a free-roam demo: a failed answer whose reason has not arrived yet (the live end before the chat is read again)
   // reads as the demo's "busy" line, never the app's generic "AI could not finish" next to it (12-04 review)
   const freeRoam = useFreeRoam()
+  // Local Claude Code could not start on this computer (no folder linked, no `claude`, …): what to do, in words
+  const localKey = m.error ? localEngineErrorKey(m.error) : null
   const errText = m.error
-    ? demoText !== null ? demoText : guestKey === 'guest.aiLimitUntil' ? (guestTokens
+    ? demoText !== null ? demoText : localKey ? t(localKey) : guestKey === 'guest.aiLimitUntil' ? (guestTokens
       // a token limit says its amount ("this month's AI limit (5M tokens)"); an older US dollar one reads as before
       ? t('guest.aiLimitTokens', { amount: formatNumber(guestTokens, locale, { notation: 'compact', maximumFractionDigits: 1 }), date: formatResetDay(resetsAt!, locale, meNow?.server.timeZone) })
       : t(guestKey, { date: formatResetDay(resetsAt!, locale, meNow?.server.timeZone) }))
@@ -1018,10 +1024,10 @@ export function answeredByName(m: Pick<ViewMessage, 'engine' | 'model'>, models:
   const engine = m.engine as EngineId | null
   const list = engine ? models[engine] ?? [] : []
   // the server keeps the id the AI reported: an alias ("sonnet") or a full id ("claude-sonnet-4-5-…")
-  const hit = m.model ? list.find((x) => x.id === m.model) ?? (engine === 'claude-code' ? list.find((x) => m.model!.includes(x.id)) : undefined) : undefined
+  const hit = m.model ? list.find((x) => x.id === m.model) ?? (engine === 'claude-code' || engine === 'local-claude' ? list.find((x) => m.model!.includes(x.id)) : undefined) : undefined
   const ai = engine ? ENGINE_LABEL[engine] : undefined
   // (a gateway's model has no display name: its label is the id, and "Claude claude-…" would say it twice)
-  if (hit) return ai && engine === 'claude-code' && hit.label !== hit.id && !hit.label.startsWith(ai) ? `${ai} ${hit.label}` : hit.label
+  if (hit) return ai && (engine === 'claude-code' || engine === 'local-claude') && hit.label !== hit.id && !hit.label.startsWith(ai) ? `${ai} ${hit.label}` : hit.label
   return ai ?? m.model ?? null
 }
 
@@ -1060,6 +1066,9 @@ function RetryWithModel({ m, busy, retryWith, onPick }: { m: ViewMessage; busy: 
   const [open, setOpen] = useState(false)
   const phone = useMediaQuery('(max-width: 767.98px)')
   const box = useRef<HTMLDivElement>(null)
+  // below the button when it fits, else above, capped to the room (lib/popoverFit)
+  const list = useRef<HTMLUListElement>(null)
+  const fit = usePopoverFit(open, box, list, 288, 'below')
   useEffect(() => {
     if (!open) return
     const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
@@ -1084,7 +1093,7 @@ function RetryWithModel({ m, busy, retryWith, onPick }: { m: ViewMessage; busy: 
         {t('chat.retryOtherModel')} <ChevronDown size={13} aria-hidden />
       </Button>
       {open && (
-        <ul role="listbox" aria-label={t('chat.retryOtherModel')} className="absolute top-full right-0 z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-ink shadow-lg" onMouseLeave={() => setOpen(false)}>
+        <ul ref={list} role="listbox" aria-label={t('chat.retryOtherModel')} style={fit.style} data-side={fit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-ink shadow-lg" onMouseLeave={() => setOpen(false)}>
           <EngineOptions
             engines={retryWith.engines}
             models={retryWith.models}

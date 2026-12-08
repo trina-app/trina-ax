@@ -70,6 +70,7 @@ import { ComposerShell, fieldPad } from '../composer/ComposerShell'
 import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
+import { usePopoverFit } from '../../lib/popoverFit'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
 
@@ -112,6 +113,7 @@ export default function Composer({
   tools,
   aiBand = false,
   reportBox = false,
+  autoPill: autoPillOn = true,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -181,6 +183,8 @@ export default function Composer({
   aiBand?: boolean
   /** the desktop app puts its run card just above this box: tell it where the box is (an AI chat's box only) */
   reportBox?: boolean
+  /** false: no auto mode pill (a Local Claude Code chat has its own mode control in `tools`) */
+  autoPill?: boolean
 }) {
   const t = useT()
   const locale = useLocale()
@@ -267,6 +271,8 @@ export default function Composer({
   // a computer's engine list: a click outside it or Escape closes it (a phone's is a sheet: EngineSheet)
   const engineButtonRef = useRef<HTMLButtonElement>(null)
   const engineListRef = useRef<HTMLUListElement>(null)
+  // above the button when it fits, else below, capped to the room (lib/popoverFit: the box high on Home cut its top off)
+  const engineFit = usePopoverFit(engineMenu, engineButtonRef, engineListRef, 384)
   const voice = useVoiceInput({
     input: taRef,
     root: rootRef,
@@ -466,7 +472,7 @@ export default function Composer({
   // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
-  const autoPill = me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
+  const autoPill = autoPillOn && me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
   const stacked = !phone || !!card || !!pick || !!tools || !!autoPill
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
@@ -501,7 +507,7 @@ export default function Composer({
         {engineLabel} <ChevronDown size={13} aria-hidden />
       </button>
       {engineMenu && (
-        <ul ref={engineListRef} role="listbox" aria-label={t('composer.engine')} className="absolute right-0 bottom-full z-30 mb-1 max-h-96 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-lg" onMouseLeave={() => setEngineMenu(false)}>
+        <ul ref={engineListRef} role="listbox" aria-label={t('composer.engine')} style={engineFit.style} data-side={engineFit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-lg" onMouseLeave={() => setEngineMenu(false)} data-testid="engine-list">
           <EngineOptions
             engines={engines ?? []}
             models={models}

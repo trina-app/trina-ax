@@ -25,7 +25,7 @@
 // Step.outcome), never only an icon. Three or more calls in a row of the same tool fold into one row ("Bright Data ·
 // Search Engine · 12 calls") that opens to each call's input (docs/decisions/20261124-step-key-input.md).
 import clsx from 'clsx'
-import { AudioLines, Brain, Check, Lightbulb, ChevronDown, ChevronRight, CircleAlert, CircleDashed, CircleMinus, CirclePause, CircleStop, Clock, FileSearch, Film, Globe, Info, Loader2, MessageCircleQuestion, Monitor, Presentation, Shapes, Workflow, Wrench } from 'lucide-react'
+import { AudioLines, Brain, Check, Lightbulb, ChevronDown, ChevronRight, CircleAlert, CircleDashed, CircleMinus, CirclePause, CircleStop, Clock, FileSearch, Film, Globe, Info, Loader2, MessageCircleQuestion, Monitor, Presentation, Shapes, SquareTerminal, Workflow, Wrench } from 'lucide-react'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { IntegrationList } from '@mycel/shared/api'
 import { connectionKeyOf, connectionOfKey, logoOfConnection } from '../../lib/connectionLogo'
@@ -49,10 +49,12 @@ import { TeamImage } from '../LazyMarkdown'
 import { stepImages } from '../../lib/stepImages'
 import { usePlaceViewer } from '../../lib/teamPlace'
 import { Tooltip } from '../Tooltip'
+import { DevApprovalCard } from './DevApproval'
 
 type TFunction = ReturnType<typeof useT>
 const ICON = { tool: Wrench, thinking: Brain, web_search: Globe, browser: Monitor, artifact: Shapes, ask_user: MessageCircleQuestion } as const
-const FILE_TOOLS = new Set(['read', 'grep', 'glob', 'list', 'write', 'edit', 'edit_files'])
+// (and Claude Code's own, as a person's local Claude Code calls them: DevApproval.tsx)
+const FILE_TOOLS = new Set(['read', 'grep', 'glob', 'list', 'write', 'edit', 'edit_files', 'Read', 'Grep', 'Glob', 'LS', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 /** "12 steps · 1m 20s" of a sub-task (either part may be unknown yet) */
 export function subtaskStats(sub: Step['subtask'], t: TFunction): string {
@@ -282,7 +284,7 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
   // a read of a video or an audio file ("Watch video · …") shows a film / sound icon
   const media = step.kind === 'tool' ? mediaStepKind(step) : null
   // a look at a deck's slides ("View slides 3–5 · …") a slide icon
-  const Icon = step.memory ? Brain : step.skill ? Lightbulb : subtask ? Workflow : media === 'video' ? Film : media === 'audio' ? AudioLines : step.kind === 'tool' && slidesStep(step) ? Presentation : step.kind === 'tool' && step.tool && FILE_TOOLS.has(step.tool) ? FileSearch : ICON[step.kind] ?? Wrench
+  const Icon = step.memory ? Brain : step.skill ? Lightbulb : subtask ? Workflow : media === 'video' ? Film : media === 'audio' ? AudioLines : step.kind === 'tool' && slidesStep(step) ? Presentation : step.kind === 'tool' && step.tool && FILE_TOOLS.has(step.tool) ? FileSearch : step.tool === 'Bash' ? SquareTerminal : ICON[step.kind] ?? Wrench
   const hidden = step.subtask?.hidden ?? 0
   const mark = stepMark(step, { live, ...marks })
   // a card that ran out: "답하지 않음" is said beside the line, so the row does not open just to say it again
@@ -395,6 +397,8 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
       {split && <p className="ml-11 pr-1 pl-0.5 text-xs text-faint [overflow-wrap:anywhere] sm:hidden" data-testid="step-key">{split.key}</p>}
       {/* what the person chose on the card this call showed, "question → choice" per line (QA 12-04 NEW-A-1) */}
       {step.answer && <p className="ml-11 pr-1 pl-0.5 text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]" data-testid="step-answer">{chatPlaceWords(step.answer, locale)}</p>}
+      {/* Local Claude Code asked to run this call: its card while it waits, then what was answered */}
+      {step.approval && <DevApprovalCard approval={step.approval} />}
       {step.devEnvRun && (step.devEnvRun.kind === 'server' ? <PreviewLine step={step} /> : <QueueLine step={step} />)}
       {step.memory?.first && ownMemory && (
         <p className="ml-6 px-1 text-xs text-muted" data-testid="memory-first-line">
@@ -496,7 +500,7 @@ export function groupSteps(steps: Step[]): { top: Step[]; kids: Map<string, Step
  * to show (a sub-task, a memory, a post, pictures, a dev environment run, a card's record) stays a row. */
 const RUN_MIN = 3
 const runKey = (s: Step): string | null => {
-  if (s.kind !== 'tool' || s.tool === 'agent' || s.tool === 'attachment' || s.memory || s.skill || s.posted || s.images?.length || s.devEnvRun || s.shared || s.scheduled || s.folders || s.fixes?.length || s.todos) return null
+  if (s.kind !== 'tool' || s.tool === 'agent' || s.tool === 'attachment' || s.approval || s.memory || s.skill || s.posted || s.images?.length || s.devEnvRun || s.shared || s.scheduled || s.folders || s.fixes?.length || s.todos) return null
   return s.tool ? `tool:${s.tool}` : `label:${s.label}`
 }
 export type StepItem = { step: Step } | { run: Step[] }
@@ -590,7 +594,8 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
   // visible even when the list is folded, each once
   const shown = stepImages(steps)
   if (streaming) {
-    const tail = top.slice(-4)
+    // (a call whose card still waits stays in sight, however many calls came after it)
+    const tail = top.filter((s, i) => i >= top.length - 4 || s.approval?.state === 'pending')
     return (
       <ul className="mb-3 space-y-0.5" aria-label={t('steps.label')} data-testid="steps">
         {top.length > tail.length && <li className="px-1 text-xs text-faint">{t('steps.earlier', { n: top.length - tail.length })}</li>}
@@ -620,9 +625,9 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
       {/* (a personal skill saved, fixed or deleted too: docs/decisions/20261125-auto-personal-skills.md; and a call whose
           card still waits for the person) */}
       {/* (and a card the person answered, with what they chose: Step.answer) */}
-      {!open && top.some((s) => s.memory || s.skill || s.waiting || s.answer) && (
+      {!open && top.some((s) => s.memory || s.skill || s.waiting || s.answer || s.approval?.state === 'pending') && (
         <ul className="mt-0.5 space-y-0.5" data-testid="steps-memory">
-          {top.filter((s) => s.memory || s.skill || s.waiting || s.answer).map((s) => <StepRow key={s.id} step={s} live={false} marks={marks} />)}
+          {top.filter((s) => s.memory || s.skill || s.waiting || s.answer || s.approval?.state === 'pending').map((s) => <StepRow key={s.id} step={s} live={false} marks={marks} />)}
         </ul>
       )}
       {/* a queued job outlives the answer: its place in line stays in view while the list is folded */}

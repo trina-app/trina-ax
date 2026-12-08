@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS, CHROME_NATIVE_HOST, chromeExtensionIds } from '@mycel/shared/chrome-native'
-import { browserBinary, browserDataDirs, browserLabel, findMark, installedId, isInstalledEntry, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
+import { browserBinary, browserDataDirs, browserLabel, findMark, installedId, isInstalledEntry, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, windowsMinimizedStart, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
 import { ChromeProfilesHost } from '../../desktop/src/main/chrome-profiles'
 import { keepFocus } from '../../desktop/src/main/focus-back'
 import { fakeWindow } from '../lib/fake-focus-window'
@@ -179,6 +179,29 @@ describe('opening a profile', () => {
     expect(cold).toEqual([['--profile-directory=Default', '--no-first-run', '--no-default-browser-check']])
   })
 
+  test('Windows, no background (Connect, the store page): the start and the URL as before, nothing minimised', async () => {
+    const d = tmp()
+    const calls: [string[], boolean][] = []
+    let up = false
+    expect(await openProfile({ binary: 'C:\\b\\chrome.exe', dataDir: d, passDataDir: false, dir: 'Default', url: 'U', settleMs: 0, platform: 'win32', isRunning: () => up, exec: async (_f, a, o) => { calls.push([a, !!o?.minimized]); up = true; return true } })).toBe(true)
+    expect(calls).toEqual([[['--profile-directory=Default', '--no-first-run', '--no-default-browser-check'], false], [['--profile-directory=Default', 'U'], false]])
+  })
+
+  test('windowsMinimizedStart: cmd start /min with each argument quoted; anything cmd could misread starts directly', () => {
+    const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    expect(windowsMinimizedStart(chrome, ['--profile-directory=Profile 3', '--no-first-run'], { SystemRoot: 'C:\\WINDOWS' })).toEqual({
+      file: 'C:\\WINDOWS\\System32\\cmd.exe',
+      args: ['/d', '/s', '/c', `"start "" /min "${chrome}" "--profile-directory=Profile 3" "--no-first-run""`],
+    })
+    // no SystemRoot (or a relative one): the usual folder
+    expect(windowsMinimizedStart(chrome, [], { SystemRoot: 'x' })?.file).toBe('C:\\Windows\\System32\\cmd.exe')
+    // & | < > ( ) are plain text inside quotes
+    expect(windowsMinimizedStart('C:\\Users\\A&B (x)\\chrome.exe', ['--user-data-dir=C:\\t|<>'], {})).not.toBeNull()
+    for (const bad of ['a"b', '%PATH%', 'a!b', 'a^b', 'a\nb', '']) expect(windowsMinimizedStart(chrome, [bad], {})).toBeNull()
+    expect(windowsMinimizedStart('chrome.exe', [], {})).toBeNull()
+    expect(windowsMinimizedStart('C:\\a%b\\chrome.exe', [], {})).toBeNull()
+  })
+
   test('open (the AI needs a closed linked profile): the wake page in a running browser, no nonce; focus goes back; only a profile with the extension', async () => {
     const chrome = browserDir({ 'Profile 1': { name: 'Work', ext: [DEV] }, 'Profile 2': { name: 'Home' } })
     fs.symlinkSync('x-1', path.join(chrome, 'SingletonLock'))
@@ -211,20 +234,28 @@ describe('opening a profile', () => {
       const bin = path.join(tmp(), 'chrome')
       fs.writeFileSync(bin, '')
       const calls: string[][] = []
+      const minimized: boolean[] = []
       let up = false
       let focused = 0
       const ud = tmp()
-      const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', tempDir: () => ud, team: () => null, env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }, { platform }), exec: async (_f, a) => { calls.push(a); up = true; return true }, isRunning: () => up, settleMs: 0, keepFocus: () => () => { focused++ }, focusBackMs: 60_000, coldFocusBackMs: 10 })
+      const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', tempDir: () => ud, team: () => null, env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }, { platform }), exec: async (_f, a, o) => { calls.push(a); minimized.push(!!o?.minimized); up = true; return true }, isRunning: () => up, settleMs: 0, keepFocus: () => () => { focused++ }, focusBackMs: 60_000, coldFocusBackMs: 10 })
       expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: true })).toBe('opened')
-      // the profile flag first, the extension's page last, one argument list each (no shell): the start, then the page
-      expect(calls).toEqual([[`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', '--no-first-run', '--no-default-browser-check'], [`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', `chrome-extension://${DEV}/pair.html#wake`]])
+      // the profile flag first, the extension's page last, one argument list each: the start, then the page. Windows
+      // (12-08: Chrome's start-up window took the foreground, the app could not take it back): the start is minimised
+      // and not active, the page gets its own window (it closes itself) instead of restoring the start-up window
+      const win = platform === 'win32'
+      expect(calls).toEqual([[`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', '--no-first-run', '--no-default-browser-check'], [`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', ...(win ? ['--new-window'] : []), `chrome-extension://${DEV}/pair.html#wake`]])
+      expect(minimized).toEqual([win, false])
       await Bun.sleep(30)
       expect(focused).toBe(1)
-      // an older extension (no wake page): the browser starts on the profile and nothing more, as before
+      // an older extension (no wake page): the browser starts on the profile and nothing more, as before (minimised on
+      // Windows: its window is there, so the profile's extension runs)
       calls.length = 0
+      minimized.length = 0
       up = false
       expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: false })).toBe('opened')
       expect(calls).toEqual([[`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', '--no-first-run', '--no-default-browser-check']])
+      expect(minimized).toEqual([win])
       host.stop()
     }
   })

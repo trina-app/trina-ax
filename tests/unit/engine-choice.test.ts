@@ -308,7 +308,7 @@ describe('"다른 AI로 대신 답하기" on hosted servers (settleHostedFallbac
 
 describe('only engines that can answer are offered', () => {
   test('not installed (problems) or signed out (status check) is left out; a failed or slow check is not', async () => {
-    const st = { 'claude-code': 'ok', codex: 'not_logged_in', api: 'ok' } as const
+    const st = { 'claude-code': 'ok', codex: 'not_logged_in', api: 'ok', 'local-claude': 'ok' } as const
     expect(await readyEngines(['claude-code', 'codex', 'api'], {}, async (id) => st[id])).toEqual(['claude-code', 'api'])
     expect(await readyEngines(['claude-code', 'codex'], { 'claude-code': 'engine_missing' }, async () => 'ok')).toEqual(['codex'])
     expect(await readyEngines(['claude-code', 'codex'], { codex: 'engine_missing' }, async () => 'ok')).toEqual(['claude-code'])

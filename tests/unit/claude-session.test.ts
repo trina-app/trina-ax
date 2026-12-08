@@ -200,13 +200,13 @@ describe('recent sessions of any folder', () => {
   const dataDir = path.join(root, 'data')
   const now = Date.UTC(2026, 11, 8, 12, 0, 0)
   const H = 3600_000
-  const id = (n: number) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`
+  const id = (n: number | string) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`
   const folderA = path.join(home, 'work', 'alpha')
   const folderB = path.join(home, 'work', 'beta')
   const gone = path.join(home, 'work', 'gone')
   for (const f of [folderA, folderB, gone]) fs.mkdirSync(f, { recursive: true })
   /** a session file in the project dir named after `dirFolder`, whose first cwd is `cwd` */
-  const write = (n: number, dirFolder: string, cwd: string, agoH: number, extra: Record<string, unknown> = {}) => {
+  const write = (n: number | string, dirFolder: string, cwd: string, agoH: number, extra: Record<string, unknown> = {}) => {
     const dir = path.join(dataDir, 'projects', projectSlug(dirFolder))
     fs.mkdirSync(dir, { recursive: true })
     const f = path.join(dir, `${id(n)}.jsonl`)
@@ -223,6 +223,11 @@ describe('recent sessions of any folder', () => {
   write(6, gone, gone, 0.2) // the folder is gone
   write(7, folderA, 'relative/path', 0.3) // not absolute
   write(8, folderB, folderB, 0.4, { isSidechain: true }) // a sub-agent's file
+  // not started in the CLI in a terminal (an Agent SDK run, another app): never listed
+  // (docs/decisions/20261208-claude-sessions-terminal-only.md)
+  write('a', folderA, folderA, 0.1, { entrypoint: 'sdk-ts' })
+  write('b', folderB, folderB, 0.15, { entrypoint: 'claude-desktop' })
+  write('c', folderA, folderA, 0.12, { entrypoint: 't3-code' })
   // a symlinked session file and a symlinked project dir are never read
   const linked = path.join(dataDir, 'projects', projectSlug(folderA), `${id(9)}.jsonl`)
   fs.symlinkSync(path.join(dataDir, 'projects', projectSlug(folderA), `${id(1)}.jsonl`), linked)
@@ -236,6 +241,19 @@ describe('recent sessions of any folder', () => {
     expect(list[1]).toMatchObject({ folderName: 'beta', folderPath: path.join('~', 'work', 'beta') })
     expect((await listRecentClaudeSessions({ dataDir, home, now, sinceMs: 2.5 * H })).map((s) => s.id)).toEqual([id(1), id(2)])
     expect((await listRecentClaudeSessions({ dataDir, home, now, sinceMs: 100 * H })).map((s) => s.id)).toEqual([id(1), id(2), id(3), id(4)])
+  })
+
+  test('only sessions started in the CLI in a terminal, Home and the folder panel alike; the limit counts only those', async () => {
+    expect((await listRecentClaudeSessions({ dataDir, home, now })).every((s) => s.source === 'cli')).toBe(true)
+    expect((await listRecentClaudeSessions({ dataDir, home, now, limit: 1 })).map((s) => s.id)).toEqual([id(1)])
+    const others = [id('a'), id('b'), id('c')]
+    for (const f of [folderA, folderB]) {
+      const list = await listClaudeSessions(f, { dataDir })
+      expect(list.length).toBeGreaterThan(0)
+      expect(list.filter((s) => others.includes(s.id))).toEqual([])
+    }
+    // (still found by its id: the review of a session opened before)
+    expect(await findClaudeSession(id('a'), { dataDir })).toMatchObject({ folder: folderA })
   })
 
   test('limit and a missing data folder', async () => {
