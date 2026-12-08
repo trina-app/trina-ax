@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 14:10
 - Branch: `fix/chrome-local-row-polish`
-- Status: in progress
+- Status: done
 - Where: web/src/components/settings, web/src/pages, web/src/i18n, desktop/src/main/chrome-local.ts, shared/src/desktop-bridge.ts. Why: fixes from the real-app walk of PR #1266 (docs/REPOSITORY-RULES.md)
 - Version impact: patch (fixes and wording of a row that is not released yet; no new feature)
 
@@ -43,4 +43,10 @@ Out: Windows walk this round; the extension's own popup.
 
 ## Result
 
-(filled in at the end)
+All eight items done (item 8, the "no browser" agreement and a next step on every failed line, came from the release
+reviewer during the work). Off still runs the helper's own uninstall, which removes its whole folder; the app copies the
+program into its data folder first (`chrome-local-kept`), so on again runs that copy and downloads nothing, then removes
+the copy. Checked by hand on this Mac with a dev build (`electron dist/main.cjs`), a made-up HOME, fake claude/codex CLIs,
+this branch's web UI served for qa.trina.app and qa-member signed in: added, turning off, off, on again (no download,
+the kept copy ran), offline, check failed, a failed app with Try again (the installed program ran, no download), no
+browser, and 390 px; ko light and dark, en light.
