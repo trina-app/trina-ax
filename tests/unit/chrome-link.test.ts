@@ -364,6 +364,12 @@ describe('security review fixes', () => {
     desk.close(); e.ws.close()
   })
 
+  test('no first frame in time ends the socket without forgetting the link (4400, not 4401)', async () => {
+    const e = await ext(null)
+    await e.until(() => e.closed, 15_000)
+    expect(e.closed!.code).toBe(4400)
+  })
+
   test('a first frame that is too long ends the socket before it is read', async () => {
     const e = await ext(null)
     e.send({ type: 'auth', token: 'x'.repeat(5000) })
