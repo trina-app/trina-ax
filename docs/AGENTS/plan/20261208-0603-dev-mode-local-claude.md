@@ -73,6 +73,24 @@ Shipped as stacked PRs into `dev`, each green on its own:
    migration), the `dev` token family and `/api/dev-proxy/*`, the `local-claude` branch in
    `TurnExec.execute` that dispatches `devagent.run` and ingests events, Stop, audit. The approval card events. Admin row in
    `web/src/pages/admin/Engines.tsx`.
+   As built (server PR): wire types in `shared/src/api/dev-agent.ts`; the turn in `server/src/chat/turn.ts`
+   `runLocalClaude` with `server/src/chat/dev-agent.ts` (gate `devAgentOff`, `DevAgentRun`, audit `ai.devmode`); routes
+   in `server/src/routes/dev-agent.ts`; the Claude path's forwarding moved to `server/src/proxy/anthropic-forward.ts`
+   and shared by the engine proxy and the dev route. Changed from the first sketch:
+   - `POST .../ask` waits at most 50 s per request and answers `pending` (the relay gives a request 100 s to its head
+     and the app server's idle limit is 120 s); the app asks again with the same `askId`. 10 minutes in all, then no.
+   - The card is `Step.approval` on the call's own step (by `toolUseId`), not a new message type or `turn.request`.
+   - The chat's mode and its "Always allow" rules are rows of `chat_card_approvals` (kinds `devagent_mode`,
+     `devagent_always`): no migration, gone with the chat. A new session of the chat (an edited first message) clears
+     them, so the mode goes back to Ask.
+   - The dev token (`mdv_…`, family `dev` in `proxy_tokens.family`) goes to the app in `devagent.run`'s args through the
+     page (the browser.call relay); the page can call `/api/` with the session anyway, so this adds no reach.
+   - One AI connection per run (no switch to another account mid-run: the CLI keeps its session); a refused or limited
+     account ends the run (`devagent.stop`).
+   - The CLI gets the person's typed message only (no attachments, no earlier history for a fresh session); it resumes
+     its own session (`--resume`) when the chat's last answer was its own.
+   - `GET /api/engines` lists the engine with `local: true`; the web store leaves it out until step 4, and the desktop
+     app refuses the two calls until step 3 (it reports no pane version 7 yet).
 3. **Desktop:** runner and forwarder (`desktop/src/main/dev-agent.ts`), the permission MCP tool, bridge version gate,
    Stop.
 4. **Web:** "Local Claude Code" in `EngineMenu` (only when the gate passes), the mode picker in the composer, the approval

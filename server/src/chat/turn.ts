@@ -134,7 +134,9 @@ import { skillBatch } from '../skills/lean-card'
 import { levelOfPath, reachOf } from '../skills/move'
 import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFileProblem } from './skills'
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
-import { issueProxyToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
+import { issueDevToken, issueProxyToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
+import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
+import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
 import { ENGINE_LABELS } from '../admin/engines'
 import { canChooseEngine, limitFallbackOn } from '../admin/engine-choice'
@@ -766,6 +768,8 @@ export class TurnExec {
   private engineStarted = false
   /** waiting in launcherReady for a stopping launcher to come back */
   private waitingLauncher = false
+  /** Local Claude Code's run of this turn (chat/dev-agent.ts): its events and asks come through routes/dev-agent.ts */
+  devAgent: DevAgentRun | null = null
   /** The turn never ran: it waits for the launcher and no engine of it started. A server stop puts it back in the queue
    * (ChatRuntime.shutdown) instead of failing it. */
   get neverRan(): boolean { return this.waitingLauncher && !this.engineStarted && !this.producedOutput }
@@ -1113,6 +1117,8 @@ export class TurnExec {
     // answers held for a slot never reach their tool (a card the person answered before the stop)
     this.dropHeldAnswers()
     try { this.handle?.kill() } catch { this.quarantine() }
+    // Local Claude Code: the app ends the CLI's process group (the token is revoked above already)
+    this.stopLocalRun()
     // a later stop after a budget stop: one grace timer, the latest
     if (this.stopGrace) clearTimeout(this.stopGrace)
     this.stopGrace = setTimeout(() => {
@@ -1173,7 +1179,7 @@ export class TurnExec {
   private tick() {
     if (this.status !== 'running' || this.stopReason) return
     const ownCall = this.ownCalls > 0 && performance.now() - this.ownCallsSince < OWN_CALL_PAUSE_MAX_MS
-    if (this.humanWaits > 0 || this.heldAnswers?.length || ownCall || this.waitingLauncher) { this.sign(); return }
+    if (this.humanWaits > 0 || this.heldAnswers?.length || ownCall || this.waitingLauncher || (this.devAgent?.openAsks ?? 0) > 0) { this.sign(); return }
     const silentMs = performance.now() - this.lastSignAt
     if (silentMs < this.rt.stallTimeoutMs) return
     this.rt.log.warn('turn stalled: nothing from the engine', { turn: this.id, silentMs: Math.round(silentMs) })
@@ -1220,6 +1226,8 @@ export class TurnExec {
     // a model named for the chat's engine means nothing to the other one: its default
     const chosenModel = routed ? null : spec.model
     if (routed) this.addStep({ kind: 'tool', tool: 'engine', label: tr('engineNoConnection', spec.locale, { from: ENGINE_LABELS[spec.engine], to: ENGINE_LABELS[engine] }), status: 'ok' })
+    // the person's own `claude` on their computer (chat/dev-agent.ts): nothing of the server engine's set-up applies
+    if (engine === 'local-claude') return this.runLocalClaude()
     const problem = confs.problems[engine]
     const claude = engine === 'claude-code' ? confs.claude : null
     const codex = engine === 'codex' ? confs.codex : null
@@ -2306,6 +2314,106 @@ export class TurnExec {
     if (claude && !this.stopReason && !this.budgetHit && this.error?.code === 'rate_limited') await this.limitFallback(core, { chatDir, token, systemPrompt: () => prompt(true, false), message, extraTools })
   }
 
+  /**
+   * Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): the desktop app that sent the turn runs the
+   * person's own `claude` in the chat's linked folder; its stream-json lines come back through routes/dev-agent.ts into
+   * the same parser and onEvent as the server's Claude Code turns. Its model calls go to the dev proxy route with a dev
+   * token of this turn, on the AI connection picked here (no switch to another one mid-run: the CLI keeps its session).
+   * Only for the gate's turns (devAgentOff); one try, no retries (the CLI runs on someone's computer).
+   */
+  private async runLocalClaude() {
+    const { rt, spec } = this
+    const L = spec.locale
+    const off = devAgentOff(this)
+    if (off) {
+      rt.log.info('local claude refused', { turn: this.id, reason: off })
+      this.error = { code: 'conflict', message: tr(off === 'desktop app too old' ? 'localClaudeOldApp' : 'localClaudeOff', L), params: { reason: 'local_engine_off' } }
+      auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: devAgentSettings(rt.db, spec.chatId).mode, run: null, result: `refused: ${off}` })
+      return
+    }
+    const chat = rt.store.chatRow(spec.chatId)
+    const userMsg = rt.store.messageRow(spec.userMessageId)
+    if (!chat || !userMsg) { this.error = engineError('crash', L); return }
+    const core = await rt.core()
+    this.activeCore = core
+    if (this.stopReason) return
+    // its model calls need the team's AI connections behind the dev route (managed mode)
+    const fwd = core.proxy?.ready ? core.proxy.devForwarder() : null
+    if (!core.proxy || !fwd) { this.error = engineError(core.proxy ? 'proxy_down' : 'engine_missing', L); return }
+    const c = this.pickCredential('claude-code', new Set())
+    if (!c) return
+    const settings = devAgentSettings(rt.db, spec.chatId)
+    this.engineRunning = 'local-claude'
+    core.turns.create(spec.userId, spec.chatId, 'local-claude', spec.model, spec.turnId)
+    this.registered = true
+    this.proxyUnsubscribe = core.proxy.subscribe(spec.turnId, (ev) => this.onProxyEvent(ev))
+    const token = issueDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS, credentialId: c.credentialId })
+    const errors: EngineEvent[] = []
+    const parser = new ClaudeStreamParser()
+    this.attemptHadOutput = false
+    const run = new DevAgentRun({
+      db: rt.db, chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId,
+      onLines: (lines) => { for (const l of lines) for (const e of parser.push(l)) this.onEvent(e, errors) },
+      showAsk: ({ toolUseId, tool, approval }) => {
+        const id = toolUseId ? stepId(toolUseId) : null
+        if (id && this.steps.some((x) => x.id === id)) { this.updateStep(id, { approval }); return id }
+        return this.addStep({ kind: 'tool', tool, label: approval.input ?? tool, status: 'running', approval }).id
+      },
+      updateAsk: (id, approval) => this.updateStep(id, { approval, ...(approval.state === 'allowed' ? {} : { status: 'error' as const, endedAt: new Date().toISOString(), outcome: { end: approval.state === 'expired' ? 'unanswered' as const : 'declined' as const } }) }),
+      waiting: (on) => { this.sign(); this.cardsChanged(null, on) },
+      redact: (t) => this.redact(t),
+    }, settings.mode)
+    this.devAgent = run
+    // the chat's CLI session goes on only from where it ended (the same branch); else a fresh one
+    // (and only a session of this engine: the leaf answer was Local Claude Code's, never a server session's id)
+    const leafEngine = chat.engine_session_id && chat.engine_session_leaf_id && chat.engine_session_leaf_id === userMsg.parent_id
+      ? (rt.db.query('SELECT engine FROM messages WHERE id = ?').get(chat.engine_session_leaf_id) as { engine: string | null } | null)?.engine : null
+    const resume = leafEngine === 'local-claude' ? chat.engine_session_id : null
+    const args: DevAgentRunArgs = {
+      turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume,
+      model: safeModel(spec.model) ? spec.model : null, effort: spec.effort && CLAUDE_EFFORT[spec.effort] ? CLAUDE_EFFORT[spec.effort] as 'low' | 'high' : null,
+      proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, minCliVersion: DEV_AGENT_MIN_CLI,
+    }
+    let done: DevAgentDone = { exitCode: null }
+    let result = 'done'
+    try {
+      const r = await rt.relay.call({ userId: spec.userId, windowId: spec.windowId!, turnId: spec.turnId, chatId: spec.chatId, tool: DEVAGENT_RUN_CALL, args: args as unknown as Record<string, unknown>, signal: this.abort.signal })
+      if (this.stopReason) { result = 'stopped'; return }
+      if (!r.ok || !r.devagent?.started) {
+        result = 'not started'
+        this.error = { code: 'conflict', message: tr('localClaudeNotStarted', L, { why: (r.error ?? '').replace(/\s+/g, ' ').slice(0, 200) || '-' }), params: { reason: 'local_engine_not_started' } }
+        return
+      }
+      this.engineStarted = true
+      done = await run.wait(this.abort.signal)
+      this.closeThinking()
+      if (this.stopReason) { result = 'stopped'; return }
+      const sid = done.sessionId ?? parser.sessionId
+      if (sid && /^[A-Za-z0-9-]{1,100}$/.test(sid)) rt.db.query('UPDATE chats SET engine_session_id = ?, engine_session_leaf_id = ? WHERE id = ?').run(sid, spec.assistantId, spec.chatId)
+      if (this.proxyError) { this.error = this.proxyError; result = 'proxy'; return }
+      const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
+      const crashed = !err && !parser.result && (done.exitCode !== 0 || !!done.error)
+      if (err) { this.error = engineErrorOf(err, L); result = `error: ${err.code}` }
+      else if (crashed) { this.error = { code: 'conflict', message: tr('localClaudeNotStarted', L, { why: (done.error ?? `exit ${done.exitCode ?? '?'}`).slice(0, 200) }), params: { reason: 'local_engine_failed' } }; result = 'failed' }
+      else if (parser.refused) { this.error = engineError('refused', L); result = 'refused' }
+      if (!this.writtenText && !this.error && parser.text) this.appendText(parser.text)
+    } finally {
+      run.finish(done)
+      auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: settings.mode, run, result, exitCode: done.exitCode, ...(done.cliVersion ? { cliVersion: done.cliVersion } : {}) })
+    }
+  }
+
+  /** Stop, a budget or a refused AI connection: the app ends the CLI (best effort; the dev token is revoked already, so
+   * its next model call fails anyway). */
+  private localStopSent = false
+  private stopLocalRun() {
+    if (!this.devAgent || this.localStopSent || !this.spec.windowId) return
+    this.localStopSent = true
+    void this.rt.relay.call({ userId: this.spec.userId, windowId: this.spec.windowId, turnId: this.spec.turnId, chatId: this.spec.chatId, tool: DEVAGENT_STOP_CALL, args: { turnId: this.spec.turnId } }).catch(() => {})
+    // the turn does not wait for the app to say the CLI ended (a budget or a refused account): later events are refused
+    this.devAgent.finish({ exitCode: null, error: 'stopped by the server' })
+  }
+
   /** The AI connection for this attempt (credentials/resolve.ts), or null with the turn's error set: none for this
    * person, or all of them unusable now (a limit with a time to retry is a rate limit, so the Codex fallback can
    * follow, D15). */
@@ -2485,7 +2593,7 @@ export class TurnExec {
   private route(confs: EngineConfs): 'own' | CredEngine {
     const { rt, spec } = this
     const engine = spec.engine
-    if (engine === 'api') return 'own'
+    if (engine === 'api' || engine === 'local-claude') return 'own'
     const managed = (e: CredEngine) => e === 'claude-code' ? confs.claude?.authMode === 'managed' && !!confs.claude.modelProxy : confs.codex?.auth === 'managed'
     if (!managed(engine)) return 'own'
     const r = connectionRoute(rt.ctx, { id: spec.userId }, engine, { problems: confs.problems, allowed: credentialsOf(rt.ctx).allowedKinds })
@@ -2523,7 +2631,7 @@ export class TurnExec {
       this.proxyError = limitError(L, ev.retryAt)
     }
     // stop the engine at once: it must not retry or refresh by itself on a refused / limited connection
-    if (ev.type !== 'auth') this.handle?.kill()
+    if (ev.type !== 'auth') { this.handle?.kill(); this.stopLocalRun() }
   }
 
   /** The person's windows show "The AI service is busy. Still trying…" under this answer while `busy` (turn.busy). Sent
@@ -2846,6 +2954,9 @@ export class TurnExec {
         if (e.delta && this.thinkingText.length < THINKING_TEXT_MAX) this.thinkingText += e.delta
         return
       case 'init': {
+        // Local Claude Code runs the person's own CLI with its own tools, plugins and MCP servers on their computer: no
+        // lockdown of ours applies there (the dev proxy has none either)
+        if (this.devAgent) return
         // what the engine says it started with, against the lockdown (docs/DECISIONS.md "Sub-agents"; Claude only)
         const problem = initProblem(e, this.lockdown)
         if (problem) this.stopAtLockdown(problem, 'init')
@@ -3275,7 +3386,7 @@ export class TurnExec {
       // a sub-agent's step: the id of its sub-task step, through the same cap as step ids (review S8)
       ...(s.parentId ? { parentId: stepId(s.parentId) } : {}), ...(s.subtask ? { subtask: s.subtask } : {}),
       ...(s.devEnvRun ? { devEnvRun: s.devEnvRun } : {}), ...(s.todos ? { todos: s.todos } : {}),
-      ...(s.interim ? { interim: true as const } : {}),
+      ...(s.interim ? { interim: true as const } : {}), ...(s.approval ? { approval: s.approval } : {}),
     }
     const i = this.steps.findIndex((x) => x.id === step.id)
     // where in the answer the step started (held text is let out before a tool step): an artifact's card shows there.

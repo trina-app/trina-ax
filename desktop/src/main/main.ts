@@ -36,6 +36,7 @@ import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/des
 import { PRODUCT } from '@mycel/shared/product'
 import type { SyncHttp } from './sync/engine'
 import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL } from '@mycel/shared/api/browser-app'
+import { DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL } from '@mycel/shared/api/dev-agent'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -968,6 +969,9 @@ function registerIpc() {
     const callId = typeof (raw as { callId?: unknown })?.callId === 'string' ? (raw as { callId: string }).callId.slice(0, 100) : 'invalid'
     if (!fromApp(e)) return errorResult(callId, 'The browser pane is not available to this page.')
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
+    // Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): its runner comes in a later version; this app
+    // reports no pane version that asks for it (DEV_AGENT_BRIDGE_VERSION), so the server never sends these here
+    if (call.data.tool === DEVAGENT_RUN_CALL || call.data.tool === DEVAGENT_STOP_CALL) return errorResult(call.data.callId, 'Local Claude Code is not in this version of the app.')
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's
     if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL || call.data.tool === TERMINAL_TURN_CALL || call.data.tool === TERMINAL_CHECK_CALL || call.data.tool === TERMINAL_WRITE_CALL || call.data.tool === TERMINAL_BLOCKED_CALL || call.data.tool === TERMINAL_PROMPT_CALL) {
