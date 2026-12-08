@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_HEADER, type DevAgentEvents } from '@mycel/shared/api/dev-agent'
-import { approvalText, cliVersionOf, DEV_APPROVE_TOOL, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasEffortFlag, mcpStep, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type DevAgentHttp } from '../../desktop/src/common/dev-agent'
+import { approvalText, cliVersionOf, DEV_APPROVE_TOOL, devAgentArgs, devAgentEnv, devMcpConfig, devProxyTarget, editInFolder, EventPipe, forwarderRoute, forwardHeaders, hasAppendFileFlag, hasEffortFlag, mcpStep, teamMcpHeaders, sessionIdOf, stdinMessage, turnPathOk, versionAtLeast, type DevAgentHttp } from '../../desktop/src/common/dev-agent'
 import { DevAgent } from '../../desktop/src/main/dev-agent'
 import { LocalEngines } from '../../desktop/src/main/local-engines'
 
@@ -86,6 +86,15 @@ describe('the loopback forwarder', () => {
   })
   test('the MCP config names the app\'s server at the secret path', () => {
     expect(JSON.parse(devMcpConfig(4567, S))).toEqual({ mcpServers: { mycel_dev: { type: 'http', url: `http://127.0.0.1:4567/${S}/mcp` } } })
+    expect(JSON.parse(devMcpConfig(4567, S, true)).mcpServers.mycel_team).toEqual({ type: 'http', url: `http://127.0.0.1:4567/${S}/team-mcp` })
+    expect(forwarderRoute('POST', `/${S}/team-mcp`, S)).toEqual({ route: 'team-mcp', search: '' })
+    expect(forwarderRoute('POST', `/${S}/team-mcp?x=1`, S)).toBeNull()
+    expect(teamMcpHeaders({ 'content-type': 'application/json', cookie: 'a', authorization: 'Bearer x', 'x-api-key': 'k' }, 'mdv_token_1234567890123')).toEqual({ 'content-type': 'application/json', accept: 'application/json, text/event-stream', [DEV_TOKEN_HEADER]: 'mdv_token_1234567890123' })
+    expect(hasAppendFileFlag('  --append-system-prompt-file <file>')).toBe(true)
+    expect(hasAppendFileFlag('  --append-system-prompt[-file], --add-dir')).toBe(true)
+    expect(hasAppendFileFlag('  --append-system-prompt <prompt>')).toBe(false)
+    const a = devAgentArgs({ mode: 'ask', model: null, effort: null, resume: null, mcpConfig: '/m.json', effortFlag: false, teamTools: true, contextFile: '/c.md' })
+    expect(a.slice(-4)).toEqual(['--allowedTools', 'mcp__mycel_team', '--append-system-prompt-file', '/c.md'])
   })
 })
 
@@ -203,7 +212,7 @@ const FAKE = String.raw`
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.339 (Claude Code)'); process.exit(0) }
-if (args[0] === '--help') { console.log('  --effort <level>  Effort level'); process.exit(0) }
+if (args[0] === '--help') { console.log('  --effort <level>  Effort level\n  --append-system-prompt-file <file>  Append'); process.exit(0) }
 const rec = process.env.FAKE_RECORD
 let input = ''
 process.stdin.on('data', (d) => { input += d })
@@ -217,6 +226,24 @@ process.stdin.on('end', async () => {
   const r = { cwd: process.cwd(), args, msg, pid: process.pid, env: { key: process.env.ANTHROPIC_API_KEY, auth: process.env.ANTHROPIC_AUTH_TOKEN ?? null, oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, base } }
   fs.writeFileSync(rec, JSON.stringify(r))
   if (msg === 'SLEEP') { await new Promise((ok) => setTimeout(ok, 60000)); return }
+  if (msg === 'TEAM') {
+    // the team's tools: the second MCP server of the config, through the forwarder; the context file
+    const teamUrl = JSON.parse(fs.readFileSync(mcpFile, 'utf8')).mcpServers.mycel_team?.url ?? null
+    const ctxAt = args.indexOf('--append-system-prompt-file')
+    r.context = ctxAt >= 0 ? fs.readFileSync(args[ctxAt + 1], 'utf8') : null
+    r.contextMode = ctxAt >= 0 ? (fs.statSync(args[ctxAt + 1]).mode & 0o777) : null
+    r.teamUrl = teamUrl
+    if (teamUrl) {
+      const trpc = (id, method, params) => fetch(teamUrl, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', authorization: 'Bearer leak' }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })
+      r.teamList = await (await trpc(1, 'tools/list', {})).json()
+      const call = await trpc(2, 'tools/call', { name: 'read', arguments: { file_path: 'shared/a.md' } })
+      r.teamCall = { type: call.headers.get('content-type'), text: await call.text() }
+      r.teamWrong = (await fetch(teamUrl.replace(/\/[^/]+\/team-mcp$/, '/nope/team-mcp'), { method: 'POST', body: '{}' })).status
+    }
+    fs.writeFileSync(rec, JSON.stringify(r))
+    out({ type: 'result', subtype: 'success', session_id: 'sess-1', result: 'Done.' })
+    return
+  }
   if (msg.startsWith('WAIT ')) await new Promise((ok) => setTimeout(ok, Number(msg.slice(5))))
   const m = await fetch(base + '/v1/messages?beta=true', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'dummy-local', authorization: 'Bearer leak', 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: 'm', stream: true, messages: [{ role: 'user', content: msg }] }) })
   r.model = { status: m.status, type: m.headers.get('content-type'), text: await m.text() }
@@ -256,6 +283,13 @@ function fakeTeam(o: { ask?: () => object } = {}) {
         return Response.json({ accepted: true, next: ev.seq + 1 })
       }
       if (p.endsWith('/ask')) return Response.json(o.ask ? o.ask() : { behavior: 'allow' })
+      if (p.endsWith('/mcp')) {
+        const m = JSON.parse(text) as { id: number; method: string }
+        if (m.method !== 'tools/call') return Response.json({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'read' }] } })
+        const enc = new TextEncoder()
+        const stream = new ReadableStream({ async start(c) { c.enqueue(enc.encode(': calling\n\n')); await sleep(30); c.enqueue(enc.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'team file text' }] } })}\n\n`)); c.close() } })
+        return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'set-cookie': 'x=y' } })
+      }
       if (p.endsWith('/token')) { tokens++; return Response.json({ token: `mdv_renewed_${tokens}_0123456789abcdef`, expiresAt: new Date(Date.now() + 900_000).toISOString() }) }
       return new Response('no', { status: 404 })
     },
@@ -282,6 +316,48 @@ async function until(f: () => boolean, ms = 15_000) {
 const doneOf = (events: DevAgentEvents[]) => events.find((e) => 'done' in e) as Extract<DevAgentEvents, { done: unknown }> | undefined
 
 describe('the runner (fake claude, fake team)', () => {
+  test.skipIf(process.platform === 'win32')('the team\'s tools: a second MCP server through the forwarder to the turn\'s MCP route with the dev token; allowed without the CLI\'s prompt; the team context in a 0600 file, gone after', async () => {
+    const { agent, folder, record, userData } = setup()
+    const team = fakeTeam()
+    const mcpPath = `/api/dev-agent/turns/${TURN}/mcp`
+    const r = await agent.run('c', runArgs({ message: 'TEAM', mcpPath, teamContext: '# Trina team tools\nskills here' }), { http: team.http, folder: { folder } })
+    expect(r.ok).toBe(true)
+    await until(() => !!doneOf(team.events))
+    const rec = JSON.parse(fs.readFileSync(record, 'utf8'))
+    expect(rec.teamUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{32}\/team-mcp$/)
+    expect(rec.args[rec.args.indexOf('--allowedTools') + 1]).toBe('mcp__mycel_team')
+    expect(rec.context).toBe('# Trina team tools\nskills here')
+    expect(rec.contextMode).toBe(0o600)
+    expect(rec.teamList).toEqual({ jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'read' }] } })
+    expect(rec.teamCall.type).toBe('text/event-stream')
+    expect(rec.teamCall.text).toContain('team file text')
+    expect(rec.teamWrong).toBe(404)
+    const calls = team.calls.filter((c) => c.path === mcpPath)
+    expect(calls.length).toBe(2)
+    for (const c of calls) {
+      expect(c.headers[DEV_TOKEN_HEADER]).toBe(TOKEN)
+      expect(c.headers.authorization).toBeUndefined()
+      expect(c.headers['mcp-protocol-version']).toBe('2025-06-18')
+    }
+    expect(JSON.parse(calls[1]!.body)).toMatchObject({ method: 'tools/call', params: { name: 'read' } })
+    expect(JSON.stringify(rec.args)).not.toContain(TOKEN)
+    await until(() => agent.running === 0)
+    expect(fs.readdirSync(path.join(userData, 'dev-agent'))).toEqual([])
+  })
+
+  test.skipIf(process.platform === 'win32')('no team route named (an older server): no team server, no allowed rule, no context; a team route of another turn is refused', async () => {
+    const { agent, folder, record } = setup()
+    const team = fakeTeam()
+    await agent.run('c', runArgs({ message: 'TEAM' }), { http: team.http, folder: { folder } })
+    await until(() => !!doneOf(team.events))
+    const rec = JSON.parse(fs.readFileSync(record, 'utf8'))
+    expect(rec.teamUrl).toBeNull()
+    expect(rec.args).not.toContain('--allowedTools')
+    expect(rec.context).toBeNull()
+    await until(() => agent.running === 0)
+    expect((await agent.run('c', runArgs({ mcpPath: '/api/dev-agent/turns/01900000-0000-7000-8000-0000000000cc/mcp' }), { http: team.http, folder: { folder } })).error).toStartWith('bad_call')
+  })
+
   test.skipIf(process.platform === 'win32')('runs in the linked folder; model calls reach the dev proxy with the token and without the CLI\'s key; the approve tool asks the team; events in order', async () => {
     const { agent, folder, record, userData } = setup()
     const team = fakeTeam()
