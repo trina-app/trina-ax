@@ -126,6 +126,19 @@ Shipped as stacked PRs into `dev`, each green on its own:
 4. **Web:** "Local Claude Code" in `EngineMenu` (only when the gate passes), the mode picker in the composer, the approval
    card in the chat, steps for Bash, Edit and Write with their inputs, i18n in all app languages, `docs/CONNECTIONS.md` if the engine list there
    needs it, `changes/dev-mode-local-claude.md`.
+   As built (web PR): the store keeps `local` engines apart (`useEngines().local`); the chat page adds them to the picker
+   only where `web/src/lib/localEngine.ts` `localEngineHere` passes (my own private chat, not confidential, in an app
+   of pane version DEV_AGENT_BRIDGE_VERSION); a new chat, Settings' default and other pages never list it. The mode
+   control is `web/src/components/chat/DevModePicker.tsx` (in the composer's `tools`, replacing the auto mode pill in
+   such a chat); the card is `web/src/components/chat/DevApproval.tsx` on the call's step (Steps.tsx; never folded into
+   a run of calls, kept in sight while the answer runs). `Step.approval.detail` (server `askDetail`) carries the card's
+   longer look: an edit as "- old" / "+ new" lines, a new file's first lines, a command of several lines, another tool's
+   input as JSON. The not-started error carries the app's code in `params.code`; the page maps no_folder, refused_folder,
+   no_claude, cli_too_old and busy to words with what to do. Claude Code's own tools get our step verbs
+   (`shared/src/step-labels.ts` CLI_TOOL_VERB, "Run" for Bash, a long path keeps its end), and its TodoWrite becomes the
+   answer's checklist. The ask registry has `dev.localclaude.approve` (OPEN: the Always is per chat) and
+   `ui.devagent.full`. The web e2e (`web/test/e2e/local-claude.spec.ts`) runs on the mock team, whose turn stands in for
+   the desktop app.
 5. **Checkpoints:** ref capture, "Changes" step, diff view, rollback of files and of the CLI session.
 
 ## Decisions

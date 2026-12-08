@@ -10,8 +10,11 @@ type Models = { id: string; label: string }[]
 interface EnginesState {
   loaded: boolean
   canChoose: boolean
-  /** engines this person may pick (switched on), in order */
+  /** engines this person may pick (switched on), in order; never Local Claude Code (`local`) */
   engines: EngineId[]
+  /** Local Claude Code when it is switched on for this person (ChatEngines `local`): offered only in a chat where it
+   * runs, the person's own private chat in the desktop app (pages/Chat.tsx localEngineHere) */
+  local: EngineId[]
   models: Partial<Record<EngineId, Models>>
   defaultEngine: EngineId
   defaultModel: string | null
@@ -33,7 +36,7 @@ let failed = false
 /** bumped by reset: an answer to a request made before it (the last person's) is dropped */
 let generation = 0
 
-const EMPTY = { loaded: false, canChoose: false, engines: [] as EngineId[], models: {}, defaultEngine: 'claude-code' as EngineId, defaultModel: null, defaultEffort: null, effort: {}, billing: {} }
+const EMPTY = { loaded: false, canChoose: false, engines: [] as EngineId[], local: [] as EngineId[], models: {}, defaultEngine: 'claude-code' as EngineId, defaultModel: null, defaultEffort: null, effort: {}, billing: {} }
 
 export const useEngines = create<EnginesState>((set, get) => ({
   ...EMPTY,
@@ -52,13 +55,13 @@ export const useEngines = create<EnginesState>((set, get) => ({
         if (e.billing) billing[e.id] = e.billing
       }
       failed = false
-      // Local Claude Code (`local`) is offered only where it runs: the composer's picker for it comes with the chat UI
-      // (plan 20261208-0603-dev-mode-local-claude.md step 4); until then it is not listed
-      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.filter((e) => !e.local).map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, billing })
+      // Local Claude Code (`local`) apart: offered only where it runs (a new chat, Settings' default and "retry with
+      // another model" never list it)
+      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.filter((e) => !e.local).map((e) => e.id), local: r.engines.filter((e) => e.local).map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, billing })
     }, () => {
       if (gen !== generation) return
       failed = true
-      set({ loaded: true, canChoose: false, engines: [], models: {}, effort: {}, billing: {} })
+      set({ loaded: true, canChoose: false, engines: [], local: [], models: {}, effort: {}, billing: {} })
     }).finally(() => {
       if (loading === run) loading = null
     })
