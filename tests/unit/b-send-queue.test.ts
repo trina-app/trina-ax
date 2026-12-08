@@ -152,8 +152,11 @@ describe('server send queue', () => {
     await add('carol', chat.id, 'kept', { upload: true })
     await h.api('carol').call(API.deleteChat, { params: { id: chat.id } })
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM chat_queued_messages WHERE chat_id = ?').get(chat.id)).toEqual({ n: 0 })
-    const ev = ws.carol!.frames.filter((f) => f.type === 'chat.queue' && f.data.chatId === chat.id).at(-1) as { data: { queue: ChatQueue } } | undefined
-    expect(ev?.data.queue.items).toEqual([])
+    // the event travels on the websocket, the answer of deleteChat on HTTP: they are two sockets with no order between
+    // them, so the frame may land a moment after the answer. Wait for it.
+    const last = () => ws.carol!.frames.filter((f) => f.type === 'chat.queue' && f.data.chatId === chat.id).at(-1) as { data: { queue: ChatQueue } } | undefined
+    await waitFor(() => last()?.data.queue.items.length === 0, { timeoutMs: 5000 })
+    expect(last()?.data.queue.items).toEqual([])
   })
 
   test('at most 10 wait: the 11th is refused 409 queue_full; uploads of an old stored queue do not use them up', async () => {
