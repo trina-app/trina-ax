@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 13:22
 - Branch: `feat/local-claude-team-tools`
-- Status: in progress
+- Status: done
 - Where: `server/` (the running Local Claude Code turn builds the server engine's team tool set and serves it over
   MCP on a new route), `desktop/` (the run's MCP config gets a second server, forwarded through the team session),
   `shared/` (the route and two optional run fields). Why: a developer in a Local Claude Code chat cannot reach the team
@@ -92,4 +92,13 @@ tests, `tests/unit/b-dev-agent*.test.ts`, `tests/unit/e-desktop-dev-agent.test.t
 
 ## Result
 
-Filled in at the end.
+Built as planned: `server/src/chat/dev-agent-team.ts` (left-out set, filtered set, name rename, context text,
+`DevTeamMcp`), `runLocalClaude` builds the set and context (`localClaudeTeam`), the route in `routes/dev-agent.ts`,
+the forwarder route `team-mcp`, the second MCP server, `--allowedTools mcp__mycel_team` and
+`--append-system-prompt-file` in `desktop/`. Differences from the first sketch:
+- A card raised by a team tool waits inside the call until its time runs out; the "card later" path (kept for after
+  the answer and run again by the next turn) is off for Local Claude Code turns, because the next turn runs the CLI,
+  which never runs that call again.
+- `todo_write` is left out too (the CLI's TodoWrite is the checklist), and a `PARENT_ONLY_TOOLS` call that the stream
+  names as a CLI sub-agent's is refused.
+- No new UI strings and no card surface change (the cards are the server engine's), so `docs/ASKS.md` is unchanged.
