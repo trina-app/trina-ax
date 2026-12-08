@@ -83,6 +83,7 @@ import { copyRoomIds, WithRoomNames } from '../RoomNames'
 import { fromWire, toWire } from '../../lib/roomRefs'
 import { ENGINE_LABEL, EngineOptions, type EnginePick } from './EngineMenu'
 import { EngineSheet } from './EngineSheet'
+import { usePopoverFit } from '../../lib/popoverFit'
 import { Tooltip } from '../Tooltip'
 import { useViewerItem } from '../ImageViewer'
 import { attachmentItem, chatFileItem } from '../../lib/imageViewer'
@@ -1065,6 +1066,9 @@ function RetryWithModel({ m, busy, retryWith, onPick }: { m: ViewMessage; busy: 
   const [open, setOpen] = useState(false)
   const phone = useMediaQuery('(max-width: 767.98px)')
   const box = useRef<HTMLDivElement>(null)
+  // below the button when it fits, else above, capped to the room (lib/popoverFit)
+  const list = useRef<HTMLUListElement>(null)
+  const fit = usePopoverFit(open, box, list, 288, 'below')
   useEffect(() => {
     if (!open) return
     const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
@@ -1089,7 +1093,7 @@ function RetryWithModel({ m, busy, retryWith, onPick }: { m: ViewMessage; busy: 
         {t('chat.retryOtherModel')} <ChevronDown size={13} aria-hidden />
       </Button>
       {open && (
-        <ul role="listbox" aria-label={t('chat.retryOtherModel')} className="absolute top-full right-0 z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-ink shadow-lg" onMouseLeave={() => setOpen(false)}>
+        <ul ref={list} role="listbox" aria-label={t('chat.retryOtherModel')} style={fit.style} data-side={fit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-ink shadow-lg" onMouseLeave={() => setOpen(false)}>
           <EngineOptions
             engines={retryWith.engines}
             models={retryWith.models}

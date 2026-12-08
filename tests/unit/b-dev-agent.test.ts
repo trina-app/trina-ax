@@ -10,7 +10,7 @@ import { makeEnv } from '../lib/env'
 import { enginesEnabled, setEnginesEnabled } from '../../server/src/admin/settings'
 import { alwaysRuleFor, autoAllowed, devAgentOff, devAgentSettings, DevAgentRun, dropDevAgentRule, listDevAgentRules, ruleCovers, setDevAgentMode, type DevAgentHost } from '../../server/src/chat/dev-agent'
 import { updateTeamSettings } from '../../server/src/admin/settings'
-import { choosableEngines, filterEnginePrefs, personalDefault } from '../../server/src/admin/engine-choice'
+import { choosableEngines, filterEnginePrefs, newChatEngine, personalDefault } from '../../server/src/admin/engine-choice'
 import { ClaudeStreamParser } from '../../server/src/engine/claude-parse'
 
 const env = makeEnv('b-dev-agent')
@@ -78,6 +78,17 @@ describe('the gate (devAgentOff)', () => {
     expect(devAgentOff(exec({ window: null }))).toBe('no app window')
     expect(devAgentOff(exec({ open: false }))).toBe('no app window')
     expect(devAgentOff(exec({ pane: TERMINAL_BRIDGE_VERSION_DEV_AGENT - 1 }))).toBe('desktop app too old')
+  })
+  test('a new chat started with it (Home, Local Claude Code QA 12-08): made with the engine, its first turn passes', () => {
+    // POST /api/chats with the engine: taken while the engine is on, for someone who may pick
+    expect(newChatEngine(ctx as never, { id: 'alice', role: 'owner' }, { engine: 'local-claude' }, 'en').engine).toBe('local-claude')
+    db.query("INSERT INTO chats (id, user_id, engine) VALUES ('c-new', 'alice', 'local-claude')").run()
+    // its first message is the person's own, so nothing else is in it yet
+    db.query("INSERT INTO messages (id, chat_id, role, author_id, content) VALUES ('m-new', 'c-new', 'user', 'alice', 'hi')").run()
+    expect(devAgentOff(exec({ chat: 'c-new' }))).toBeNull()
+    // the same new chat shared (a team project's default) or from a plain browser: refused
+    expect(devAgentOff(exec({ chat: 'c-new', shared: true }))).toBe('a shared chat')
+    expect(devAgentOff(exec({ chat: 'c-new', clientKind: 'web' }))).toBe('not from the desktop app')
   })
 })
 

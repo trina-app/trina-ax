@@ -878,14 +878,22 @@ function registerIpc() {
     // 0.43.1 did, each time its composer mounted: app start, Home, every chat opened) gets no sheet (launch day 12-07).
     // The team value and whether the AI's connection can use Auto come from the app's own request to the team server
     // (security review of #1179, item 8)
-    const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown }
+    const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown; at?: unknown }
     if (o.first !== undefined) return null
     const facts = await autoFactsOf(win.syncHttp())
     if (!facts) return null
-    return terminal.openAutoMode(team, me, {
-      ...(facts.team ? { team: facts.team } : {}),
-      ...(facts.off ? { off: facts.off } : {}),
-    })
+    // the pill's box (the page's CSS pixels): the sheet goes beside it, whole inside the window (run-card-place
+    // anchoredRect); without one (an older page) it is placed like a run card. Only a place: a wrong box cannot put it
+    // off screen
+    const at = asBox(o.at)
+    const w = win
+    w.autoSheetAt(at)
+    try {
+      return await terminal.openAutoMode(team, me, {
+        ...(facts.team ? { team: facts.team } : {}),
+        ...(facts.off ? { off: facts.off } : {}),
+      })
+    } finally { w.autoSheetAt(null) }
   })
   ipcMain.handle('bridge:terminal-output', async (e, callId: unknown) => {
     if (!fromApp(e) || typeof callId !== 'string' || callId.length > 100 || !terminal.available) return null
@@ -990,7 +998,8 @@ function registerIpc() {
       if (!http) return errorResult(call.data.callId, 'No team is open in the desktop app.')
       const args = call.data.args
       if (args.turnId !== call.data.turnId || args.chatId !== call.data.chatId) return errorResult(call.data.callId, 'bad_call: Malformed Local Claude Code call.')
-      return devAgent.run(call.data.callId, args, { http, folder: await terminal.chatFolder(team, call.data.chatId) })
+      // no folder linked (a chat just started from Home): the folder question on the card first, then the run
+      return devAgent.run(call.data.callId, args, { http, folder: await terminal.chatFolderAsk(team, me, { callId: call.data.callId, chatId: call.data.chatId, turnId: call.data.turnId }) })
     }
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's

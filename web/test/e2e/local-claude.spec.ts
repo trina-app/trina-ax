@@ -25,7 +25,11 @@ function fakeDesktop() {
     notify: noop,
     openTeams: noop,
     setLocale: noop,
-    terminalChat: { version: 1, composerBox: noop, openFolder: noop, chip: async () => ({ name: 'shop', dot: false, running: 0, canLink: true }), onChip: () => noop, output: async () => null },
+    terminalChat: {
+      version: 1, composerBox: noop, openFolder: noop, chip: async () => ({ name: 'shop', dot: false, running: 0, canLink: true }), onChip: () => noop, output: async () => null,
+      // the app's Auto sheet: what the pill opened it with (its box: the app places the sheet beside it)
+      autoMode: async (o?: { at?: unknown }) => { (window as unknown as { autoAt: unknown }).autoAt = o?.at ?? null; return null },
+    },
   }
 }
 
@@ -127,6 +131,71 @@ test('a plain browser never offers Local Claude Code', async ({ page }) => {
   await page.request.post('/__test/local-claude', { data: { on: true } })
   const id = await emptyChat(page)
   await page.goto(`/c/${id}`)
+  await page.getByTestId('engine-picker').click()
+  await expect(page.getByRole('option', { name: /Codex|Claude/ }).first()).toBeVisible()
+  await expect(page.getByRole('option', { name: /Local Claude Code/ })).toHaveCount(0)
+})
+
+/** a box whole inside the viewport */
+const inside = (b: { x: number; y: number; width: number; height: number } | null, v: { width: number; height: number }) =>
+  !!b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width
+
+// Local Claude Code QA 12-08: on a tall Home the AI list's top was cut off by the window's top, the Auto pill's sheet
+// floated far from the pill, and Local Claude Code could not be picked before the first message
+test('desktop app, a short window: Home\'s menus stay inside it, the Auto sheet is asked beside its pill, Local Claude Code from Home', async ({ page }) => {
+  await reset(page)
+  await page.addInitScript(fakeDesktop)
+  const view = { width: 1360, height: 560 }
+  await page.setViewportSize(view)
+  await signIn(page)
+  await page.request.post('/__test/local-claude', { data: { on: true } })
+  await page.request.post('/__test/auto-mode', { data: { team: 'allowed' } })
+  await page.goto('/')
+  await expect(page.getByTestId('composer-input')).toBeVisible()
+
+  // the Auto pill: the app's sheet is opened with the pill's own box
+  const pill = page.getByTestId('auto-mode-pill')
+  await pill.click()
+  const at = await page.waitForFunction(() => (window as unknown as { autoAt?: unknown }).autoAt).then((h) => h.jsonValue()) as { x: number; y: number; width: number; height: number }
+  const pb = (await pill.boundingBox())!
+  expect(Math.abs(at.x - pb.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(at.y - pb.y)).toBeLessThanOrEqual(1)
+  expect(Math.abs(at.width - pb.width)).toBeLessThanOrEqual(1)
+
+  // the AI list: whole inside the window (it opens where it fits, its height capped with a scroll inside)
+  await page.getByTestId('engine-picker').click()
+  const list = page.getByTestId('engine-list')
+  await expect(list).toBeVisible()
+  await expect.poll(async () => inside(await list.boundingBox(), view)).toBe(true)
+  // its first model is not under the window's top: it can be clicked
+  await expect(list.getByRole('option').first()).toBeInViewport()
+  await page.screenshot({ path: `${SHOTS}/home-engine-list-short.png` })
+
+  // Local Claude Code is offered in the new chat; picked, the terminal's Auto pill goes (its own mode is in the chat)
+  await list.getByRole('option', { name: /Local Claude Code/ }).first().click()
+  await expect(page.getByTestId('engine-picker')).toContainText('Local Claude Code')
+  await expect(pill).toHaveCount(0)
+  await page.getByTestId('composer-input').fill('run the checkout tests')
+  await page.getByTestId('send').click()
+  await expect(page).toHaveURL(/\/c\//)
+  await expect(page.getByTestId('devagent-approval')).toBeVisible()
+
+  // the chat's mode menu: whole inside the window, next to its button
+  const mode = page.getByTestId('dev-mode-picker')
+  await mode.click()
+  const menu = page.getByRole('menu').last()
+  await expect(menu).toBeVisible()
+  await expect.poll(async () => inside(await menu.boundingBox(), view)).toBe(true)
+  const [mb, bb] = [(await menu.boundingBox())!, (await mode.boundingBox())!]
+  expect(Math.min(Math.abs(mb.y + mb.height - bb.y), Math.abs(mb.y - (bb.y + bb.height)))).toBeLessThanOrEqual(12)
+  await page.keyboard.press('Escape')
+})
+
+test('a plain browser\'s Home never offers Local Claude Code', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await page.request.post('/__test/local-claude', { data: { on: true } })
+  await page.goto('/')
   await page.getByTestId('engine-picker').click()
   await expect(page.getByRole('option', { name: /Codex|Claude/ }).first()).toBeVisible()
   await expect(page.getByRole('option', { name: /Local Claude Code/ })).toHaveCount(0)

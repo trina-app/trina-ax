@@ -8,7 +8,7 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { ApprovalTurn, approvalTarget, DevApprovalCard } from '../../src/components/chat/DevApproval'
 import { changeDevMode } from '../../src/components/chat/DevModePicker'
 import Steps from '../../src/components/chat/Steps'
-import { localEngineErrorKey, localEngineHere } from '../../src/lib/localEngine'
+import { localEngineErrorKey, localEngineHere, localEngineNew } from '../../src/lib/localEngine'
 import { installDom, mount, removeDom } from './dom-host'
 
 type Approval = NonNullable<Step['approval']>
@@ -129,6 +129,15 @@ describe('where it is offered, and its reasons in words', () => {
     expect(here(chat({ sideRoomId: '01900000-0000-7000-8000-0000000000bb' }))).toBe(false)
     expect(here(chat({ confidential: true }))).toBe(false)
     expect(here(null)).toBe(false)
+  })
+  test('a new chat (Home, a project\'s box): offered when it will be my own private chat, in an app of pane version 7', () => {
+    const fresh = (o: { shared?: boolean; guest?: boolean; all?: boolean; pane?: number } = {}) => localEngineNew({ shared: !!o.shared, guest: !!o.guest, allConfidential: !!o.all, paneVersion: o.pane ?? 7 })
+    expect(fresh()).toBe(true)
+    expect(fresh({ shared: true })).toBe(false)
+    expect(fresh({ guest: true })).toBe(false)
+    expect(fresh({ all: true })).toBe(false)
+    expect(fresh({ pane: 6 })).toBe(false)
+    expect(fresh({ pane: 0 })).toBe(false)
   })
   test("the app's code says what to do; other errors keep the server's words", () => {
     const err = (params: Record<string, unknown>, message = 'x') => ({ code: 'conflict', message, params }) as never

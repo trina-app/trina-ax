@@ -2,6 +2,7 @@
 // docs/AGENTS/plan/20261207-0954-continue-claude-session.md).
 import { expect, test } from 'bun:test'
 import { claudeSessionText, sessionLabel, type ClaudeSessionSummary } from '../../src/lib/claudeSessionText'
+import { terminalOnly } from '../../src/components/home/ClaudeSessionsHome'
 
 const L = { title: 'Session', goal: 'Goal', files: 'Files changed', commands: 'Last commands', stopped: 'Where it stopped', branch: 'Branch', truncated: 'Parts were left out.' }
 const summary = (o: Partial<ClaudeSessionSummary> = {}): ClaudeSessionSummary => ({
@@ -31,4 +32,9 @@ test('label: title, else first prompt on one line, else the fallback', () => {
   expect(sessionLabel({ title: null, firstPrompt: 'fix\n  the login' }, '-')).toBe('fix the login')
   expect(sessionLabel({ title: null, firstPrompt: 'x'.repeat(100) }, '-')).toHaveLength(80)
   expect(sessionLabel({ title: '', firstPrompt: null }, '-')).toBe('-')
+})
+
+test('Home lists only sessions started in the CLI in a terminal, also from an app that still sends the others', () => {
+  const list = [{ id: 'a', source: 'cli' as const }, { id: 'b', source: 'other' as const }, { id: 'c', source: 'cli' as const }]
+  expect(terminalOnly(list).map((s) => s.id)).toEqual(['a', 'c'])
 })

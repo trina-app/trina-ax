@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 11:15
 - Branch: `fix/local-claude-ui-fixes`
-- Status: in progress
+- Status: done
 - Where: web (composer), desktop (run card place, Local Claude Code folder, Claude Code session lists), shared. Why:
   four problems found while testing Local Claude Code (#1264) in the desktop app (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, fixes of existing screens; no new API or setting
@@ -77,4 +77,8 @@ the new web tests; the web e2e touched (the machine is loaded: not the full suit
 
 ## Result
 
-Filled in at the end.
+Built as planned. (1) `web/src/lib/popoverFit.ts` places the composer's AI list and the retry list; MenuButton (the
+Local Claude Code mode pill) already fitted itself. (2) The pill sends `autoMode({ at })`; the app places the sheet with
+`anchoredRect`. (3) `localEngineNew` in NewChatComposer; the app asks for the folder first (`chatFolderAsk`); the server
+gate needed no change (unit test added). (4) The desktop lists and Home drop sessions that are not the CLI's. Both
+problems 1 and 2 were there before #1264. PR: see the branch's pull request.
