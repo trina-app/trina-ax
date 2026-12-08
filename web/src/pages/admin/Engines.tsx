@@ -146,6 +146,8 @@ const ENGINE_MARK: Record<EngineId, ProviderMark> = { 'claude-code': 'claude', c
 /** The state word of an engine's row and page: an API engine without its settings is "Not set up". */
 function engineState(t: ReturnType<typeof useT>, e: EngineStatus): { ok: boolean; text: string } {
   if (e.id === 'api' && e.status === 'not_installed') return { ok: false, text: t('adminux.engines.apiNotSet') }
+  // Local Claude Code installs nothing here: "not installed" is a server that can't run it (server admin/engines.ts)
+  if (e.id === 'local-claude' && e.status === 'not_installed') return { ok: false, text: t('engines.localClaude.unavailable') }
   // an untested version or a failed lockdown test answers: Connected, as on the row (plain.ts)
   const technical = technicalEngineState(e.status)
   return { ok: e.status === 'ok' || technical, text: t(`engines.status.${technical ? 'ok' : e.status}`) }
@@ -185,12 +187,16 @@ function EngineRow({ e, accounts, addBelow = false, accountsShown, phone, page, 
   const technical = technicalEngineState(e.status)
   const ok = e.status === 'ok' || technical
   // a key-less API engine (Ollama on the server's computer) says so, not "API key" (QA TC-6924)
-  const mode = e.authMode === 'api-key' && e.keyless ? [t('engines.api.noKeyNeeded'), e.provider].filter(Boolean).join(' · ')
+  // Local Claude Code runs on each person's computer on the Claude Code accounts: none of the server's own sign-in
+  // texts are its own (findings of the 0.47.0 walk)
+  const lcc = e.id === 'local-claude'
+  const lccUnavailable = lcc && e.status === 'not_installed'
+  const mode = lcc && e.authMode !== 'managed' ? null : e.authMode === 'api-key' && e.keyless ? [t('engines.api.noKeyNeeded'), e.provider].filter(Boolean).join(' · ')
     : e.authMode === 'api-key' && !e.provider ? t('engines.api.key') : t(`engines.mode.${e.authMode}`, { provider: e.provider ?? '' })
   const checked = e.checkedAt && t('engines.checkedAt', { date: formatDateTime(e.checkedAt, locale) })
   const models = e.models.map((m) => m.label).join(', ')
   // what to know about this engine; the row shows it when opened
-  const hint = [e.authMode === 'local-login' && (phone ? t('admin.onComputerEngine') : t('engines.localHelp')), e.beta && t('engines.betaHint')].filter(Boolean).join(' ')
+  const hint = [e.authMode === 'local-login' && !lcc && (phone ? t('admin.onComputerEngine') : t('engines.localHelp')), e.beta && t('engines.betaHint')].filter(Boolean).join(' ')
   // the API engine is not "installed": it has an address, a model and a key, or not yet. Its form is in the opened row,
   // so the row says "Not set up" and offers to open it (the server's text points "below", where nothing is yet)
   const apiNotSet = e.id === 'api' && e.status === 'not_installed'
@@ -215,7 +221,7 @@ function EngineRow({ e, accounts, addBelow = false, accountsShown, phone, page, 
                 <ChevronRight size={14} className={clsx('shrink-0 text-faint transition-transform', open && 'rotate-90')} aria-hidden />
               </button>
             </h3>
-            <Badge tone={ok ? 'ok' : 'warn'}>{apiNotSet ? t('adminux.engines.apiNotSet') : t(`engines.status.${technical ? 'ok' : e.status}`)}</Badge>
+            <Badge tone={ok ? 'ok' : 'warn'}>{engineState(t, e).text}</Badge>
           </div>
           {apiNotSet ? (
             owner && !open && (
@@ -238,13 +244,18 @@ function EngineRow({ e, accounts, addBelow = false, accountsShown, phone, page, 
           )}
         </div>
         <div className="flex min-h-9 shrink-0 items-center">
-          <Switch checked={e.enabled} onChange={onToggle} label={t('engines.enableNamed', { name: e.label })} hideLabel testId={`engine-switch-${e.id}`} />
+          {/* a server where Local Claude Code can never run: nothing to switch on (one that is on can be switched off) */}
+          <Switch checked={e.enabled} onChange={onToggle} disabled={lccUnavailable && !e.enabled} label={t('engines.enableNamed', { name: e.label })} hideLabel testId={`engine-switch-${e.id}`} />
         </div>
       </div>
       {(accountsShown || open) && accounts && <div id={accountsId}>{accounts}</div>}
       {open && (
         <div id={details} className="mt-3 space-y-3 pl-12 max-md:pl-0" data-testid="engine-details">
-          {e.id === 'local-claude' && <p className="text-xs leading-relaxed text-muted" data-testid="engine-local-claude">{t('engines.localClaudeHint')}</p>}
+          {lcc && <p className="text-xs leading-relaxed text-muted" data-testid="engine-local-claude">
+            {/* what it is, then what its switch means now: off, or on and what it still waits for */}
+            {[t('engines.localClaudeHint'), !e.enabled ? !lccUnavailable && t('engines.localClaude.off')
+              : !ok && t(e.status === 'not_logged_in' ? 'engines.localClaude.onNoAccount' : 'engines.localClaude.onNotReady')].filter(Boolean).join(' ')}
+          </p>}
           {e.id === 'api' && <p className="text-xs leading-relaxed text-muted" data-testid="engine-experimental"><span className="font-medium text-warn">{t('engines.experimental')}</span> · {t('engines.experimentalHint')}</p>}
           {e.beta && <p className="text-xs leading-relaxed text-muted" data-testid="engine-beta"><span className="font-medium text-warn">{t('engines.beta')}</span> · {hint}</p>}
           {!e.beta && hint && <p className="text-xs leading-relaxed text-muted">{hint}</p>}
