@@ -745,7 +745,7 @@ export const Step = z.object({
     port: z.number().int().min(1).max(65535).optional(),
   }).optional(),
   /** Local Claude Code (shared/src/api/dev-agent.ts): the person's own CLI asked to run this call. `pending` shows the
-   * card (Allow, Always allow in this chat, Deny: POST /api/dev-agent/turns/:turnId/asks/:askId/answer); then what was
+   * card (Allow, Always allow, Deny: POST /api/dev-agent/turns/:turnId/asks/:askId/answer); then what was
    * answered (`expired`: nobody answered in 10 minutes, a no). `input` is a short, secrets-hidden preview of the call
    * (a command, a path). Only for the person whose turn it was */
   approval: z.object({
@@ -757,6 +757,9 @@ export const Step = z.object({
     detail: z.string().max(4000).optional(),
     state: z.enum(['pending', 'allowed', 'denied', 'expired']),
     always: z.literal(true).optional(),
+    /** no "Always allow" on the card: one cannot be kept for this call (the team's "Always allow" switch is off, an
+     * edit, a chained command) */
+    noAlways: z.literal(true).optional(),
   }).optional(),
   /** the AI's to-do list for this answer (todo_write, like Claude Code's TodoWrite): one step per answer, its list
    * replaced in place on each call and kept with the answer. Apps show it as a checklist card, not as a step line;

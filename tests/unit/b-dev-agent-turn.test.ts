@@ -83,6 +83,38 @@ describe('a turn', () => {
     await waitFor(() => status(r2.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
   })
 
+  test('"Always allow" on the card: the person\'s own, in their next Local Claude Code chat too; Settings lists and removes it', async () => {
+    const ask = async (chatId: string, askId: string) => {
+      const r = await send(chatId)
+      const args = await started()
+      return { r, args, asked: post(args.askPath, { askId, tool: 'Bash', input: { command: 'cargo test --lib' } }) }
+    }
+    const end = async (x: { r: { assistantMessage: { id: string } }; args: DevAgentRunArgs }) => {
+      await post(x.args.eventsPath, { seq: 0, done: { exitCode: 0 } })
+      await waitFor(() => status(x.r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    }
+    const one = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const a = await ask(one.id, 'al-1')
+    await desk.next('message.step', (f) => f.data.step.approval?.askId === 'al-1' && f.data.step.approval?.state === 'pending')
+    expect((await post(`/api/dev-agent/turns/${a.args.turnId}/asks/al-1/answer`, { allow: true, always: true })).status).toBe(204)
+    expect(await (await a.asked).json()).toEqual({ behavior: 'allow', always: true })
+    await end(a)
+    const listed = (await h.api('alice').call(API.listAiAllowances)).items.filter((x) => x.kind === 'devagent')
+    expect(listed.map((x) => x.kind === 'devagent' && x.rule)).toEqual(['Bash(cargo test:*)'])
+    // another chat: no card
+    const two = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const b = await ask(two.id, 'al-2')
+    expect(await (await b.asked).json()).toEqual({ behavior: 'allow' })
+    await end(b)
+    // removed in Settings: asked again
+    expect((await h.req('alice', `/api/ai-allowances/${listed[0]!.id}`, { method: 'DELETE' })).status).toBe(204)
+    const c = await ask(two.id, 'al-3')
+    await desk.next('message.step', (f) => f.data.step.approval?.askId === 'al-3' && f.data.step.approval?.state === 'pending')
+    expect((await post(`/api/dev-agent/turns/${c.args.turnId}/asks/al-3/answer`, { allow: false })).status).toBe(204)
+    expect(await (await c.asked).json()).toMatchObject({ behavior: 'deny' })
+    await end(c)
+  })
+
   test('Stop: devagent.stop goes to the window and the dev token is revoked', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
     const r = await send(chat.id)

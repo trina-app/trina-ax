@@ -75,7 +75,7 @@ export const devAgentRoutes: RouteModule = {
 
     kit.handle(API.devAgentAsk, async ({ params, body, auth }): Promise<DevAgentAskResult> => {
       const exec = turnOf(params.turnId, auth.user.id)
-      return exec.devAgent!.ask(body, devAgentSettings(ctx.db, exec.spec.chatId))
+      return exec.devAgent!.ask(body, devAgentSettings(ctx.db, exec.spec.chatId, exec.spec.userId))
     }, { jsonLimit: 1024 * 1024 })
 
     // a fresh dev token while the CLI runs (DEV_TOKEN_RENEW_MS): the same turn, person and AI connection
@@ -99,7 +99,7 @@ export const devAgentRoutes: RouteModule = {
     }
     kit.handle(API.getDevAgentChat, ({ params, auth }) => {
       ownChat(params.id, auth.user.id)
-      return devAgentSettings(ctx.db, params.id)
+      return devAgentSettings(ctx.db, params.id, auth.user.id)
     })
     kit.handle(API.setDevAgentMode, ({ params, body, auth }) => {
       ownChat(params.id, auth.user.id)
@@ -107,7 +107,7 @@ export const devAgentRoutes: RouteModule = {
       if (body.mode === 'full' && body.confirmFull !== true) fail('validation', undefined, { fields: { 'body.confirmFull': 'full access needs confirmFull' } })
       setDevAgentMode(ctx.db, params.id, auth.user.id, body.mode)
       audit(ctx.db, { actor: auth.user.id, action: 'ai.devmode.mode', target: params.id, detail: { mode: body.mode } })
-      return devAgentSettings(ctx.db, params.id)
+      return devAgentSettings(ctx.db, params.id, auth.user.id)
     })
 
     // the CLI's model calls: the Claude path's forwarding (proxy/anthropic-forward.ts) without the tool lockdown and

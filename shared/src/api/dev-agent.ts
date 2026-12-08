@@ -101,13 +101,15 @@ export const DevAgentAsk = z.object({
 }).strict()
 export type DevAgentAsk = z.infer<typeof DevAgentAsk>
 /** `pending`: nobody answered yet, ask again with the same askId. `allow` / `deny` as Claude Code's permission prompt
- * tool answers; `always`: the person allowed this for the rest of the chat. */
+ * tool answers; `always`: the person allowed this for good (their own "Always allow" rule, in every Local Claude Code
+ * chat of theirs). */
 export const DevAgentAskResult = z.object({ behavior: z.enum(['allow', 'deny', 'pending']), always: z.boolean().optional(), message: z.string().max(500).optional() })
 export type DevAgentAskResult = z.infer<typeof DevAgentAskResult>
 /** the person's answer on the card (the page) */
 export const DevAgentAnswer = z.object({ allow: z.boolean(), always: z.boolean().optional() }).strict()
 
-/** a chat's Local Claude Code settings: the mode and what "Always allow" covers there (tool names, `Bash(<prefix>:*)`) */
+/** a chat's Local Claude Code settings: the chat's mode, and what the person's own "Always allow" covers in all their
+ * Local Claude Code chats (tool names, `Bash(<prefix>:*)`; empty while the team's "Always allow" switch is off) */
 export const DevAgentChatSettings = z.object({ mode: DevAgentMode, always: z.array(z.string().max(300)).max(200) })
 export type DevAgentChatSettings = z.infer<typeof DevAgentChatSettings>
 /** PUT: 'full' needs `confirmFull: true` (the composer's second confirm) */
@@ -118,7 +120,7 @@ export const DEV_AGENT = {
   devAgentAsk: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/ask', auth: 'user', owner: 'B', body: DevAgentAsk, response: DevAgentAskResult, summary: 'Local Claude Code: the CLI asks to run a tool; the card shows in the chat and this waits (up to 50 s per request, 10 min in all) for the person.' }),
   devAgentToken: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/token', auth: 'user', owner: 'B', response: DevAgentToken, summary: 'Local Claude Code: the desktop app gets a fresh dev token for a running turn of this person (the previous one stops working 30 s later).' }),
   devAgentAnswer: endpoint({ method: 'POST', path: '/api/dev-agent/turns/:turnId/asks/:askId/answer', auth: 'user', owner: 'B', body: DevAgentAnswer, response: empty, status: 204, summary: 'Local Claude Code: the person answers an ask card of their own running turn.' }),
-  getDevAgentChat: endpoint({ method: 'GET', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', response: DevAgentChatSettings, summary: 'Local Claude Code: the chat\'s permission mode and its always-allowed tools (the chat\'s owner only).' }),
+  getDevAgentChat: endpoint({ method: 'GET', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', response: DevAgentChatSettings, summary: 'Local Claude Code: the chat\'s permission mode and the person\'s always-allowed tools (the chat\'s owner only).' }),
   setDevAgentMode: endpoint({ method: 'PUT', path: '/api/chats/:id/dev-agent', auth: 'user', owner: 'B', body: DevAgentModeBody, response: DevAgentChatSettings, summary: 'Local Claude Code: set the chat\'s permission mode (full access needs confirmFull).' }),
   devProxyMessages: endpoint({ method: 'POST', path: `${DEV_PROXY_PATH}/v1/messages`, auth: 'user', owner: 'B', body: binary(DEV_PROXY_BODY_MAX), response: stream(false), summary: 'Local Claude Code: the CLI\'s model request with the turn\'s dev token, answered with the team\'s AI account (streamed).' }),
   // (the CLI's /v1/messages/count_tokens: the app's forwarder sends it here, contract paths take no underscore)

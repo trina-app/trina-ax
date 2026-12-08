@@ -1,9 +1,10 @@
 // Local Claude Code's approval card (docs/decisions/20261208-dev-mode-local-claude.md): the person's own `claude` asked
 // to run a tool (Step.approval on the call's own step). While it waits: what it wants to do, readably (a command in
 // mono; a file's path and a short diff or the start of the new file; any other tool's name and input), and Allow /
-// Always allow in this chat / Deny (POST /api/dev-agent/turns/:turnId/asks/:askId/answer). Once answered, one small line
-// says what was answered. Only the person whose turn it is answers (the server checks); the server decides what
-// "Always allow" covers (an exact command line, a command's prefix, never a bare edit).
+// Always allow / Deny (POST /api/dev-agent/turns/:turnId/asks/:askId/answer). Once answered, one small line says what
+// was answered. Only the person whose turn it is answers (the server checks); the server decides what "Always allow"
+// covers (an exact command line, a command's prefix, never a bare edit). It is the person's own, in all their Local
+// Claude Code chats, removable in Settings › 트리나에게 허용한 것 (docs/decisions/20261123-one-always-allow.md).
 import clsx from 'clsx'
 import { Check, CircleDashed, X } from 'lucide-react'
 import { createContext, useContext, useState } from 'react'
@@ -95,7 +96,9 @@ export function DevApprovalCard({ approval }: { approval: Approval }) {
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2 max-sm:flex-col-reverse max-sm:items-stretch">
         <Button size="sm" variant="ghost" className="max-sm:w-full" disabled={!!busy || !turnId} busy={busy === 'deny'} onClick={() => void answer('deny')} data-testid="devagent-deny">{t('devAgent.deny')}</Button>
-        <Button size="sm" variant="secondary" className="max-sm:w-full" disabled={!!busy || !turnId} busy={busy === 'always'} onClick={() => void answer('always')} data-testid="devagent-always">{t('devAgent.always')}</Button>
+        {/* one Always, the person's own in all their Local Claude Code chats (docs/decisions/20261123-one-always-allow.md);
+            none where it cannot be kept (the team's switch off, an edit, a chained command) */}
+        {!approval.noAlways && <Button size="sm" variant="secondary" className="max-sm:w-full" disabled={!!busy || !turnId} busy={busy === 'always'} onClick={() => void answer('always')} data-testid="devagent-always">{t('devAgent.always')}</Button>}
         <Button size="sm" variant="primary" className="max-sm:w-full" disabled={!!busy || !turnId} busy={busy === 'allow'} onClick={() => void answer('allow')} data-testid="devagent-allow">{t('devAgent.allow')}</Button>
       </div>
     </div>

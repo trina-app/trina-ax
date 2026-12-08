@@ -28,7 +28,10 @@
   - Permission modes per chat: Ask (default), Auto-edit, Full access (a second confirm). Asks show as cards in the
     chat. Auto-edit is decided in the app, which knows the folder: an edit inside it by its real path (not `.git` or
     `.claude`) runs, any other is asked; "Always allow" is never a bare edit rule, and runners, wrappers, network and
-    destructive commands get an exact-line rule only. This takes the same server-trust risk as Auto mode
+    destructive commands get an exact-line rule only. The card's "항상 허용" follows the one Always
+    ([20261123-one-always-allow](20261123-one-always-allow.md)): the person's own rule in all their Local Claude Code
+    chats (`card_always_allow`, kind `devagent:<rule>`), removable in Settings › 트리나에게 허용한 것, ignored and not
+    offered while the team's "Always allow" switch is off. This takes the same server-trust risk as Auto mode
     ([20261206-terminal-auto-mode](20261206-terminal-auto-mode.md)).
   - Each turn is checkpointed as a hidden git ref in the folder; the chat shows the diff and can roll the files back.
   - One `ai.devmode` audit row per turn, without content.

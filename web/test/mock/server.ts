@@ -3064,6 +3064,8 @@ export class MockServer {
       })
       if (!answer) { put({ ...bash, status: 'error', endedAt: now(), approval: { ...approval, state: 'denied' } }); return end('stopped') }
       allowed = answer.allow
+      // the person's own Always, in all their Local Claude Code chats (server chat/dev-agent.ts addDevAgentRule)
+      if (allowed && answer.always && !this.aiAllowances.some((x) => x.kind === 'devagent' && x.rule === `Bash(${command})`)) this.aiAllowances = [{ kind: 'devagent', id: 'devagent:bun-test', rule: `Bash(${command})`, createdAt: now() }, ...this.aiAllowances]
       put({ ...bash, status: allowed ? 'running' : 'error', ...(allowed ? {} : { endedAt: now(), outcome: { end: 'declined' as const } }), approval: { ...approval, state: allowed ? 'allowed' : 'denied', ...(answer.always ? { always: true as const } : {}) } })
     } else put(bash)
     await sleep(40)

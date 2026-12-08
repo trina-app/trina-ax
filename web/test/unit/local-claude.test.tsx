@@ -58,7 +58,12 @@ describe('the approval card', () => {
     expect(html).toMatch(/data-testid="devagent-approval-command"[^>]*>bun test</)
     expect(html).toContain('font-mono')
     for (const id of ['devagent-allow', 'devagent-always', 'devagent-deny']) expect(html).toContain(`data-testid="${id}"`)
-    expect(html).toContain('Always allow in this chat')
+    expect(html).toMatch(/data-testid="devagent-always"[^>]*>Always allow</)
+    expect(html).not.toContain('in this chat')
+    // one Always (docs/decisions/20261123-one-always-allow.md): none where the server cannot keep one
+    const none = card({ tool: 'Edit', input: 'Edit · /p/a.ts', noAlways: true })
+    expect(none).not.toContain('devagent-always')
+    expect(none).toContain('data-testid="devagent-allow"')
     // a command of several lines: the whole of it (the detail), not the one line
     expect(card({ input: 'Bash · cd web && bun test', detail: 'cd web &&\nbun test' })).toContain('cd web &amp;&amp;\nbun test')
   })
@@ -81,7 +86,7 @@ describe('the approval card', () => {
   test('answered: one small line, no buttons', () => {
     const allowed = card({ state: 'allowed', always: true })
     expect(allowed).toContain('data-testid="devagent-approval-state"')
-    expect(allowed).toContain('Allowed · always in this chat')
+    expect(allowed).toContain('Allowed · always allowed')
     expect(allowed).not.toContain('devagent-allow')
     expect(card({ state: 'denied' })).toContain('Denied')
     expect(card({ state: 'expired' })).toContain('Not answered in time, so it didn&#x27;t run')

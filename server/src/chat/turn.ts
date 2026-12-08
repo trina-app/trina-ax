@@ -2341,7 +2341,7 @@ export class TurnExec {
     if (off) {
       rt.log.info('local claude refused', { turn: this.id, reason: off })
       this.error = { code: 'conflict', message: tr(off === 'desktop app too old' ? 'localClaudeOldApp' : 'localClaudeOff', L), params: { reason: 'local_engine_off' } }
-      auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: devAgentSettings(rt.db, spec.chatId).mode, run: null, result: `refused: ${off}` })
+      auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: devAgentSettings(rt.db, spec.chatId, spec.userId).mode, run: null, result: `refused: ${off}` })
       return
     }
     const chat = rt.store.chatRow(spec.chatId)
@@ -2355,7 +2355,7 @@ export class TurnExec {
     if (!core.proxy || !fwd) { this.error = engineError(core.proxy ? 'proxy_down' : 'engine_missing', L); return }
     const c = this.pickCredential('claude-code', new Set())
     if (!c) return
-    const settings = devAgentSettings(rt.db, spec.chatId)
+    const settings = devAgentSettings(rt.db, spec.chatId, spec.userId)
     this.engineRunning = 'local-claude'
     core.turns.create(spec.userId, spec.chatId, 'local-claude', spec.model, spec.turnId)
     this.registered = true

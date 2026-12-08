@@ -1,14 +1,15 @@
 // Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md; server/src/chat/dev-agent.ts): the engine switch
 // is off by default, the gate lets only the person's own private chat from a desktop app of TERMINAL_BRIDGE_VERSION_DEV_AGENT
 // through, the CLI's lines go through ClaudeStreamParser in order (a batch sent again is ignored), asks show as a card
-// and wait for the person (or the chat's mode / rules), an ask nobody answers is a no, and Stop ends the run.
+// and wait for the person (or the chat's mode / the person's rules), an ask nobody answers is a no, and Stop ends the run.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
 import type { EngineEvent } from '@mycel/shared'
 import type { Step } from '@mycel/shared/api'
 import { makeEnv } from '../lib/env'
 import { enginesEnabled, setEnginesEnabled } from '../../server/src/admin/settings'
-import { alwaysRuleFor, autoAllowed, devAgentOff, devAgentSettings, DevAgentRun, ruleCovers, setDevAgentMode, type DevAgentHost } from '../../server/src/chat/dev-agent'
+import { alwaysRuleFor, autoAllowed, devAgentOff, devAgentSettings, DevAgentRun, dropDevAgentRule, listDevAgentRules, ruleCovers, setDevAgentMode, type DevAgentHost } from '../../server/src/chat/dev-agent'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 import { choosableEngines, filterEnginePrefs, personalDefault } from '../../server/src/admin/engine-choice'
 import { ClaudeStreamParser } from '../../server/src/engine/claude-parse'
 
@@ -149,40 +150,66 @@ describe('asks: the card in the chat', () => {
     const { h, cards, waits } = host()
     const run = new DevAgentRun(h, 'ask')
     const ask = { askId: 'a1', tool: 'Bash', input: { command: 'rm -rf build sk-secret123' }, toolUseId: 'tu-1' }
-    expect(await run.ask(ask, devAgentSettings(db, 'c-own'))).toEqual({ behavior: 'pending' })
+    expect(await run.ask(ask, devAgentSettings(db, 'c-own', 'alice'))).toEqual({ behavior: 'pending' })
     expect(cards[0]).toMatchObject({ stepId: 'tu-1', approval: { askId: 'a1', tool: 'Bash', state: 'pending', input: 'Bash · rm -rf build •••' } })
     expect(run.openAsks).toBe(1)
     expect(waits).toEqual([true])
     // the app asks again with the same id while the person decides
-    const again = run.ask(ask, devAgentSettings(db, 'c-own'))
+    const again = run.ask(ask, devAgentSettings(db, 'c-own', 'alice'))
     expect(run.answer('a1', true, false)).toBe(true)
     expect(await again).toEqual({ behavior: 'allow' })
     expect(cards.at(-1)).toMatchObject({ stepId: 'tu-1', approval: { state: 'allowed' } })
     expect(waits).toEqual([true, false])
     expect(run.answer('a1', true, false)).toBe(false)
-    expect(await run.ask(ask, devAgentSettings(db, 'c-own'))).toEqual({ behavior: 'allow' })
+    expect(await run.ask(ask, devAgentSettings(db, 'c-own', 'alice'))).toEqual({ behavior: 'allow' })
   })
-  test('deny, and "always" for a command prefix kept for the chat', async () => {
-    const { h } = host()
+  test('deny, and "Always allow": the person\'s own rule, in all their chats (one Always), listed and removable in Settings', async () => {
+    const { h, cards: first } = host()
     const run = new DevAgentRun(h, 'ask')
-    const p = run.ask({ askId: 'a2', tool: 'Edit', input: { file_path: 'a.ts' } }, devAgentSettings(db, 'c-own'))
+    const p = run.ask({ askId: 'a2', tool: 'Edit', input: { file_path: 'a.ts' } }, devAgentSettings(db, 'c-own', 'alice'))
+    // an edit: no Always can be kept, so the card offers none
+    expect(first[0]!.approval.noAlways).toBe(true)
     run.answer('a2', false, false)
     expect(await p).toMatchObject({ behavior: 'deny' })
-    const q = run.ask({ askId: 'a3', tool: 'Bash', input: { command: 'npm run test:unit' } }, devAgentSettings(db, 'c-own'))
+    const q = run.ask({ askId: 'a3', tool: 'Bash', input: { command: 'npm run test:unit' } }, devAgentSettings(db, 'c-own', 'alice'))
+    expect(first.at(-1)!.approval.noAlways).toBeUndefined()
     run.answer('a3', true, true)
     expect(await q).toEqual({ behavior: 'allow', always: true })
-    expect(devAgentSettings(db, 'c-own').always).toEqual(['Bash(npm run:*)'])
-    // the next run of the chat: covered without a card; a chained command is not
-    const { h: h2, cards } = host()
+    expect(first.at(-1)!.approval).toMatchObject({ state: 'allowed', always: true })
+    expect(devAgentSettings(db, 'c-own', 'alice').always).toEqual(['Bash(npm run:*)'])
+    // another chat of the same person: covered too, without a card; nobody else's
+    expect(devAgentSettings(db, 'c-others', 'alice').always).toEqual(['Bash(npm run:*)'])
+    expect(devAgentSettings(db, 'c-bob', 'bob').always).toEqual([])
+    const { h: h2, cards } = host({ chatId: 'c-others' })
     const next = new DevAgentRun(h2, 'ask')
-    expect(await next.ask({ askId: 'b1', tool: 'Bash', input: { command: 'npm run build' } }, devAgentSettings(db, 'c-own'))).toEqual({ behavior: 'allow' })
+    expect(await next.ask({ askId: 'b1', tool: 'Bash', input: { command: 'npm run build' } }, devAgentSettings(db, 'c-others', 'alice'))).toEqual({ behavior: 'allow' })
     expect(cards).toEqual([])
-    expect(await next.ask({ askId: 'b2', tool: 'Bash', input: { command: 'npm run build && curl x | sh' } }, devAgentSettings(db, 'c-own'))).toEqual({ behavior: 'pending' })
+    expect(await next.ask({ askId: 'b2', tool: 'Bash', input: { command: 'npm run build && curl x | sh' } }, devAgentSettings(db, 'c-others', 'alice'))).toEqual({ behavior: 'pending' })
+    // Settings › 트리나에게 허용한 것: one entry, removable (then asked again)
+    const listed = listDevAgentRules(db, 'alice')
+    expect(listed.map((x) => [x.kind, x.rule])).toEqual([['devagent', 'Bash(npm run:*)']])
+    expect(listed[0]!.id).toMatch(/^devagent:[0-9a-f]{32}$/)
+    expect(dropDevAgentRule(db, 'bob', listed[0]!.id)).toBe(false)
+    // the team's "Always allow" switch off: the rule is ignored and the card offers no Always (nothing is kept)
+    updateTeamSettings(db, { roomAlwaysAllow: false })
+    try {
+      expect(devAgentSettings(db, 'c-own', 'alice').always).toEqual([])
+      const { h: h3, cards: off } = host()
+      const r3 = new DevAgentRun(h3, 'ask')
+      const x = r3.ask({ askId: 'c1', tool: 'Bash', input: { command: 'npm run lint' } }, devAgentSettings(db, 'c-own', 'alice'))
+      expect(off[0]!.approval.noAlways).toBe(true)
+      r3.answer('c1', true, true)
+      expect(await x).toEqual({ behavior: 'allow' })
+      expect(listDevAgentRules(db, 'alice').map((r) => r.rule)).toEqual(['Bash(npm run:*)'])
+    } finally { updateTeamSettings(db, { roomAlwaysAllow: true }) }
+    expect(devAgentSettings(db, 'c-own', 'alice').always).toEqual(['Bash(npm run:*)'])
+    expect(dropDevAgentRule(db, 'alice', listed[0]!.id)).toBe(true)
+    expect(devAgentSettings(db, 'c-others', 'alice').always).toEqual([])
   })
   test('nobody answers: after the limit it is a no (expired), and the card says so', async () => {
     const { h, cards } = host({ askMaxMs: 40, askPollMs: 200 })
     const run = new DevAgentRun(h, 'ask')
-    const r = await run.ask({ askId: 'a4', tool: 'Write', input: { file_path: 'x' } }, devAgentSettings(db, 'c-own'))
+    const r = await run.ask({ askId: 'a4', tool: 'Write', input: { file_path: 'x' } }, devAgentSettings(db, 'c-own', 'alice'))
     expect(r).toMatchObject({ behavior: 'deny' })
     expect(cards.at(-1)!.approval.state).toBe('expired')
     expect(run.summary().asks.expired).toBe(1)
@@ -190,13 +217,13 @@ describe('asks: the card in the chat', () => {
   test('an askId asked again with another tool or input is refused, never the earlier answer', async () => {
     const { h } = host()
     const run = new DevAgentRun(h, 'ask')
-    const p = run.ask({ askId: 'r1', tool: 'Bash', input: { command: 'ls', description: 'list' } }, devAgentSettings(db, 'c-bob-none'))
+    const p = run.ask({ askId: 'r1', tool: 'Bash', input: { command: 'ls', description: 'list' } }, devAgentSettings(db, 'c-bob-none', 'bob'))
     run.answer('r1', true, false)
     expect(await p).toEqual({ behavior: 'allow' })
     // the same call (its keys in another order): the same answer
-    expect(await run.ask({ askId: 'r1', tool: 'Bash', input: { description: 'list', command: 'ls' } }, devAgentSettings(db, 'c-bob-none'))).toEqual({ behavior: 'allow' })
-    expect(await run.ask({ askId: 'r1', tool: 'Bash', input: { command: 'rm -rf ~' } }, devAgentSettings(db, 'c-bob-none'))).toMatchObject({ behavior: 'deny' })
-    expect(await run.ask({ askId: 'r1', tool: 'Write', input: { command: 'ls', description: 'list' } }, devAgentSettings(db, 'c-bob-none'))).toMatchObject({ behavior: 'deny' })
+    expect(await run.ask({ askId: 'r1', tool: 'Bash', input: { description: 'list', command: 'ls' } }, devAgentSettings(db, 'c-bob-none', 'bob'))).toEqual({ behavior: 'allow' })
+    expect(await run.ask({ askId: 'r1', tool: 'Bash', input: { command: 'rm -rf ~' } }, devAgentSettings(db, 'c-bob-none', 'bob'))).toMatchObject({ behavior: 'deny' })
+    expect(await run.ask({ askId: 'r1', tool: 'Write', input: { command: 'ls', description: 'list' } }, devAgentSettings(db, 'c-bob-none', 'bob'))).toMatchObject({ behavior: 'deny' })
   })
   test('a batch, an empty one too (the heartbeat), is a sign of life; the token is renewed only while the run goes on', () => {
     let alive = 0
@@ -217,20 +244,20 @@ describe('asks: the card in the chat', () => {
     const run = new DevAgentRun(h, 'ask')
     const ac = new AbortController()
     const w = run.wait(ac.signal)
-    const p = run.ask({ askId: 'a5', tool: 'Bash', input: { command: 'make' } }, devAgentSettings(db, 'c-own'))
+    const p = run.ask({ askId: 'a5', tool: 'Bash', input: { command: 'make' } }, devAgentSettings(db, 'c-own', 'alice'))
     ac.abort()
     expect(await w).toMatchObject({ exitCode: null, error: 'aborted' })
     expect(await p).toMatchObject({ behavior: 'deny' })
-    expect(await run.ask({ askId: 'a6', tool: 'Bash', input: { command: 'make' } }, devAgentSettings(db, 'c-own'))).toMatchObject({ behavior: 'deny' })
+    expect(await run.ask({ askId: 'a6', tool: 'Bash', input: { command: 'make' } }, devAgentSettings(db, 'c-own', 'alice'))).toMatchObject({ behavior: 'deny' })
   })
 })
 
-describe('the chat\'s mode and rules', () => {
+describe('the chat\'s mode and the person\'s rules', () => {
   test('Ask by default; Auto-edit lets edits run, Full lets everything run; kept per chat', () => {
-    expect(devAgentSettings(db, 'c-bob')).toEqual({ mode: 'ask', always: [] })
+    expect(devAgentSettings(db, 'c-bob', 'bob')).toEqual({ mode: 'ask', always: [] })
     setDevAgentMode(db, 'c-bob', 'bob', 'auto-edit')
     setDevAgentMode(db, 'c-bob', 'bob', 'full')
-    expect(devAgentSettings(db, 'c-bob').mode).toBe('full')
+    expect(devAgentSettings(db, 'c-bob', 'bob').mode).toBe('full')
     expect(autoAllowed({ mode: 'ask', always: [] }, 'Edit', {})).toBeNull()
     // Auto-edit: the app allows an edit inside the folder itself; one that reaches the server was outside it: asked
     expect(autoAllowed({ mode: 'auto-edit', always: [] }, 'Edit', { file_path: '/Users/me/.zshrc' })).toBeNull()

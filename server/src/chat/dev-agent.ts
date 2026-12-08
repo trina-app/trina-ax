@@ -5,12 +5,14 @@
 // CLI's permission prompts come here too and show as a card on the call's step (Step.approval); the person answers in
 // the chat. Its model calls go to the dev proxy route with the turn's dev token (proxy/model-proxy.ts issueDevToken).
 import type { Database } from 'bun:sqlite'
+import crypto from 'node:crypto'
 import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
-import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DevAgentMode, type DevAgentAsk, type DevAgentAskResult, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
+import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DevAgentMode, type DevAgentAllowance, type DevAgentAsk, type DevAgentAskResult, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { engineOn } from '../admin/engine-choice'
 import { isGuestUser } from '../credentials/guest-ai'
 import { confidentialChat } from '../safe-ops/confidential'
+import { teamAllowsAlways } from './always-allow'
 import type { TurnExec } from './turn'
 
 // ---------------- the gate ----------------
@@ -39,18 +41,19 @@ export function devAgentOff(exec: GateExec): string | null {
   return null
 }
 
-// ---------------- the chat's settings (no migration: chat_card_approvals rows, gone with the chat) ----------------
+// ---------------- the chat's mode (no migration: a chat_card_approvals row, gone with the chat) ----------------
 const MODE_KIND = 'devagent_mode'
-const ALWAYS_KIND = 'devagent_always'
 
-/** The chat's mode (Ask when none was set) and its always-allowed rules. Fails closed: Ask and nothing allowed. */
-export function devAgentSettings(db: Database, chatId: string): DevAgentChatSettings {
+/** The chat's mode (Ask when none was set) and the person's own "Always allow" rules (devAgentRules). Fails closed: Ask
+ * and nothing allowed. */
+export function devAgentSettings(db: Database, chatId: string, userId: string): DevAgentChatSettings {
+  let mode: DevAgentMode = DEV_AGENT_DEFAULT_MODE
   try {
     const m = db.query('SELECT detail FROM chat_card_approvals WHERE chat_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(chatId, MODE_KIND) as { detail: string } | null
     const parsed = m ? DevAgentMode.safeParse((JSON.parse(m.detail) as { mode?: unknown }).mode) : null
-    const always = (db.query('SELECT DISTINCT target FROM chat_card_approvals WHERE chat_id = ? AND kind = ? ORDER BY id LIMIT 200').all(chatId, ALWAYS_KIND) as { target: string }[]).map((r) => r.target)
-    return { mode: parsed?.success ? parsed.data : DEV_AGENT_DEFAULT_MODE, always }
-  } catch { return { mode: DEV_AGENT_DEFAULT_MODE, always: [] } }
+    if (parsed?.success) mode = parsed.data
+  } catch {}
+  return { mode, always: devAgentRules(db, userId) }
 }
 
 export function setDevAgentMode(db: Database, chatId: string, userId: string, mode: DevAgentMode) {
@@ -60,9 +63,49 @@ export function setDevAgentMode(db: Database, chatId: string, userId: string, mo
   })()
 }
 
-function addAlways(db: Database, chatId: string, userId: string, rule: string) {
-  if (devAgentSettings(db, chatId).always.includes(rule)) return
-  db.query('INSERT INTO chat_card_approvals (chat_id, user_id, kind, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(chatId, userId, ALWAYS_KIND, rule.slice(0, 300), '{}', new Date().toISOString())
+// ---------------- the person's "Always allow" (one Always: docs/decisions/20261123-one-always-allow.md) ----------------
+// "항상 허용" on the card is the person's own, for good, in every Local Claude Code chat of theirs: one card_always_allow
+// row per rule (kind `devagent:<rule>`, the store of every other card's Always; no migration), listed and removable in
+// Settings › 트리나에게 허용한 것 (GET/DELETE /api/ai-allowances, id `devagent:<hash>`), ignored while the team's
+// "Always allow" switch is off (then the card offers none).
+const RULE_PREFIX = 'devagent:'
+
+/** The person's Local Claude Code rules as they work now: none while the team's switch is off or the account is not
+ * active. Fails closed. */
+export function devAgentRules(db: Database, userId: string): string[] {
+  try {
+    if (!teamAllowsAlways(db)) return []
+    return (db.query("SELECT c.kind FROM card_always_allow c JOIN users u ON u.id = c.user_id WHERE c.user_id = ? AND substr(c.kind, 1, 9) = ? AND u.status = 'active' AND u.deleted_at IS NULL ORDER BY c.created_at LIMIT 200").all(userId, RULE_PREFIX) as { kind: string }[])
+      .map((r) => r.kind.slice(RULE_PREFIX.length))
+  } catch { return [] }
+}
+
+/** Keep a rule for the person (their own answer on a card). Audited. False: not kept (the team's switch is off). */
+export function addDevAgentRule(db: Database, userId: string, rule: string, turnId: string | null): boolean {
+  if (!teamAllowsAlways(db) || !rule || rule.length > 300) return false
+  const kind = RULE_PREFIX + rule
+  const r = db.query('INSERT INTO card_always_allow (user_id, kind, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING').run(userId, kind, new Date().toISOString())
+  if (r.changes) audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'devagent', on: true, via: 'card', turnId } })
+  return true
+}
+
+/** a rule's id in Settings: a hash, so a command never goes in the address */
+const ruleId = (kind: string) => `devagent:${crypto.createHash('sha256').update(kind).digest('hex').slice(0, 32)}`
+
+/** The person's rules for Settings › 트리나에게 허용한 것, newest first (listed also while the team's switch is off). */
+export function listDevAgentRules(db: Database, userId: string): DevAgentAllowance[] {
+  return (db.query('SELECT kind, created_at FROM card_always_allow WHERE user_id = ? AND substr(kind, 1, 9) = ? ORDER BY created_at DESC').all(userId, RULE_PREFIX) as { kind: string; created_at: string }[])
+    .map((r) => ({ kind: 'devagent' as const, id: ruleId(r.kind), rule: r.kind.slice(RULE_PREFIX.length), createdAt: r.created_at }))
+}
+
+/** Take one rule back by its id; false when it is not this person's or not there. Audited. */
+export function dropDevAgentRule(db: Database, userId: string, id: string): boolean {
+  const rows = db.query('SELECT kind FROM card_always_allow WHERE user_id = ? AND substr(kind, 1, 9) = ?').all(userId, RULE_PREFIX) as { kind: string }[]
+  const kind = rows.find((r) => ruleId(r.kind) === id)?.kind
+  if (!kind) return false
+  db.query('DELETE FROM card_always_allow WHERE user_id = ? AND kind = ?').run(userId, kind)
+  audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'devagent', on: false, via: 'settings' } })
+  return true
 }
 
 // ---------------- what an ask covers ----------------
@@ -134,7 +177,7 @@ export function alwaysRuleFor(tool: string, input: unknown): string | null {
   return `Bash(${prog}${sub ? ` ${sub}` : ''}:*)`
 }
 
-/** A rule of the chat covers this call: the tool's name (never an edit tool), for a command a `Bash(<prefix>:*)` that it
+/** A rule of the person covers this call: the tool's name (never an edit tool), for a command a `Bash(<prefix>:*)` that it
  * starts with, or `Bash(<command>)` that is exactly it (never a chained command). A prefix rule never covers a line
  * that alwaysRuleFor would keep exact (a rule stored before that list, or one written by hand). */
 export function ruleCovers(rule: string, tool: string, input: unknown): boolean {
@@ -148,7 +191,7 @@ export function ruleCovers(rule: string, tool: string, input: unknown): boolean 
   return !!e && e[1] === cmd
 }
 
-/** The server's own answer to an ask without the person: Full access or a rule of the chat allows it, else null (the
+/** The server's own answer to an ask without the person: Full access or a rule of the person allows it, else null (the
  * person is asked). */
 export function autoAllowed(settings: DevAgentChatSettings, tool: string, input: unknown): 'mode' | 'rule' | null {
   if (settings.mode === 'full') return 'mode'
@@ -299,7 +342,7 @@ export class DevAgentRun {
     })
   }
 
-  /** The CLI asks to run a tool. Answered at once by the mode or a rule of the chat; else the card shows and this waits
+  /** The CLI asks to run a tool. Answered at once by the mode or a rule of the person (their "Always allow"); else the card shows and this waits
    * up to the poll time: `pending` means ask again with the same askId (the card stays). After DEV_AGENT_ASK_MAX_MS with
    * no answer it is a no. */
   async ask(a: DevAgentAsk, settings: DevAgentChatSettings): Promise<DevAgentAskResult> {
@@ -335,10 +378,13 @@ export class DevAgentRun {
     return this.resultOf(ask)
   }
 
-  /** what the card shows of a call: its one line and its longer look, secrets hidden */
+  /** what the card shows of a call: its one line and its longer look, secrets hidden; `noAlways` where an Always cannot
+   * be kept (the team's switch off, an edit, a chained command: one Always rule, the card then offers none) */
   private approvalOf(askId: string, tool: string, input: unknown) {
     const detail = this.h.redact(askDetail(tool, input))
-    return { askId, tool: tool.slice(0, 100), input: this.h.redact(askPreview(tool, input)), ...(detail ? { detail } : {}) }
+    let keepable = false
+    try { keepable = alwaysRuleFor(tool, input) !== null && teamAllowsAlways(this.h.db) } catch {}
+    return { askId, tool: tool.slice(0, 100), input: this.h.redact(askPreview(tool, input)), ...(detail ? { detail } : {}), ...(keepable ? {} : { noAlways: true as const }) }
   }
 
   private resultOf(a: Ask): DevAgentAskResult {
@@ -354,7 +400,7 @@ export class DevAgentRun {
     let alwaysAdded = false
     if (allow && always) {
       const rule = alwaysRuleFor(a.tool, a.input)
-      if (rule) { try { addAlways(this.h.db, this.h.chatId, this.h.userId, rule); alwaysAdded = true } catch {} }
+      if (rule) { try { alwaysAdded = addDevAgentRule(this.h.db, this.h.userId, rule, this.h.turnId) } catch {} }
     }
     this.settle(a, allow ? 'allowed' : 'denied', alwaysAdded, 'person')
     return true

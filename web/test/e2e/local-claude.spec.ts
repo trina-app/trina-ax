@@ -78,7 +78,7 @@ test('desktop app: pick Local Claude Code, its mode in the box, send, the approv
   await expect(page.getByTestId('devagent-approval-command')).toHaveText('bun test tests/checkout.test.ts')
   await expect(page.getByTestId('steps')).toContainText('파일 읽기 · /Users/test/shop/package.json')
   await expect(page.getByTestId('devagent-allow')).toBeVisible()
-  await expect(page.getByTestId('devagent-always')).toHaveText('이 채팅에서 항상 허용')
+  await expect(page.getByTestId('devagent-always')).toHaveText('항상 허용')
   await expect(page.getByTestId('devagent-deny')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/approval-card.png` })
   // phone width, dark: the buttons stack, nothing runs off the screen

@@ -46,7 +46,8 @@ In:
 - **Approvals:** three modes per chat, chosen in the composer: **Ask** (default: every Bash, Edit and Write asks),
   **Auto-edit** (edits in the folder run, Bash asks), **Full access** (nothing asks; needs a second confirm). The ask
   goes through `--permission-prompt-tool` to a small MCP tool the desktop app serves to that run; the desktop sends it to
-  the server, and the card shows **in the chat** (Allow, Always allow for this chat, Deny), like Claude Code and T3.
+  the server, and the card shows **in the chat** (Allow, Always allow, Deny; the Always is the person's own in all their Local Claude Code chats, the one
+  Always of 20261123-one-always-allow), like Claude Code and T3.
   The answer goes back the same way. This accepts the same server-trust risk as Auto mode
   (`20261206-terminal-auto-mode.md`): a compromised team page could answer a card.
 - **Checkpoints:** before each turn the desktop writes the folder's working tree to a hidden git ref
@@ -80,9 +81,11 @@ Shipped as stacked PRs into `dev`, each green on its own:
    - `POST .../ask` waits at most 50 s per request and answers `pending` (the relay gives a request 100 s to its head
      and the app server's idle limit is 120 s); the app asks again with the same `askId`. 10 minutes in all, then no.
    - The card is `Step.approval` on the call's own step (by `toolUseId`), not a new message type or `turn.request`.
-   - The chat's mode and its "Always allow" rules are rows of `chat_card_approvals` (kinds `devagent_mode`,
-     `devagent_always`): no migration, gone with the chat. A new session of the chat (an edited first message) clears
-     them, so the mode goes back to Ask.
+   - The chat's mode is a row of `chat_card_approvals` (kind `devagent_mode`): no migration, gone with the chat. A new
+     session of the chat (an edited first message) clears it, so the mode goes back to Ask. The person's "Always allow"
+     rules are `card_always_allow` rows (kind `devagent:<rule>`, no migration): in all their Local Claude Code chats,
+     listed and removable in Settings › 트리나에게 허용한 것 (`/api/ai-allowances`, id `devagent:<hash>`), ignored and
+     not offered (`Step.approval.noAlways`) while the team's "Always allow" switch is off.
    - The dev token (`mdv_…`, family `dev` in `proxy_tokens.family`) goes to the app in `devagent.run`'s args through the
      page (the browser.call relay); the page can call `/api/` with the session anyway, so this adds no reach.
    - One AI connection per run (no switch to another account mid-run: the CLI keeps its session); a refused or limited
@@ -136,7 +139,7 @@ Shipped as stacked PRs into `dev`, each green on its own:
    input as JSON. The not-started error carries the app's code in `params.code`; the page maps no_folder, refused_folder,
    no_claude, cli_too_old and busy to words with what to do. Claude Code's own tools get our step verbs
    (`shared/src/step-labels.ts` CLI_TOOL_VERB, "Run" for Bash, a long path keeps its end), and its TodoWrite becomes the
-   answer's checklist. The ask registry has `dev.localclaude.approve` (OPEN: the Always is per chat) and
+   answer's checklist. The ask registry has `dev.localclaude.approve` (one Always, Rule A OK) and
    `ui.devagent.full`. The web e2e (`web/test/e2e/local-claude.spec.ts`) runs on the mock team, whose turn stands in for
    the desktop app.
 5. **Checkpoints:** ref capture, "Changes" step, diff view, rollback of files and of the CLI session.

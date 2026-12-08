@@ -6,8 +6,9 @@
   **Auto-edit** (edits inside the chat's folder run, commands ask) or **Full access** (nothing asks; it asks you to
   confirm first).
 - When Claude Code wants to run a command or change a file, a card shows on that step in the chat: the command, or the
-  file with the lines it changes, and **Allow**, **Always allow in this chat** or **Deny**. Once answered, a short line
-  says what you chose.
+  file with the lines it changes, and **Allow**, **Always allow** or **Deny**. Once answered, a short line
+  says what you chose. Always allow is yours in all your Local Claude Code chats; remove it in Settings › Allowed for
+  Trina.
 - Its steps read plainly ("Read · src/app.ts", "Run · bun test"), and its to-do list shows as the answer's checklist.
 - If the chat has no folder linked on this computer, or Claude Code is not installed, the answer says so and what to
   do (link a folder, install or update Claude Code).
