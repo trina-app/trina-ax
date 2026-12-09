@@ -1,7 +1,7 @@
 # The thread panel has no "Send to Trina" row
 
 - Date: 2026-11-18
-- Status: superseded by [20261209-trina-in-answer-threads.md](20261209-trina-in-answer-threads.md)
+- Status: accepted
 - Supersedes: the "Send to Trina fills the box, it never sends" line of [Chat answer threads](20261116-chat-answer-threads.md)
 - Branch: chore/thread-no-send-to-trina (the owner, QA TC-4866)
 

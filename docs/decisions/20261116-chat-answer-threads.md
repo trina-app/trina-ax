@@ -1,7 +1,7 @@
 # Teammates talk under an AI answer in a shared chat; the AI reads it only when someone sends it
 
 - Date: 2026-11-16
-- Status: accepted (the AI taking no part in a thread: superseded by [20261209-trina-in-answer-threads.md](20261209-trina-in-answer-threads.md))
+- Status: accepted
 - Supersedes: none
 - Branch: feat/chat-answer-threads (the owner: "go with your recommendations", after a plan and an independent review)
 

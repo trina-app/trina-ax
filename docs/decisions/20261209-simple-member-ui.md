@@ -1,0 +1,51 @@
+# Members see a smart AI chat and a Drive; admins do the setup; team chat rooms are hidden, not removed
+
+- Date: 2026-12-09
+- Status: proposed (accepted when Phase 1a of the plan merges; that PR changes this line)
+- Supersedes: none yet. The Phase 2 PR (the bell) supersedes the rail and phone-tab place of Activity in
+  [20261126-one-activity](20261126-one-activity.md) and [20261201-phone-activity-tab](20261201-phone-activity-tab.md)
+  and updates their Status lines.
+- Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). Assumes #1291 (Local Claude Code removed) is on dev.
+
+- **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
+  Team chat rooms are hidden. Team talk about work moves to comments on AI answers and files, with @트리나 in the
+  thread ([20261209-simple-member-ui-comments](20261209-simple-member-ui-comments.md)).
+- **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
+  avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
+  rooms are shown. Activity becomes a **bell** in the top bar with every notice it has today, filters 전체 · 나를 부른 것
+  and an 안 읽음 switch.
+- **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only as far as the admin lets
+  members choose; the Auto switch only in the picker's footer and only when the team's `autoMode` is `allowed` (each
+  person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there (or in Settings ›
+  More › Allowances when the picker is hidden). The folder chip stays as it is on the desktop app; there is no
+  "developer mode".
+- **Rule, Settings:** Profile, Security, Notifications, Connectors (Google first, the rest behind "More services"),
+  Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded "More"
+  group: Export, Allowances, Browser, AI apps (Trina AX MCP).
+- **Rule, More:** Chat rooms and DMs (while hidden), Scheduled, Skills, and on the desktop app Continue from Claude Code,
+  the same on Mac, Windows and Linux.
+- **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
+  there.
+- **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
+  and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page (its
+  address opens My files), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
+- **Rule, rooms:** hidden in the UI only. The server keeps rooms, because a project is a room
+  ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
+  allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
+  in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
+  the Everyone room, and the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and
+  names). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
+  phone back-parent is More. A guest always sees their own place.
+- **Rule, one team setting:** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
+  migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
+  different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
+  group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
+  itself.
+- **Why:** in our app the talk about one project lived in four places (project room, AI chat, threads under answers,
+  DMs), and the AI saw people's talk only when asked. ChatGPT retired group chats (July 2026) for Spaces + Pages with
+  comments and @ChatGPT; Docs, Notion, Linear and Copilot Pages attach talk to the object; YC teams that built a new
+  messenger or mixed human + AI feeds stalled or pivoted (Patchwork, Grapevine, Mosaic); Onyx: "users just want a chat
+  window". Our users are not developers: fewer places, plain words.
+- **Left out:** removing rooms, DMs or their data; any change to who can see what; a native mobile screen.
+- **Tests:** per phase in the plan (1440/390 px, Mac, Windows, Linux, the phone app, every exit path).
+- **Version impact:** minor per phase (a visible UI change; no setting or API removed).
