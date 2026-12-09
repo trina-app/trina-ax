@@ -1,8 +1,10 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // The intro deck's vector items (round 2: paths, patterns, outlined shapes, dashed lines) as SVG, shared by the preview
 // (an inline <svg> layer per run of them) and the PDF (an SVG file per run, typst draws it through usvg), so both
 // draw the same geometry. Nothing reaches the markup that was not read back as a number or as a "#rrggbb(aa)" colour:
 // a path's `d` is parsed (absolute M, L, C, Z only) and written again, colours are checked, ids are made here.
-import type { Item, LineItem, PathItem, RectItem, Stroke } from './layout'
+import type { Item, LineItem, PathItem, RectItem, Stroke } from './display'
 import { num, patternSvg, rgbOf } from './grounds'
 
 export type PathCmd = ['M', number, number] | ['L', number, number] | ['C', number, number, number, number, number, number] | ['Z']

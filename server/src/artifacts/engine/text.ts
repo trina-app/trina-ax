@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // Setting the intro deck's type (docs/DECISIONS.md "D2"): the roles and their sizes, and lines broken once here, never
 // by a viewer. A line breaks only at a space (keep-all) in Hangul and Latin, and between any two characters in
 // Japanese and Chinese, which use no spaces (never before a closing mark or a small kana, never after an opening
@@ -5,7 +7,7 @@
 // measured with the bundled Pretendard's widths (promo-video/metrics.ts) and must fit its box with 10 % to spare, so it
 // still fits on one line when PowerPoint, Keynote or Google Slides set it in a substitute font (Noto Sans KR's Hangul
 // is 6.5 % wider). A text too long steps down one size at most, then it is a problem for the AI.
-import { textWidth } from '../promo-video/metrics'
+import { textWidth } from '../../promo-video/metrics'
 
 export type Weight = 400 | 700 | 800
 export interface Role { size: number; min: number; weight: Weight; tracking: number; lh: number }
