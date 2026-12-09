@@ -1465,6 +1465,8 @@ export const zh: Record<MessageKey, string> = {
   "files.gridLabel": "文件卡片",
   "files.gridKeys": "方向键移动，Enter 打开，空格选择",
   "files.section.folders": "文件夹",
+  "files.section.artifacts": "工件",
+  "files.artifactVersion": "v{v}",
   "files.section.pictures": "图片",
   "files.section.documents": "文档",
   "files.actions": "操作",

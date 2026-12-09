@@ -4,7 +4,7 @@
 // never the owner or admins); everyone else gets the 404 of a missing artifact and never a byte of it. Her chat's
 // answer cards are hers alone, like the chat.
 import { TurnFiles } from '../../../server/src/files/service'
-import { createDoc, saveVersion } from '../../../server/src/artifacts/store'
+import { createDoc, docRow, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
 import { deck, TEST_SLIDES, useTestTemplates } from '../../lib/artifact-test-template'
 import type { Spec } from './cases'
@@ -26,6 +26,9 @@ function aliceDoc(w: World): Promise<string> {
   })()
   return made
 }
+
+/** the team path of alice's artifact file (the Files grid's thumbnail case: routes/files.ts thumb) */
+export async function aliceDocPath(w: World): Promise<string> { return docRow(w.inst.ctx.db, await aliceDoc(w))!.path }
 
 let teamMade: Promise<string> | null = null
 /** an artifact alice saved from Team plan's shared chat (alice and erin see the chat) into her own folder, which only she

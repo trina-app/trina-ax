@@ -227,12 +227,16 @@ function item(c: Ctx, it: Item, o: PptxOptions): string {
   return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}" descr=""/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/>${src_}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(it.x, it.y, it.w, it.h)}${geom(it.radius, it.w, it.h)}</p:spPr></p:pic>`
 }
 
-/** png, jpeg, gif or webp by the bytes */
+/** png, jpeg, gif or webp by the bytes: each format's whole signature (PNG's 8 bytes, JPEG's SOI and a marker, GIF87a /
+ * GIF89a, RIFF….WEBP), never the file's name. A picture whose bytes say otherwise (an HTML or SVG page named .png, a
+ * truncated file) is no picture to the engine: null, and the caller draws an empty frame instead (artifacts PR 6, the
+ * #1310 review). */
 export function extOf(b: Uint8Array): string | null {
-  if (b[0] === 0x89 && b[1] === 0x50) return 'png'
-  if (b[0] === 0xff && b[1] === 0xd8) return 'jpeg'
-  if (b[0] === 0x47 && b[1] === 0x49) return 'gif'
-  if (b.length > 12 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'webp'
+  const at = (i: number, ...v: number[]) => b.length >= i + v.length && v.every((x, k) => b[i + k] === x)
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png'
+  if (at(0, 0xff, 0xd8, 0xff)) return 'jpeg'
+  if (at(0, 0x47, 0x49, 0x46, 0x38) && (at(4, 0x37, 0x61) || at(4, 0x39, 0x61))) return 'gif'
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'webp'
   return null
 }
 

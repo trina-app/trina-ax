@@ -1,0 +1,234 @@
+// Artifacts in Files' grid (artifacts PR 6; decision docs/decisions/20261209-artifacts-drive-grid.md): the first page of an
+// artifact's newest version through GET /api/files/thumb, after the route's own checks (the download read check, the
+// download-only list, Fetch Metadata), kept once per version under <data dir>/artifact-thumbs; documents and dashboards
+// have none until their renderer lands; pictures drawn only when their bytes are a picture; the queue's limits and
+// cancelled requests; the listing's artifact mark.
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createDoc, saveVersion } from '../../server/src/artifacts/store'
+import { ARTIFACT_THUMBS, framePictures } from '../../server/src/artifacts/thumb'
+import { renderAvailable } from '../../server/src/artifacts/engine/raster'
+import { extOf } from '../../server/src/artifacts/engine/pptx'
+import type { Page } from '../../server/src/artifacts/engine/display'
+import { ThumbQueue, TeamThumbs, WAITING_MAX } from '../../server/src/rooms/team-thumbs'
+import { imageSize } from '../../server/src/uploads/image'
+import { makeCApp, type CApp, type Person } from '../lib/c-app'
+import { deck, dropTestTemplates, TEST_BOARD, TEST_DOC, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
+
+setDefaultTimeout(60_000)
+
+let A: CApp
+let mine = '', minePath = '', atlas = '', atlasPath = '', report = '', reportPath = '', board = '', boardPath = ''
+const typst = renderAvailable()
+
+beforeAll(async () => {
+  A = await makeCApp('artifacts-thumb')
+  useTestTemplates()
+  // projects/atlas: the finance group (bob, dana) writes there
+  A.ctx.db.query("INSERT INTO group_members VALUES ('finance', 'dana')").run()
+  A.ctx.db.query("INSERT INTO projects (id, name, folder_path, created_by) VALUES ('p-atlas', 'Atlas', 'projects/atlas', 'bob')").run()
+  const ca = A.toolCtx('alice', A.turn('alice', A.chat('alice')))
+  const m = await createDoc(A.ctx, ca, { template: TEST_SLIDES, title: '주간 영업 보고', content: deck('ko'), chatId: null })
+  mine = m.doc.id; minePath = m.doc.path
+  const chatB = A.chat('bob'); A.ctx.db.query("UPDATE chats SET project_id = 'p-atlas' WHERE id = ?").run(chatB)
+  const b = await createDoc(A.ctx, A.toolCtx('bob', A.turn('bob', chatB)), { template: TEST_SLIDES, title: 'Atlas weekly', content: deck('en'), chatId: chatB })
+  atlas = b.doc.id; atlasPath = b.doc.path
+  const r = await createDoc(A.ctx, ca, { template: TEST_DOC, title: '회의록', content: { meta: { title: '회의록', date: '2026-12-09', author: '김지민' }, blocks: [{ t: 'heading', level: 1, text: '요약' }, { t: 'para', text: '이번 주 매출이 늘었습니다.' }] } as never, chatId: null })
+  report = r.doc.id; reportPath = r.doc.path
+  const d = await createDoc(A.ctx, ca, { template: TEST_BOARD, title: 'KPI', content: { tiles: [{ layout: 'kpi', w: 1, slots: { label: '매출', value: { value: 12, label: '억 원' } } }] } as never, chatId: null })
+  board = d.doc.id; boardPath = d.doc.path
+})
+afterAll(async () => { dropTestTemplates(); await A.close() })
+
+const q = (p: string) => '/api/files/thumb?' + new URLSearchParams({ path: p }).toString()
+const thumb = (p: string, as?: Person, headers: Record<string, string> = {}) => A.req(q(p), { as, headers })
+const cacheDir = (id: string) => path.join(A.data, ARTIFACT_THUMBS.dir, id)
+const reason = async (r: Response) => (await r.json()).error?.params?.reason
+
+describe('the thumbnail of each kind', () => {
+  test.skipIf(!typst)('slides: the first page of the newest version, 640 × 360 PNG, with the download\'s headers', async () => {
+    const res = await thumb(minePath, 'alice')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('image/png')
+    expect(res.headers.get('content-security-policy')).toContain('sandbox')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('cache-control')).toMatch(/^private/)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    expect(extOf(bytes)).toBe('png')
+    expect(imageSize(bytes)).toEqual({ width: 640, height: 360 })
+    expect(A.ctx.db.query('SELECT thumb_version FROM artifact_docs WHERE id = ?').get(mine)).toEqual({ thumb_version: 1 })
+  })
+
+  test('documents and dashboards: none until their renderer lands (503 no_preview; the card shows its placeholder)', async () => {
+    for (const p of [reportPath, boardPath]) {
+      const res = await thumb(p, 'alice')
+      expect(res.status).toBe(503)
+      expect(await reason(res)).toBe('no_preview')
+    }
+    expect(fs.existsSync(cacheDir(report))).toBe(false)
+    expect(fs.existsSync(cacheDir(board))).toBe(false)
+  })
+
+  test('a file named like an artifact without its row, or changed outside the artifact tools: none', async () => {
+    const fake = 'users/alice/fake.tslides'
+    fs.writeFileSync(path.join(A.team, fake), '{"format":1}')
+    const res = await thumb(fake, 'alice')
+    expect(res.status).toBe(503)
+    expect(await reason(res)).toBe('no_preview')
+    // an artifact whose file someone rewrote by hand: its bytes are no version
+    const c = A.toolCtx('alice')
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'outside', content: deck('en'), chatId: null })
+    const abs = path.join(A.team, doc.path)
+    const j = JSON.parse(fs.readFileSync(abs, 'utf8')); j.content.slides[0].slots.title = 'hand edit'
+    fs.writeFileSync(abs, JSON.stringify(j))
+    const out = await thumb(doc.path, 'alice')
+    expect(out.status).toBe(503)
+    expect(fs.existsSync(cacheDir(doc.id))).toBe(false)
+  })
+})
+
+describe('the cache, one per version', () => {
+  test.skipIf(!typst)('kept once made (not drawn again); a new version replaces it; only the newest is ever drawn', async () => {
+    const c = A.toolCtx('alice')
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'versions', content: deck('en'), chatId: null })
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    const [v1] = fs.readdirSync(cacheDir(doc.id))
+    expect(v1).toMatch(/^v1-[0-9a-f]{16}\.png$/)
+    const st1 = fs.statSync(path.join(cacheDir(doc.id), v1!))
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    expect(fs.statSync(path.join(cacheDir(doc.id), v1!)).ino).toBe(st1.ino)
+    // 0700 / 0600, outside the team folder
+    expect(fs.statSync(cacheDir(doc.id)).mode & 0o777).toBe(0o700)
+    expect(st1.mode & 0o777).toBe(0o600)
+    expect(cacheDir(doc.id).startsWith(A.team)).toBe(false)
+    const v2 = deck('en'); v2.slides[0]!.slots.title = 'Second version'
+    saveVersion(A.ctx, c, doc.id, { base: 1, content: v2 })
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    const after = fs.readdirSync(cacheDir(doc.id))
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatch(/^v2-[0-9a-f]{16}\.png$/)
+    // the route takes a path, never a version: asking for version 1 still gets the newest
+    const old = await A.req(q(doc.path) + '&version=1', { as: 'alice' })
+    expect(old.status === 200 || old.status === 400).toBe(true)
+    expect(fs.readdirSync(cacheDir(doc.id))).toEqual(after)
+  })
+})
+
+describe('who gets a thumbnail', () => {
+  test.skipIf(!typst)('the owner, and a project member who reads the project folder', async () => {
+    expect((await thumb(minePath, 'alice')).status).toBe(200)
+    expect((await thumb(atlasPath, 'bob')).status).toBe(200)
+    expect((await thumb(atlasPath, 'dana')).status).toBe(200)
+  })
+
+  test('someone who cannot read the file, a guest, no session: the 404 of a missing file (401 without a session)', async () => {
+    const missing = await thumb('users/alice/Artifacts/nope.tslides', 'carol')
+    expect(missing.status).toBe(404)
+    for (const who of ['bob', 'carol', 'erin'] as const) {
+      const r = await thumb(minePath, who)
+      expect(r.status).toBe(404)
+      expect(JSON.stringify(await r.json())).not.toContain('영업')
+    }
+    expect((await thumb(atlasPath, 'carol')).status).toBe(404)
+    A.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'erin'").run()
+    try { expect((await thumb(atlasPath, 'erin')).status).toBe(404) } finally { A.ctx.db.query("UPDATE users SET guest = 0 WHERE id = 'erin'").run() }
+    expect((await thumb(minePath)).status).toBe(401)
+  })
+
+  test('an artifact file on the download-only list: 503 quarantined, never a thumbnail', async () => {
+    const c = A.toolCtx('alice')
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'held', content: deck('en'), chatId: null })
+    A.ctx.files.quarantine.add(fs.readFileSync(path.join(A.team, doc.path)), 'pptx')
+    const res = await thumb(doc.path, 'alice')
+    expect(res.status).toBe(503)
+    expect(await reason(res)).toBe('quarantined')
+    expect(fs.existsSync(cacheDir(doc.id))).toBe(false)
+  })
+
+  test('a request another site starts is refused before anything is read', async () => {
+    for (const site of ['cross-site', 'same-site']) {
+      const res = await thumb(minePath, 'alice', { 'sec-fetch-site': site, 'sec-fetch-dest': 'image' })
+      expect(res.status).toBe(403)
+      expect(await reason(res)).toBe('cross_site')
+    }
+  })
+})
+
+describe('pictures in an artifact: the bytes decide', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  test('magic bytes, never the name', () => {
+    expect(extOf(PNG)).toBe('png')
+    expect(extOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('jpeg')
+    expect(extOf(new TextEncoder().encode('GIF89a....'))).toBe('gif')
+    expect(extOf(new TextEncoder().encode('RIFF\u0000\u0000\u0000\u0000WEBPVP8 '))).toBe('webp')
+    // the old two-byte prefixes are not enough any more
+    expect(extOf(new Uint8Array([0x89, 0x50, 0x3c, 0x73, 0x76, 0x67]))).toBeNull()
+    expect(extOf(new TextEncoder().encode('GIxx'))).toBeNull()
+    expect(extOf(new Uint8Array([0xff, 0xd8]))).toBeNull()
+    expect(extOf(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull()
+    expect(extOf(new TextEncoder().encode('RIFF\u0000\u0000\u0000\u0000WAVEfmt '))).toBeNull()
+  })
+
+  test('a picture whose bytes are no picture, or that cannot be read, is an empty frame of its size', () => {
+    const img = (src: string) => ({ t: 'image' as const, x: 10, y: 20, w: 300, h: 200, src, natural: { width: 300, height: 200 }, crop: { x: 0, y: 0, w: 300, h: 200 }, radius: 12 })
+    const page: Page = { kind: 'cover', variant: '', ground: '#ffffff', dark: false, label: 's1', notes: [], items: [img('users/alice/real.png'), img('users/alice/fake.png'), img('users/alice/secret.png')] }
+    const files: Record<string, Uint8Array> = { 'users/alice/real.png': PNG, 'users/alice/fake.png': new TextEncoder().encode('<html><script>alert(1)</script>') }
+    const { page: out, pics } = framePictures(page, (src) => files[src] ?? null)
+    expect(out.items[0]).toMatchObject({ t: 'image', src: 'users/alice/real.png' })
+    expect(out.items[1]).toEqual({ t: 'rect', x: 10, y: 20, w: 300, h: 200, fill: { solid: '#E7E5E0' }, radius: 12 })
+    expect(out.items[2]).toMatchObject({ t: 'rect' })
+    expect([...pics.keys()]).toEqual(['users/alice/real.png'])
+  })
+})
+
+describe('the queue', () => {
+  test('a wait whose request is cancelled leaves the queue; a full queue makes nothing now', async () => {
+    const queue = new ThumbQueue()
+    expect(await queue.slot()).toBe(true)
+    expect(await queue.slot()).toBe(true)
+    const ac = new AbortController()
+    const waiting = queue.slot(ac.signal)
+    expect(queue.waits).toBe(1)
+    ac.abort()
+    expect(await waiting).toBe(false)
+    expect(queue.waits).toBe(0)
+    for (let i = 0; i < WAITING_MAX; i++) void queue.slot()
+    expect(queue.room()).toBe(false)
+    const t = new TeamThumbs(A.data, undefined, ARTIFACT_THUMBS, queue)
+    let drew = 0
+    expect(await t.makeWith('AAAAAAAAAAAAAAAAAAAAAA', 'v1-0', async () => { drew++; return null })).toBeNull()
+    expect(drew).toBe(0)
+  })
+
+  test('a draw whose every asker went away is stopped, and not remembered as failed', async () => {
+    const t = new TeamThumbs(A.data, undefined, ARTIFACT_THUMBS, new ThumbQueue())
+    const id = 'BBBBBBBBBBBBBBBBBBBBBB'
+    let stopped = false
+    const a = new AbortController(), b = new AbortController()
+    const draw = (_dest: string, signal: AbortSignal) => new Promise<null>((resolve) => signal.addEventListener('abort', () => { stopped = true; resolve(null) }))
+    const p1 = t.makeWith(id, 'v1-0', draw, a.signal)
+    const p2 = t.makeWith(id, 'v1-0', draw, b.signal)
+    a.abort()
+    await Bun.sleep(5)
+    expect(stopped).toBe(false)
+    b.abort()
+    expect(await p1).toBeNull()
+    expect(await p2).toBeNull()
+    expect(stopped).toBe(true)
+    expect(t.failed(id, 'v1-0')).toBe(false)
+  })
+})
+
+describe('the listing marks artifacts', () => {
+  test('a folder listing gives each artifact its viewer id, kind and newest version; other files nothing', async () => {
+    const r = await A.json('/api/files/tree?path=users%2Falice%2FArtifacts', { as: 'alice' })
+    expect(r.status).toBe(200)
+    const byName = new Map((r.body.entries as { name: string; artifact?: unknown }[]).map((e) => [e.name, e.artifact]))
+    expect(byName.get('주간 영업 보고.tslides')).toEqual({ id: mine, kind: 'slides', version: 1 })
+    expect(byName.get('회의록.tdoc')).toEqual({ id: report, kind: 'document', version: 1 })
+    expect(byName.get('KPI.tboard')).toEqual({ id: board, kind: 'dashboard', version: 1 })
+    const top = await A.json('/api/files/tree?path=users%2Falice', { as: 'alice' })
+    expect((top.body.entries as { name: string; artifact?: unknown }[]).find((e) => e.name === 'fake.tslides')?.artifact).toBeUndefined()
+  })
+})

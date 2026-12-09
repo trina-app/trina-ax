@@ -1033,6 +1033,10 @@ export const FileEntry = z.object({
   /** in a listing of the caller's OWN files only (docs/decisions/20261116-folder-share-server.md): 'own' the entry has
    * people of its own on it, 'through' a folder above it is shared. Absent everywhere else and from older servers. */
   shared: z.enum(['own', 'through']).optional(),
+  /** a folder listing only (GET /api/files/tree): the file is an artifact made from a template
+   * (docs/design/artifacts.md §10.3): its viewer id (/a/<id>), its kind and its newest version. Absent on every other
+   * entry, on a file changed into another file at the artifact's path, and from older servers. */
+  artifact: z.object({ id: z.string(), kind: z.enum(['slides', 'document', 'dashboard']), version: z.number().int().min(1) }).optional(),
 })
 export type FileEntry = z.infer<typeof FileEntry>
 

@@ -3,7 +3,7 @@
 - Date (UTC): 2026-12-09 15:05
 - Branch: `feat/artifacts-drive-grid` (stacked on `feat/artifacts-viewer` #1312, which is stacked on
   `feat/artifacts-content-model` #1310)
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts/thumb.ts (new), server/src/rooms/team-thumbs.ts (one queue for both kinds of thumbnail),
   server/src/routes/files.ts (`GET /api/files/thumb`), server/src/team-files/service.ts (tree entries),
   server/src/artifacts/engine/{raster,pptx}.ts (timeout and signal, a strict picture sniff), shared/src/api (FileEntry),

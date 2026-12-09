@@ -28,7 +28,7 @@ export const renderAvailable = () => !!typstBin() && !!pretendardDir()
 
 /** One typst run to PNG pages: `source` and its files in a fresh work folder, `pages` pages read back in order (null:
  * no typst, no fonts, a failed compile or a page missing). */
-async function typstPngs(source: string, files: [string, Uint8Array][], pages: number, o: { ppi: number; what: string; log?: Pick<Logger, 'warn'> }): Promise<Uint8Array[] | null> {
+async function typstPngs(source: string, files: [string, Uint8Array][], pages: number, o: { ppi: number; what: string; log?: Pick<Logger, 'warn'>; timeoutMs?: number; signal?: AbortSignal }): Promise<Uint8Array[] | null> {
   const typst = typstBin(), fonts = pretendardDir()
   if (!typst || !fonts || pages < 1) return null
   const work = makeWorkDir()
@@ -41,7 +41,7 @@ async function typstPngs(source: string, files: [string, Uint8Array][], pages: n
     const res = await runIsolated({
       cmd: typst,
       args: ['compile', ...(jobs ? ['--jobs', String(jobs)] : []), ...fontArgs, '--root', work, '--format', 'png', '--ppi', String(o.ppi), 'main.typ', 'out-{p}.png'],
-      workDir: work, readPaths: [fonts, ...(extra && extra !== fonts ? [extra] : [])], timeoutMs: 60_000,
+      workDir: work, readPaths: [fonts, ...(extra && extra !== fonts ? [extra] : [])], timeoutMs: o.timeoutMs ?? 60_000, signal: o.signal,
     })
     if (res.code !== 0) { o.log?.warn(`intro deck ${o.what} render failed`, { code: res.code, killed: res.killed, stderr: res.stderr.slice(-1500) }); return null }
     const out: Uint8Array[] = []
@@ -63,6 +63,10 @@ export interface RenderOptions extends TypstOptions {
   /** also every slide without its text items (the ground under the type, for the review) */
   ground?: boolean
   log?: Pick<Logger, 'warn'>
+  /** the run's wall-clock limit (default 60 s) */
+  timeoutMs?: number
+  /** stops typst when it fires (a cancelled request: the Drive grid's thumbnails) */
+  signal?: AbortSignal
 }
 
 /** The slides as PNG pictures from one typst run (the same source as the PDF), and with `ground` the same slides with
@@ -71,10 +75,10 @@ export async function renderSlidePngs(slides: readonly Page[], o: RenderOptions)
   if (!slides.length || !renderAvailable()) return null
   const started = performance.now()
   const pages = o.ground ? [...slides, ...slides.map((s) => ({ ...s, items: s.items.filter((it) => it.t !== 'text') }))] : slides
-  const { ppi, ground, log, ...typst } = o
+  const { ppi, ground, log, timeoutMs, signal, ...typst } = o
   let t: { source: string; files: [string, Uint8Array][] }
   try { t = buildTypst({ slides: pages }, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
-  const pngs = await typstPngs(t.source, t.files, pages.length, { ppi: ppi ?? 72, what: 'slide', log })
+  const pngs = await typstPngs(t.source, t.files, pages.length, { ppi: ppi ?? 72, what: 'slide', log, timeoutMs, signal })
   if (!pngs) return null
   return { full: pngs.slice(0, slides.length), ground: ground ? pngs.slice(slides.length) : null, ms: Math.round(performance.now() - started) }
 }

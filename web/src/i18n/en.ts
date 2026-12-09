@@ -1490,6 +1490,8 @@ export const en: Record<MessageKey, string> = {
   'files.gridLabel': 'File cards',
   'files.gridKeys': 'Arrow keys move, Enter opens, Space selects',
   'files.section.folders': 'Folders',
+  'files.section.artifacts': 'Artifacts',
+  'files.artifactVersion': 'v{v}',
   'files.section.pictures': 'Pictures',
   'files.section.documents': 'Documents',
   'files.actions': 'Actions',

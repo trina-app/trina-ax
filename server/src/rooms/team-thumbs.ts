@@ -82,11 +82,37 @@ export const FILE_THUMBS: ThumbPlace = { dir: 'file-thumbs', id: /^\d+-\d+$/ }
 /** a team file's entry in FILE_THUMBS: its device and inode, as the read check saw them */
 export const teamFileThumbId = (st: Pick<fs.Stats, 'dev' | 'ino'>): string => `${st.dev}-${st.ino}`
 
+/** The converters thumbnails may run at once (MAKING_MAX), and up to WAITING_MAX requests waiting for one. One queue
+ * may serve several caches: the Files grid's pictures and its artifacts (artifacts/thumb.ts) share one, so a folder of
+ * artifacts cannot start more converters than a folder of photos. A wait whose signal fires leaves the queue. */
+export class ThumbQueue {
+  running = 0
+  private waiting: { go: () => void }[] = []
+  /** another request may wait (or start) now */
+  room(): boolean { return this.running < MAKING_MAX || this.waiting.length < WAITING_MAX }
+  /** a converter's slot; false: the signal fired first (the caller never got the slot and must not release it) */
+  slot(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false)
+    if (this.running < MAKING_MAX) { this.running++; return Promise.resolve(true) }
+    return new Promise((resolve) => {
+      const w = { go: () => { signal?.removeEventListener('abort', gone); this.running++; resolve(true) } }
+      const gone = () => { const i = this.waiting.indexOf(w); if (i >= 0) this.waiting.splice(i, 1); resolve(false) }
+      signal?.addEventListener('abort', gone, { once: true })
+      this.waiting.push(w)
+    })
+  }
+  release() { this.running--; this.waiting.shift()?.go() }
+  /** for tests */
+  get waits() { return this.waiting.length }
+}
+
+type Made = { abs: string; ext: ThumbExt } | null
+interface Job { p: Promise<Made>; ac: AbortController; n: number }
+
 export class TeamThumbs {
-  private making = new Map<string, Promise<{ abs: string; ext: ThumbExt } | null>>()
-  private running = 0
-  private waiting: (() => void)[] = []
-  constructor(private dataDir: string, private log?: { debug: (msg: string, o?: Record<string, unknown>) => void }, private place: ThumbPlace = ROOM_THUMBS) {}
+  private making = new Map<string, Promise<Made>>()
+  private jobs = new Map<string, Job>()
+  constructor(private dataDir: string, private log?: { debug: (msg: string, o?: Record<string, unknown>) => void }, private place: ThumbPlace = ROOM_THUMBS, readonly queue: ThumbQueue = new ThumbQueue()) {}
 
   root() { return path.join(this.dataDir, this.place.dir) }
   private dir(fileId: string) {
@@ -120,10 +146,10 @@ export class TeamThumbs {
     const going = this.making.get(k)
     if (going) return going
     // too many waiting already: none now (not remembered as failed)
-    if (this.running >= MAKING_MAX && this.waiting.length >= WAITING_MAX) return null
+    if (!this.queue.room()) return null
     const p = (async () => {
-      await this.slot()
-      try { return await this.build(fileId, key, abs, seen) } finally { this.release(); this.making.delete(k) }
+      await this.queue.slot()
+      try { return await this.build(fileId, key, abs, seen) } finally { this.queue.release(); this.making.delete(k) }
     })()
     this.making.set(k, p)
     return p
@@ -198,9 +224,44 @@ export class TeamThumbs {
     return n
   }
 
-  private slot(): Promise<void> {
-    if (this.running < MAKING_MAX) { this.running++; return Promise.resolve() }
-    return new Promise((r) => this.waiting.push(() => { this.running++; r() }))
+  /**
+   * A thumbnail of version `key` of entry `fileId` made by `draw`, which writes it to `<dest>.png` (or `.jpg`) and says
+   * which, or null when none can be made. The same queue, cache and rules as a picture's: kept once made, a failure
+   * remembered for that version (`<key>.none`), what older versions kept goes. Requests for one version at once share
+   * one draw; `signal` is the asking request's: when every request that waits on a draw is cancelled, it leaves the
+   * queue, or `draw`'s own signal fires so it stops (a cancelled draw is not remembered as failed). null also when the
+   * queue is full (not remembered).
+   */
+  async makeWith(fileId: string, key: string, draw: (dest: string, signal: AbortSignal) => Promise<ThumbExt | null>, signal?: AbortSignal): Promise<Made> {
+    const have = this.cached(fileId, key)
+    if (have) return have
+    if (this.failed(fileId, key) || signal?.aborted) return null
+    const k = `${fileId}/${key}`
+    let job = this.jobs.get(k)
+    if (!job) {
+      if (!this.queue.room()) return null
+      const ac = new AbortController()
+      const p = (async (): Promise<Made> => {
+        if (!(await this.queue.slot(ac.signal))) return null
+        try {
+          const dir = this.dir(fileId)
+          fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+          let made: ThumbExt | null = null
+          try { made = await draw(path.join(dir, key), ac.signal) } catch (e) { this.log?.debug('thumbnail draw failed', { err: e }) }
+          if (ac.signal.aborted) return null
+          if (!made) fs.writeFileSync(path.join(dir, `${key}.none`), '', { mode: 0o600 })
+          for (const n of fs.readdirSync(dir)) if (!n.startsWith(`${key}.`)) fs.rmSync(path.join(dir, n), { force: true })
+          return made ? this.cached(fileId, key) : null
+        } finally { this.queue.release() }
+      })().finally(() => this.jobs.delete(k))
+      job = { p, ac, n: 0 }
+      this.jobs.set(k, job)
+    }
+    const j = job
+    j.n++
+    if (!signal) return j.p
+    const gone = () => { if (--j.n <= 0) j.ac.abort() }
+    signal.addEventListener('abort', gone, { once: true })
+    try { return await j.p } finally { signal.removeEventListener('abort', gone) }
   }
-  private release() { this.running--; this.waiting.shift()?.() }
 }
