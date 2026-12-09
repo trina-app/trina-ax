@@ -22,8 +22,8 @@ import { parentPath } from '../lib/paths'
 import { readRecentFiles, useFileLists } from '../store/fileLists'
 import { accessChanged, filesChanged, reloadAsked } from '../store/live'
 import { Button, ErrorNote, Skeleton, useMediaQuery } from '../components/ui'
-import { CardGrid, CardPreview, CardText, cardClass, cardFocusClass, ViewToggle } from '../components/files/FileGrid'
-import { useFilesView } from '../lib/filesView'
+import { GridSection, GridSections, LinkCard, ViewToggle } from '../components/files/FileGrid'
+import { cardKind, gridSections, useFilesView } from '../lib/filesView'
 
 export default function RecentFiles() {
   const t = useT(), locale = useLocale()
@@ -101,16 +101,24 @@ export default function RecentFiles() {
         {!items && !error && <Skeleton lines={5} className="px-2" />}
         {items && !items.length && <p className="px-2 py-3 text-sm text-muted" data-testid="recent-files-empty">{t('filesPanel.recentEmpty')}</p>}
         {items && items.length > 0 && layout === 'grid' && (
-          <CardGrid testId="recent-grid">
-            {items.map((f) => (
-              <li key={f.path} className={cardClass(false)} data-testid="recent-card">
-                <Link to={`/files/view?path=${encodeURIComponent(f.path)}`} className={cardFocusClass} data-card-focus>
-                  <CardPreview name={f.name} path={f.downloadOnly ? null : f.path} />
-                  <CardText name={f.name} meta={`${formatShortDateTime(f.mtime, locale)} · ${words.crumbs(parentPath(f.path)).map((c) => c.name).pop() ?? t('files.root')}`} title={f.path} />
-                </Link>
-              </li>
+          <GridSections testId="recent-grid">
+            {gridSections(items, cardKind).map((sec) => (
+              <GridSection key={sec.kind} kind={sec.kind}>
+                {sec.items.map((f) => (
+                  <LinkCard
+                    key={f.path}
+                    kind={sec.kind}
+                    to={`/files/view?path=${encodeURIComponent(f.path)}`}
+                    name={f.name}
+                    title={f.path}
+                    meta={`${formatShortDateTime(f.mtime, locale)} · ${words.crumbs(parentPath(f.path)).map((c) => c.name).pop() ?? t('files.root')}`}
+                    thumb={f.path}
+                    testId="recent-card"
+                  />
+                ))}
+              </GridSection>
             ))}
-          </CardGrid>
+          </GridSections>
         )}
         {items && items.length > 0 && layout === 'list' && (
           <ul>

@@ -46,8 +46,8 @@ import { iconKind, previewKind, serverPreview, type FileIconKind } from '../lib/
 import { teamFileLink } from '../lib/fileMenu'
 import { canCopyImage } from '../lib/copyImage'
 import { copyImageFrom, useCopyFileLink } from '../components/FileMenu'
-import { CardGrid, CardPreview, CardText, cardClass, cardFocusClass, ViewToggle } from '../components/files/FileGrid'
-import { filesPlace, useFilesView } from '../lib/filesView'
+import { CardName, CardPreview, CardText, cardClass, cardFocusClass, DocText, FolderMark, GridSection, GridSections, TypeTile, ViewToggle } from '../components/files/FileGrid'
+import { cardKind, filesPlace, gridSections, useFilesView, type CardKind } from '../lib/filesView'
 import { folderProjectAction, isProjectsFolder, isProjectsTop, projectFolderOf, projectsByFolder, type FolderProjectAction } from '../lib/projectFolders'
 import { openTeamFile, panelExpandedNow, useSidePanel } from '../lib/sidePanel'
 import { useTeamAttach } from '../lib/useTeamAttach'
@@ -1368,11 +1368,15 @@ function Files() {
                   </EmptyState>
                 )}
                 {tree && tree.entries.length > 0 && layout === 'grid' && (
-                  <CardGrid>
-                    {rows.map((e) => (
-                      <FileRow key={e.path} card {...rowProps(e)} />
+                  <GridSections>
+                    {gridSections(rows, cardKind).map((sec) => (
+                      <GridSection key={sec.kind} kind={sec.kind}>
+                        {sec.items.map((e) => (
+                          <FileRow key={e.path} card={sec.kind} {...rowProps(e)} />
+                        ))}
+                      </GridSection>
                     ))}
-                  </CardGrid>
+                  </GridSections>
                 )}
                 {tree && tree.entries.length > 0 && layout === 'list' && (
                   <table className="w-full text-sm" data-testid="file-table">
@@ -1558,7 +1562,7 @@ function TwoLines({ phone, meta, children }: { phone: boolean; meta: string; chi
   )
 }
 
-function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, draggable, onDragStart, onDragEnd, dragged, dropTarget, drop, onOpen, onChat, onAddToChat, chatTitle, onRename, onMove, onShare, onDelete, onHistory, onFolderHistory = null, project, membersOnly = false, onProject, onSuggest, onAccess, sharedThrough = null, card = false }: { e: FileEntry; selected: boolean; open: boolean; checked: boolean; onCheck: (shift: boolean) => void; pressSelect: boolean; selecting: boolean; draggable: boolean; onDragStart: (ev: React.DragEvent) => void; onDragEnd: () => void; dragged: boolean; dropTarget: DropHandlers | null; drop: DropOver | null; onOpen: () => void; onChat: () => void; onAddToChat: (() => void) | null; chatTitle: string | null; onRename: () => void; onMove: () => void; onShare: () => void; onDelete: () => void; onHistory: () => void; onFolderHistory?: (() => void) | null; project: FolderProjectAction; membersOnly?: boolean; onProject: (a: NonNullable<FolderProjectAction>) => void; onSuggest: (() => void) | null; onAccess: (() => void) | null; sharedThrough?: string | null; card?: boolean }) {
+function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, draggable, onDragStart, onDragEnd, dragged, dropTarget, drop, onOpen, onChat, onAddToChat, chatTitle, onRename, onMove, onShare, onDelete, onHistory, onFolderHistory = null, project, membersOnly = false, onProject, onSuggest, onAccess, sharedThrough = null, card = false }: { e: FileEntry; selected: boolean; open: boolean; checked: boolean; onCheck: (shift: boolean) => void; pressSelect: boolean; selecting: boolean; draggable: boolean; onDragStart: (ev: React.DragEvent) => void; onDragEnd: () => void; dragged: boolean; dropTarget: DropHandlers | null; drop: DropOver | null; onOpen: () => void; onChat: () => void; onAddToChat: (() => void) | null; chatTitle: string | null; onRename: () => void; onMove: () => void; onShare: () => void; onDelete: () => void; onHistory: () => void; onFolderHistory?: (() => void) | null; project: FolderProjectAction; membersOnly?: boolean; onProject: (a: NonNullable<FolderProjectAction>) => void; onSuggest: (() => void) | null; onAccess: (() => void) | null; sharedThrough?: string | null; card?: CardKind | false }) {
   const t = useT()
   const locale = useLocale()
   const words = useFolderWords()
@@ -1682,16 +1686,41 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
     },
   }
   // the grid (components/files/FileGrid.tsx): the same item as a card, with the same opening, selection, drag and drop,
-  // and ⋯ menu; Space selects it (Shift+Space a range), Enter opens it
+  // and ⋯ menu; Space selects it (Shift+Space a range), Enter opens it. A folder is a one-line pill, a picture a tall card
+  // with its thumbnail, any other file a short card with its type tile beside the name
   if (card) {
     const name = words.name(e.path, e.name)
     const shown = !dim || membersOnly
+    const pill = card === 'folder'
+    const badges = (
+      <>
+        {project?.kind === 'open' && <span className="sr-only">({t('files.isProject', { name: project.project.name })})</span>}
+        {dim && shown && <span className="shrink-0" data-testid={membersOnly ? 'members-only' : 'pass-through'}><Badge>{membersOnly ? t('accessTree.membersOnly') : t('files.passThroughShort')}</Badge></span>}
+        {e.shared && !(e.shared === 'through' && e.name.startsWith('.')) && (
+          <span className="inline-flex shrink-0 text-muted" data-testid="file-shared" data-shared={e.shared}>
+            <Users size={12} aria-hidden />
+            <span className="sr-only">{e.shared === 'through' && sharedThrough ? t('files.sharedThrough', { folder: sharedThrough }) : t('files.sharedBadge')}</span>
+          </span>
+        )}
+        {e.access === 'read' && e.path !== 'users' && <Lock size={12} className="shrink-0 text-faint" aria-label={t('files.readOnly')} />}
+      </>
+    )
+    const flags = (isConflictCopy(e.name) || aiOff) && (
+      <span className={clsx('flex flex-wrap gap-1', card === 'picture' && 'pointer-events-none absolute top-11 left-2')}>
+        {!folder && isConflictCopy(e.name) && <Badge tone="warn">{t('files.conflictCopy')}</Badge>}
+        {aiOff && <span data-testid="file-download-only"><Badge>{t('files.downloadOnly')}</Badge></span>}
+      </span>
+    )
+    const meta = [formatShortDateTime(e.mtime, locale), formatSize(e.size, locale)].join(' · ')
+    // under the pointer, with the keyboard on it, while open: shown; else only where a pointer can hover
+    const onHover = '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100'
     return (
       <li
         ref={ref as React.Ref<HTMLLIElement>}
-        className={clsx(cardClass(open || selected || checked, dim), dropOk && 'border-accent bg-accent-soft ring-2 ring-accent', open && 'ring-2 ring-accent', dragged && 'opacity-50')}
+        className={clsx(cardClass(open || selected || checked, dim, card), dropOk && 'border-accent bg-accent-soft ring-2 ring-accent', open && 'ring-2 ring-accent', dragged && 'opacity-50')}
         data-open={open || undefined}
         data-checked={checked || undefined}
+        data-kind={card}
         {...dropTarget}
         data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
         {...menu.row}
@@ -1707,49 +1736,47 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
           }}
           // the button's own Space click (on key up) would open the card
           onKeyUp={(ev) => ev.key === ' ' && ev.preventDefault()}
-          className={clsx(cardFocusClass, pressSelect && 'select-none [-webkit-touch-callout:none]')}
-          title={dim ? dimTitle : undefined}
+          className={clsx(cardFocusClass(card), pressSelect && 'select-none [-webkit-touch-callout:none]')}
+          title={dim ? dimTitle : pill ? name : undefined}
           aria-current={open ? 'true' : undefined}
           draggable={draggable}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           data-card-focus
         >
-          <CardPreview name={e.name} path={e.path} folder={folder} project={project?.kind === 'open'} thumb={!aiOff && !dim} dim={dim} />
-          <CardText
-            name={name}
-            meta={[formatShortDateTime(e.mtime, locale), folder ? null : formatSize(e.size, locale)].filter(Boolean).join(' · ')}
-            badges={
-              <>
-                {project?.kind === 'open' && <span className="sr-only">({t('files.isProject', { name: project.project.name })})</span>}
-                {dim && shown && <span className="shrink-0" data-testid={membersOnly ? 'members-only' : 'pass-through'}><Badge>{membersOnly ? t('accessTree.membersOnly') : t('files.passThroughShort')}</Badge></span>}
-                {e.shared && !(e.shared === 'through' && e.name.startsWith('.')) && (
-                  <span className="inline-flex shrink-0" data-testid="file-shared" data-shared={e.shared}>
-                    <Users size={12} aria-hidden />
-                    <span className="sr-only">{e.shared === 'through' && sharedThrough ? t('files.sharedThrough', { folder: sharedThrough }) : t('files.sharedBadge')}</span>
-                  </span>
-                )}
-                {e.access === 'read' && e.path !== 'users' && <Lock size={12} className="shrink-0 text-faint" aria-label={t('files.readOnly')} />}
-              </>
-            }
-          />
-          {(isConflictCopy(e.name) || aiOff) && (
-            // on the picture, under the checkbox's corner
-            <span className="pointer-events-none absolute top-11 left-2 flex flex-wrap gap-1">
-              {!folder && isConflictCopy(e.name) && <Badge tone="warn">{t('files.conflictCopy')}</Badge>}
-              {aiOff && <span data-testid="file-download-only"><Badge>{t('files.downloadOnly')}</Badge></span>}
-            </span>
+          {card === 'folder' ? (
+            <>
+              <FolderMark project={project?.kind === 'open'} dim={dim} />
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <CardName name={name} lines={1} />
+                {badges}
+              </span>
+            </>
+          ) : card === 'picture' ? (
+            <>
+              <CardPreview name={e.name} path={e.path} thumb={!aiOff && !dim} dim={dim} />
+              <CardText name={name} meta={meta} badges={badges} />
+              {flags}
+            </>
+          ) : (
+            <>
+              <TypeTile name={e.name} dim={dim} />
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <DocText name={name} meta={meta} badges={badges} />
+                {flags}
+              </span>
+            </>
           )}
         </button>
-        {/* the checkbox over the picture's corner: under the pointer, with the keyboard on it, while checked; phones only
-            while something is selected (a long press starts it) */}
+        {/* the checkbox, over the folder mark, the picture's corner or the type tile: under the pointer, with the
+            keyboard on it, while checked; phones only while something is selected (a long press starts it) */}
         {!dim && (
-          <span className={clsx('absolute top-1.5 left-1.5 rounded-lg bg-surface/90 shadow-sm', checked || selecting ? '' : '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100', pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
+          <span className={clsx('absolute rounded-lg bg-surface/90 shadow-sm', pill ? 'top-1/2 left-1.5 -translate-y-1/2' : card === 'picture' ? 'top-1.5 left-1.5' : 'top-3 left-3 flex size-10 items-center justify-center bg-surface! shadow-none', checked || selecting ? '' : onHover, pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
             <CheckBox checked={checked} label={t('files.select', { name: e.name })} onCheck={onCheck} testId="file-check" />
           </span>
         )}
         {!dim && (
-          <span className="absolute top-1.5 right-1.5 rounded-lg bg-surface/90 shadow-sm [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2' : 'top-1.5 right-1.5', card === 'picture' && 'bg-surface/90 shadow-sm', onHover)}>
             <MenuButton
               label={t('files.actionsFor', { name: e.name })}
               items={items}
@@ -1764,7 +1791,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
           </span>
         )}
         {(dropOk || dropNo) && (
-          <span className="pointer-events-none absolute inset-x-2 top-2 flex justify-center" aria-hidden data-testid="drop-hint">
+          <span className={clsx('pointer-events-none absolute flex', pill ? 'top-1/2 right-10 -translate-y-1/2' : 'inset-x-2 top-2 justify-center')} aria-hidden data-testid="drop-hint">
             {dropOk ? (
               <Badge tone="accent">{t(drop!.kind === 'upload' ? 'files.drop.uploadHere' : 'files.moveHere')}</Badge>
             ) : (

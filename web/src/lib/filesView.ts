@@ -53,25 +53,53 @@ export function extTag(name: string): string | null {
   return e && e.length <= 5 ? e.toUpperCase() : null
 }
 
+/** Which section of the grid an item goes in: a folder's pill, a picture's tall card (a picture the server may make a
+ * thumbnail of: not on the download-only list), or a document's short card (everything else). */
+export type CardKind = 'folder' | 'picture' | 'doc'
+export function cardKind(e: { name: string; type?: 'file' | 'folder'; kind?: 'file' | 'folder'; downloadOnly?: boolean }): CardKind {
+  if (e.type === 'folder' || e.kind === 'folder') return 'folder'
+  return wantsThumb(e.name) && !e.downloadOnly ? 'picture' : 'doc'
+}
+
+/** The grid's sections in their order (folders, pictures, documents), each with its items in the listing's order;
+ * empty sections left out. */
+export function gridSections<T>(items: readonly T[], kindOf: (item: T) => CardKind): { kind: CardKind; items: T[] }[] {
+  const by: Record<CardKind, T[]> = { folder: [], picture: [], doc: [] }
+  for (const it of items) by[kindOf(it)].push(it)
+  return (['folder', 'picture', 'doc'] as const).filter((k) => by[k].length).map((kind) => ({ kind, items: by[kind] }))
+}
+
 /**
- * Where the arrow keys move in a grid of cards: the cards' tops (in order) tell how many sit in a row. Left and right go
- * to the card before and after; up and down a row, to the same column (the last card when the row below is shorter);
+ * Where the arrow keys move between the cards of the grid's sections, from where each card is on screen (its top and
+ * its middle, in the reading order of the DOM). Left and right go to the card before and after (into the next
+ * section too); up and down to the row above or below, whichever section it is in, to the card nearest in the middle;
  * Home and End to the first and last. null: the key does not move (an edge, or another key).
  */
-export function gridMove(index: number, key: string, tops: readonly number[]): number | null {
-  const n = tops.length
+export function gridMove(index: number, key: string, boxes: readonly { top: number; mid: number }[]): number | null {
+  const n = boxes.length
   if (index < 0 || index >= n) return null
-  let cols = 1
-  while (cols < n && tops[cols] === tops[0]) cols++
+  const at = boxes[index]!
+  const nearest = (row: number) => {
+    let best = -1
+    for (let i = 0; i < n; i++) if (boxes[i]!.top === row && (best < 0 || Math.abs(boxes[i]!.mid - at.mid) < Math.abs(boxes[best]!.mid - at.mid))) best = i
+    return best
+  }
   let to: number
   switch (key) {
     case 'ArrowLeft': to = index - 1; break
     case 'ArrowRight': to = index + 1; break
-    case 'ArrowUp': to = index - cols; break
-    case 'ArrowDown':
-      if (Math.floor(index / cols) === Math.floor((n - 1) / cols)) return null
-      to = Math.min(index + cols, n - 1)
+    case 'ArrowDown': {
+      const below = boxes.map((b) => b.top).filter((top) => top > at.top)
+      if (!below.length) return null
+      to = nearest(Math.min(...below))
       break
+    }
+    case 'ArrowUp': {
+      const above = boxes.map((b) => b.top).filter((top) => top < at.top)
+      if (!above.length) return null
+      to = nearest(Math.max(...above))
+      break
+    }
     case 'Home': to = 0; break
     case 'End': to = n - 1; break
     default: return null

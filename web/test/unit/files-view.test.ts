@@ -2,7 +2,7 @@
 // choice kept per person and place (the list by default, and when storage is blocked), which cards ask for a
 // thumbnail, the type tile's tag, and where the arrow keys move in a grid.
 import { describe, expect, test } from 'bun:test'
-import { extTag, filesPlace, filesViewKey, gridMove, readFilesView, wantsThumb, writeFilesView } from '../../src/lib/filesView'
+import { cardKind, extTag, filesPlace, filesViewKey, gridMove, gridSections, readFilesView, wantsThumb, writeFilesView } from '../../src/lib/filesView'
 
 const memory = () => {
   const m = new Map<string, string>()
@@ -57,26 +57,47 @@ describe('cards', () => {
   })
 })
 
-describe('arrow keys in a grid', () => {
-  // 7 cards, 3 a row: rows at 0, 100, 200
-  const tops = [0, 0, 0, 100, 100, 100, 200]
-  test('left and right go one card; up and down one row in the same column', () => {
-    expect(gridMove(1, 'ArrowRight', tops)).toBe(2)
-    expect(gridMove(3, 'ArrowLeft', tops)).toBe(2)
-    expect(gridMove(4, 'ArrowUp', tops)).toBe(1)
-    expect(gridMove(1, 'ArrowDown', tops)).toBe(4)
+describe('the grid\'s sections', () => {
+  test('folders, then pictures, then documents; a download-only picture is a document', () => {
+    expect(cardKind({ name: '사진', type: 'folder' })).toBe('folder')
+    expect(cardKind({ name: 'a', kind: 'folder' })).toBe('folder')
+    expect(cardKind({ name: '현장.jpg', type: 'file' })).toBe('picture')
+    expect(cardKind({ name: '생성된 그림.png', type: 'file', downloadOnly: true })).toBe('doc')
+    expect(cardKind({ name: '견적서.pdf', type: 'file' })).toBe('doc')
+    expect(cardKind({ name: 'logo.svg', type: 'file' })).toBe('doc')
   })
-  test('down to a shorter last row lands on its last card; edges do not move', () => {
-    expect(gridMove(5, 'ArrowDown', tops)).toBe(6)
-    expect(gridMove(6, 'ArrowDown', tops)).toBeNull()
-    expect(gridMove(0, 'ArrowLeft', tops)).toBeNull()
-    expect(gridMove(6, 'ArrowRight', tops)).toBeNull()
-    expect(gridMove(1, 'ArrowUp', tops)).toBeNull()
+  test('each section keeps the listing\'s order; empty sections are left out', () => {
+    const items = ['b.pdf', 'Z', 'a.jpg', 'A', 'c.png', 'd.docx'].map((name) => ({ name, type: /\./.test(name) ? 'file' as const : 'folder' as const }))
+    expect(gridSections(items, cardKind).map((s) => [s.kind, s.items.map((i) => i.name)])).toEqual([
+      ['folder', ['Z', 'A']], ['picture', ['a.jpg', 'c.png']], ['doc', ['b.pdf', 'd.docx']],
+    ])
+    expect(gridSections(items.filter((i) => i.name.endsWith('.pdf')), cardKind).map((s) => s.kind)).toEqual(['doc'])
+    expect(gridSections([], cardKind)).toEqual([])
   })
-  test('Home and End; other keys do nothing; one column', () => {
-    expect(gridMove(4, 'Home', tops)).toBe(0)
-    expect(gridMove(4, 'End', tops)).toBe(6)
-    expect(gridMove(4, 'Enter', tops)).toBeNull()
-    expect(gridMove(0, 'ArrowDown', [0, 50, 100])).toBe(1)
+})
+
+describe('arrow keys across the sections', () => {
+  // folders: 3 a row at 0 (one row of 2); pictures: 3 a row at 100 and 300 (4 cards); documents: 2 a row at 500, wider
+  const box = (top: number, col: number, w = 100) => ({ top, mid: col * w + w / 2 })
+  const boxes = [box(0, 0), box(0, 1), box(100, 0), box(100, 1), box(100, 2), box(300, 0), box(500, 0, 150), box(500, 1, 150)]
+  test('left and right go one card, into the next section too', () => {
+    expect(gridMove(1, 'ArrowRight', boxes)).toBe(2)
+    expect(gridMove(2, 'ArrowLeft', boxes)).toBe(1)
+    expect(gridMove(0, 'ArrowLeft', boxes)).toBeNull()
+    expect(gridMove(7, 'ArrowRight', boxes)).toBeNull()
+  })
+  test('down and up go to the next row, whatever its section, to the card nearest in the middle', () => {
+    expect(gridMove(1, 'ArrowDown', boxes)).toBe(3)
+    expect(gridMove(4, 'ArrowDown', boxes)).toBe(5)
+    expect(gridMove(5, 'ArrowDown', boxes)).toBe(6)
+    expect(gridMove(4, 'ArrowUp', boxes)).toBe(1)
+    expect(gridMove(7, 'ArrowUp', boxes)).toBe(5)
+    expect(gridMove(7, 'ArrowDown', boxes)).toBeNull()
+    expect(gridMove(0, 'ArrowUp', boxes)).toBeNull()
+  })
+  test('Home and End; other keys do nothing', () => {
+    expect(gridMove(4, 'Home', boxes)).toBe(0)
+    expect(gridMove(4, 'End', boxes)).toBe(7)
+    expect(gridMove(4, 'Enter', boxes)).toBeNull()
   })
 })

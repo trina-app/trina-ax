@@ -31,10 +31,9 @@ import { readMoreShared, readSharedWithMe, useFileLists } from '../store/fileLis
 import { accessChanged, fileSharesChanged, filesChanged, notificationsChanged, reloadAsked } from '../store/live'
 import { Button, EmptyState, ErrorNote, Skeleton, useMediaQuery } from '../components/ui'
 import { Tooltip } from '../components/Tooltip'
-import { CardGrid, CardPreview, CardText, cardClass, cardFocusClass, ViewToggle } from '../components/files/FileGrid'
-import { useFilesView } from '../lib/filesView'
+import { GridSection, GridSections, LinkCard, ViewToggle } from '../components/files/FileGrid'
+import { gridSections, useFilesView } from '../lib/filesView'
 import { useMeStrict } from '../store/session'
-import { Link } from 'react-router-dom'
 
 /** the window back after this long: read again */
 const STALE_MS = 30_000
@@ -157,16 +156,24 @@ export default function SharedFiles() {
           </div>
         )}
         {items && items.length > 0 && layout === 'grid' && (
-          <CardGrid testId="shared-grid">
-            {items.map((f) => (
-              <li key={f.linkId} className={cardClass(false)} data-kind={f.kind ?? 'file'} data-testid="shared-card">
-                <Link to={fileLinkUrl(f.linkId)} state={{ from: SHARED_WITH_ME }} className={cardFocusClass} data-card-focus>
-                  <CardPreview name={f.name} folder={f.kind === 'folder'} thumb={false} />
-                  <CardText name={f.name} meta={t('filesPanel.sharedMeta', { name: f.sharedBy ?? t('filesPanel.formerMember'), date: formatShortDate(f.sharedAt, locale) })} />
-                </Link>
-              </li>
+          <GridSections testId="shared-grid">
+            {/* no thumbnails here (no path): a shared picture is a short card with its tile */}
+            {gridSections(items, (f) => (f.kind === 'folder' ? 'folder' : 'doc')).map((sec) => (
+              <GridSection key={sec.kind} kind={sec.kind}>
+                {sec.items.map((f) => (
+                  <LinkCard
+                    key={f.linkId}
+                    kind={sec.kind}
+                    to={fileLinkUrl(f.linkId)}
+                    state={{ from: SHARED_WITH_ME }}
+                    name={f.name}
+                    meta={t('filesPanel.sharedMeta', { name: f.sharedBy ?? t('filesPanel.formerMember'), date: formatShortDate(f.sharedAt, locale) })}
+                    testId="shared-card"
+                  />
+                ))}
+              </GridSection>
             ))}
-          </CardGrid>
+          </GridSections>
         )}
         {items && items.length > 0 && layout === 'list' && (
           <ul data-testid="shared-files-list">

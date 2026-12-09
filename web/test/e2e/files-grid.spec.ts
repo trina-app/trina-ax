@@ -55,6 +55,20 @@ test('the grid: the switch, the cards and their previews, kept per place', async
   await expect(card(page, '생성된 그림.png').getByTestId('file-download-only')).toBeVisible()
   expect(thumbs.some((p) => p.endsWith('생성된 그림.png'))).toBe(false)
   expect(thumbs.some((p) => p.endsWith('.pdf') || p.endsWith('.docx'))).toBe(false)
+  // the sections in order, folders, pictures, documents, each its own grid; a folder is a one-line pill, a document a
+  // short card with its tile beside the name, a picture a tall card
+  expect(await page.getByTestId('file-grid').locator('section').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')))).toEqual(['file-grid-folders', 'file-grid-pictures', 'file-grid-docs'])
+  await expect(page.getByTestId('file-grid-folders').getByTestId('file-card')).toHaveCount(1)
+  await expect(page.getByTestId('file-grid-pictures').getByTestId('file-card')).toHaveCount(3)
+  await expect(page.getByTestId('file-grid-docs').getByTestId('file-card')).toHaveCount(6)
+  const height = async (name: string) => (await card(page, name).boundingBox())!.height
+  expect(Math.round(await height('원본'))).toBeGreaterThanOrEqual(46)
+  expect(Math.round(await height('원본'))).toBeLessThanOrEqual(52)
+  expect(await height('견적서.docx')).toBeGreaterThanOrEqual(70)
+  expect(await height('견적서.docx')).toBeLessThanOrEqual(96)
+  expect(await height('현장 사진 1.jpg')).toBeGreaterThan(150)
+  const tile = (await card(page, '견적서.docx').getByTestId('file-card-preview').boundingBox())!
+  expect(Math.round(tile.width)).toBe(40)
   // the name on at most two lines; a meta line under it
   const name = card(page, '2026년 하반기').getByTestId('file-card-name')
   const lines = await name.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)))
@@ -96,14 +110,22 @@ test('a card works like its row: open, ⋯ menu, checkbox and the keyboard', asy
   await expect(page.getByTestId('bulk-count')).toBeVisible()
   await card(page, '견적서.docx').getByTestId('file-check').uncheck()
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0)
-  // the keyboard: arrows move between cards, Space selects, Enter opens
+  // the keyboard: arrows move between cards and across the sections in reading order, Space selects, Enter opens
   const buttons = page.getByTestId('file-grid').locator('[data-card-focus]')
+  const focusedKind = () => page.evaluate(() => document.activeElement?.closest('li')?.getAttribute('data-kind'))
   await buttons.first().focus()
+  expect(await focusedKind()).toBe('folder')
   await page.keyboard.press('ArrowRight')
   await expect(buttons.nth(1)).toBeFocused()
+  expect(await focusedKind()).toBe('picture')
+  await page.keyboard.press('ArrowUp')
+  expect(await focusedKind()).toBe('folder')
   await page.keyboard.press('ArrowDown')
-  const cols = await page.getByTestId('file-card').evaluateAll((els) => els.filter((el) => (el as HTMLElement).offsetTop === (els[0] as HTMLElement).offsetTop).length)
-  await expect(buttons.nth(1 + cols)).toBeFocused()
+  expect(await focusedKind()).toBe('picture')
+  await page.keyboard.press('ArrowDown')
+  expect(await focusedKind()).toBe('doc')
+  await page.keyboard.press('End')
+  await expect(buttons.last()).toBeFocused()
   await page.keyboard.press('Home')
   await expect(buttons.first()).toBeFocused()
   await page.keyboard.press('ArrowRight')
@@ -112,7 +134,7 @@ test('a card works like its row: open, ⋯ menu, checkbox and the keyboard', asy
   await expect(page.getByTestId('bulk-count')).toBeVisible()
   await page.keyboard.press('Space')
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0)
-  // the first card is the folder: Enter opens it
+  // the first card is the folder's pill: Enter opens it
   await expect(page.getByTestId('file-card').first()).toContainText('원본')
   await page.keyboard.press('Home')
   await page.keyboard.press('Enter')

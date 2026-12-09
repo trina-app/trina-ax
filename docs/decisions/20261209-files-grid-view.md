@@ -11,17 +11,31 @@
   person's choice is kept per place (내 파일, the team's folders, project folders, 최근 파일, Shared with me) in this
   browser's localStorage, read and written inside try/catch (blocked storage: the list). **The list stays the
   default**; the owner decides later whether the grid becomes it.
-- **Cards:** a uniform grid, not a masonry wall. Long Korean names line up two lines each, and the rows read across:
-  2 a row on a phone, up to 5 on a wide page (the page's own width, so an open file panel takes columns away). Each
-  card has a fixed 4:3 picture box (nothing jumps while thumbnails load), the name on at most two lines (14 px), one
-  muted line (13 px: modified time, size; 최근 파일 the folder, Shared with me who shared it and when), 12 px corners,
-  a hairline border and ink at 6 % on hover. The card is the row: the same open (a folder opens, a file opens in the
-  panel), the same ⋯ menu, the same checkbox and bulk bar, drag and drop, and long-press selection on phones. Arrow
-  keys, Home and End move between cards, Enter opens, Space selects (Shift+Space a range), and focus rings stay visible.
+- **Sections, after the owner's look at the first version (2026-12-09):** the grid is three sections, each its own
+  grid with a small muted label (폴더 / 사진 / 문서), keeping the listing's order inside each:
+  - **folders** are compact 48 px pills: the folder or project mark, the name on one line, and ⋯ under the pointer.
+    Folders get no big card.
+  - **pictures** are tall cards: a fixed 4:3 box with the thumbnail (object-cover; nothing jumps while it loads), the
+    name on at most two lines, and the meta line.
+  - **documents** (everything without a picture: PDF, Office, Hangul, text, archives, a download-only picture) are
+    short cards of about 80 px: the 40 px type tile on the left, the name (2 lines) and the meta line beside it. There
+    is no big empty box.
+
+  Three grids rather than one: in a single grid a tall picture card beside a short document card leaves a ragged hole in
+  every mixed row, and sorting by kind inside one grid still breaks where one kind ends mid-row. Folders and pictures are
+  at least 156 px wide, so 6 fit at 1440 px with the panels open and 2 on a 390 px phone. Documents are at least 232 px,
+  because their name sits beside the tile. That gives 4 a row at 1440 px and one a row on a phone, where 2 would leave
+  their names about 90 px.
+- **Cards:** names 14 px, meta 13 px (modified time and size; 최근 파일 the folder, Shared with me who shared it and when),
+  12 px corners (8 px on a pill), a hairline border and ink at 6 % on hover. A card is the row: the same open (a folder
+  opens, a file opens in the panel), the same ⋯ menu, the same checkbox and bulk bar, drag and drop, and long-press
+  selection on phones. Arrow keys move by where the cards are on screen, across the sections in reading order: left and
+  right to the card before and after, up and down to the nearest card in the row above or below. Home and End go to the
+  first and last card, Enter opens, Space selects (Shift+Space a range), and focus rings stay visible.
 - **Previews:** a raster picture (PNG, JPEG, GIF, WebP, BMP; HEIC where the server converts it) shows the server's
-  thumbnail. Every other file shows a type tile: the kind's icon and its extension as a tag, in the app's existing
-  tones (PDF danger, sheets ok, slides warn, documents accent). A folder shows a folder tile (a project's folder, the
-  project mark). Shared with me shows tiles only, because its rows carry no path
+  thumbnail. A picture the server could not make one of shows its tile in the tall card. Every other file shows the
+  type tile: the kind's icon and its extension, in the app's existing tones (PDF danger, sheets ok, slides warn,
+  documents accent). Shared with me shows pills and short cards only, because its rows carry no path
   ([No path, ever](20261116-files-shared-with-me.md)) and a file that opens only through its share is not readable by
   path.
 - **No first-page renders of PDFs and Office files.** The only renderers on the server are LibreOffice (isolated, up to

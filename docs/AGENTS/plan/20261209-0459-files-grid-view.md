@@ -80,3 +80,8 @@ same), picture thumbnails from `GET /api/files/thumb`, and type tiles for every 
 the cards show the short date (`12월 9일 오후 12:12`), so the size still fits on one line. The new feature is in
 docs/features.ts (`files.grid`) and has a line in the AI scenario scope (`reach: none`). Decision:
 docs/decisions/20261209-files-grid-view.md. The list stays the default until the owner decides.
+
+Second pass after the owner's review: folders are compact 48 px pills, pictures stay tall cards, and documents get
+short cards with the type tile beside the name. Each is its own section (폴더 / 사진 / 문서). Cards are smaller (6 picture
+columns at 1440 px with the panels open). The arrow keys move by screen position across sections. See the decision
+file's "Sections".
