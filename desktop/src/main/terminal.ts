@@ -734,18 +734,28 @@ export class TerminalHost {
     let project: TermProject = shown ? this.project : undefined
     let title: string | null = null
     let named = false
+    let asked = false
     if (!shown || project === undefined) {
       const r = await this.o.projectOf?.(call.chatId).catch(() => null)
       project = r?.project ?? null
       title = r?.title ?? null
       named = r?.named === true
+      asked = true
     }
     if (!shown && title) this.titles.set(call.callId, title)
     const link = this.linkOf(team, project)
     if (link.chosen) return { folder: realFolder(link.path!) }
+    // the names the question uses (the folders it finds, "New folder"), as the team server says now: the shown chat's
+    // project was read when the chat opened, and the AI names a new chat during its first answer (the owner, 12-09:
+    // "New folder" made "새 작업 폴더 1" in a chat the AI had titled). Linking still goes to `project`.
+    let naming = project
+    if (!asked) {
+      const r = await this.o.projectOf?.(call.chatId).catch(() => null)
+      if (r && r.project && project && r.project.id === project.id) { naming = r.project; title = r.title ?? null; named = r.named === true }
+    }
     const home = realFolder(homedir())
     const id = `a${++this.seq}`
-    const names = [project?.name, title]
+    const names = [naming?.name, title]
     const realOf = (p: string) => (p.startsWith('~') ? join(homedir(), p.slice(1)) : p)
     // a folder linked to another project cannot be this one's too (two syncs would write the same files): never offered
     // (final QA 12-07: picking one ran once and was never kept, so the question came back every turn)
@@ -754,14 +764,14 @@ export class TerminalHost {
     const reals = all.map((c) => realOf(c.path))
     // "New folder": the project's name, or the chat's title the person gave it, cleaned and short; else a plain numbered
     // name, never the prompt's opening words (re-check of #1184, item 8)
-    const titled = newFolderName(newFolderSource(project, title, named))
+    const titled = newFolderName(newFolderSource(naming, title, named))
     const newName = titled || `${safeFolderName(this.o.syncWords?.().newFolder ?? '') || 'New folder'} 1`
     // a picked folder that overlaps another project's linked folder is not linked: the card says so and asks again
     for (let round = 0; ; round++) {
       const qid = round ? `a${++this.seq}` : id
       this.choicePaths.set(qid, reals)
       const ask: Ask = {
-        id: qid, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: project?.name ?? title ?? '', newName, ...(titled ? {} : { newNumbered: true }), home: false, offer: [], risk: null, choices: all,
+        id: qid, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: naming?.name ?? title ?? '', newName, ...(titled ? {} : { newNumbered: true }), home: false, offer: [], risk: null, choices: all,
         ...(link.missing && link.path ? { missing: folderName(link.path, home) } : {}), ...(project ? {} : { once: true }), ...(round ? { overlap: true } : {}), chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
         ...(call.shared?.chat ? { shared: call.shared.chat } : {}), answer: () => {},
       }
@@ -952,6 +962,11 @@ export class TerminalHost {
    * folder's real path */
   private linkAsks = new Map<string, NonNullable<FolderPanelView['linkAsk']>>()
   private linkAnswers = new Map<string, { kind: 'sync-first' | 'sync-both'; choice: SyncAnswer }>()
+  /** folders (real paths) whose question was answered in the panel and whose sync with that answer still runs: the
+   * question says it is sending, with its buttons off. The sync can wait a long time before it gets to the answer (a
+   * private chat's folder waits behind the person's running commands on the team server, server/src/devenv/track.ts
+   * inProjectQueue): the owner, 12-09, saw nothing happen on Send. */
+  private linkSending = new Set<string>()
 
   /**
    * The folder panel's answer to the first link's question of the shown chat's folder: Send / Combine ('yes'), Use the
@@ -964,14 +979,24 @@ export class TerminalHost {
     const s = this.syncFor(team, me, http)
     if (!s || s === 'refused' || team !== this.team) return
     const q = this.linkAsks.get(s.root)
-    if (!q) return
+    // answered already, its sync still runs: a second press starts nothing
+    if (!q || this.linkSending.has(s.root)) return
     if (choice === 'github') { this.linkAsks.delete(s.root); this.tell(); return this.useGitHub(team, me, http) }
     if (choice === 'no') { this.linkAsks.delete(s.root); this.tell(); return }
     if (choice !== 'yes' && !(choice === 'team' && q.kind === 'sync-both')) return
     this.linkAnswers.set(s.root, { kind: q.kind, choice: choice === 'team' ? 'team' : 'yes' })
-    await this.syncRun(s, { chatId: this.chat, ask: this.syncAsker({ callId: `panel-${++this.seq}` }, this.key, me, s.root), retryMs: 60_000 }).catch(() => {})
-    this.linkAnswers.delete(s.root)
+    // at once, before the team server answers: the question says it is sending
+    this.linkSending.add(s.root)
     this.tell()
+    try {
+      await this.syncRun(s, { chatId: this.chat, ask: this.syncAsker({ callId: `panel-${++this.seq}` }, this.key, me, s.root), retryMs: 60_000 }).catch(() => {})
+    } finally {
+      // the sync took the answer (the question is gone), or it stopped before it got there: then the question stays
+      // with its buttons on again, and the sync line under it says why (offline, not this time)
+      this.linkSending.delete(s.root)
+      this.linkAnswers.delete(s.root)
+      this.tell()
+    }
   }
 
   /** The folder panel's GitHub line for the shown chat's folder (absent: not a GitHub-mode folder here). The repository is
@@ -1235,7 +1260,7 @@ export class TerminalHost {
       missing: f.missing,
       project: this.project?.name ?? null,
       ...(this.project?.chat ? { chatFolder: true } : {}),
-      ...(linkAsk ? { linkAsk } : {}),
+      ...(linkAsk ? { linkAsk: root && this.linkSending.has(root) ? { ...linkAsk, sending: true as const } : linkAsk } : {}),
       ...(g ? { github: g } : {}),
       ...(v ? { sync: v } : {}),
       running: this.running(all),
