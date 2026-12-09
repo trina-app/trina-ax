@@ -1,7 +1,7 @@
 # The folder panel is a column docked on the right of the window, as T3 Code's side panel; the chat gets narrower
 
 - Date: 2026-12-08
-- Status: accepted (its "place" and "look" rules: superseded by [20261209-folder-panel-floating](20261209-folder-panel-floating.md))
+- Status: accepted
 - Supersedes: none (changes where "Rule, the folder panel" of
   [20261206-terminal-pane-removed](20261206-terminal-pane-removed.md) puts the panel; its contents stay)
 - Branch: feat/folder-side-panel (plan: [docs/AGENTS/plan/20261208-1348-folder-side-panel.md](../AGENTS/plan/20261208-1348-folder-side-panel.md))

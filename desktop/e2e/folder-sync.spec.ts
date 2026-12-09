@@ -14,7 +14,7 @@ stopLeftoverApps()
 test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
 
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-/** the folder panel's own view, floating at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md) */
+/** the folder panel's own view, docked on the right of the team page (docs/decisions/20261208-folder-side-panel.md) */
 const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 const settled = (p: Page) => p.waitForTimeout(1100)
 const fake = (path: string, body?: unknown) => fetch(`http://127.0.0.1:19151${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())

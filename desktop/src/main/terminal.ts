@@ -1218,13 +1218,6 @@ export class TerminalHost {
     return { ...q, otherChat: other, ...(other && chatTitle ? { otherChatTitle: chatTitle } : {}), ...(other && chatId ? { otherChatId: chatId } : {}) }
   }
 
-  /** the panel shows its first-link question now (the narrow window's panel stays open for it) */
-  get panelAsking(): boolean {
-    const f = this.folder()
-    const root = f.chosen && f.path ? realFolder(f.path) : null
-    return !!root && this.linkAsks.has(root)
-  }
-
   /** The folder panel (the chip in the chat header, or the app menu's "Folder and running programs…"). */
   private panelView(all: boolean): FolderPanelView {
     const f = this.folder()

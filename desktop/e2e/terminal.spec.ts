@@ -16,7 +16,7 @@ const TEAM = 'a1b2c3d4e5f60718'
 const PROJECT = '0193c0de-0000-7000-8000-00000000d3e0'
 
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-/** the folder panel's own view, floating at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md) */
+/** the folder panel's own view, docked on the right of the team page (docs/decisions/20261208-folder-side-panel.md) */
 const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 const menuItem = (app: ElectronApplication, id: string) => app.evaluate(({ Menu }, x) => { const i = Menu.getApplicationMenu()?.getMenuItemById(x); return i ? { label: i.label } : null }, id)
 const clickItem = (app: ElectronApplication, id: string) => app.evaluate(({ Menu }, x) => { Menu.getApplicationMenu()?.getMenuItemById(x)?.click() }, id)
@@ -204,8 +204,7 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
     try {
       const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
       await size(1280, 860)
-      // (a composer clear of the floating panel's lane on the right: the panel may go down to the window's bottom)
-      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.composerBox({ x: 280, y: 700, width: 680, height: 96 }))
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.composerBox({ x: 280, y: 700, width: 720, height: 96 }))
       await fake('/test/sync-on', {})
       const chat = uuid7()
       await fake('/test/project-chat', { id: chat })
@@ -252,7 +251,7 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       await side.getByTestId('term-panel-close').click()
       await expect(side.getByTestId('term-panel')).toHaveCount(0)
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 330, width: 140, height: 30 }))
-      // (the floating panel is capped by the window: more content than the smallest window holds)
+      // (the docked panel is as tall as the window: more content than the smallest window holds)
       await expect(side.getByTestId('term-panel')).toBeVisible()
       await side.evaluate(() => { (document.querySelector('[data-testid="term-computer-section"]') as HTMLElement).style.paddingBottom = '400px' })
       await expect.poll(async () => (await fit()).scrolls).toBe(true)

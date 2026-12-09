@@ -2033,12 +2033,10 @@ body.term {
   }
 }
 
-/* The folder panel's own view (folder-panel.html; docs/decisions/20261209-folder-panel-floating.md): a card floating at
-   the top right of the chat, its view exactly as big as the card (main/app-window.ts placeSide). The look follows T3
-   Code's thread details card (MIT, see NOTICE; ThreadDetailsCard.tsx, ThreadDetailsSection.tsx,
-   threadDetailsPanelStyles.ts): a 16px-round card with a hairline border and no drop shadow, sections of 8px padding
-   split by hairlines, 11px muted headings, 32px rows of a 16px icon + 13px label + muted meta on the right, a faint
-   hover fill. In the app's own tokens. */
+/* The folder panel's own view (folder-panel.html; docs/decisions/20261208-folder-side-panel.md): one card docked on the
+   right of the team page, or a sheet over a scrim in a narrow window. The look follows T3 Code's thread details card
+   (MIT, see NOTICE): a 16px-round card, sections of 8px padding split by hairlines, small muted headings, 32px rows of
+   icon + label + muted meta on the right, 13px text, a faint hover fill. In the app's own tokens. */
 :root {
   --diff-add: #15803d;
   --diff-del: #b91c1c;
@@ -2052,23 +2050,21 @@ body.term {
     --row-hover: rgb(255 255 255 / 0.08);
   }
 }
-html:has(> body.term.side),
-body.term.side {
-  overflow: hidden;
-  background: transparent;
-}
 .side #root {
   position: fixed;
   inset: 0;
   padding: 0;
 }
-/* as tall as its content; the view follows it (reportSize) and caps it, then it scrolls */
+/* docked: the view is the card's column, painted as the page's canvas around the card */
+body.term.side {
+  background: var(--bg);
+}
+.fp-scrim {
+  display: none;
+}
 .fp-card {
   position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  max-height: 100vh;
+  inset: 12px 12px 12px 12px;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -2079,23 +2075,7 @@ body.term.side {
   font-size: 13px;
   line-height: 1.4;
   user-select: none;
-  scrollbar-width: thin;
-}
-/* T3 Code's popup: in from 98 % and transparent */
-.fp-enter {
-  animation: fp-in 150ms ease-out;
-  transform-origin: top right;
-}
-@keyframes fp-in {
-  from {
-    opacity: 0;
-    transform: scale(0.98);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fp-enter {
-    animation: none;
-  }
+  box-shadow: 0 1px 2px rgb(20 17 15 / 0.05);
 }
 :lang(ko) .fp-card {
   word-break: keep-all;
@@ -2103,14 +2083,30 @@ body.term.side {
 .fp-card > * {
   flex-shrink: 0;
 }
-/* the head: the folder's name, small, and ✕ as T3's 24px icon action; no rule under it (T3 draws one only between
-   sections) */
+/* a sheet: the view covers the page's column; a scrim over the page, the card on the right (T3 Code's popover width) */
+@media (min-width: 330px) {
+  html:has(> body.term.side),
+  body.term.side {
+    background: transparent;
+  }
+  .fp-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgb(14 12 11 / 0.32);
+  }
+  .fp-card {
+    left: auto;
+    width: min(320px, calc(100vw - 48px));
+    box-shadow: 0 12px 32px -8px rgb(20 17 15 / 0.35), 0 2px 8px -2px rgb(20 17 15 / 0.18);
+  }
+}
 .fp-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  padding: 6px 6px 0 18px;
+  min-height: 44px;
+  padding: 6px 8px 6px 18px;
 }
 .fp-title {
   flex: 1;
@@ -2118,21 +2114,8 @@ body.term.side {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--text) 80%, transparent);
-  font-size: 12px;
-  font-weight: 500;
-}
-.fp-head .rc-icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-}
-.fp-head .rc-icon-btn:hover {
-  background: var(--row-hover);
-}
-.fp-head .rc-icon-btn svg {
-  width: 14px;
-  height: 14px;
+  font-size: 14px;
+  font-weight: 600;
 }
 .fp-section {
   display: flex;
@@ -2140,15 +2123,11 @@ body.term.side {
   padding: 8px 8px 10px;
   border-top: 1px solid var(--hairline);
 }
-.fp-head + .fp-section {
-  border-top: 0;
-  padding-top: 0;
-}
 .fp-heading {
   display: flex;
   align-items: center;
-  min-height: 32px;
-  margin: 0 0 4px;
+  min-height: 28px;
+  margin: 0 0 2px;
   padding: 0 10px;
   color: var(--muted);
   font-size: 11px;

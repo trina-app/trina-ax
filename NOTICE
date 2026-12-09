@@ -130,11 +130,9 @@ Chen, with its examples rewritten; its MIT notice is kept at the end of that SKI
 (the text a team gets) and as resources/skill-packs/work/en/humanizer/LICENSE. The
 Korean version was written by the company.
 
-The desktop folder panel's layout and place (desktop/src/ui/ui.css, the .fp-* rules;
-desktop/src/common/run-card-place.ts, floatPanelRect) adapt sizes, spacing and the
-floating card's placement from the thread details card of T3 Code (commit 29426f3f,
-then 6fdafcb2), MIT License, Copyright (c) 2026 T3 Tools Inc. No T3 Code names, logos
-or icons are used.
+The desktop folder panel's layout (desktop/src/ui/ui.css, the .fp-* rules) adapts
+sizes and spacing from the thread details card of T3 Code (commit 29426f3f), MIT
+License, Copyright (c) 2026 T3 Tools Inc. No T3 Code names, logos or icons are used.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy of
   this software and associated documentation files (the "Software"), to deal in

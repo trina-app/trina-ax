@@ -99,7 +99,6 @@ contextBridge.exposeInMainWorld('mycelUi', {
     autoMode: (id: string, shown: string) => ipcRenderer.send('ui:term-auto-mode', String(id), String(shown)),
     size: (h: number) => ipcRenderer.send('ui:term-size', Number(h)),
     panelClose: () => ipcRenderer.send('ui:term-panel-close'),
-    panelSize: (h: number) => ipcRenderer.send('ui:term-panel-size', Number(h)),
     openChat: (chatId: string) => ipcRenderer.send('ui:term-open-chat', String(chatId)),
     stop: (id: string) => ipcRenderer.send('ui:term-stop', String(id)),
     linkAnswer: (choice: string) => ipcRenderer.send('ui:term-link-answer', String(choice)),

@@ -19,7 +19,7 @@ const TEAM = 'a1b2c3d4e5f60719'
 const PROJECT = '0193c0de-0000-7000-8000-00000000d3e0'
 /** the run card and the folder panel (the app's own view over the team page) */
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-/** the folder panel's own view, floating at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md) */
+/** the folder panel's own view, docked on the right of the team page (docs/decisions/20261208-folder-side-panel.md) */
 const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 /** a press within a second of the card being placed is not taken (a click meant for the one before) */
 const settled = (p: Page) => p.waitForTimeout(1100)
