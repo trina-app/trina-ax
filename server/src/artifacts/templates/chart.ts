@@ -13,8 +13,10 @@ import { R, WORDS, place, type Deck } from './kit'
 import { alpha } from './theme'
 
 /** a number as a tick or a total shows it: thousands separated, at most 2 decimals */
+/** a number as `fmt` shows it: at most 2 decimals, and never "-0" */
+export const round2 = (v: number) => Math.round(v * 100) / 100 || 0
 export function fmt(v: number): string {
-  const r = Math.round(v * 100) / 100
+  const r = round2(v)
   return r.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 

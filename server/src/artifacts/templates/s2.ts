@@ -10,7 +10,7 @@ import type { Item, Page, Rendered } from '../engine/display'
 import type { LayoutOptions, Template } from '../engine/template'
 import { width as textW, type Role } from '../engine/text'
 import type { ArtifactTemplate, ChartValue, Layout, NumberValue, SlidesContent, TableValue } from '../model'
-import { drawChart, fmt } from './chart'
+import { bound, drawChart, fmt } from './chart'
 import { BOTTOM, CW, Deck, R, TOP, WORDS, X0, X1, footer, head, langOf, logoItem, page, place } from './kit'
 import { layoutTable } from './table'
 import { alpha, paletteOf } from './theme'
@@ -70,7 +70,7 @@ const SR = {
 
 type S = Record<string, unknown>
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
-const valueText = (v: NumberValue) => (typeof v.value === 'number' ? fmt(v.value) : v.value)
+const valueText = (v: NumberValue) => (typeof v.value === 'number' ? fmt(bound(v.value)) : v.value)
 /** "+12%", "▲ 3", "-4.1%p" → its direction */
 const directionOf = (delta: string): 'up' | 'down' | null => (/^\s*[+▲↑]/.test(delta) ? 'up' : /^\s*[-−▼↓]/.test(delta) ? 'down' : null)
 
@@ -208,7 +208,8 @@ function slide(d: Deck, sl: SlidesContent['slides'][number], i: number, kicker: 
       // under the cards: the difference (both numbers in one unit) and the takeaway
       let y = TOP + cardH + 56
       if (typeof L.value === 'number' && typeof Rv.value === 'number' && (L.unit ?? '') === (Rv.unit ?? '')) {
-        const diff = Rv.value - L.value
+        // both bounded (model.ts CHART_VALUE_MAX), so the difference is finite even for content no schema checked
+        const diff = bound(Rv.value) - bound(L.value)
         const txt = `${d.lang === 'ko' ? '차이' : 'Difference'}  ${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmt(Math.abs(diff))}${Rv.unit ? `${/^\p{Script=Hangul}/u.test(Rv.unit) ? '' : ' '}${Rv.unit}` : ''}`
         out.push({ t: 'rect', x: X0, y: y + 6, w: 8, h: 44, fill: { solid: p.mark }, radius: 4 })
         out.push(place(txt, R.head, { x: X0 + 32, y, w: CW - 32, lines: 1, color: p.accent, tabular: true, name: 'head' }).item)

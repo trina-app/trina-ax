@@ -218,6 +218,71 @@ describe('a budget adds up its own total', () => {
   })
 })
 
+describe('a budget\'s numbers stay bounded and add up as shown (review of #1325)', () => {
+  const withRows = (rows: (string | number)[][]) => {
+    const c = d2Doc('ko')
+    const i = c.blocks.findIndex((b) => b.t === 'budget')
+    ;(c.blocks[i] as { rows: (string | number)[][] }).rows = rows
+    return { c, i }
+  }
+  const budgetOf = (c: DocumentContent) => planDoc(c, tokensOf(), D2_STYLE).blocks.find((b) => b.t === 'grid' && b.kind === 'budget') as GridBlock
+  test('the schema refuses an amount beyond ±1e15 with its path', async () => {
+    for (const v of [1e308, 1e21, -2e15]) {
+      const { c, i } = withRows([['a', 1, v], ['b', 2, 3]])
+      const r = await validateArtifact(D2, c, OK)
+      expect(r.ok).toBe(false)
+      if (!r.ok) expect(r.problems.map((p) => p.path)).toEqual([`blocks[${i}].rows[0][2]`])
+    }
+    const { c } = withRows([['a', 1, 1e15], ['b', 2, -1e15]])
+    expect((await validateArtifact(D2, c, OK)).ok).toBe(true)
+  })
+  test('a total beyond the bound is a problem, and nothing shows Infinity or lost digits', () => {
+    const big = withRows(Array.from({ length: 3 }, (_, k) => [`r${k}`, 1, 9e14]))
+    const iss = planDoc(big.c, tokensOf(), D2_STYLE).issues
+    expect(iss).toEqual([{ path: `blocks[${big.i}].rows`, reason: 'column 3\'s total is beyond 1e+15: give the amounts in a larger unit, such as thousands or millions' }])
+    // unchecked content (no schema in front): still finite text
+    const inf = withRows([['a', 1, 1e308], ['b', 2, 1e308]])
+    const p = planDoc(inf.c, tokensOf(), D2_STYLE)
+    expect(p.issues.map((x) => x.path)).toContain(`blocks[${inf.i}].rows`)
+    expect(JSON.stringify(budgetOf(inf.c))).not.toMatch(/∞|Infinity|NaN|e\+/)
+  })
+  test('the total is the sum of the shown values; -0 shows as 0', () => {
+    const r = withRows([['a', 1, 1.005], ['b', 1, 1.005], ['c', 1, 1.005]])
+    const g = budgetOf(r.c)
+    expect(g.rows.map((x) => x[2]!.text)).toEqual(['1', '1', '1'])
+    expect(g.total![2]!.text).toBe('3')
+    const z = withRows([['a', 1, -0.001], ['b', 1, 0.004]])
+    const gz = budgetOf(z.c)
+    expect(gz.rows.map((x) => x[2]!.text)).toEqual(['0', '0'])
+    expect(gz.total![2]!.text).toBe('0')
+  })
+})
+
+describe('RACI and S2 bounds (review of #1325)', () => {
+  test('a letter twice in one RACI cell is refused', async () => {
+    const d4 = d4Doc('ko')
+    const at = d4.blocks.findIndex((b) => b.t === 'raci')
+    const raci = d4.blocks[at] as { rows: { cells: string[] }[] }
+    raci.rows[0]!.cells = ['R', 'A/A', '', 'C']
+    raci.rows[1]!.cells = ['R/R/R/R', 'A', 'I', '']
+    const r = await validateArtifact(D4, d4, OK)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.problems.filter((p) => p.message.startsWith('a letter once'))).toEqual([
+      { path: `blocks[${at}].rows[0].cells[1]`, message: 'a letter once in a cell ("A/R", not "A/A")' },
+      { path: `blocks[${at}].rows[1].cells[0]`, message: 'a letter once in a cell ("A/R", not "A/A")' },
+    ])
+  })
+  test('a number slot beyond ±1e15 is refused; an unchecked one never draws "∞"', async () => {
+    const c = s2Deck('ko')
+    ;(c.slides[4]!.slots.right as { value: number }).value = 1.7e308
+    const r = await validateArtifact(S2, c, OK)
+    expect(!r.ok && r.problems.map((p) => p.path)).toEqual(['slides[4].slots.right.value'])
+    ;(c.slides[4]!.slots.left as { value: number }).value = -1.7e308
+    const page = s2(c).slides[4]!
+    expect(texts(page.items).join(' ')).not.toMatch(/∞|Infinity|NaN/)
+  })
+})
+
 describe('overflow is a problem with its exact path', () => {
   const issues = (id: DocId, c: DocumentContent) => planDoc(c, tokensOf(), DOCS[id][3]).issues.map((i) => i.path)
   const long = 'https://example.com/projects/2027/website-renewal/tracking/requirements-and-acceptance-criteria-v2'

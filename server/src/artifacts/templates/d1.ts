@@ -15,8 +15,8 @@ import type { ChartItem } from '../engine/display'
 import { css, esc } from '../engine/html'
 import type { BrandTokens, LayoutProblem } from '../engine/template'
 import { fitText, marked, perLine, width, type Role } from '../engine/text'
-import { LIMITS, type ActionStatus, type ArtifactTemplate, type ChartValue, type DocxWriter, type DocumentContent, type PrintOptions, type PrintRenderer, type StatusValue } from '../model'
-import { drawChart, fmt } from './chart'
+import { CHART_VALUE_MAX, LIMITS, type ActionStatus, type ArtifactTemplate, type ChartValue, type DocxWriter, type DocumentContent, type PrintOptions, type PrintRenderer, type StatusValue } from '../model'
+import { bound, drawChart, fmt, round2 } from './chart'
 import { Deck, WORDS, type Lang } from './kit'
 import { chartSvg, fontCssOf, langOfDoc, picSrc, PRINT_WORDS } from './print'
 import { alpha, paletteOf, type Palette } from './theme'
@@ -191,10 +191,13 @@ function planBudget(b: Extract<DocumentContent['blocks'][number], { t: 'budget' 
     if (nums[k] && typeof v === 'string' && v.trim()) d.problem(`${at}.rows[${ri}][${k}]`, `write the amount as a number (1200000, not "1,200,000"), so the total row adds it up; leave the cell "" when there is none`)
   }))
   if (!nums.some(Boolean)) d.problem(`${at}.rows`, 'a budget needs a column of amounts written as numbers: the server adds them up into the total row')
-  const sums = b.columns.map((_, k) => (nums[k] ? b.rows.reduce((a, r) => a + (typeof r[k] === 'number' ? (r[k] as number) : 0), 0) : null))
-  const total: GridCell[] = sums.map((v, k) => ({ text: v === null ? (k === 0 ? WORDS[lang].total : '') : fmt(v), strong: true }))
+  // the sum of the numbers as the rows show them (rounded as fmt rounds), so the rows always add up to the total; a
+  // total beyond the charts' bound (CHART_VALUE_MAX) is a problem, never Infinity or a number that lost its digits
+  const sums = b.columns.map((_, k) => (nums[k] ? round2(b.rows.reduce((a, r) => a + (typeof r[k] === 'number' ? round2(r[k] as number) : 0), 0)) : null))
+  sums.forEach((v, k) => { if (v !== null && !(Number.isFinite(v) && Math.abs(v) <= CHART_VALUE_MAX)) d.problem(`${at}.rows`, `column ${k + 1}'s total is beyond ${CHART_VALUE_MAX.toExponential()}: give the amounts in a larger unit, such as thousands or millions`) })
+  const total: GridCell[] = sums.map((v, k) => ({ text: v === null ? (k === 0 ? WORDS[lang].total : '') : fmt(bound(v)), strong: true }))
   if (nums[0]) total[0] = { text: `${WORDS[lang].total} ${total[0]!.text}`, strong: true }
-  const rows: GridCell[][] = b.rows.map((r) => r.map((v) => ({ text: cellText(v) })))
+  const rows: GridCell[][] = b.rows.map((r) => r.map((v) => ({ text: typeof v === 'number' ? fmt(bound(v)) : cellText(v) })))
   const widths = columnWidths(b.columns, [...b.rows, total.map((c) => c.text)])
   return { t: 'grid', kind: 'budget', no, ...(b.caption ? { caption: b.caption } : {}), ...(b.unit ? { unit: b.unit } : {}), columns: b.columns, rows, widths, align: nums.map((n) => (n ? 'r' : 'l')), total }
 }
