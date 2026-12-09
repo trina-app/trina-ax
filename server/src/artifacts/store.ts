@@ -258,7 +258,7 @@ export function parseFile(raw: Buffer): ArtifactFile | null {
 
 /** A new version: `content` written over the newest, which must be `base` (else 'stale'). The write checks the
  * caller's write access to the file's folder. */
-export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number; grants?: boolean }): VersionRow {
+export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number; grants?: boolean; /** who may read `request`, when the caller decides it (an edit session: tool.ts runInSession); else requestScopeAt */ scope?: RequestScope }): VersionRow {
   const cur = openDoc(ctx, c, id, undefined, { change: true, grants: o.grants })
   // a view grant never writes; an edit grant writes as the file's keeper (the version names the person: asked_by)
   if (cur.via === 'grant' && !cur.writer) throw new Denied(`read-only: you can view this artifact but not change it`)
@@ -269,7 +269,7 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
   const at = now()
   ctx.db.transaction(() => {
     ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, birth_ms = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, w.birth, at, id)
-    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
+    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: o.scope ?? requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
   })()
   return latestOf(ctx.db, id)!
 }

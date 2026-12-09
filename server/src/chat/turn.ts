@@ -183,6 +183,7 @@ import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../o
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
 import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
+import { artifactEditSystemPrompt, editByChat, type EditRow } from '../artifacts/edit-session'
 import { isTeamIconMaterial, LOGO_LOOK, noteTeamIconSearch } from '../onboarding/site-icon-ai'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
 import { backdateChat, DEMO_REPLAY_TOOL, demoReplayFor, runReplay } from '../demo/replay'
@@ -644,9 +645,13 @@ export class TurnExec {
    * write and edit of the team skills it merges into (write and edit with the skill-write card); null for every other
    * chat */
   shareMerge: ShareMergeScope | null = null
-  /** a draft, judge or merge chat: none of the team's instructions, project, attachments, browser, sub-agents or web
-   * search */
-  get restricted(): boolean { return !!this.profileDraft || !!this.skillDraft || !!this.shareJudge || !!this.shareMerge || !!this.fileRank }
+  /** an artifact's edit session (artifacts/edit-session.ts: the viewer's request box): its own instructions, artifact_doc
+   * read and edit of that one artifact as the only tool (the tool keeps the scope itself too), no card for anyone; null
+   * for every other chat */
+  artifactEdit: EditRow | null = null
+  /** a draft, judge, merge or artifact edit chat: none of the team's instructions, project, attachments, browser,
+   * sub-agents or web search */
+  get restricted(): boolean { return !!this.profileDraft || !!this.skillDraft || !!this.shareJudge || !!this.shareMerge || !!this.fileRank || !!this.artifactEdit }
   /** the team logo's AI help (onboarding/site-icon-ai.ts), a file-rank marking of its own kind: restricted like the
    * others, with logo_look and the engine's own web search as its only tools (chat/tools.ts) */
   get teamIconAi(): boolean { return !!this.fileRank && isTeamIconMaterial(this.fileRank.material) }
@@ -1201,6 +1206,8 @@ export class TurnExec {
       this.shareMerge = draft || this.skillDraft || this.shareJudge ? null : shareMergeOf(rt.db, spec.chatId)
       // 팀 파일's picks among a folder's files: no tool at all either (fails closed the same way)
       this.fileRank = draft || this.skillDraft || this.shareJudge || this.shareMerge ? null : fileRankOf(rt.db, spec.chatId)
+      // an artifact's edit session: artifact_doc read and edit of its one artifact only (fails closed the same way)
+      this.artifactEdit = draft || this.skillDraft || this.shareJudge || this.shareMerge || this.fileRank ? null : editByChat(rt.db, spec.chatId)
     } catch (e) { rt.log.error('profile draft check failed', { err: e, turn: this.id }); this.error = engineError('crash', spec.locale); return }
     const confs = rt.engines.get()
     // a Claude Code or Codex turn that no AI connection of this person can answer goes to the other of the two while
@@ -1771,6 +1778,8 @@ export class TurnExec {
       if (this.shareMerge) return shareMergeSystemPrompt(this.shareMerge, { history: input.history })
       // 팀 파일's picks: its own instructions, the file names inside them as data (onboarding/file-rank.ts)
       if (this.fileRank) return fileRankSystemPrompt(this.fileRank, { history: input.history })
+      // an artifact's edit session: its own instructions (artifacts/edit-session.ts), nothing of the team's or the creator's
+      if (this.artifactEdit) return artifactEditSystemPrompt(this.artifactEdit, { locale: spec.locale })
       if (fresh && sessionId) { try { recordListed(rt.db, spec.chatId, skills, sessionId) } catch (e) { rt.log.warn('skill list record failed', { err: e, turn: this.id }) } }
       return buildTurnPrompt(rt.files, input)
     }

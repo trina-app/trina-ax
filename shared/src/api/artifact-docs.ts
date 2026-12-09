@@ -81,6 +81,37 @@ export const ArtifactDocCard = z.object({
 })
 export type ArtifactDocCard = z.infer<typeof ArtifactDocCard>
 
+/** The request box (docs/design/artifacts.md §7): at most this many characters a request. */
+export const ARTIFACT_EDIT_REQUEST_MAX = 500
+/** One AI edit someone asked for in the viewer's request box (§7.2): queued, running, then done (with the version it
+ * saved) or failed (with a reason: timeout, no_change, no_ai, gone, stopped, failed). */
+export const ArtifactDocEdit = z.object({
+  id: z.string(),
+  status: z.enum(['queued', 'running', 'done', 'failed']),
+  /** the caller asked for it */
+  mine: z.boolean(),
+  /** who asked (null: a person no longer on the team) */
+  askedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+  /** the words: the asker only (everyone else sees who and the state; the words come with the saved version) */
+  request: z.string().nullable(),
+  /** a waiting request's place in line, from 1 */
+  position: z.number().int().min(1).nullable(),
+  /** the version it saved */
+  version: z.number().int().min(1).nullable(),
+  /** the AI's short reply: the asker only */
+  reply: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: IsoTime,
+})
+export type ArtifactDocEdit = z.infer<typeof ArtifactDocEdit>
+export const ArtifactDocEdits = z.object({
+  /** the running one, then the waiting ones in order, then the caller's own of the past hour (newest first) */
+  items: z.array(ArtifactDocEdit),
+  /** how many may wait behind the running one */
+  queueMax: z.number().int(),
+})
+export type ArtifactDocEdits = z.infer<typeof ArtifactDocEdits>
+
 /** The viewer's address of an artifact. */
 export const artifactDocUrl = (id: string) => `/a/${encodeURIComponent(id)}`
 
@@ -92,5 +123,7 @@ export const ARTIFACT_DOCS = {
   restoreArtifactDoc: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/restore', auth: 'user', owner: 'C', body: z.object({ version: z.number().int().min(1) }), response: z.object({ version: z.number().int().min(1), restoredFrom: z.number().int().min(1) }), summary: 'Bring an old version of an artifact back as its newest (a new version; nothing is deleted). Needs write on its file (403 for a reader, 404 for someone who cannot read it); 30 a minute per person; 409 reason outside when the file was changed outside the artifact tools, stale when another save came first.' }),
   copyArtifactDoc: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/copy', auth: 'user', owner: 'C', body: z.object({ version: z.number().int().min(1).optional() }).strict(), response: z.object({ id: z.string(), version: z.literal(1) }), summary: 'Make my own copy: one version (default the newest) of an artifact the caller can open, also through a share, becomes a new artifact in their own My files › Artifacts, with its own history from v1, no request words and no source chat. Checked with the copier\'s own rights: 409 not_copyable when it shows a picture they cannot read. 404 as for a missing one; guests 403; 20 a minute per person. Audited (artifact.copy).' }),
   requestArtifactDocAccess: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/request', auth: 'user', owner: 'C', body: z.object({}).strict(), response: z.object({ status: z.literal('sent'), askedAt: IsoTime }), summary: 'Request access from the link page /a/<id>: the file\'s owner (or the team owner and admins for a team file) gets the existing access request notice. Answers sent alike for an unknown, trashed, confidential or already-open artifact, so it never tells one exists; the request names the link only. Guests 403; 20 requests an hour per person (429). The same Fetch Metadata rule as the artifact.' }),
+  listArtifactDocEdits: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/edits', response: ArtifactDocEdits, summary: 'The AI edits of an artifact running or waiting now (who asked and the state; the words only to the asker), and the caller\'s own of the past hour with the version saved and the AI\'s reply. The same read check and Fetch Metadata rule as the artifact.' }),
+  startArtifactDocEdit: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/edits', auth: 'user', owner: 'C', body: z.object({ request: z.string().min(1).max(ARTIFACT_EDIT_REQUEST_MAX) }).strict(), response: z.object({ edit: ArtifactDocEdit }), summary: 'Ask the AI to change an artifact (the viewer\'s request box). The edit runs as the caller\'s own restricted turn with their rights only (never the creator\'s chat or files), one at a time per artifact; up to 3 wait in order. Needs edit on it (the owner, a folder writer or an edit grant): 403 read_only for a viewer, 403 guest; 404 as for a missing one; 409 artifact_confidential, outside, no_template, queue_full or no_ai; 429 (10 per person per artifact per 10 minutes, 120 per person a day, 30 per artifact per 10 minutes). The same Fetch Metadata rule as the artifact.' }),
   listChatArtifactDocs: endpoint({ ...IdParam, path: '/api/chats/:id/artifact-docs', response: z.object({ items: z.array(ArtifactDocCard) }), summary: 'The artifacts made or changed in an own chat, for its answer cards: title, kind, the version the chat saved and the answer it belongs to. Only artifacts the caller can still open.' }),
 } as const
