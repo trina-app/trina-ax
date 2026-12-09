@@ -71,6 +71,7 @@ export const FEATURES: Feature[] = [
   { id: 'chat.artifacts', name: 'Artifacts made in a chat (pages, documents)', area: 'AI chat', endpoints: ['listChatArtifacts', 'getArtifact', 'restoreArtifact'] },
   { id: 'chat.artifact-docs', name: 'Artifacts from templates (slides, documents, dashboards) full screen: pages, versions, history, restore; the chat card', area: 'AI chat', endpoints: ['getArtifactDoc', 'listArtifactDocVersions', 'getArtifactDocPages', 'restoreArtifactDoc', 'listChatArtifactDocs'], screens: ['/a/:id'] },
   { id: 'chat.artifact-docs-share', name: 'Share an artifact with view or edit per person or group (its file\'s Share), its link page with Request access, and Make a copy', area: 'AI chat', endpoints: ['copyArtifactDoc', 'requestArtifactDocAccess'] },
+  { id: 'chat.artifact-docs-edit', name: 'Ask the AI to change an artifact from its viewer (the request box): one at a time with a queue, run with the asker\'s own rights', area: 'AI chat', endpoints: ['startArtifactDocEdit', 'listArtifactDocEdits'] },
   { id: 'chat.decks', name: 'Intro decks (slides, PPTX, PDF)', area: 'AI chat', endpoints: ['*IntroDeck*', 'listDeckBuilds', 'deckBuildSlide'] },
   { id: 'chat.promo-video', name: 'Promo videos (MP4)', area: 'AI chat', endpoints: ['*PromoVideo'] },
   { id: 'chat.voice', name: 'Voice input and recordings to text', area: 'AI chat', endpoints: ['transcribe', 'transcribePiece', 'getJob', 'cancelJob'] },

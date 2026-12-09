@@ -61,6 +61,9 @@
 // small slide pictures from GET /api/intro-decks/builds/:id/slides/:n; "deck-fail" in the message stops it after three
 // slides. POST /__test/deck-pace {ms, thumbs?: false, tier?: 'standard' | 'deep'} sets the time per step (default 40 ms),
 // whether pictures exist and the budget (the longer ones read the site first: phase "reading"), until the next reset.
+// The artifact viewer's request box (server/src/artifacts/edit-session.ts): POST /api/artifact-docs/:id/edits runs one
+// edit at a time per artifact (at most 3 waiting); each takes POST /__test/artifact-edit-pace {ms} (default 1500 ms),
+// then saves a new version whose first slide's title is the request, named after the asker.
 // 팀장 넘기기 (shared/src/api/handover.ts, like server/src/admin/handover.ts): an invite with leadFor (the owner only) is a
 // member in the team group for 72 hours, the open one before it revoked; joining with it makes the owner's card, an
 // Inbox notice and the realtime owner_lead_joined; only the owner revokes a lead invite; the transfer ends the
@@ -258,8 +261,9 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
-interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[] }
-interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; kind?: 'slides' | 'document' | 'dashboard'; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true }
+interface MockArtifactEdit { id: string; userId: string; request: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard'; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
@@ -526,6 +530,8 @@ export class MockServer {
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
+  /** how long one AI edit of an artifact takes here (POST /__test/artifact-edit-pace) */
+  artifactEditMs = 1500
   deckThumbs = true
   deckTier: DeckBuild['tier'] = 'quick'
   projects: Project[] = []
@@ -879,6 +885,7 @@ export class MockServer {
     this.artifactDocs = []
     this.deckBuilds = []
     this.deckPaceMs = 40
+    this.artifactEditMs = 1500
     this.deckThumbs = true
     this.deckTier = 'quick'
     this.allConfidential = false
@@ -1902,6 +1909,30 @@ export class MockServer {
     // its maker, or someone its file is shared with (never a guest): everyone else the 404 of a missing one
     if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || !this.grantedFile(d.path, c.user)))) return fail('not_found', 404)
     return d
+  }
+  editView(e: MockArtifactEdit, viewer: string, position: number | null) {
+    const u = this.users.find((x) => x.id === e.userId)
+    const mine = e.userId === viewer
+    return { id: e.id, status: e.status, mine, askedBy: u ? { id: u.id, name: u.name } : null, request: mine ? e.request : null, position, version: e.version, reply: mine ? e.reply : null, error: e.error, createdAt: e.createdAt }
+  }
+  /** the next waiting edit starts when none runs; after artifactEditMs it saves a version (the first slide's title: the request) */
+  pumpEdits(d: MockArtifactDoc) {
+    const edits = d.edits ?? []
+    if (edits.some((e) => e.status === 'running')) return
+    const next = edits.find((e) => e.status === 'queued')
+    if (!next) return
+    next.status = 'running'
+    setTimeout(() => {
+      if (!this.artifactDocs.includes(d) || next.status !== 'running') return
+      const u = this.users.find((x) => x.id === next.userId)
+      const last = d.versions[d.versions.length - 1]!
+      const title = next.request.replace(/[<>&"]/g, ' ').slice(0, 60)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true })
+      next.status = 'done'
+      next.version = d.versions.length
+      next.reply = 'Changed the cover title.'
+      this.pumpEdits(d)
+    }, this.artifactEditMs)
   }
   stubDownload(id: string, key: string, ext: string, type: string) {
     const a = this.artifacts.find((x) => x.id === id && x.key === key) ?? fail('not_found', 404)
@@ -4656,7 +4687,7 @@ export class MockServer {
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
       // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
-      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id ? v.request : null, kept: true })) }
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id || v.all ? v.request : null, kept: true })).map(({ all: _a, ...v }) => v) }
     },
     getArtifactDocPages: (c) => {
       const d = this.mockDoc(c)
@@ -4667,6 +4698,8 @@ export class MockServer {
     restoreArtifactDoc: (c) => {
       const d = this.mockDoc(c)
       if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      // the artifact's lock (artifacts/edit-session.ts withRestoreLock): busy while an AI edit runs or waits
+      if ((d.edits ?? []).some((e) => e.status === 'running' || e.status === 'queued')) fail('conflict', 409, undefined, undefined, { reason: 'busy' })
       const want = Number(c.body.version)
       const old = d.versions[want - 1] ?? fail('not_found', 404)
       if (want === d.versions.length) fail('conflict', 409)
@@ -4686,6 +4719,28 @@ export class MockServer {
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
       this.artifactDocs.push({ id, chatId: '', userId: me.id, title: d.title, path: docPath, createdAt: now(), versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: v.slides }] })
       return { id, version: 1 as const }
+    },
+    // the request box (artifacts/http.ts startArtifactDocEdit / artifactDocEdits): editors only, one at a time, 3 waiting
+    listArtifactDocEdits: (c) => {
+      const d = this.mockDoc(c)
+      const edits = d.edits ?? []
+      let q = 0
+      const view = (e: MockArtifactEdit) => this.editView(e, c.user.id, e.status === 'queued' ? ++q : null)
+      const active = [...edits.filter((e) => e.status === 'running'), ...edits.filter((e) => e.status === 'queued')].map(view)
+      const own = edits.filter((e) => e.userId === c.user.id && (e.status === 'done' || e.status === 'failed')).slice(-3).reverse().map((e) => this.editView(e, c.user.id, null))
+      return { items: [...active, ...own], queueMax: 3 }
+    },
+    startArtifactDocEdit: (c) => {
+      const d = this.mockDoc(c)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      const edits = (d.edits ??= [])
+      if (edits.filter((e) => e.status === 'queued').length >= 3) fail('conflict', 409, undefined, undefined, { reason: 'queue_full' })
+      const e: MockArtifactEdit = { id: uuidv7(), userId: c.user.id, request: String(c.body.request).trim(), status: 'queued', version: null, reply: null, error: null, createdAt: now() }
+      edits.push(e)
+      this.pumpEdits(d)
+      const pos = e.status === 'queued' ? edits.filter((x) => x.status === 'queued').indexOf(e) + 1 : null
+      return { edit: this.editView(e, c.user.id, pos) }
     },
     // Request access on the link page: the same answer for any id (artifacts/http.ts requestArtifactDocAccess)
     requestArtifactDocAccess: (c) => {
@@ -7296,6 +7351,7 @@ export class MockServer {
       this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
     }
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
+    else if (p === '/__test/artifact-edit-pace') this.artifactEditMs = Number(body.ms ?? 1500)
     else if (p === '/__test/deck-pace') {
       this.deckPaceMs = Number(body.ms ?? 40)
       this.deckThumbs = body.thumbs !== false
