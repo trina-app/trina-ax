@@ -32,7 +32,7 @@ import { maskPictures } from './validate'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
 import { getChatRuntime } from '../chat/runtime'
-import { activeEdits, aiAnswersFor, ARTIFACT_EDIT, editLimitHit, queueEdit, setEditCheck, settleDoc, withRestoreLock, type EditRow } from './edit-session'
+import { activeEdits, aiAnswersFor, ARTIFACT_EDIT, editLimitHit, queueEdit, restoringNow, setEditCheck, settleDoc, withRestoreLock, type EditRow } from './edit-session'
 
 /** restores a person may make in a minute (as chat artifacts: tools/artifact.ts ARTIFACT_RESTORES_PER_MINUTE) */
 export const ARTIFACT_DOC_RESTORES_PER_MINUTE = 30
@@ -328,7 +328,8 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   if (hit) throw new HttpError('rate_limited', undefined, { retryAfter: hit.retryAfter, params: { limit: hit.limit } })
   settleDoc(ctx, id)
   const waiting = activeEdits(ctx.db, id).filter((r) => r.status === 'queued').length
-  const running = activeEdits(ctx.db, id).some((r) => r.status === 'running')
+  // a person's restore being saved holds the lock like a running edit: the queue's room is the same then
+  const running = activeEdits(ctx.db, id).some((r) => r.status === 'running') || restoringNow(id)
   if (running && waiting >= ARTIFACT_EDIT.queueMax) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
   const rt = getChatRuntime(ctx)
   if (!aiAnswersFor(ctx, rt, ctx.files.principal(userId), locale)) throw new HttpError('conflict', undefined, { params: { reason: 'no_ai' } })

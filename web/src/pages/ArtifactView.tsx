@@ -99,7 +99,14 @@ export default function ArtifactView() {
   useEffect(() => {
     if (!activeKey) return
     const was = new Set(activeKey.split(',').map((k) => k.split(':')[0]!))
+    // one look at a time: a slow answer never stacks up, and load() runs once for an ended request
+    let busy = false
     const timer = window.setInterval(async () => {
+      if (busy) return
+      busy = true
+      try { await look() } finally { busy = false }
+    }, 1500)
+    const look = async () => {
       let next
       try { next = await api.call(API.listArtifactDocEdits, { params: { id } }) } catch { return }
       if (current.current !== id) return
@@ -110,7 +117,7 @@ export default function ArtifactView() {
       await load()
       const mineDone = next.items.find((e) => e.mine && e.status === 'done' && ended.includes(e.id))
       if (mineDone?.version) toast({ level: 'success', text: t('artifactDoc.edit.saved', { v: mineDone.version }) })
-    }, 1500)
+    }
     return () => window.clearInterval(timer)
   }, [activeKey, id, load, t])
 
@@ -271,11 +278,14 @@ export default function ArtifactView() {
       </header>
       {meta?.outside && <p className="border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" data-testid="artifact-outside">{t('artifactDoc.outside')}</p>}
       {failed && <p className="px-4 py-3 text-sm text-danger" role="alert">{failed}</p>}
-      {!wide && runningEdit && !editOpen && (
-        <button type="button" onClick={() => canAsk && setEditOpen(true)} className="flex w-full items-center border-b border-line-soft bg-accent-soft px-4 py-2 text-left text-xs text-ink" data-testid="artifact-edit-strip">
-          <WaitLine text={runningEdit.mine ? t('artifactDoc.edit.running', { v: (meta?.latest ?? 0) + 1 }) : t('artifactDoc.edit.runningOther', { who: runningEdit.askedBy?.name ?? t('artifactDoc.someone') })} />
-        </button>
-      )}
+      {!wide && runningEdit && !editOpen && (() => {
+        const line = <WaitLine text={runningEdit.mine ? t('artifactDoc.edit.running', { v: (meta?.latest ?? 0) + 1 }) : t('artifactDoc.edit.runningOther', { who: runningEdit.askedBy?.name ?? t('artifactDoc.someone') })} />
+        const cls = 'flex w-full items-center border-b border-line-soft bg-accent-soft px-4 py-2 text-left text-xs text-ink'
+        // a button only for someone who may ask (it opens the box); for a viewer it is a line that says what runs
+        return canAsk
+          ? <button type="button" onClick={() => setEditOpen(true)} className={cls} data-testid="artifact-edit-strip">{line}</button>
+          : <div className={cls} data-testid="artifact-edit-strip">{line}</div>
+      })()}
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1">
           {meta && shown !== null ? <Pages id={id} meta={meta} version={shown} /> : <PreviewLoading label={t('artifactDoc.loading')} />}

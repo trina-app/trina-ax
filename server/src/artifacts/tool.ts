@@ -31,7 +31,7 @@ import { registerBuiltInTemplates } from './templates'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate } from './model'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow, type Opened, type RequestScope } from './store'
-import { editSessionOf, type EditRow } from './edit-session'
+import { editRow, editSessionOf, withRestoreLock, type EditRow } from './edit-session'
 import { HIDDEN_PICTURE, maskPictures, picturesOf, problemsText, validateArtifact, type Grounding, type Problem, type Stage } from './validate'
 
 export const ARTIFACT_DOC_TOOL = 'artifact_doc'
@@ -92,6 +92,11 @@ const need = <T>(v: T | undefined, what: string, action: string): T => {
 const oneLine = (s: string, n: number) => neutralizeTags(s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"<>]+/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, n)
 const nameOf = (ctx: AppContext, id: string | null) => (id ? (ctx.db.query('SELECT name FROM users WHERE id = ?').get(id) as { name: string } | null)?.name ?? 'someone' : 'someone')
 const linkOf = (id: string) => `/a/${id}`
+
+/** The chat tool's edit or restore while the artifact's lock is held (an AI edit from the viewer runs or waits, or a
+ * person's restore is being saved: edit-session.ts withRestoreLock) */
+const BUSY_TEXT = 'busy: someone asked the AI to change this artifact from its page and that change is running or waiting. Nothing was saved. Tell the user to try again in a few minutes.'
+const busy = () => new ToolError(BUSY_TEXT, 'busy')
 
 /** The refusal of anything but read and edit of the session's artifact (edit-session.ts). */
 export const EDIT_SESSION_REFUSAL = 'This chat changes one artifact only: artifact_doc "read" and "edit" with its id. Nothing else is available here.'
@@ -156,19 +161,24 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     if (!ops.length) throw new ToolError('edit needs at least one patch operation')
     // changed outside the tool: refused first, before its content is used (a broken file is that refusal too)
     const cur = openDoc(ctx, c, id, undefined, { change: true })
-    if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
-    const t = templateOf(cur.doc)
-    let next: unknown
-    try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) throw new ToolError(`${e.message}. Nothing was saved.`, 'bad_patch'); throw e }
-    const kept = new Set(picturesOf(t, cur.file.content).map((p) => p.path))
-    const checked = await validateArtifact(t, next, groundingFor(ctx, c, kept))
-    if (!checked.ok) return { text: problemsText(checked.stage, checked.problems), isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
-    const v = saveVersion(ctx, c, id, { base, content: checked.content, request: a.request })
-    return { text: `Saved version ${v.version} of "${oneLine(cur.file.title, 120)}" (id ${id}) at ${cur.doc.path}. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> v${v.version}`, structured: { id, version: v.version, problems: [] } }
+    // the artifact's lock (§7.2, edit-session.ts): taken after the read check above, so only someone who opens it learns
+    // that an edit from the viewer runs or waits
+    return withRestoreLock(ctx, id, busy, async () => {
+      if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
+      const t = templateOf(cur.doc)
+      let next: unknown
+      try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) throw new ToolError(`${e.message}. Nothing was saved.`, 'bad_patch'); throw e }
+      const kept = new Set(picturesOf(t, cur.file.content).map((p) => p.path))
+      const checked = await validateArtifact(t, next, groundingFor(ctx, c, kept))
+      if (!checked.ok) return { text: problemsText(checked.stage, checked.problems), isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
+      const v = saveVersion(ctx, c, id, { base, content: checked.content, request: a.request })
+      return { text: `Saved version ${v.version} of "${oneLine(cur.file.title, 120)}" (id ${id}) at ${cur.doc.path}. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> v${v.version}`, structured: { id, version: v.version, problems: [] } }
+    })
   }
-  // restore
+  // restore (the same lock, after the read check)
   const want = need(a.version, 'version', 'restore')
-  const r = await restoreChecked(ctx, c, id, want, a.request)
+  openDoc(ctx, c, id)
+  const r = await withRestoreLock(ctx, id, busy, () => restoreChecked(ctx, c, id, want, a.request))
   if (r.kind === 'already') return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
   if (r.kind === 'problems') return { text: `Version ${want} cannot be restored as it is. ${problemsText(r.stage, r.problems)}
 Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${r.stage}: ${r.problems.length} problems`, structured: { problems: r.problems, stage: r.stage } }
@@ -183,6 +193,7 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   const id = session.doc_id
   if (a.action === 'read') {
     const o = openDoc(ctx, c, id, a.version, { grants: true })
+    if (o.doc.confidential) return { text: 'This artifact was made in a confidential chat: it is read and changed only there.', isError: true, summary: `${ARTIFACT_DOC_TOOL} read ${id} -> refused: confidential (edit session)` }
     const { content, hidden } = sessionView(ctx, c, o)
     const json = JSON.stringify(content, null, 1)
     const cut = json.length > ARTIFACT_DOC_READ_MAX_CHARS
@@ -199,6 +210,9 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   const ops = need(a.patch, 'patch', 'edit')
   if (!ops.length) throw new ToolError('edit needs at least one patch operation')
   const cur = openDoc(ctx, c, id, undefined, { change: true, grants: true })
+  // a confidential artifact's changes stay in its own confidential chat (§6.3): refused here too, whatever let the
+  // request in (the route refuses it first)
+  if (cur.doc.confidential) return { text: 'This artifact was made in a confidential chat: it is changed only there. Nothing was saved.', isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> refused: confidential (edit session)` }
   // a view grant (or a reader of the folder) never writes: the request box is never shown to them, and this holds anyway
   if (cur.via === 'grant' && !cur.writer) throw new Denied('read-only: you can view this artifact but not change it')
   const { hidden } = sessionView(ctx, c, cur)
@@ -212,6 +226,9 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   // the words kept with the version: what the editor typed in the box (never the AI's), readable by everyone who opens
   // the artifact (the box is the artifact's own); a confidential artifact's by the asker only
   const scope: RequestScope = cur.doc.confidential ? 'asker' : 'all'
+  // the request may have ended while the patch was checked (stopped past its time, the server's timer): nothing is saved
+  // after that (review of #1328)
+  if (editRow(ctx.db, session.id)?.status !== 'running') return { text: 'This request is over (it ran past its time): nothing was saved.', isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> refused: edit session over` }
   let v
   try { v = saveVersion(ctx, c, id, { base, content: checked.content, request: session.request, grants: true, scope }) } catch (e) { if (e instanceof ToolError || e instanceof Denied) throw new ToolError(scrub(e.message, hidden), e instanceof ToolError ? e.code : 'denied'); throw e }
   return { text: `Saved version ${v.version} of "${oneLine(cur.file.title, 120)}" (id ${id}). It shows in the viewer now. Tell the person in one or two sentences what changed.`, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> v${v.version} (edit session)`, structured: { id, version: v.version, problems: [] } }

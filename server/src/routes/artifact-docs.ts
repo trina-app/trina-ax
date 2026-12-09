@@ -8,6 +8,7 @@
 import { API } from '@mycel/shared/api'
 import { artifactDocEdits, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson } from '../artifacts/http'
 import { getChatRuntime } from '../chat/runtime'
+import { resumeEdits } from '../artifacts/edit-session'
 import { chatFor } from '../chat/shared'
 import { HttpError } from '../http/errors'
 import type { RouteModule } from './module'
@@ -20,6 +21,10 @@ export const artifactDocsRoutes: RouteModule = {
   name: 'artifact-docs',
   owner: 'C',
   register(kit, ctx) {
+    // AI edits the last process left running or waiting: settled once the server is up (the chat runtime is installed by
+    // then), and watched while any is still active (artifacts/edit-session.ts resumeEdits)
+    const boot = setTimeout(() => { try { resumeEdits(ctx) } catch {} }, 0)
+    ;(boot as { unref?: () => void }).unref?.()
     kit.handle(API.getArtifactDoc, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocMeta(ctx, auth.user.id, params.id, c.get('locale')) })
     kit.handle(API.listArtifactDocVersions, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocVersions(ctx, auth.user.id, params.id) })
     kit.handle(API.getArtifactDocPages, ({ c, params, query, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocPages(ctx, auth.user.id, params.id, query.version, c.get('locale')) })

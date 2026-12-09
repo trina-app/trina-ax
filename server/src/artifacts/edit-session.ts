@@ -2,8 +2,10 @@
 // docs/decisions/20261209-artifacts-ai-edit.md). Someone with edit types a change in the viewer's request box
 // (artifacts/http.ts startArtifactDocEdit); this file keeps the request rows (migration 373) and runs them:
 //   the queue    at most ARTIFACT_EDIT.queueMax waiting per artifact, in order, each on the newest version (§7.2)
-//   the lock     one running edit per artifact; a person's restore takes the same lock (withRestoreLock: refused as
-//                busy while an edit runs or waits, and no edit starts while a restore is being saved)
+//   the lock     one running edit per artifact. Every other change of the artifact takes the same lock (withRestoreLock:
+//                refused as busy while an edit runs or waits, and no edit starts while it is being saved): the viewer's
+//                Restore, and artifact_doc edit and restore from an ordinary chat (tool.ts). The session's own edits are
+//                the running edit itself
 //   the limits   per person per artifact, per person per day and per artifact, counted from the rows (§7.4)
 //   the session  each request is a turn in a new private chat of the editor, marked by its row, hidden from the chat
 //                list (chat/internal-chats.ts) and restricted (chat/turn.ts artifactEdit): its only tool is artifact_doc,
@@ -82,16 +84,16 @@ export function editByChat(db: Database, chatId: string): EditRow | null {
 // ---------------------------------------------------------------- limits
 
 export type LimitHit = { limit: 'person_doc' | 'person_day' | 'doc'; retryAfter: number }
-/** The first limit a new request by `userId` on `docId` would pass, or null (§7.4). Every request counts, whatever came
- * of it. */
+/** The first limit a new request by `userId` on `docId` would pass, or null (§7.4). Every request that got a turn counts,
+ * whatever came of it; one that failed before its turn started is refunded (`counted` 0: refund). */
 export function editLimitHit(db: Database, userId: string, docId: string, now = Date.now()): LimitHit | null {
   const since = (ms: number) => iso(now - ms)
   const oldest = (sql: string, ...args: (string | number)[]) => (db.query(sql).get(...args) as { at: string | null; n: number })
-  const pd = oldest('SELECT MIN(created_at) at, COUNT(*) n FROM artifact_edit_requests WHERE user_id = ? AND doc_id = ? AND created_at > ?', userId, docId, since(ARTIFACT_EDIT.perPersonDoc.ms))
+  const pd = oldest('SELECT MIN(created_at) at, COUNT(*) n FROM artifact_edit_requests WHERE user_id = ? AND doc_id = ? AND counted = 1 AND created_at > ?', userId, docId, since(ARTIFACT_EDIT.perPersonDoc.ms))
   if (pd.n >= ARTIFACT_EDIT.perPersonDoc.n) return { limit: 'person_doc', retryAfter: retry(pd.at, ARTIFACT_EDIT.perPersonDoc.ms, now) }
-  const day = oldest('SELECT MIN(created_at) at, COUNT(*) n FROM artifact_edit_requests WHERE user_id = ? AND created_at > ?', userId, since(86_400_000))
+  const day = oldest('SELECT MIN(created_at) at, COUNT(*) n FROM artifact_edit_requests WHERE user_id = ? AND counted = 1 AND created_at > ?', userId, since(86_400_000))
   if (day.n >= ARTIFACT_EDIT.perPersonDay) return { limit: 'person_day', retryAfter: retry(day.at, 86_400_000, now) }
-  const d = oldest('SELECT MIN(created_at) at, COUNT(*) n FROM artifact_edit_requests WHERE doc_id = ? AND created_at > ?', docId, since(ARTIFACT_EDIT.perDoc.ms))
+  const d = oldest('SELECT MIN(created_at) at, COUNT(*) n FROM artifact_edit_requests WHERE doc_id = ? AND counted = 1 AND created_at > ?', docId, since(ARTIFACT_EDIT.perDoc.ms))
   if (d.n >= ARTIFACT_EDIT.perDoc.n) return { limit: 'doc', retryAfter: retry(d.at, ARTIFACT_EDIT.perDoc.ms, now) }
   return null
 }
@@ -101,6 +103,9 @@ const retry = (oldest: string | null, window: number, now: number) => Math.max(1
 
 /** artifacts with a person's restore being saved now (process-wide: one server writes the files) */
 const restoring = new Set<string>()
+/** A person's restore of `docId` is being saved now (it holds the lock like a running edit: artifacts/http.ts counts it
+ * as one for the queue's room) */
+export const restoringNow = (docId: string) => restoring.has(docId)
 /** Whether a new restore of `docId` must wait: an edit runs or waits (§7.2: a restore goes through the same lock). */
 export const editBusy = (db: Database, docId: string) => restoring.has(docId) || !!db.query("SELECT 1 FROM artifact_edit_requests WHERE doc_id = ? AND status IN ('running','queued') LIMIT 1").get(docId)
 /** Run a person's restore holding the artifact's lock: `busy()` (the caller's refusal) when an edit runs or waits or
@@ -149,22 +154,23 @@ export function pump(ctx: AppContext, docId: string): void {
     const next = ctx.db.query("SELECT * FROM artifact_edit_requests WHERE doc_id = ? AND status = 'queued' ORDER BY created_at, rowid LIMIT 1").get(docId) as EditRow | null
     if (!next) return
     if (Date.now() - Date.parse(next.created_at) > ARTIFACT_EDIT.queuedMaxMs) { fail(ctx.db, next.id, 'timeout'); continue }
-    if (!mayEditNow(ctx, next.user_id, docId)) { fail(ctx.db, next.id, 'gone'); continue }
+    if (!mayEditNow(ctx, next.user_id, docId)) { fail(ctx.db, next.id, 'gone', { refund: true }); continue }
     if (start(ctx, next)) { tick(ctx); return }
   }
 }
 
-function fail(db: Database, id: string, error: string) {
-  db.query("UPDATE artifact_edit_requests SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status IN ('queued','running')").run(error, iso(), id)
+/** `refund`: it never got a turn, so it does not count toward the limits */
+function fail(db: Database, id: string, error: string, o: { refund?: boolean } = {}) {
+  db.query("UPDATE artifact_edit_requests SET status = 'failed', error = ?, finished_at = ?, counted = CASE WHEN ? THEN 0 ELSE counted END WHERE id = ? AND status IN ('queued','running')").run(error, iso(), o.refund ? 1 : 0, id)
 }
 
 /** The edit chat and its turn, queued like a message the editor sends. false: it could not start (the row then failed). */
 function start(ctx: AppContext, r: EditRow): boolean {
   let rt: ChatRuntime
-  try { rt = getChatRuntime(ctx) } catch { fail(ctx.db, r.id, 'failed'); return false }
+  try { rt = getChatRuntime(ctx) } catch { fail(ctx.db, r.id, 'failed', { refund: true }); return false }
   const who: Requester | null = loadPrincipal(ctx.db, r.user_id)
   const locale = rt.userLocale(r.user_id)
-  if (!who || !aiAnswersFor(ctx, rt, who, locale)) { fail(ctx.db, r.id, 'no_ai'); return false }
+  if (!who || !aiAnswersFor(ctx, rt, who, locale)) { fail(ctx.db, r.id, 'no_ai', { refund: true }); return false }
   const latest = (ctx.db.query('SELECT MAX(version) v FROM artifact_doc_versions WHERE doc_id = ?').get(r.doc_id) as { v: number | null }).v
   let chatId: string | null = null
   try {
@@ -187,7 +193,7 @@ function start(ctx: AppContext, r: EditRow): boolean {
   } catch {
     // queue full, server draining, no engine: no chat stays behind
     if (chatId) ctx.db.query('DELETE FROM chats WHERE id = ?').run(chatId)
-    ctx.db.query("UPDATE artifact_edit_requests SET status = 'failed', error = 'failed', chat_id = NULL, finished_at = ? WHERE id = ?").run(iso(), r.id)
+    ctx.db.query("UPDATE artifact_edit_requests SET status = 'failed', error = 'failed', chat_id = NULL, finished_at = ?, counted = 0 WHERE id = ?").run(iso(), r.id)
     return false
   }
 }
@@ -197,6 +203,8 @@ export function settleDoc(ctx: AppContext, docId: string): void {
   const run = ctx.db.query("SELECT * FROM artifact_edit_requests WHERE doc_id = ? AND status = 'running' LIMIT 1").get(docId) as EditRow | null
   if (run) settle(ctx, run)
   pump(ctx, docId)
+  // still something waiting or running here: the timer keeps looking (it stops by itself once nothing is active)
+  if (ctx.db.query("SELECT 1 FROM artifact_edit_requests WHERE doc_id = ? AND status IN ('queued','running') LIMIT 1").get(docId)) tick(ctx)
 }
 
 function settle(ctx: AppContext, r: EditRow): void {
@@ -257,6 +265,16 @@ export function sweep(ctx: AppContext): void {
   const docs = ctx.db.query("SELECT DISTINCT doc_id FROM artifact_edit_requests WHERE status IN ('queued','running')").all() as { doc_id: string }[]
   for (const d of docs) { try { settleDoc(ctx, d.doc_id) } catch {} }
   sweepEditChats(ctx)
+}
+/** At server start (routes/artifact-docs.ts): requests left running or waiting by the last process are settled now (a turn
+ * the restart ended fails its request, its chat is purged; a request past its time is dropped), the waiting ones start,
+ * and the timer keeps looking while any is still active. Without this they would wait for someone to open the artifact,
+ * and the 3- and 20-minute caps would not run meanwhile. */
+export function resumeEdits(ctx: AppContext): void {
+  try { sweep(ctx) } catch {}
+  let any = false
+  try { any = !!ctx.db.query("SELECT 1 FROM artifact_edit_requests WHERE status IN ('queued','running') LIMIT 1").get() } catch {}
+  if (any) tick(ctx)
 }
 /** Tests only: stop the timer of this server (its database is about to close). */
 export function stopEditTimer(ctx: AppContext) { const t = timers.get(ctx); if (t) { clearInterval(t); timers.delete(ctx) } }

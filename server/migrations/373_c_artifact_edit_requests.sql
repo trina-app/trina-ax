@@ -6,6 +6,8 @@
 --     the request words, the AI's short reply, the version it saved. chat_id / turn_id: the editor's own restricted edit
 --     chat and its turn while it runs; the chat is purged once the request ends (turn rows stay, like any purged chat).
 --     error: a short reason code when it failed (timeout, no_change, no_ai, gone, stopped, failed).
+--     counted: 1 while the request counts toward the limits; 0 when it never got a turn (it failed before its turn
+--     started: no AI for the asker, their edit right gone, the turn could not be queued), so it is refunded.
 -- Additive only (reader 1): an older build does not know the table and never shows the box.
 CREATE TABLE artifact_edit_requests (
   id TEXT PRIMARY KEY,
@@ -21,7 +23,8 @@ CREATE TABLE artifact_edit_requests (
   error TEXT,
   created_at TEXT NOT NULL,
   started_at TEXT,
-  finished_at TEXT
+  finished_at TEXT,
+  counted INTEGER NOT NULL DEFAULT 1 CHECK (counted IN (0, 1))
 );
 CREATE INDEX artifact_edit_requests_doc ON artifact_edit_requests(doc_id, status, created_at);
 CREATE INDEX artifact_edit_requests_user ON artifact_edit_requests(user_id, created_at);

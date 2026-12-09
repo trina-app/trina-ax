@@ -35,19 +35,26 @@
     the artifact).
   - **The words kept with the version** are the words the editor typed in the box, never the AI's `request` argument.
     Their `request_scope` is `all`, because the box belongs to the artifact and everyone who opens it sees its history.
-    For a confidential artifact it would be `asker`, but those are refused above anyway. In the request list, someone
+    For a confidential artifact it would be `asker`, but those are refused above, by the route and by the tool itself in
+    a session. In the request list, someone
     else's words and the AI's reply are shown to the asker only. Others see who asked and the state.
   - **Lock and queue (§7.2).** One running request per artifact; up to 3 more wait in order (409 `queue_full` beyond).
     Each runs on the newest version, and a patch on an older one is `stale`, so the AI re-reads and re-applies. A
     request runs for at most 3 minutes; past that its turn is stopped and it fails as `timeout`, unless it already saved
     a version. A request that waited more than 20 minutes is dropped. When its turn comes, the asker's right to edit is
-    checked again (`gone` if it went). It is evaluated on read and on a one-second timer while anything waits or runs,
-    so a restart loses nothing.
-  - **Restore takes the lock.** The viewer's Restore answers 409 `busy` while an edit runs or waits, and no edit starts
-    while a restore is being saved (`edit-session.ts withRestoreLock`). This closes the gap the review of #1312 noted.
+    checked again (`gone` if it went). It is evaluated on read and on a one-second timer while anything waits or runs.
+    At server start, requests the last process left running or waiting are settled at once (`resumeEdits`), so their
+    chats are purged and the caps keep running without anyone opening the artifact. A save that comes after its request
+    ended is refused: the tool checks the row again right before it writes.
+  - **Every other change takes the lock.** The viewer's Restore answers 409 `busy` while an edit runs or waits. So do
+    `artifact_doc` `edit` and `restore` from an ordinary chat: they refuse with `busy`, after the read check, so only
+    someone who opens the artifact learns of it. No edit starts while any of these is being saved
+    (`edit-session.ts withRestoreLock`), and a restore being saved counts as a running edit for the queue's room. The
+    session's own edits are the running edit itself. This closes the gap the review of #1312 noted.
   - **Limits (§7.4, Q5):** 10 requests per person per artifact per 10 minutes, 120 per person a day, 30 per artifact
     (everyone together) per 10 minutes, counted from the rows. 429 with `limit` and `retryAfter`, after the access checks
-    (someone who may not ask never sees a 429).
+    (someone who may not ask never sees a 429). A request that never got a turn (`no_ai`, `gone`, or a turn that could not
+    be queued) is refunded (`counted` 0).
   - **Audit (§6.5):** `artifact.edit` with the version, when a request saved one.
   - **The viewer.** The 수정 요청 box sits above the history in the side column. On a phone the side column becomes a
     bottom bar, [수정 요청] [기록], each opening a sheet. The box shows "만드는 중… (v6)" for one's own running request,

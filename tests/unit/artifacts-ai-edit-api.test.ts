@@ -8,7 +8,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
-import { ARTIFACT_EDIT, stopEditTimer } from '../../server/src/artifacts/edit-session'
+import { ARTIFACT_EDIT, editLimitHit, queueEdit, resumeEdits, stopEditTimer, withRestoreLock } from '../../server/src/artifacts/edit-session'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { HIDDEN_PICTURE } from '../../server/src/artifacts/validate'
 import { TurnFiles, type ToolCtx } from '../../server/src/files/service'
@@ -232,16 +232,17 @@ describe('limits', () => {
   })
 })
 
+/** a running request of `who` on `doc` with its chat and turn, as edit-session.ts makes them (no engine) */
+function session(who: string, doc: string, o: { turnStatus?: string; ago?: number } = {}): string {
+  const chat = crypto.randomUUID(), turn = crypto.randomUUID(), now = new Date(Date.now() - (o.ago ?? 0)).toISOString()
+  h.ctx.db.query("INSERT INTO chats (id, user_id, title, title_source, engine, created_at, updated_at) VALUES (?,?,'Artifact edit','user','claude-code',?,?)").run(chat, who, now, now)
+  h.ctx.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status) VALUES (?,?,?,'claude-code',?)").run(turn, chat, who, o.turnStatus ?? 'running')
+  h.ctx.db.query("INSERT INTO artifact_edit_requests (id, doc_id, user_id, request, status, chat_id, turn_id, created_at, started_at) VALUES (?,?,?,?,'running',?,?,?,?)").run(crypto.randomUUID(), doc, who, 'typed words', chat, turn, now, now)
+  return turn
+}
+const end = (turn: string) => h.ctx.db.query("UPDATE artifact_edit_requests SET status = 'done' WHERE turn_id = ?").run(turn)
+
 describe('the edit session\'s artifact_doc (§6.4)', () => {
-  /** a running request of `who` on `doc` with its chat and turn, as edit-session.ts makes them (no engine) */
-  function session(who: string, doc: string): string {
-    const chat = crypto.randomUUID(), turn = crypto.randomUUID(), now = new Date().toISOString()
-    h.ctx.db.query("INSERT INTO chats (id, user_id, title, title_source, engine, created_at, updated_at) VALUES (?,?,'Artifact edit','user','claude-code',?,?)").run(chat, who, now, now)
-    h.ctx.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status) VALUES (?,?,?,'claude-code','running')").run(turn, chat, who)
-    h.ctx.db.query("INSERT INTO artifact_edit_requests (id, doc_id, user_id, request, status, chat_id, turn_id, created_at, started_at) VALUES (?,?,?,?,'running',?,?,?,?)").run(crypto.randomUUID(), doc, who, 'typed words', chat, turn, now, now)
-    return turn
-  }
-  const end = (turn: string) => h.ctx.db.query("UPDATE artifact_edit_requests SET status = 'done' WHERE turn_id = ?").run(turn)
 
   test('a grant editor reads masked content: no picture path, no file path, no source chat, no creator words', async () => {
     const turn = session('bob', own)
@@ -297,5 +298,103 @@ describe('the edit session\'s artifact_doc (§6.4)', () => {
     let text = ''
     try { const out = await runArtifactDoc(h.ctx, { action: 'read', id: own }, tc('bob')); text = out.isError ? out.text : 'opened' } catch (e) { text = (e as Error).message }
     expect(text).toContain('no artifact')
+  })
+})
+
+describe('review of #1328', () => {
+  test('at start, requests the last process left running or waiting are settled and their chats purged', async () => {
+    h.ctx.db.query('DELETE FROM artifact_edit_requests').run()
+    // a turn the restart interrupted, and a request that waited past its time
+    const turn = session('bob', team, { turnStatus: 'interrupted', ago: 60_000 })
+    const row = h.ctx.db.query('SELECT id, chat_id FROM artifact_edit_requests WHERE turn_id = ?').get(turn) as { id: string; chat_id: string }
+    const old = crypto.randomUUID()
+    h.ctx.db.query("INSERT INTO artifact_edit_requests (id, doc_id, user_id, request, status, created_at) VALUES (?,?,?,?,'queued',?)").run(old, team, 'alice', 'x', new Date(Date.now() - 30 * 60_000).toISOString())
+    resumeEdits(h.ctx)
+    const after = h.ctx.db.query('SELECT status, error, chat_id FROM artifact_edit_requests WHERE id = ?').get(row.id) as { status: string; error: string; chat_id: string | null }
+    expect(after).toEqual({ status: 'failed', error: 'failed', chat_id: null })
+    expect(h.ctx.db.query('SELECT 1 FROM chats WHERE id = ?').get(row.chat_id)).toBeNull()
+    expect(h.ctx.db.query('SELECT status, error FROM artifact_edit_requests WHERE id = ?').get(old)).toEqual({ status: 'failed', error: 'timeout' })
+    // the routes module runs it when the server starts
+    expect(fs.readFileSync(path.join(import.meta.dir, '../../server/src/routes/artifact-docs.ts'), 'utf8')).toContain('resumeEdits(ctx)')
+  })
+
+  test('a request that ends while its patch is checked saves nothing', async () => {
+    const turn = session('bob', team)
+    const before = versionsOf(h.ctx.db, team).length
+    const engine = TEST_SLIDES.engine!
+    const layout = engine.layout
+    // the timer stops it while the patch is being checked
+    engine.layout = (x) => { h.ctx.db.query("UPDATE artifact_edit_requests SET status = 'failed', error = 'timeout' WHERE turn_id = ?").run(turn); return layout(x) }
+    try {
+      const r = await runArtifactDoc(h.ctx, { action: 'edit', id: team, base: before, patch: [{ op: 'set', path: '/slides/0/slots/title', value: 'Too late' }] }, tc('bob', turn))
+      expect(r.isError).toBe(true)
+      expect(r.text).toContain('over')
+    } finally { engine.layout = layout }
+    expect(versionsOf(h.ctx.db, team).length).toBe(before)
+    expect(titleOf(team)).not.toBe('Too late')
+  })
+
+  test('while a restore is being saved, it counts as running for the queue\'s room', async () => {
+    h.ctx.db.query('DELETE FROM artifact_edit_requests').run()
+    let release!: () => void
+    const held = withRestoreLock(h.ctx, team, () => new Error('busy'), () => new Promise<void>((res) => { release = res }))
+    const ids: string[] = []
+    for (const who of ['alice', 'bob', 'alice']) {
+      const r = await ask(who, team, fake({ say: 'nothing to do' }))
+      expect(r.body.edit?.status).toBe('queued')
+      ids.push(r.body.edit.id)
+    }
+    const full = await ask('bob', team, fake({ say: 'x' }))
+    expect(full.status).toBe(409)
+    expect(full.body.error.params.reason).toBe('queue_full')
+    release()
+    await held
+    for (const [i, id] of ids.entries()) expect((await settled(i === 1 ? 'bob' : 'alice', team, id)).status).toBe('failed')
+  })
+
+  test('artifact_doc edit and restore from an ordinary chat take the same lock (busy); a stranger learns nothing', async () => {
+    const turn = session('bob', team)
+    try {
+      const latest = versionsOf(h.ctx.db, team).at(-1)!.version
+      for (const a of [{ action: 'edit' as const, id: team, base: latest, patch: [{ op: 'set' as const, path: '/slides/0/slots/title', value: 'x' }] }, { action: 'restore' as const, id: team, version: 1 }]) {
+        let err: { code?: string } | null = null
+        try { await runArtifactDoc(h.ctx, a, tc('alice')) } catch (e) { err = e as { code?: string } }
+        expect(err?.code).toBe('busy')
+      }
+      expect(versionsOf(h.ctx.db, team).at(-1)!.version).toBe(latest)
+    } finally { end(turn) }
+    // alice's own deck while bob's session runs on it: carol cannot open it, and hears only "no artifact"
+    const t2 = session('bob', own)
+    try {
+      let msg = ''
+      try { await runArtifactDoc(h.ctx, { action: 'restore', id: own, version: 1 }, tc('carol')) } catch (e) { msg = (e as Error).message }
+      expect(msg).toContain('no artifact')
+      expect(msg).not.toContain('busy')
+    } finally { end(t2) }
+  })
+
+  test('the edit session refuses a confidential artifact by itself', async () => {
+    const d = await createDoc(h.ctx, tc('alice'), { template: TEST_SLIDES, title: 'Secret deck', content: deck('en'), chatId: null, confidential: true })
+    const turn = session('alice', d.doc.id)
+    try {
+      for (const a of [{ action: 'read' as const, id: d.doc.id }, { action: 'edit' as const, id: d.doc.id, base: 1, patch: [{ op: 'set' as const, path: '/slides/0/slots/title', value: 'x' }] }]) {
+        const r = await runArtifactDoc(h.ctx, a, tc('alice', turn))
+        expect(r.isError).toBe(true)
+        expect(r.text).toContain('confidential')
+      }
+      expect(versionsOf(h.ctx.db, d.doc.id).length).toBe(1)
+    } finally { end(turn) }
+  })
+
+  test('a request that never got a turn is refunded from the limits', async () => {
+    h.ctx.db.query('DELETE FROM artifact_edit_requests').run()
+    h.ctx.db.query("UPDATE users SET status = 'disabled' WHERE id = 'erin'").run()
+    try {
+      for (let i = 0; i < ARTIFACT_EDIT.perPersonDoc.n; i++) {
+        const r = queueEdit(h.ctx, team, 'erin', 'x')
+        expect(h.ctx.db.query('SELECT status, error, counted FROM artifact_edit_requests WHERE id = ?').get(r.id)).toEqual({ status: 'failed', error: 'gone', counted: 0 })
+      }
+      expect(editLimitHit(h.ctx.db, 'erin', team)).toBeNull()
+    } finally { h.ctx.db.query("UPDATE users SET status = 'active' WHERE id = 'erin'").run() }
   })
 })
