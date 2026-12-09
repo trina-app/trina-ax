@@ -28,7 +28,7 @@ import clsx from 'clsx'
 import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Search, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
+import { artifactDocUrl, type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
 import { api, API, errorText, fileUrl, isApiError, startDownload, versionDownloadUrl } from '../lib/api'
 import { canChange, canShare, chatDraggable, clickSelect, dragPayload, dragSet, dropRefusal, failureList, FILES_MOVE_DRAG_TYPE, isFixed, moveMany, projectSkillsOn, selectable, sendWidening, widenedBy, selectionState, shareMany, toggleAll, trashMany, type DropRefusal, type Outcome } from '../lib/bulkFiles'
 import { formatDateTime, formatShortDateTime, formatSize, intlTag } from '../lib/format'
@@ -46,8 +46,8 @@ import { iconKind, previewKind, serverPreview, type FileIconKind } from '../lib/
 import { teamFileLink } from '../lib/fileMenu'
 import { canCopyImage } from '../lib/copyImage'
 import { copyImageFrom, useCopyFileLink } from '../components/FileMenu'
-import { CardName, CardPreview, CardText, cardClass, cardFocusClass, DocText, FolderMark, GridSection, GridSections, TypeTile, ViewToggle } from '../components/files/FileGrid'
-import { cardKind, filesPlace, gridSections, useFilesView, type CardKind } from '../lib/filesView'
+import { ARTIFACT_KINDS, ArtifactPreview, CardName, CardPreview, CardText, cardClass, cardFocusClass, DocText, FolderMark, GridSection, GridSections, TypeTile, ViewToggle } from '../components/files/FileGrid'
+import { artifactTitle, cardKind, filesPlace, gridSections, useFilesView, type CardKind } from '../lib/filesView'
 import { folderProjectAction, isProjectsFolder, isProjectsTop, projectFolderOf, projectsByFolder, type FolderProjectAction } from '../lib/projectFolders'
 import { openTeamFile, panelExpandedNow, useSidePanel } from '../lib/sidePanel'
 import { useTeamAttach } from '../lib/useTeamAttach'
@@ -1096,7 +1096,8 @@ function Files() {
     dropTarget: e.type === 'folder' ? dropTarget(e, true) : null,
     drop: over?.path === e.path ? over : null,
     // A file without a viewer opens the panel too: it shows the "can't be previewed" notice and a download button.
-    onOpen: () => (e.type === 'folder' ? go(e.path) : openTeamFile(e.path)),
+    // an artifact made from a template opens in its viewer (/a/<id>), not the file panel; a download-only one stays a file
+    onOpen: () => (e.type === 'folder' ? go(e.path) : e.artifact && !e.downloadOnly ? navigate(artifactDocUrl(e.artifact.id)) : openTeamFile(e.path)),
     onChat: () => chatWith(e),
     onAddToChat: chatAttach.target ? () => addToChat(e) : null,
     chatTitle: chatAttach.target?.title ?? null,
@@ -1570,7 +1571,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
   const menuTrigger = useRef<HTMLButtonElement | null>(null)
   const folder = e.type === 'folder'
   // a folder that is a project the person can see shows the project icon (and says so to screen readers)
-  const Icon = project?.kind === 'open' ? FolderKanban : ICONS[iconKind(e.name, folder)]
+  const Icon = project?.kind === 'open' ? FolderKanban : e.artifact && !e.downloadOnly ? (ARTIFACT_KINDS[e.artifact.kind]?.icon ?? FileIcon) : ICONS[iconKind(e.name, folder)]
   const dim = e.access === 'none'
   // what a dimmed row says: "Members only" on a team project's folder that opens its page, else that it is only passed
   // through
@@ -1706,7 +1707,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
       </>
     )
     const flags = (isConflictCopy(e.name) || aiOff) && (
-      <span className={clsx('flex flex-wrap gap-1', card === 'picture' && 'pointer-events-none absolute top-11 left-2')}>
+      <span className={clsx('flex flex-wrap gap-1', (card === 'picture' || card === 'artifact') && 'pointer-events-none absolute top-11 left-2')}>
         {!folder && isConflictCopy(e.name) && <Badge tone="warn">{t('files.conflictCopy')}</Badge>}
         {aiOff && <span data-testid="file-download-only"><Badge>{t('files.downloadOnly')}</Badge></span>}
       </span>
@@ -1752,6 +1753,12 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
                 {badges}
               </span>
             </>
+          ) : card === 'artifact' && e.artifact ? (
+            <>
+              <ArtifactPreview kind={e.artifact.kind} path={e.path} thumb={!aiOff && !dim} dim={dim} />
+              <CardText name={artifactTitle(name)} title={name} meta={[t('files.artifactVersion', { v: e.artifact.version }), formatShortDateTime(e.mtime, locale)].join(' · ')} badges={badges} />
+              {flags}
+            </>
           ) : card === 'picture' ? (
             <>
               <CardPreview name={e.name} path={e.path} thumb={!aiOff && !dim} dim={dim} />
@@ -1771,12 +1778,12 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
         {/* the checkbox, over the folder mark, the picture's corner or the type tile: under the pointer, with the
             keyboard on it, while checked; phones only while something is selected (a long press starts it) */}
         {!dim && (
-          <span className={clsx('absolute rounded-lg bg-surface/90 shadow-sm', pill ? 'top-1/2 left-1.5 -translate-y-1/2' : card === 'picture' ? 'top-1.5 left-1.5' : 'top-3 left-3 flex size-10 items-center justify-center bg-surface! shadow-none', checked || selecting ? '' : onHover, pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
+          <span className={clsx('absolute rounded-lg bg-surface/90 shadow-sm', pill ? 'top-1/2 left-1.5 -translate-y-1/2' : card === 'picture' || card === 'artifact' ? 'top-1.5 left-1.5' : 'top-3 left-3 flex size-10 items-center justify-center bg-surface! shadow-none', checked || selecting ? '' : onHover, pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
             <CheckBox checked={checked} label={t('files.select', { name: e.name })} onCheck={onCheck} testId="file-check" />
           </span>
         )}
         {!dim && (
-          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2' : 'top-1.5 right-1.5', card === 'picture' && 'bg-surface/90 shadow-sm', onHover)}>
+          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2' : 'top-1.5 right-1.5', (card === 'picture' || card === 'artifact') && 'bg-surface/90 shadow-sm', onHover)}>
             <MenuButton
               label={t('files.actionsFor', { name: e.name })}
               items={items}

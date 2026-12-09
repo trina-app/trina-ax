@@ -45,6 +45,7 @@ import crypto from 'node:crypto'
 import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
+import { artifactMarks } from '../artifacts/thumb'
 import { artifactDocsForgotten, artifactDocsMoved, artifactDocsPurged, artifactDocsRestored, artifactDocsTrashed } from '../artifacts/file-life'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
@@ -230,7 +231,10 @@ export class TeamFiles {
     })
     // the caller's own files: which entries are shared (their own people, or through a shared folder above; files/folder-shares.ts)
     const mark = folderSharesOf(this.ctx).entryMarks(user, r.segs)
-    const entries = mark ? items.map((e) => { const m = mark(e.name); return m ? { ...e, shared: m } : e }) : items
+    const marked = mark ? items.map((e) => { const m = mark(e.name); return m ? { ...e, shared: m } : e }) : items
+    // artifacts made from a template (artifacts/thumb.ts): their viewer id, kind and newest version, on this page only
+    const docs = artifactMarks(this.ctx, marked, (rel) => { try { return lstatPinned(path.join(this.root, ...rel.split('/'))) } catch { return null } })
+    const entries = docs.size ? marked.map((e) => { const d = docs.get(e.path); return d ? { ...e, artifact: d } : e }) : marked
     return { path: r.rel, access: rules.access(user, r.segs), entries, nextCursor: start + limit < out.length ? encodeCursor(start + limit) : null }
   }
 

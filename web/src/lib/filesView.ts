@@ -53,21 +53,26 @@ export function extTag(name: string): string | null {
   return e && e.length <= 5 ? e.toUpperCase() : null
 }
 
-/** Which section of the grid an item goes in: a folder's pill, a picture's tall card (a picture the server may make a
- * thumbnail of: not on the download-only list), or a document's short card (everything else). */
-export type CardKind = 'folder' | 'picture' | 'doc'
-export function cardKind(e: { name: string; type?: 'file' | 'folder'; kind?: 'file' | 'folder'; downloadOnly?: boolean }): CardKind {
+/** Which section of the grid an item goes in: a folder's pill, an artifact's tall card (a file the listing marks as an
+ * artifact made from a template: FileEntry.artifact; it opens in the viewer /a/<id>), a picture's tall card (a picture
+ * the server may make a thumbnail of: not on the download-only list), or a document's short card (everything else). */
+export type CardKind = 'folder' | 'artifact' | 'picture' | 'doc'
+export function cardKind(e: { name: string; type?: 'file' | 'folder'; kind?: 'file' | 'folder'; downloadOnly?: boolean; artifact?: unknown }): CardKind {
   if (e.type === 'folder' || e.kind === 'folder') return 'folder'
+  if (e.artifact && !e.downloadOnly) return 'artifact'
   return wantsThumb(e.name) && !e.downloadOnly ? 'picture' : 'doc'
 }
 
-/** The grid's sections in their order (folders, pictures, documents), each with its items in the listing's order;
- * empty sections left out. */
+/** The grid's sections in their order (folders, artifacts, pictures, documents), each with its items in the listing's
+ * order; empty sections left out. */
 export function gridSections<T>(items: readonly T[], kindOf: (item: T) => CardKind): { kind: CardKind; items: T[] }[] {
-  const by: Record<CardKind, T[]> = { folder: [], picture: [], doc: [] }
+  const by: Record<CardKind, T[]> = { folder: [], artifact: [], picture: [], doc: [] }
   for (const it of items) by[kindOf(it)].push(it)
-  return (['folder', 'picture', 'doc'] as const).filter((k) => by[k].length).map((kind) => ({ kind, items: by[kind] }))
+  return (['folder', 'artifact', 'picture', 'doc'] as const).filter((k) => by[k].length).map((kind) => ({ kind, items: by[kind] }))
 }
+
+/** An artifact's title on its card: the file name without its artifact extension. */
+export const artifactTitle = (name: string): string => name.replace(/\.(tslides|tdoc|tboard)$/i, '')
 
 /**
  * Where the arrow keys move between the cards of the grid's sections, from where each card is on screen (its top and

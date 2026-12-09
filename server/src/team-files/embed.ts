@@ -17,6 +17,14 @@ function activePeople(db: Database): Principal[] {
 
 /** Can someone read the page (`pageSegs`, actual names) who cannot read the file (`fileSegs`)? */
 export function embedNarrower(db: Database, rules: RuleSet, pageSegs: readonly string[], fileSegs: readonly string[]): boolean {
+  return embedNarrowerFor(db, rules, pageSegs)(fileSegs)
+}
+
+/** embedNarrower for many files of one page: the people and the reader check are loaded once, the page's readers found
+ * once, and each file then asks only whether one of them cannot read it (an artifact's thumbnail checks every picture
+ * it draws: artifacts/thumb.ts). Use it within one request: the people and the rules are as they were when it was made. */
+export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[]): (fileSegs: readonly string[]) => boolean {
   const reads = readerCheck(db, rules)
-  return activePeople(db).some((p) => reads(p, pageSegs) && !reads(p, fileSegs))
+  const readers = activePeople(db).filter((p) => reads(p, pageSegs))
+  return (fileSegs) => readers.some((p) => !reads(p, fileSegs))
 }
