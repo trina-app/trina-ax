@@ -91,6 +91,19 @@
     - Stripped from the title and the file name, so an RLO can't fake a file extension.
   - **A change to a file changed outside the app** (edit or restore) is refused before its content is parsed, so a
     file broken outside the app gets the same refusal.
+  - **The pin also compares the birth time** (merge-queue run of #1310) wherever the file system reports one (it is
+    stored as `artifact_docs.birth_ms`). Linux hands a freed inode number to the next new file, so inode and device
+    alone let a new file at the same path pass.
+  - **Not in the public demo:** `artifact_doc` is on the free-roam refused list (`demo/guard.ts`). It is new and not
+    yet reviewed for a public visitor. Each artifact would stay as a file of the shared demo team, with its history,
+    and the demo has no viewer or sharing for it yet. It is on demand in the API engine, like `intro_deck`.
+  - **The intro deck's icon groups are numbered per slide** (`intro-deck/draw.ts Canvas`), not by a counter shared by
+    the whole process. With the shared counter, the same deck got another display list once the process had drawn
+    other decks, and the golden test failed in a CI shard where an earlier file drew decks.
+    - The name only tells neighbouring paths apart: the PowerPoint writer gives each group its own sequential id. So
+      the HTML, slide pages, PPTX and typst hashes are unchanged.
+    - Only the `display` hash of the 7 cases with icons changed in the snapshot.
+    - A new golden case checks that laying a deck out twice in one process gives the same display list.
   - **The app map** gets one line ("slides, documents and dashboards … artifacts from templates … saved in Files"),
     but only while the tool is offered, and never in a shared chat or a free-roam demo.
 - **Why:**

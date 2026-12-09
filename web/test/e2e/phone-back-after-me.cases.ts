@@ -53,6 +53,8 @@ export function backAfterMeCases() {
   for (const [id, path] of [['projects', '/projects'], ['chats', '/rooms']] as const) {
     test(`트리나 → 나 → ${id} in 나's bar: its root tells the app again, so Back goes to 트리나`, async ({ page }) => {
       await page.getByTestId('me-open').click()
+      await expect(page).toHaveURL(/\/more$/)
+      await page.getByTestId('more-settings').click()
       await expect(page).toHaveURL(/\/settings$/)
       // 나 is on 트리나's stack: Back returns to 트리나
       const me = await lastNav(page, '/settings')
@@ -75,6 +77,8 @@ export function backAfterMeCases() {
 
   test('나 › 보안 → Back → 나 → 프로젝트: still tells the app, Back goes to 트리나', async ({ page }) => {
     await page.getByTestId('me-open').click()
+    await expect(page).toHaveURL(/\/more$/)
+    await page.getByTestId('more-settings').click()
     await expect(page).toHaveURL(/\/settings$/)
     await page.getByTestId('settings-dialog').getByText(/^(Security & devices|보안·기기)$/).first().click()
     await expect(page).toHaveURL(/\/settings\/security/)

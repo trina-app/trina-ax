@@ -59,12 +59,14 @@ const DECIDED: Record<string, RailItem | null> = {
   'admin/:section/:sub': null,
   'admin/:section/:sub/:item': null,
   trash: 'ai',
-  // "Files you sent" (pages/SentFiles.tsx): the conversations'
-  'sent-files': 'chats',
-  skills: 'ai',
-  'skills/share/:id': 'ai',
-  scheduled: 'ai',
-  'scheduled/:id': 'ai',
+  // "Files you sent" (pages/SentFiles.tsx): the person's own files
+  'sent-files': 'files',
+  // 더보기 (pages/More.tsx) and what is in it: scheduled tasks and skills
+  more: 'more',
+  skills: 'more',
+  'skills/share/:id': 'more',
+  scheduled: 'more',
+  'scheduled/:id': 'more',
   welcome: 'ai',
   'connectors/authorize': 'ai',
   'browser-ask/:id': 'ai',
@@ -92,7 +94,7 @@ describe('every route has a place or none', () => {
 
 describe('the places', () => {
   test('five, in the order of the phone tabs: 트리나 · 대화 · 프로젝트 · 파일 · 활동', () => {
-    expect(RAIL_ITEMS).toEqual(['ai', 'chats', 'projects', 'files', 'activity'])
+    expect(RAIL_ITEMS).toEqual(['ai', 'files', 'projects', 'chats', 'activity', 'more'])
     for (const i of RAIL_ITEMS) expect(railOf(new URL(RAIL_ROOT[i], 'http://x').pathname)).toBe(i)
   })
 
