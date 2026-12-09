@@ -24,7 +24,7 @@ export const PAGE_TEMPLATE: ArtifactTemplate = {
   version: 1,
   kind: 'page',
   name: { en: 'Free-form', ko: '템플릿 없이', ja: 'テンプレートなし', zh: '无模板', es: 'Sin plantilla', id: 'Tanpa templat' },
-  use: 'free-form, when no template fits (a diagram, an interactive page or calculator, a poster, code) or the user says "without a template" (템플릿 없이). content: {type: html|react|svg|mermaid|markdown|code, source, language? (code only)}. Runs in a sandbox: no network; React may import only react, react-dom, lucide-react and recharts; Tailwind classes work',
+  use: 'free-form, when no template fits (a diagram, an interactive page or calculator, a poster, code) or the user asks for no template, in any language. content: {type: html|react|svg|mermaid|markdown|code, source, language? (code only)}. Runs in a sandbox: no network; React may import only react, react-dom, lucide-react and recharts; Tailwind classes work',
   layouts: {},
 }
 
