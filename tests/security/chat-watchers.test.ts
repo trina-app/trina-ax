@@ -1,4 +1,4 @@
-// The work card's "지금 보고 있는 사람" (GET /api/chats/:id/viewers; server/src/chat/people-messages.ts chatViewers,
+// The work card's "지금 보고 있는 사람" (GET /api/chats/:id/viewers; server/src/chat/people-messages.ts chatWatchers,
 // realtime/looking.ts onChat; plan docs/AGENTS/plan/20261209-2334-shared-chat-3c.md). Who has a shared chat open now,
 // from the window report each app sends. alice shares a chat with bob; carol and erin never see it.
 // Covered: a person with the chat open is listed to the others, never to themselves; someone who cannot see the chat
@@ -36,7 +36,7 @@ async function look(user: string, f: Record<string, unknown> | null) {
   }
   throw new Error('the looking frame did not arrive')
 }
-const viewers = async (user: string, id = chatId) => (await h.api(user).call(API.chatViewers, { params: { id } })).people.map((p) => p.id).sort()
+const viewers = async (user: string, id = chatId) => (await h.api(user).call(API.chatWatchers, { params: { id } })).people.map((p) => p.id).sort()
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-chat-viewers', askUserTimeoutMs: 30_000, stallTimeoutMs: 60_000 })
@@ -75,7 +75,7 @@ describe('who has a shared chat open now', () => {
     expect(await viewers('bob')).toEqual(['alice'])
     // and they get the 404 of a missing chat, never the list
     for (const u of ['carol', 'erin']) {
-      const e = await errOf(h.api(u).call(API.chatViewers, { params: { id: chatId } }))
+      const e = await errOf(h.api(u).call(API.chatWatchers, { params: { id: chatId } }))
       expect(e.status).toBe(404)
       expect(JSON.stringify(e.body)).not.toContain('alice')
       expect(JSON.stringify(e.body)).not.toContain('bob')
@@ -86,7 +86,7 @@ describe('who has a shared chat open now', () => {
     await look('alice', { screen: 'chat', chatId: ownChat })
     await look('bob', { screen: 'chat', chatId: ownChat })
     expect(await viewers('alice', ownChat)).toEqual([])
-    expect((await errOf(h.api('bob').call(API.chatViewers, { params: { id: ownChat } }))).status).toBe(404)
+    expect((await errOf(h.api('bob').call(API.chatWatchers, { params: { id: ownChat } }))).status).toBe(404)
   })
 
   test('taken out of the chat: off the list at once, and the list is closed to them', async () => {
@@ -96,7 +96,7 @@ describe('who has a shared chat open now', () => {
     await shareWith(chatId, [])
     // a chat of one person again: nobody listed, and bob (still on its address) gets the 404
     expect(await viewers('alice')).toEqual([])
-    expect((await errOf(h.api('bob').call(API.chatViewers, { params: { id: chatId } }))).status).toBe(404)
+    expect((await errOf(h.api('bob').call(API.chatWatchers, { params: { id: chatId } }))).status).toBe(404)
     await shareWith(chatId, [{ subjectType: 'user', subjectId: 'bob' }])
     expect(await viewers('alice')).toEqual(['bob'])
   })

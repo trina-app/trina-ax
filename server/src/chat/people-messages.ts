@@ -165,7 +165,7 @@ export function mentionPeople(rt: ChatRuntime, row: ChatRow, viewer: string): Us
  * on this chat now (realtime/looking.ts, the window report each app sends; in memory only). A shared chat only; each
  * person must be in its audience now and pass its gate for themselves (chatFor 'view'), so nobody is named to a chat
  * they no longer see, and nothing is said about a chat of one person. The caller's own gate is the route's (chatOf). */
-export function chatViewers(rt: ChatRuntime, row: ChatRow, viewer: string): UserRef[] {
+export function chatWatchers(rt: ChatRuntime, row: ChatRow, viewer: string): UserRef[] {
   if (!isSharedRow(row) || row.deleted_at) return []
   const here = rt.looking.onChat(row.id).filter((id) => id !== viewer)
   if (!here.length) return []

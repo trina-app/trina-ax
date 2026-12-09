@@ -795,7 +795,7 @@ export class MockServer {
     this.generation++
     this.widening = null
     this.forkUnnamed = new Set()
-    this.chatViewerIds = new Map()
+    this.chatWatcherIds = new Map()
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
     this.chromeCodes = []
@@ -1080,8 +1080,8 @@ export class MockServer {
   peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; readBy?: number }[] = []
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
-   * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatViewers) */
-  chatViewerIds = new Map<string, string[]>()
+   * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
+  chatWatcherIds = new Map<string, string[]>()
   /** a message's quote as the viewer sees it now (shared ReplyQuote) */
   quoteOf(chatId: string, ref: { kind: 'message' | 'people'; id: string }): ReplyQuote | null {
     const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t)
@@ -3710,10 +3710,10 @@ export class MockServer {
       this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'deleted', message: this.peopleOut(p, '-') } })
       return this.peopleOut(p, c.user.id)
     },
-    chatViewers: (c) => {
+    chatWatchers: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
       if (!this.sharerOf(chat.id) && !chat.shared) return { people: [] }
-      const ids = new Set(this.chatViewerIds.get(chat.id) ?? [])
+      const ids = new Set(this.chatWatcherIds.get(chat.id) ?? [])
       return { people: this.mentionPeople(c.user.id, chat.id).filter((u) => ids.has(u.id)) }
     },
     chatMentionPeople: (c) => {
@@ -7514,7 +7514,7 @@ export class MockServer {
       this.sharedSend((uid) => (!owner || uid === owner ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: bare } } : null))
     }
     else if (p === '/__test/chat-viewers') {
-      this.chatViewerIds.set(String(body.chatId), Array.isArray(body.ids) ? body.ids.map(String) : [])
+      this.chatWatcherIds.set(String(body.chatId), Array.isArray(body.ids) ? body.ids.map(String) : [])
     }
     else if (p === '/__test/chat-at') {
       const chat = this.chats.find((x) => x.id === String(body.chatId))

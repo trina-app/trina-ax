@@ -170,7 +170,7 @@ describe('a turn\'s snapshot', () => {
   })
 })
 
-// the work card's "who has it open now" (chat/people-messages.ts chatViewers checks every id it gives)
+// the work card's "who has it open now" (chat/people-messages.ts chatWatchers checks every id it gives)
 describe('Looking.onChat', () => {
   test('ids of the people whose current place is the chat; a stale window does not count', () => {
     let now = 1_000_000

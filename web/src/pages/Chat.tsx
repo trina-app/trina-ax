@@ -516,17 +516,16 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group
   // chat who has it open now. It floats in the right margin when the chat's area leaves room beside the message column
   // (which then moves left as it must) and no thread column is open; else the header's button opens it.
-  const area = useRef<HTMLDivElement>(null)
+  const [area, setArea] = useState<HTMLDivElement | null>(null)
   const [areaW, setAreaW] = useState(0)
   useLayoutEffect(() => {
-    const el = area.current
-    if (!el) return
-    setAreaW(el.clientWidth)
+    if (!area) return
+    setAreaW(area.clientWidth)
     if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setAreaW(el.clientWidth))
-    ro.observe(el)
+    const ro = new ResizeObserver(() => setAreaW(area.clientWidth))
+    ro.observe(area)
     return () => ro.disconnect()
-  })
+  }, [area])
   const [workFolded, setWorkFolded] = useWorkCardFolded()
   const workData = useMemo<WorkCardData | null>(() => {
     if (!chat || chat.deletedAt) return null
@@ -1134,7 +1133,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
         {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
       </div>
-      <div ref={area} className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={setArea} className="relative flex min-h-0 flex-1 flex-col">
       {workFloating && workData && <WorkCardFloat data={workData} onFold={() => setWorkFolded(true)} />}
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
         {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}

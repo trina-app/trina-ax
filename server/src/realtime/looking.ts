@@ -11,7 +11,7 @@
 // - more than LOOKING_FRAMES_PER_MIN frames a minute from one window are ignored.
 //
 // The work card beside a chat asks who has the chat open now (onChat): ids only, and the caller names someone only
-// after checking them against the chat's audience and gate (chat/people-messages.ts chatViewers).
+// after checking them against the chat's audience and gate (chat/people-messages.ts chatWatchers).
 //
 // A turn's snapshot (what its window showed when the message was sent) is taken by ChatRuntime.createTurn and kept
 // until the turn reads it or LOOKING_SNAPSHOT_MS pass. Nothing here is checked against the person's access: these are
@@ -113,7 +113,7 @@ export class Looking {
   }
 
   /** The people with a window that shows this chat now (its current place, heard from within LOOKING_TTL_MS), for the
-   * chat's work card ("지금 보고 있는 사람", chat/people-messages.ts chatViewers). Ids only: the caller checks each one
+   * chat's work card ("지금 보고 있는 사람", chat/people-messages.ts chatWatchers). Ids only: the caller checks each one
    * against the chat's audience and gate before naming anyone. */
   onChat(chatId: string): string[] {
     const now = this.now()

@@ -46,14 +46,14 @@ export function useWorkCardFolded(): [boolean, (v: boolean) => void] {
 }
 
 /** Who else has the chat open now, while `on`; [] until known and after a failure. */
-export function useChatViewers(chatId: string, on: boolean): UserRef[] {
+export function useChatWatchers(chatId: string, on: boolean): UserRef[] {
   const [people, setPeople] = useState<UserRef[]>([])
   useEffect(() => {
     if (!on) return
     let live = true
     const read = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      api.call(API.chatViewers, { params: { id: chatId } }).then((r) => live && setPeople(r.people), () => live && setPeople([]))
+      api.call(API.chatWatchers, { params: { id: chatId } }).then((r) => live && setPeople(r.people), () => live && setPeople([]))
     }
     read()
     const timer = setInterval(read, VIEWERS_EVERY_MS)
@@ -139,7 +139,7 @@ function CardFrame({ children, head, className, testId }: { children: ReactNode;
 /** The card in the chat's right margin (its area is `relative`). */
 export function WorkCardFloat({ data, onFold }: { data: WorkCardData; onFold: () => void }) {
   const t = useT()
-  const viewers = useChatViewers(data.chatId, data.shared)
+  const viewers = useChatWatchers(data.chatId, data.shared)
   return (
     <div className="pointer-events-none absolute top-0 right-0 z-10" style={{ padding: WORK_CARD_GAP }}>
       <CardFrame testId="work-card" className="pointer-events-auto"
@@ -156,7 +156,7 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const viewers = useChatViewers(data.chatId, open && data.shared)
+  const viewers = useChatWatchers(data.chatId, open && data.shared)
   // a popover closes on a press outside it and on Escape (focus back to the button)
   useEffect(() => {
     if (!open || phone) return
@@ -177,7 +177,8 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
         className={clsx('inline-flex items-center gap-1.5 rounded-md text-muted hover:bg-hover hover:text-ink', phone ? 'justify-center p-3' : 'h-8 px-2 text-label font-medium', open && 'bg-hover text-ink')}
         data-testid="work-card-button">
         <NotebookText size={phone ? 20 : 16} aria-hidden />
-        {!phone && <span>{label}</span>}
+        {/* the word too where the header has room (a narrow computer window: the icon, its name on hover) */}
+        {!phone && <span className="max-lg:hidden">{label}</span>}
       </button>
       </Tooltip>
       {open && !phone && (
