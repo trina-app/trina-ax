@@ -34,9 +34,10 @@ async function roomWithThread(page: Page) {
   })
 }
 
-/** GET /api/notifications answered with these counts: `rooms` of the `unread` are conversation rows */
-const routeNotices = (page: Page, unread: number, rooms: number) =>
-  page.route('**/api/notifications?*', (route) => route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread, roomUnreadCount: rooms } }))
+/** GET /api/notifications answered with these counts: `rooms` of the `unread` are conversation rows, `calls` of them
+ * call me (나를 부른 것: 알림's number) */
+const routeNotices = (page: Page, unread: number, rooms: number, calls = rooms) =>
+  page.route('**/api/notifications?*', (route) => route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread, callsUnreadCount: calls, roomUnreadCount: rooms } }))
 
 const width = async (page: Page, testId: string) => Math.round((await page.getByTestId(testId).boundingBox())!.width)
 
@@ -141,8 +142,8 @@ test('each place opens what was open in it; the lit place again goes to its star
   await expect(page.getByTestId('rail-more')).toHaveAttribute('aria-current', 'page')
 })
 
-test('marks: 대화 counts conversations, 활동 every notice (the one Activity); "?" on 대화 while a room\'s AI waits', async ({ page }) => {
-  await routeNotices(page, 5, 2)
+test('marks: 대화 counts conversations, 알림 what calls me; "?" on 대화 while a room\'s AI waits', async ({ page }) => {
+  await routeNotices(page, 5, 2, 3)
   await start(page, 1280)
   const now = new Date().toISOString()
   const base = { canRename: false, managerId: null, memberCount: 2, lastReadSeq: 0, lastSeq: 9, lastMessage: null, muted: false, createdAt: now, activityAt: now, mentioned: false, unreadCount: 0, threadsUnread: 0, nextThreadId: null, peers: [MINJUN] }
@@ -156,13 +157,14 @@ test('marks: 대화 counts conversations, 활동 every notice (the one Activity)
   // the DM and 영업팀's mention: 마케팅팀's 12 plain messages in a channel at "Mentions only" (its default) make it bold
   // only, no number (57c35ca3a, docs/decisions/20261116-mentions-only-no-count.md); the muted room adds nothing
   await expect(page.getByTestId('rail-chats-mark')).toHaveAttribute('data-n', '2')
-  // 5 notices, 2 of them a mention and a thread reply: 활동 counts all 5
-  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '5')
+  // 5 unread notices, 3 of them call me (mentions, Trina's answers): 알림 counts those 3
+  // (docs/decisions/20261209-simple-member-ui-2.md)
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '3')
   await expect(page.getByTestId('rail-files-mark')).toHaveCount(0)
   // a screen reader hears the place first, then its mark in words (the number itself is hidden from it)
   const named = (first: string, then: string) => new RegExp(`^${first}\\s*, ${then}$`)
   await expect(page.getByTestId('rail-chats')).toHaveAccessibleName(named(t['tabs.chats'], t['rail.unreadRooms'].replace('{n}', '2')))
-  await expect(page.getByTestId('rail-activity')).toHaveAccessibleName(named(t['inbox.title'], t['notifications.unread'].replace('{count}', '5')))
+  await expect(page.getByTestId('rail-activity')).toHaveAccessibleName(named(t['inbox.title'], t['feed.callsUnread'].replace('{count}', '3')))
   await openRail(page, 'chats')
   await expect(page.getByTestId('chats-panel').getByTestId('rooms-activity')).toHaveCount(0)
 })

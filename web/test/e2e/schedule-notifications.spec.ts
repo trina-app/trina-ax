@@ -70,12 +70,13 @@ test('inbox shows generic events, persists preferences and marks items read with
   // the notices are on Activity; the switches stay in Settings › Notifications
   await page.goto('/activity')
   const feed = page.getByTestId('activity')
-  await expect(feed.getByTestId('activity-tab-all-unread')).toBeAttached()
+  // a scheduled run is Trina's answer to my ask: 나를 부른 것 has its dot
+  await expect(feed.getByTestId('activity-tab-calls-unread')).toBeAttached()
   await expect(feed.getByTestId('notification-item')).toContainText('예약 작업이 완료됐어요')
   // the item's own button (the header's 모두 읽음 표시, TC-457, is a second button with these words)
   await feed.getByTestId('notification-item').getByRole('button', { name: '읽음 표시' }).click()
   await expect(feed.getByRole('button', { name: '읽음 표시' })).toHaveCount(0)
-  await expect(feed.getByTestId('activity-tab-all-unread')).toHaveCount(0)
+  await expect(feed.getByTestId('activity-tab-calls-unread')).toHaveCount(0)
   expect(reads).toBe(1)
   await page.goto('/settings/notifications')
   const pane = page.getByTestId('notifications')

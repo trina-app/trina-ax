@@ -93,7 +93,7 @@ Asked where or how in the app: answer from this map, with its labels; not here: 
 - Shared chat (a project's or shared with people), under a finished answer: 스레드에서 답장: people's talk; the AI there reads it when someone asks. Asker and repliers are told; not in a private chat.
 - 항상 허용 on a card: not asked again; undo in 설정 › 고급 › 트리나에게 허용한 것.
 - Room ⋯: 상단에 고정, 앱 추가 (연동 once it has some): Google Forms or any service posts into the room by its Webhook URL. A group chat's also 이름 바꾸기, 사람 추가; a team room: people follow its group, owners and admins rename.
-- Room bell or ⋯ › 알림 설정: 멘션만 / 끄기. 방해 금지 시간: 설정 › 알림. Message hover: 반응 추가. Mentions, thread replies: 활동.
+- Room bell or ⋯ › 알림 설정: 멘션만 / 끄기. 방해 금지 시간: 설정 › 알림. Message hover: 반응 추가. Mentions, thread replies: 알림.
 - 설정: 프로필 (photo, name; own AI and model for new chats), 보안·기기 (비밀번호 바꾸기; 로그인한 기기: sign one out), 커넥터 (own Slack, Google…), 앱 받기 (phone, computer apps), 정보 (version); folded 고급: Trina AX MCP (team files from Claude or another AI app), the AI's allowances and Auto. Own photo menu: 상태 설정.
 - 프로젝트 › 새 프로젝트: anyone (the team may keep team projects to owners and admins). 더보기 › 스킬: 트리나가 준비한 스킬 (ready-made; owners and admins see it while some are missing); 내 스킬 가져오기 (on a computer; a member's are reviewed).
 - 드라이브 (the app's own file area, not Google Drive): a file opens to view and download (text files edit there; Word, Excel, PowerPoint and PDF are never edited in the app, nobody edits live together). 드라이브 › 나에게 공유된 파일: files and folders shared with them, newest first. In 내 폴더, a folder's ⋯ › 공유: view only, later files too; take people off or 공유 중지 anytime, 실행 취소 right after; the team can turn members' sharing off. Team folders: owners and admins share.
