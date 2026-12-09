@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 02:30
 - Branch: `feat/local-claude-steer`
-- Status: in progress
+- Status: done
 - Where: `desktop/src/main/dev-agent.ts` (the app's runner), tests, docs. Why: the server's send queue
   (docs/decisions/20261207-server-send-queue.md) already holds a message typed during any answer; the gap is the app
   refusing the next Local Claude Code run while the last one is still ending (see docs/REPOSITORY-RULES.md).
@@ -77,4 +77,9 @@ and [20261208-local-claude-checkpoints](../../decisions/20261208-local-claude-ch
 
 ## Result
 
-Filled in at the end.
+- Queue, not steer, as planned (evidence above, kept in the decision).
+- The server side needed no change: a message queued during a Local Claude Code turn already went as the next one,
+  from the same window, through the normal send (`tests/unit/b-dev-agent-turn.test.ts` now pins it).
+- The desktop app waits (at most 15 s) for the chat's ending run instead of answering `busy`. Without the change the
+  three new runner tests fail with `busy`; with it they pass.
+- PR: opened into `dev` from this branch.

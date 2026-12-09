@@ -83,6 +83,37 @@ describe('a turn', () => {
     await waitFor(() => status(r2.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
   })
 
+  // docs/decisions/20261209-local-claude-steer.md: typed while it works, the message waits on the server and goes as the
+  // next Local Claude Code turn, from the same window, through the same send (never into the running CLI)
+  test('a message typed while it works waits, then runs as the next Local Claude Code turn in the same window; one taken back never runs', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const desktop = h.api('alice', { window: WINDOW, client: 'desktop' })
+    const r = await send(chat.id)
+    const args = await started()
+    await post(args.eventsPath, { seq: 0, lines: [line({ type: 'system', subtype: 'init', session_id: 'sess-q' })] })
+    const keep = 'q-' + crypto.randomUUID().slice(0, 12), drop = 'q-' + crypto.randomUUID().slice(0, 12)
+    await desktop.call(API.addQueued, { params: { id: chat.id }, body: { id: keep, content: 'and also update the README', attachmentIds: [] } })
+    const q = await desktop.call(API.addQueued, { params: { id: chat.id }, body: { id: drop, content: 'never mind this one', attachmentIds: [] } })
+    expect(q.items.map((x) => x.content)).toEqual(['and also update the README', 'never mind this one'])
+    // nothing reaches the running CLI meanwhile
+    expect(desk.frames.some((f) => f.type === 'browser.call' && f.data.call.tool === DEVAGENT_RUN_CALL)).toBe(false)
+    expect((await desktop.call(API.removeQueued, { params: { id: chat.id, itemId: drop } })).items.map((x) => x.id)).toEqual([keep])
+    await post(args.eventsPath, { seq: 1, lines: [line({ type: 'result', subtype: 'success', session_id: 'sess-q' })] })
+    await post(args.eventsPath, { seq: 2, done: { exitCode: 0, sessionId: 'sess-q' } })
+    await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    // the next turn: Local Claude Code again, to the same window, going on from the session, with only the kept message
+    const next = await started()
+    expect(next.turnId).not.toBe(args.turnId)
+    expect(next).toMatchObject({ chatId: chat.id, message: 'and also update the README', resume: 'sess-q' })
+    const t = h.ctx.db.query('SELECT engine, window_id AS w, client_kind AS k FROM turns WHERE id = ?').get(next.turnId) as { engine: string; w: string | null; k: string | null } | null
+    expect(t).toEqual({ engine: 'local-claude', w: WINDOW, k: 'desktop' })
+    expect((await desktop.call(API.listQueued, { params: { id: chat.id } })).items).toEqual([])
+    await post(next.eventsPath, { seq: 0, done: { exitCode: 0 } })
+    const m = h.ctx.db.query("SELECT id FROM messages WHERE chat_id = ? AND role = 'user' AND content = 'never mind this one'").get(chat.id)
+    expect(m).toBeNull()
+    await waitFor(() => !getChatRuntime(h.ctx).activeTurn(chat.id), { timeoutMs: 20_000 })
+  })
+
   test('"Always allow" on the card: the person\'s own, in their next Local Claude Code chat too; Settings lists and removes it', async () => {
     const ask = async (chatId: string, askId: string) => {
       const r = await send(chatId)

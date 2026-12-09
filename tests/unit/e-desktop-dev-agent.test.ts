@@ -263,7 +263,7 @@ process.stdin.on('end', async () => {
 })
 `
 
-function fakeTeam(o: { ask?: () => object } = {}) {
+function fakeTeam(o: { ask?: () => object; holdDone?: () => Promise<void> } = {}) {
   const calls: { path: string; headers: Record<string, string>; body: string }[] = []
   const events: DevAgentEvents[] = []
   let tokens = 0
@@ -280,6 +280,8 @@ function fakeTeam(o: { ask?: () => object } = {}) {
       if (p.endsWith('/events')) {
         const ev = JSON.parse(text) as DevAgentEvents
         events.push(ev)
+        // the team's answer to the end late (it ends the turn and sends the next waiting message meanwhile)
+        if ('done' in ev && o.holdDone) await o.holdDone()
         return Response.json({ accepted: true, next: ev.seq + 1 })
       }
       if (p.endsWith('/ask')) return Response.json(o.ask ? o.ask() : { behavior: 'allow' })
@@ -438,6 +440,61 @@ describe('the runner (fake claude, fake team)', () => {
     const alive = () => { try { process.kill(pid, 0); return true } catch { return false } }
     await until(() => !alive(), 5000)
     expect(agent.stop(TURN)).toBe(false)
+  })
+
+  // a message that waited during the turn (server/src/chat/send-queue.ts) is sent by the team as soon as the turn ended,
+  // while the app still ends the run: it waits for that end, never busy (docs/decisions/20261209-local-claude-steer.md)
+  const NEXT = '01900000-0000-7000-8000-0000000000dd'
+  const nextArgs = (over: Record<string, unknown> = {}) => runArgs({ turnId: NEXT, message: 'and then this', eventsPath: `/api/dev-agent/turns/${NEXT}/events`, askPath: `/api/dev-agent/turns/${NEXT}/ask`, ...over })
+
+  test.skipIf(process.platform === 'win32')('the next message while the last run\'s end is on its way: it waits for that end, then runs in the same chat', async () => {
+    const { agent, folder, record } = setup()
+    let free = () => {}
+    const held = new Promise<void>((ok) => { free = ok })
+    const team = fakeTeam({ holdDone: () => held })
+    expect((await agent.run('c', runArgs(), { http: team.http, folder: { folder } })).ok).toBe(true)
+    await until(() => !!doneOf(team.events))
+    // the team took the end (the turn is over there) but has not answered yet: the app still holds the chat
+    expect(agent.running).toBe(1)
+    const next = fakeTeam()
+    const second = agent.run('c2', nextArgs(), { http: next.http, folder: { folder } })
+    await sleep(150)
+    expect(agent.running).toBe(1)
+    free()
+    expect((await second).ok).toBe(true)
+    await until(() => !!doneOf(next.events))
+    expect(JSON.parse(fs.readFileSync(record, 'utf8')).msg).toBe('and then this')
+    await until(() => agent.running === 0)
+  })
+
+  test.skipIf(process.platform === 'win32')('Stop, then the waiting message at once: it runs once the stopped CLI has ended', async () => {
+    const { agent, folder, record } = setup()
+    const team = fakeTeam()
+    expect((await agent.run('c', runArgs({ message: 'SLEEP' }), { http: team.http, folder: { folder } })).ok).toBe(true)
+    await until(() => fs.existsSync(record))
+    const pid = JSON.parse(fs.readFileSync(record, 'utf8')).pid as number
+    expect(agent.stop(TURN)).toBe(true)
+    const next = fakeTeam()
+    const r = await agent.run('c2', nextArgs(), { http: next.http, folder: { folder } })
+    expect(r.ok).toBe(true)
+    // the stopped one had ended (its end went first) before the next started
+    expect(doneOf(team.events)!.done.error).toBe('stopped')
+    expect(() => process.kill(pid, 0)).toThrow()
+    await until(() => !!doneOf(next.events))
+    expect(JSON.parse(fs.readFileSync(record, 'utf8')).msg).toBe('and then this')
+  })
+
+  test.skipIf(process.platform === 'win32')('a run whose end never comes: busy after the wait, never two at once', async () => {
+    const { agent, folder } = setup()
+    ;(agent as unknown as { d: { endingWaitMs: number } }).d.endingWaitMs = 300
+    const team = fakeTeam({ holdDone: () => new Promise<void>(() => {}) })
+    expect((await agent.run('c', runArgs(), { http: team.http, folder: { folder } })).ok).toBe(true)
+    await until(() => !!doneOf(team.events))
+    const t0 = Date.now()
+    const r = await agent.run('c2', nextArgs(), { http: fakeTeam().http, folder: { folder } })
+    expect(r.error).toStartWith('busy')
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(250)
+    expect(agent.running).toBe(1)
   })
 
   test.skipIf(process.platform === 'win32')('Auto-edit: an edit inside the folder is allowed by the app with no ask; one outside is asked in the chat', async () => {

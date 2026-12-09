@@ -47,6 +47,8 @@ export interface DevAgentDeps {
   pipe?: EventPipeOptions
   /** tests: an ask's whole wait (default DEV_AGENT_ASK_MAX_MS and a little) */
   askMaxMs?: number
+  /** tests: how long a run call waits for the chat's ending run (default DEV_AGENT_ENDING_WAIT_MS) */
+  endingWaitMs?: number
   /** tests: the heartbeat (default DEV_AGENT_HEARTBEAT_MS) and the token's renewal (default DEV_TOKEN_RENEW_MS) */
   heartbeatMs?: number
   renewMs?: number
@@ -79,9 +81,18 @@ interface Run {
   /** the heartbeat and the token's renewal */
   beat: ReturnType<typeof setInterval> | null
   renew: ReturnType<typeof setTimeout> | null
+  /** the CLI has exited: what is left is its checkpoint and its end to the team (a next run of the chat waits for it) */
+  closed: boolean
+  /** resolved when the run is gone (cleanup) */
+  gone: Promise<void>
+  release: () => void
 }
 
 const STDERR_KEEP = 4000
+/** A run call for a chat whose last run is ending (its CLI exited, or Stop or the team ended it) waits this long for that
+ * end before it is busy: the team ends the turn when it takes the end (or at once on Stop) and then sends the next
+ * waiting message (server/src/chat/send-queue.ts), while the app still writes the checkpoint and ends the process. */
+export const DEV_AGENT_ENDING_WAIT_MS = 15_000
 /** the per-run files under <userData>/dev-agent (written below with these names) */
 export const STALE_RUN_FILE = /^(mcp-[0-9a-f]{16}\.json|context-[0-9a-f]{16}\.md)$/
 const NO = {
@@ -119,8 +130,12 @@ export class DevAgent {
     if (!p.success) return fail('bad_call: Malformed Local Claude Code call.')
     let a = p.data
     if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask') || (a.tokenPath !== undefined && !turnPathOk(a.tokenPath, a.turnId, 'token')) || (a.mcpPath !== undefined && !turnPathOk(a.mcpPath, a.turnId, 'mcp'))) return fail('bad_call: Unexpected paths.')
-    if ([...this.runs.values()].some((r) => r.chatId === a.chatId) || this.runs.has(a.turnId)) return fail(NO.busy)
-    const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, contextFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null }
+    if (this.runs.has(a.turnId)) return fail(NO.busy)
+    // the chat's last run still ending (a message that waited during it goes now): its end first; one still working: busy
+    if (!await this.chatFree(a.chatId)) return fail(NO.busy)
+    let release = () => {}
+    const gone = new Promise<void>((ok) => { release = ok })
+    const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, contextFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null, closed: false, gone, release }
     // the chat's slot is taken from here (a second call waits for none of this)
     this.runs.set(a.turnId, run)
     try {
@@ -186,6 +201,21 @@ export class DevAgent {
     }
   }
 
+  /** No run of the chat, after waiting (at most endingWaitMs) for one that is ending; false: one still works, or its end
+   * did not come in time. (Another call may take the chat while this one waits: it is looked at again.) */
+  private async chatFree(chatId: string): Promise<boolean> {
+    const deadline = Date.now() + (this.d.endingWaitMs ?? DEV_AGENT_ENDING_WAIT_MS)
+    for (;;) {
+      const prev = [...this.runs.values()].find((r) => r.chatId === chatId)
+      if (!prev) return true
+      const left = deadline - Date.now()
+      if (!(prev.closed || prev.stopped) || left <= 0) return false
+      let t: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([prev.gone, new Promise<void>((ok) => { t = setTimeout(ok, left) })])
+      clearTimeout(t)
+    }
+  }
+
   /** DEVAGENT_STOP_CALL: end the run's process group (its end still goes to the team). false: no such run. */
   stop(turnId: string, why = 'stopped'): boolean {
     const run = this.runs.get(turnId)
@@ -221,6 +251,7 @@ export class DevAgent {
     if (run.contextFile) { try { fs.rmSync(run.contextFile, { force: true }) } catch {} run.contextFile = null }
     if (this.runs.get(run.turnId) === run) this.runs.delete(run.turnId)
     this.d.checkpoints?.drop(run.turnId)
+    run.release()
   }
 
   /** what this CLI's --help names: --effort, --append-system-prompt-file (kept per program and version) */
@@ -265,7 +296,9 @@ export class DevAgent {
     let errTail = ''
     child.stderr.on('data', (d: Buffer) => { errTail = (errTail + d.toString('utf8')).slice(-STDERR_KEEP) })
     child.stdin.on('error', () => {})
-    // the message, then stdin closes: the CLI ends after this one turn (steering mid-turn is for later)
+    // the message, then stdin closes: the CLI ends after this one turn. A message typed meanwhile waits on the team server
+    // and comes as the next run (docs/decisions/20261209-local-claude-steer.md: a line written into a running CLI joins
+    // its turn only at a tool boundary; during the final answer it becomes a second turn of the CLI)
     child.stdin.end(stdinMessage(a.message))
     run.timer = setTimeout(() => this.stop(run.turnId, 'too long'), this.d.backstopMs ?? 2 * 60 * 60_000)
     run.timer.unref?.()
@@ -275,6 +308,7 @@ export class DevAgent {
     run.beat.unref?.()
     if (a.tokenPath) this.scheduleRenew(run, a.tokenPath, team, this.d.renewMs ?? DEV_TOKEN_RENEW_MS)
     child.once('close', (code, signal) => {
+      run.closed = true
       if (run.beat) { clearInterval(run.beat); run.beat = null }
       if (run.renew) { clearTimeout(run.renew); run.renew = null }
       take(dec.end() + '\n')
