@@ -337,6 +337,12 @@ const PANEL_SESSION_PATH = API.chromePanelSession.path
 /** And the popup's check that the page in front is a team before it offers it (chrome-extension/src/pairing.ts
  * probeTeam): GET /api/health from the extension's own ids, read without cookies. It answers anyone with curl anyway. */
 const HEALTH_PATH = API.health.path
+/** And file_upload's files for a linked Chrome (chrome-extension/src/tools.ts upload, docs/decisions/20261209-chrome-upload-cors.md):
+ * GET /api/chrome/uploads/<ticket> (one segment) from the extension's own ids, with a bearer token only, never with
+ * cookies. A profile linked through the desktop app has no host access to the team's address, so this fetch is
+ * cross-origin there; the route keeps its own rules (the link token, the person's single-use ticket, 404 for every
+ * failure). */
+const UPLOAD_PATH = new RegExp(`^${API.chromeUpload.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z]+/g, '[^/]+')}$`)
 export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const origin = c.req.header('origin') ?? ''
@@ -347,10 +353,16 @@ export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
       || panelMayRequest(preflight ? (c.req.header('access-control-request-method') ?? '') : c.req.method, c.req.path))
       && (preflight ? /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '') : /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
     const health = !redeem && !panel && PANEL_ORIGINS.has(origin) && c.req.method === 'GET' && c.req.path === HEALTH_PATH
-    if (!redeem && !panel && !health) return next()
+    const upload = !redeem && !panel && !health && PANEL_ORIGINS.has(origin) && UPLOAD_PATH.test(c.req.path)
+      && (preflight
+        ? c.req.header('access-control-request-method') === 'GET' && /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '')
+        : c.req.method === 'GET' && /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
+    if (!redeem && !panel && !health && !upload) return next()
     if (preflight) {
       return new Response(null, { status: 204, headers: redeem
         ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
+        : upload
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'authorization', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
         : { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Allow-Headers': `authorization, content-type, ${WINDOW_HEADER.toLowerCase()}, ${LOCALE_HEADER.toLowerCase()}`, 'Access-Control-Max-Age': '600', Vary: 'Origin' } })
     }
     await next()
