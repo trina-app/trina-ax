@@ -161,6 +161,7 @@ test('1440: while Trina works a message to people goes at once; one to Trina wai
   await page.keyboard.press('Enter')
   const running = page.getByTestId('assistant-message').last()
   await expect(page.getByTestId('stop')).toBeVisible()
+  await expect(box(page)).toHaveValue('')
   // to people: Send (not "later"), saved at once while she works
   await page.keyboard.press('Tab')
   await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
