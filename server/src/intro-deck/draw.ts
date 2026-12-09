@@ -82,17 +82,21 @@ export function roundRectD(x: number, y: number, w: number, h: number, r: number
   return `M${n2(x + q)} ${n2(y)}L${n2(x + w - q)} ${n2(y)}C${n2(x + w - q + k)} ${n2(y)} ${n2(x + w)} ${n2(y + q - k)} ${n2(x + w)} ${n2(y + q)}L${n2(x + w)} ${n2(y + h - q)}C${n2(x + w)} ${n2(y + h - q + k)} ${n2(x + w - q + k)} ${n2(y + h)} ${n2(x + w - q)} ${n2(y + h)}L${n2(x + q)} ${n2(y + h)}C${n2(x + q - k)} ${n2(y + h)} ${n2(x)} ${n2(y + h - q + k)} ${n2(x)} ${n2(y + h - q)}L${n2(x)} ${n2(y + q)}C${n2(x)} ${n2(y + q - k)} ${n2(x + q - k)} ${n2(y)} ${n2(x + q)} ${n2(y)}Z`
 }
 
-let groupSeq = 0
 /** A slide being drawn: its ground tokens and its items, in paint order. */
 export class Canvas {
   items: Item[] = []
+  /** the icon groups of this slide, counted per slide: a counter shared by the whole process named a deck's groups by
+   * how many decks it had drawn before, so one deck gave another display list after other work (the golden test failed
+   * in a CI shard where an earlier file drew decks). The name only tells consecutive paths apart (pptx.ts groups them):
+   * no output shows it. */
+  private groupSeq = 0
   constructor(public g: G2) {}
   rect(x: number, y: number, w: number, h: number, fill: Fill, radius = 0, o: { ellipse?: boolean; stroke?: Stroke } = {}) { this.items.push({ t: 'rect', x, y, w, h, fill, radius, ...(o.ellipse ? { ellipse: true } : {}), ...(o.stroke ? { stroke: o.stroke } : {}) }) }
   line(x1: number, y1: number, x2: number, y2: number, color = this.g.line, w = 2, o: { dash?: [number, number]; cap?: 'round' | 'butt' } = {}) { this.items.push({ t: 'line', x1, y1, x2, y2, color, width: w, ...o }) }
   path(d: string, o: { fill?: string; stroke?: Stroke; group?: string; role?: string }) { const it: PathItem = { t: 'path', d, ...o }; this.items.push(it) }
   circle(cx: number, cy: number, r: number, o: { fill?: string; stroke?: Stroke; role?: string }) { this.path(circleD(cx, cy, r), o) }
   /** a Lucide icon, `size` px, stroke in the 24 grid */
-  icon(name: string | undefined, x: number, y: number, size: number, color: string, sw = 1.5) { this.items.push(...iconItems(name, x, y, size, color, sw, `icon${++groupSeq}`)) }
+  icon(name: string | undefined, x: number, y: number, size: number, color: string, sw = 1.5) { this.items.push(...iconItems(name, x, y, size, color, sw, `icon${++this.groupSeq}`)) }
   pattern(p: Omit<PatternItem, 't'>) { this.items.push({ t: 'pattern', ...p }) }
   /** a radial glow: an ellipse fading from `a` at the centre to 0 at its edge */
   glow(cx: number, cy: number, r: number, color: string, a: number, ry = r * 0.8) {
