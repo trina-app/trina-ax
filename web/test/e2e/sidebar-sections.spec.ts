@@ -94,6 +94,11 @@ test('a computer (1440): create › add › move › drag in › drag out with U
   await newSection(page, panelSection(page, 'team'), '비어 있음')
   await page.getByTestId('add-conversations-skip').click()
   const empty = panelSection(page, 'folder').filter({ hasText: '비어 있음' })
+  // with a mouse the empty section is its header alone; the line shows while the keyboard is in the section
+  // (docs/decisions/20261209-ui-polish-t3-chrome.md)
+  await expect(empty.getByTestId('section-empty')).toBeHidden()
+  await empty.getByTestId('panel-section-fold').focus()
+  await expect(empty.getByTestId('section-empty')).toBeVisible()
   await expect(empty.getByTestId('section-empty')).toContainText(t['sidebarSections.emptyComputer'])
   await empty.getByTestId('section-empty-add').click()
   await expect(page.getByTestId('add-conversations')).toBeVisible()

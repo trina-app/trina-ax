@@ -20,7 +20,9 @@ import { AiMark } from '../rooms/AiFace'
 import { PanelFrame, panelRow } from './PanelFrame'
 
 const onMac = () => platform() === 'mac' || platform() === 'ios'
-const kbd = 'ml-auto hidden font-sans text-micro text-faint lg:inline'
+// the shortcut's keys: only while the pointer is on the row or the keyboard is on it (docs/decisions/20261209-ui-polish-t3-chrome.md);
+// always on a touch screen (an iPad in landscape is lg too); the hidden text stays in the button's name for a screen reader
+const kbd = 'ml-auto hidden font-sans text-micro text-faint opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-visible/row:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none lg:inline'
 
 export function TrinaPanel() {
   const t = useT()
@@ -35,11 +37,11 @@ export function TrinaPanel() {
       onScroll={peek.hide}
       top={
         <>
-          <button type="button" className={`${panelRow} font-medium`} onClick={() => navigate('/')} data-testid="new-chat">
+          <button type="button" className={`${panelRow} group/row font-medium`} onClick={() => navigate('/')} data-testid="new-chat">
             <AiMark place="nav" /> <span className="truncate">{t('sidebar.askAi', { name: aiName(t) })}</span>
             <kbd className={kbd}>{onMac() ? '⇧⌘O' : 'Ctrl+Shift+O'}</kbd>
           </button>
-          <button type="button" className={panelRow} aria-keyshortcuts={onMac() ? 'Meta+K' : 'Control+K'} onClick={() => setSearchOpen(true)} data-testid="nav-search">
+          <button type="button" className={`${panelRow} group/row`} aria-keyshortcuts={onMac() ? 'Meta+K' : 'Control+K'} onClick={() => setSearchOpen(true)} data-testid="nav-search">
             <Search size={16} aria-hidden /> {t('sidebar.search')}
             <kbd className={kbd}>{onMac() ? '⌘K' : 'Ctrl+K'}</kbd>
           </button>

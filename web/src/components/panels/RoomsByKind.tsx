@@ -185,7 +185,7 @@ function ChatsSection({ s, shown, folded }: { s: Section; shown: Room[]; folded:
       data-drop={takes && drop.over ? '' : undefined}
     >
       <RoomRows rooms={shown} section={s.key} />
-      {s.folder && !s.rooms.length && <SectionEmpty section={s.folder} />}
+      {s.folder && !s.rooms.length && <SectionEmpty section={s.folder} quiet />}
     </PanelSection>
   )
 }

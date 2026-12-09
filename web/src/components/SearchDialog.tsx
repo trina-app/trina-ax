@@ -959,14 +959,14 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
 
   return (
     // phones: the whole screen, ending on the keyboard (lib/viewport.ts --kb-inset), so the last results scroll into sight
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 max-sm:bottom-[var(--kb-inset,0px)] sm:p-4 sm:pt-[10vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex animate-scrim-in items-start justify-center bg-black/50 max-sm:bottom-[var(--kb-inset,0px)] sm:p-4 sm:pt-[10vh]" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label={t('search.title')}
         data-testid="search-palette"
-        className="relative flex h-full w-full flex-col overflow-hidden bg-surface pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-2xl sm:h-auto sm:pt-0 sm:pb-0 sm:max-h-[80vh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-line"
+        className="relative flex h-full w-full flex-col overflow-hidden bg-surface pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-pop sm:h-auto sm:animate-pop-in sm:pt-0 sm:pb-0 sm:max-h-[80vh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-line-soft"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 px-5 pt-4 pb-2">
@@ -1025,7 +1025,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
             }}
           />
           <Tooltip label={t('search.close')}>
-            <button type="button" onClick={onClose} aria-label={t('search.close')} className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-text">
+            <button type="button" onClick={onClose} aria-label={t('search.close')} className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
               <X size={18} aria-hidden />
             </button>
           </Tooltip>
@@ -1045,7 +1045,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                     toggleChip(c)
                     inputRef.current?.focus()
                   }}
-                  className={clsx('inline-flex shrink-0 items-center gap-1 rounded-full border px-3 text-xs max-md:h-11 max-md:px-2.5 md:h-7', on ? 'border-accent bg-accent/10 font-medium text-accent-text' : 'border-line text-muted hover:bg-hover hover:text-text')}
+                  className={clsx('inline-flex shrink-0 items-center gap-1 rounded-full border px-3 text-xs max-md:h-11 max-md:px-2.5 md:h-7', on ? 'border-accent bg-accent/10 font-medium text-accent-text' : 'border-line text-muted hover:bg-hover hover:text-ink')}
                 >
                   {/* the tick on a computer only: three chips fit a 390 px phone without it (on: the colour says so) */}
                   {on && <Check size={13} aria-hidden className="max-md:hidden" />}
@@ -1060,7 +1060,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           {phone ? (
             // a phone: the seven types do not fit a row; the chosen one, and a sheet with all of them
             <div className="px-3 pb-2">
-              <button ref={typeButton} type="button" aria-haspopup="menu" aria-label={`${t('search.types')}: ${t(TAB_LABEL[tab])}`} onClick={() => setTypeAsk((n) => n + 1)} className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-text hover:bg-hover" data-testid="search-type">
+              <button ref={typeButton} type="button" aria-haspopup="menu" aria-label={`${t('search.types')}: ${t(TAB_LABEL[tab])}`} onClick={() => setTypeAsk((n) => n + 1)} className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-ink hover:bg-hover" data-testid="search-type">
                 {t(TAB_LABEL[tab])}
                 <ChevronDown size={16} className="text-faint" aria-hidden />
               </button>
@@ -1088,7 +1088,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                   setTab(x)
                   inputRef.current?.focus()
                 }}
-                className={clsx('shrink-0 rounded-lg px-3 py-1.5 text-sm', tab === x ? 'bg-hover font-medium text-text' : 'text-muted hover:text-text')}
+                className={clsx('shrink-0 rounded-lg px-3 py-1.5 text-sm', tab === x ? 'bg-hover font-medium text-ink' : 'text-muted hover:text-ink')}
               >
                 {t(TAB_LABEL[x])}
               </button>
@@ -1197,7 +1197,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                         <span
                           role="presentation"
                           data-testid="search-row-more"
-                          className={clsx('grid shrink-0 place-items-center rounded-md text-muted hover:bg-surface hover:text-text', phone ? 'size-11' : 'size-6')}
+                          className={clsx('grid shrink-0 place-items-center rounded-md text-muted hover:bg-surface hover:text-ink', phone ? 'size-11' : 'size-6')}
                           onClick={(e) => {
                             e.stopPropagation()
                             if (phone) openSheet(r)
@@ -1224,7 +1224,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           {!shownSections.length && loading && <p className="px-3 py-8 text-center text-sm text-faint">…</p>}
         </div>
         {menu?.row.chat && (
-          <div role="menu" aria-label={t('search.rowActions')} data-testid="search-row-menu" className="absolute right-6 z-10 w-44 rounded-xl border border-line bg-surface p-1 shadow-xl" style={{ top: menu.top }}>
+          <div role="menu" aria-label={t('search.rowActions')} data-testid="search-row-menu" className="absolute right-6 z-10 w-44 rounded-xl border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" style={{ top: menu.top }}>
             {rowItems(menu.row.chat, (fn) => () => void fn()).map((m, i) => (
               <button
                 key={m.label}

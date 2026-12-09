@@ -503,7 +503,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
         <FormRun run={run} sending={!!m.local} />
       ) : (
         m.content && (
-          <div className={clsx('max-w-[85%] min-w-0 rounded-3xl bg-subtle px-4 py-2.5 text-reading leading-7 max-md:leading-reading sm:max-w-[80%]', m.local && 'opacity-70')} data-testid="user-text">
+          <div className={clsx('max-w-[85%] min-w-0 rounded-[1.125rem] bg-bubble px-3.5 py-2.5 text-reading leading-reading sm:max-w-[80%]', m.local && 'opacity-70')} data-testid="user-text">
             <UserText content={m.content} clamp={!open} quotes={sideChat} />
             {long && (
               <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-xs font-medium text-muted select-none hover:text-ink">
@@ -1094,7 +1094,7 @@ function RetryWithModel({ m, busy, retryWith, onPick }: { m: ViewMessage; busy: 
         {t('chat.retryOtherModel')} <ChevronDown size={13} aria-hidden />
       </Button>
       {open && (
-        <ul ref={list} role="listbox" aria-label={t('chat.retryOtherModel')} style={fit.style} data-side={fit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-ink shadow-lg" onMouseLeave={() => setOpen(false)}>
+        <ul ref={list} role="listbox" aria-label={t('chat.retryOtherModel')} style={fit.style} data-side={fit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line-soft bg-surface p-1 text-ink shadow-pop animate-pop-in" onMouseLeave={() => setOpen(false)}>
           <EngineOptions
             engines={retryWith.engines}
             models={retryWith.models}

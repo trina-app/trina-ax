@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // Pictures of the intro deck's slides on the server (docs/DECISIONS.md "D2", round 2): typst, run exactly as for the
 // PDF (files.ts: in its isolation, in a work folder of its own, with the bundled Pretendard and nothing outside the
 // folder readable), writes PNG pages instead of a PDF. Used for the review (review.ts: every slide, and the same slide
@@ -8,14 +10,13 @@
 // Where typst or the fonts are missing every function answers null and the caller goes on without pictures.
 import fs from 'node:fs'
 import path from 'node:path'
-import { bundledFontDir, which } from '../config'
-import type { Logger } from '../log'
-import { typstJobs } from '../system/limits'
-import { makeWorkDir, readOutput, runIsolated } from '../tools/isolate'
-import { imageSize } from '../uploads/image'
-import { pretendardDir } from './files'
-import type { DeckLook } from './theme'
-import { SLIDE_H, SLIDE_W, type DeckOut, type SlideOut } from './layout'
+import { bundledFontDir, which } from '../../config'
+import type { Logger } from '../../log'
+import { typstJobs } from '../../system/limits'
+import { makeWorkDir, readOutput, runIsolated } from '../../tools/isolate'
+import { imageSize } from '../../uploads/image'
+import { SLIDE_H, SLIDE_W, type Page } from './display'
+import { pretendardDir } from './fonts'
 import { decodePng, type Rgba } from './png'
 import { extOf } from './pptx'
 import { buildTypst, type TypstOptions } from './typst'
@@ -61,21 +62,18 @@ export interface RenderOptions extends TypstOptions {
   ppi?: number
   /** also every slide without its text items (the ground under the type, for the review) */
   ground?: boolean
-  /** the deck's look, when the typst source needs it */
-  look?: DeckLook
   log?: Pick<Logger, 'warn'>
 }
 
 /** The slides as PNG pictures from one typst run (the same source as the PDF), and with `ground` the same slides with
  * every text item left out. `ms`: the whole run. Null where typst or the fonts are missing, or the compile failed. */
-export async function renderSlidePngs(slides: SlideOut[], o: RenderOptions): Promise<{ full: Uint8Array[]; ground: Uint8Array[] | null; ms: number } | null> {
+export async function renderSlidePngs(slides: readonly Page[], o: RenderOptions): Promise<{ full: Uint8Array[]; ground: Uint8Array[] | null; ms: number } | null> {
   if (!slides.length || !renderAvailable()) return null
   const started = performance.now()
   const pages = o.ground ? [...slides, ...slides.map((s) => ({ ...s, items: s.items.filter((it) => it.t !== 'text') }))] : slides
-  const { ppi, ground, look, log, ...typst } = o
-  const deck: DeckOut = { look: look as DeckLook, slides: pages, problems: [], typeOnly: [] }
+  const { ppi, ground, log, ...typst } = o
   let t: { source: string; files: [string, Uint8Array][] }
-  try { t = buildTypst(deck, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
+  try { t = buildTypst({ slides: pages }, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
   const pngs = await typstPngs(t.source, t.files, pages.length, { ppi: ppi ?? 72, what: 'slide', log })
   if (!pngs) return null
   return { full: pngs.slice(0, slides.length), ground: ground ? pngs.slice(slides.length) : null, ms: Math.round(performance.now() - started) }

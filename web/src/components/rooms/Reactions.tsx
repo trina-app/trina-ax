@@ -132,7 +132,7 @@ export function ReactionPicker({ m, roomId, className, buttonClassName, below = 
         </button>
       </Tooltip>
       {open && (
-        <div className={clsx('absolute right-0 z-30 rounded-xl border border-line bg-surface p-1 shadow-lg', down ? 'top-full mt-1' : 'bottom-full mb-1')}>
+        <div className={clsx('absolute right-0 z-30 rounded-xl border border-line-soft bg-surface p-1 shadow-pop animate-pop-in', down ? 'top-full mt-1' : 'bottom-full mb-1')}>
           <ReactionStrip
             emoji={STRIP_REACTIONS_COMPUTER}
             mine={mine}
@@ -210,7 +210,7 @@ function Chip({ roomId, messageId, r }: { roomId: string; messageId: string; r: 
       <span
         role="tooltip"
         className={clsx(
-          'pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-max max-w-64 rounded-md bg-ink px-2 py-1 text-xs break-words text-surface shadow-lg',
+          'pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-max max-w-64 rounded-md border border-line-soft bg-surface px-2 py-1 text-nano font-medium break-words text-ink shadow-pop',
           who ? 'block' : 'hidden pointer-fine:group-hover/chip:block',
         )}
         data-testid="reaction-who"

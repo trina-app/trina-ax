@@ -135,7 +135,7 @@ function HistorySection({ section, rows, row, filtered }: { section: NavFolder; 
         </button>
       )}
       {/* a phone: the words only (Add chats is in the section's "⋯"), so an empty section takes one line (UX review 4) */}
-      {!rows.length && !left && <SectionEmpty section={section} addOnPhone={false} />}
+      {!rows.length && !left && <SectionEmpty section={section} addOnPhone={false} quiet />}
     </PanelSection>
   )
 }
