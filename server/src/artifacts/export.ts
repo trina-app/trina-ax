@@ -2,11 +2,12 @@
 // docs/decisions/20261209-artifacts-export.md). Built on the server from the version's checked content, never from the
 // browser's HTML, by the exporter of its template's kind:
 //   slides on the engine    PowerPoint (engine/pptx.ts: native tables and charts, Pretendard embedded, EMBED_FONTS)
-//                           PDF (engine/typst.ts compiled in tools/isolate.ts: no network, nothing outside its work
-//                           folder and the fonts readable, a time and a memory cap)
-//   a print renderer        PDF from the server's headless print (files/html-pdf.ts: scripts off, or only the
-//                           renderer's own files from /_print/ with a "laid out" selector to wait for: PrintRenderer.pdf)
-//   a Word writer           Word (documents: the template's own writer; none ships yet)
+//                           PDF (engine/typst.ts)
+//   a print renderer        PDF from its typst source (PrintRenderer.typst: documents, dashboards)
+//   a Word writer           Word (documents: the template's own writer, ArtifactTemplate.word)
+// Every PDF is compiled by one runner (compileTypst: tools/isolate.ts, no network, nothing outside its work folder and
+// the fonts readable, a time and a memory cap). No artifact goes through the headless-browser print, which runs with
+// scripts off and stays so.
 // The caller opens the artifact as themselves first (http.ts open: the viewer's read check, a version only as the
 // versions list shows it). Pictures are looked at with the requester's own rights (pictureView: the read check, not on
 // the download-only list) and read in the build by their bytes' full signature (engine/pptx.ts extOf), only while they
@@ -29,7 +30,7 @@ import { audit } from '../admin/audit'
 import { bundledFontDir, which } from '../config'
 import type { AppContext } from '../context'
 import { readRegular } from '../files/store'
-import { findPdfBrowser, htmlPdfUnavailable, HtmlPdfError, renderHtmlPdf, renderSlot, serverFontDirs } from '../files/html-pdf'
+import { HtmlPdfError, renderSlot } from '../files/html-pdf'
 import { HttpError } from '../http/errors'
 import { authorize } from '../policy/authorize'
 import type { Principal } from '../policy/access'
@@ -40,7 +41,8 @@ import { flat, type ImageItem, type Item, type Rendered } from './engine/display
 import { pretendardDir } from './engine/fonts'
 import { buildPptx, extOf } from './engine/pptx'
 import { rasterizeSvg, renderAvailable } from './engine/raster'
-import { buildTypst } from './engine/typst'
+import { buildTypst, type TypstDoc } from './engine/typst'
+import type { BrandTokens } from './engine/template'
 import type { ArtifactKind, ArtifactTemplate, SlidesContent } from './model'
 import { fileTitle, versionKept, versionsOf, docRow, type Opened } from './store'
 
@@ -77,7 +79,8 @@ export function exportFormats(t: ArtifactTemplate | null, kind: ArtifactKind): A
     out.push('pptx')
     if (renderAvailable()) out.push('pdf')
   }
-  if (kind !== 'slides' && t.print && !htmlPdfUnavailable()) out.push('pdf')
+  // every PDF is typst's: a document or dashboard needs its template's typst source (PrintRenderer.typst)
+  if (kind !== 'slides' && t.print?.typst && renderAvailable()) out.push('pdf')
   if (kind === 'document' && t.word) out.push('docx')
   return out
 }
@@ -200,29 +203,39 @@ function queueError(e: unknown): unknown {
 }
 
 // ── builders ───────────────────────────────────────────────────────────────────────────────────────────────────
-interface BuildInput { ctx: AppContext; opened: Opened; template: ArtifactTemplate; read: (src: string) => Uint8Array | null; lang: Locale; created: string; signal?: AbortSignal }
+/** What every renderer is given. `tokens`: the brand to draw with, the same seam the viewer's pages use (none until the
+ * team's brand kit is wired in: each template's own colours); `read`: the pictures as the requester may use them;
+ * `created`: the version's date, so the same version gives the same file. */
+interface BuildInput { ctx: AppContext; opened: Opened; template: ArtifactTemplate; tokens?: BrandTokens; read: (src: string) => Uint8Array | null; lang: Locale; created: string; signal?: AbortSignal }
+
+const slidesOf = (b: BuildInput) => framePictures(b.template.engine!.layout(b.opened.file.content as SlidesContent, b.tokens ? { tokens: b.tokens } : undefined), b.read)
 
 async function buildSlidesPptx(b: BuildInput): Promise<Uint8Array> {
-  const out = framePictures(b.template.engine!.layout(b.opened.file.content as SlidesContent), b.read)
+  const out = slidesOf(b)
   const accents = new Map<string, Uint8Array | null>()
   for (const s of out.slides) for (const it of flat(s.items)) if (it.t === 'svg' && !accents.has(it.svg)) accents.set(it.svg, await rasterizeSvg(it.svg, 1200))
   return buildPptx(out, { title: b.opened.file.title, lang: b.lang, read: b.read, fonts: pretendardDir(), created: b.created, svgPng: (svg) => accents.get(svg) ?? null })
 }
 
-async function buildSlidesPdf(b: BuildInput): Promise<Uint8Array> {
+/** One typst document to a PDF: its files in a fresh work folder, compiled in tools/isolate.ts (no network, only the work
+ * folder and the fonts readable) with the bundled fonts, TYPST_TIMEOUT_MS, TYPST_RSS_MIB and 512 MiB of work files; the
+ * request's signal stops it. Every artifact PDF goes through here (slides, documents, dashboards). */
+async function compileTypst(b: BuildInput, t: TypstDoc): Promise<Uint8Array> {
   const typst = typstBin(), fonts = pretendardDir()
   if (!typst || !fonts) throw new HttpError('not_found', undefined, { params: { reason: 'no_export' } })
-  const out = framePictures(b.template.engine!.layout(b.opened.file.content as SlidesContent), b.read)
-  const t = buildTypst(out, { title: b.opened.file.title, lang: b.lang, read: b.read })
   const work = makeWorkDir(path.join(b.ctx.engineConfig.dataDir, 'work'))
   try {
-    for (const [name, bytes] of t.files) fs.writeFileSync(path.join(work, name), bytes, { flag: 'wx', mode: 0o600 })
-    fs.writeFileSync(path.join(work, 'deck.typ'), t.source, { flag: 'wx', mode: 0o600 })
+    for (const [name, bytes] of t.files) {
+      // the renderer names its files; never a path out of the work folder
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)) throw new HtmlPdfError('browser', 'a typst file name is not plain')
+      fs.writeFileSync(path.join(work, name), bytes, { flag: 'wx', mode: 0o600 })
+    }
+    fs.writeFileSync(path.join(work, 'main.typ'), t.source, { flag: 'wx', mode: 0o600 })
     const extra = bundledFontDir()
     const fontArgs = ['--font-path', fonts, ...(extra && extra !== fonts ? ['--font-path', extra] : [])]
     const jobs = typstJobs()
     const res = await runIsolated({
-      cmd: typst, args: ['compile', ...(jobs ? ['--jobs', String(jobs)] : []), ...fontArgs, '--root', work, 'deck.typ', 'out.pdf'],
+      cmd: typst, args: ['compile', ...(jobs ? ['--jobs', String(jobs)] : []), ...fontArgs, '--root', work, 'main.typ', 'out.pdf'],
       workDir: work, readPaths: [fonts, ...(extra && extra !== fonts ? [extra] : [])], timeoutMs: TYPST_TIMEOUT_MS, maxRssMiB: TYPST_RSS_MIB,
       maxWorkBytes: 512 * 1024 * 1024, signal: b.signal,
     })
@@ -234,24 +247,14 @@ async function buildSlidesPdf(b: BuildInput): Promise<Uint8Array> {
   } finally { fs.rmSync(work, { recursive: true, force: true }) }
 }
 
-async function buildPrintPdf(b: BuildInput): Promise<Uint8Array> {
-  const browser = findPdfBrowser()
-  if (!browser) throw new HttpError('not_found', undefined, { params: { reason: 'no_export' } })
-  const print = b.template.print!
-  const html = print.html(b.opened.file.content, { lang: b.lang, title: b.opened.file.title })
-  const scripts = print.pdf?.scripts?.()
-  const r = await renderHtmlPdf({
-    // the template's own page: its scripts (Paged.js) from /_print/ only, and its "laid out" mark waited for
-    ...(print.pdf ? { trusted: { ...(scripts ? { scripts } : {}), ...(print.pdf.ready ? { ready: print.pdf.ready } : {}) } } : {}),
-    browser, html: Buffer.from(html, 'utf8'), page: b.opened.doc.path, workBase: b.ctx.engineConfig.dataDir, fonts: serverFontDirs(), signal: b.signal,
-    // a picture the page names: as the requester reads it (the same reader as the other exports); nothing else
-    asset: (p) => { const bytes = b.read(p); return bytes ? Buffer.from(bytes) : null },
-  })
-  return new Uint8Array(r.pdf)
-}
+const buildSlidesPdf = (b: BuildInput) => compileTypst(b, buildTypst(slidesOf(b), { title: b.opened.file.title, lang: b.lang, read: b.read }))
+
+/** A document's or a dashboard's PDF: its template's typst source (PrintRenderer.typst), the same runner as the slides'.
+ * (No artifact is printed by the headless browser: that path runs with scripts off and stays so.) */
+const buildPrintPdf = (b: BuildInput) => compileTypst(b, b.template.print!.typst!(b.opened.file.content, { ...(b.tokens ? { tokens: b.tokens } : {}), lang: b.lang, title: b.opened.file.title, read: b.read }))
 
 async function buildWord(b: BuildInput): Promise<Uint8Array> {
-  return await b.template.word!.docx(b.opened.file.content, { lang: b.lang, title: b.opened.file.title, read: b.read })
+  return await b.template.word!.docx(b.opened.file.content, { ...(b.tokens ? { tokens: b.tokens } : {}), lang: b.lang, title: b.opened.file.title, read: b.read, created: b.created })
 }
 
 function builder(t: ArtifactTemplate, format: ArtifactDocExport): (b: BuildInput) => Promise<Uint8Array> {

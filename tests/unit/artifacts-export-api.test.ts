@@ -38,6 +38,22 @@ const PICS: ArtifactTemplate = {
   },
 }
 
+/** A dashboard whose PDF is typst's (PrintRenderer.typst): two pages, its title on the first. */
+const BOARD_PDF: ArtifactTemplate = {
+  id: 'TBP', version: 1, kind: 'dashboard', name: { en: 'Typst board', ko: '타입스트 보드' }, use: 'tests only',
+  layouts: { kpi: { slots: { label: { t: 'text', max: 30 }, value: { t: 'number' } } } },
+  print: {
+    html: () => '<p>board</p>',
+    typst: (_c, o) => ({ source: `#set page(width: 400pt, height: 300pt)\n#text(${JSON.stringify(o.title)})\n#pagebreak()\nsecond`, files: [] }),
+  },
+}
+/** A document with a Word writer: it records what it was given. */
+const wordCalls: { title: string; created?: string; lang: string; read: boolean }[] = []
+const DOC_WORD: ArtifactTemplate = {
+  id: 'TDW', version: 1, kind: 'document', name: { en: 'Word doc', ko: '워드 문서' }, use: 'tests only', layouts: {},
+  word: { docx: (_c, o) => { wordCalls.push({ title: o.title, created: o.created, lang: o.lang, read: typeof o.read === 'function' }); return new TextEncoder().encode('PK fake docx') } },
+}
+
 let A: CApp
 let mine = '', atlas = '', falcon = '', pics = '', odd = '', doc = ''
 const projectChat = (user: Person, project: string) => { const c = A.chat(user); A.ctx.db.query('UPDATE chats SET project_id = ? WHERE id = ?').run(project, c); return c }
@@ -56,6 +72,7 @@ beforeAll(async () => {
   useTestTemplates()
   registerBuiltInTemplates()
   if (!artifactTemplate('TP')) registerArtifactTemplate(PICS)
+  for (const t of [BOARD_PDF, DOC_WORD]) if (!artifactTemplate(t.id)) registerArtifactTemplate(t)
   A.ctx.db.query("INSERT INTO group_members VALUES ('finance', 'dana')").run()
   A.ctx.db.query("INSERT INTO projects (id, name, folder_path, created_by) VALUES ('p-atlas', 'Atlas', 'projects/atlas', 'bob')").run()
   A.ctx.db.query("INSERT INTO projects (id, name, folder_path, created_by) VALUES ('p-falcon', 'Falcon', 'projects/falcon', 'alice')").run()
@@ -85,7 +102,7 @@ beforeAll(async () => {
   odd = (await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: '../../etc/passwd report', content: deck('en'), chatId: null })).doc.id
   doc = (await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_DOC, title: 'Plain report', content: { meta: { title: 'Plain report' }, blocks: [{ t: 'para', text: 'hello' }] } as never, chatId: null })).doc.id
 })
-afterAll(async () => { unregisterArtifactTemplate('TP'); dropTestTemplates(); await A.close() })
+afterAll(async () => { for (const id of ['TP', 'TBP', 'TDW']) unregisterArtifactTemplate(id); dropTestTemplates(); await A.close() })
 
 const url = (id: string, format: string, version?: number) => `/api/artifact-docs/${id}/export/${format}${version ? `?version=${version}` : ''}`
 const dl = async (id: string, format: string, as: Person, o: { version?: number; headers?: Record<string, string>; signal?: AbortSignal } = {}) => {
@@ -157,6 +174,32 @@ describe('the PDF', () => {
     expect(Buffer.from(bytes.subarray(0, 5)).toString()).toBe('%PDF-')
     expect(pdfPageCount(Buffer.from(bytes))).toBe(8)
     if (process.env.ARTIFACT_SHOTS) fs.writeFileSync(path.join(process.env.ARTIFACT_SHOTS, 'export-s1.pdf'), bytes)
+  })
+})
+
+describe('documents and dashboards', () => {
+  test.skipIf(!renderAvailable())("a dashboard's PDF comes from its template's typst source, through the same runner", async () => {
+    const id = (await createDoc(A.ctx, A.toolCtx('alice'), { template: BOARD_PDF, title: 'KPI 보드', content: { tiles: [] } as never, chatId: null })).doc.id
+    const m = await A.json(`/api/artifact-docs/${id}`, { as: 'alice' })
+    expect(m.body.exports).toEqual(['pdf'])
+    const { res, bytes } = await dl(id, 'pdf', 'alice')
+    expect(res.status).toBe(200)
+    expect(filename(res)).toBe('KPI 보드 v1.pdf')
+    expect(pdfPageCount(Buffer.from(bytes))).toBe(2)
+  })
+
+  test("a document's Word file: its template's writer, given the version's date, the title, the language and the pictures", async () => {
+    const id = (await createDoc(A.ctx, A.toolCtx('alice'), { template: DOC_WORD, title: '주간 보고서', content: { meta: { title: '주간 보고서' }, blocks: [] } as never, chatId: null })).doc.id
+    const m = await A.json(`/api/artifact-docs/${id}`, { as: 'alice' })
+    expect(m.body.exports).toEqual(['docx'])
+    const { res } = await dl(id, 'docx', 'alice')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('wordprocessingml')
+    expect(filename(res)).toBe('주간 보고서 v1.docx')
+    const created = (A.ctx.db.query('SELECT created_at FROM artifact_doc_versions WHERE doc_id = ? AND version = 1').get(id) as { created_at: string }).created_at
+    expect(wordCalls.at(-1)).toEqual({ title: '주간 보고서', created, lang: 'en', read: true })
+    // no PDF without a typst source: the headless print is never used for an artifact
+    expect((await dl(id, 'pdf', 'alice')).res.status).toBe(404)
   })
 })
 

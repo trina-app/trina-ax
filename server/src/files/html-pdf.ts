@@ -407,23 +407,6 @@ export interface HtmlPdfRequest {
   workBase: string
   signal?: AbortSignal
   limits?: Partial<HtmlPdfLimits>
-  /** A page the server drew itself from checked content (an artifact's print renderer, artifacts/export.ts), never a
-   * team file:
-   * - `scripts`: the renderer's own script files by name (`paged.js`), served only at ORIGIN/_print/<name>; the page's
-   *   CSP then allows exactly those addresses, and scripts run for this print only. Content cannot add one: the page's
-   *   markup is the server's, every string in it escaped.
-   * - `ready`: a selector that matches once the page has laid itself out (Paged.js: `html[data-paged="done"]`). The
-   *   print waits for it, looked up through the DevTools DOM (no script of ours in the page), at most `timeoutMs`
-   *   (default 30 s), then fails with 'timeout'. */
-  trusted?: { scripts?: Record<string, Uint8Array>; ready?: { selector: string; timeoutMs?: number } }
-}
-/** Where a trusted page's own scripts are served (HtmlPdfRequest.trusted.scripts). */
-export const PRINT_SCRIPTS_PATH = '_print/'
-const PRINT_SCRIPT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}\.js$/
-/** The CSP of a trusted page with scripts: PAGE_CSP with script-src only the named files. */
-export function trustedPageCsp(names: readonly string[]): string {
-  const src = names.filter((n) => PRINT_SCRIPT_NAME.test(n)).map((n) => `${ORIGIN}/${PRINT_SCRIPTS_PATH}${n}`)
-  return PAGE_CSP.replace("script-src 'none'", src.length ? `script-src ${src.join(' ')}` : "script-src 'none'")
 }
 export interface HtmlPdfResult {
   pdf: Buffer
@@ -559,7 +542,7 @@ async function printIn(work: string, req: HtmlPdfRequest, L: HtmlPdfLimits): Pro
   // than one read of the PDF stream (1 MiB in base64) needs.
   const maxMessage = Math.max(8 * 1024 * 1024, 2 * L.maxHtmlBytes + 4 * 1024 * 1024)
   const { value, usage } = await runBrowser(work, {
-    browser: req.browser, fonts: req.fonts, signal: req.signal, limits: L, maxMessage, scripts: trustedScripts(req).length > 0, noIsolationTestPrint: noIsolationTestPrint(),
+    browser: req.browser, fonts: req.fonts, signal: req.signal, limits: L, maxMessage, scripts: false, noIsolationTestPrint: noIsolationTestPrint(),
     tooLarge: () => new HtmlPdfError('protocol', `the browser sent a message larger than ${Math.round(maxMessage / 1024 / 1024)} MB; the page is too large to print`),
     timeoutText: `printing took longer than ${Math.round(L.timeoutMs / 1000)} s`, memoryText: 'the page needs too much memory to print',
   }, (c, race) => printPage(c, race, req, L, started))
@@ -708,13 +691,8 @@ export async function runBrowser<T>(work: string, o: BrowserRun, body: (cdp: Cdp
 export const BROWSER_SHELL = 'exec "$0" "$@" 3<&0 4>&1 0</dev/null 1>/dev/null'
 
 /** The page through the browser and back as a PDF; `race` ends with the render's failure (time, memory, abort). */
-/** the trusted page's script names that may be served (HtmlPdfRequest.trusted.scripts) */
-const trustedScripts = (req: HtmlPdfRequest) => Object.keys(req.trusted?.scripts ?? {}).filter((n) => PRINT_SCRIPT_NAME.test(n))
-
 async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: HtmlPdfRequest, L: HtmlPdfLimits, started: number): Promise<HtmlPdfResult> {
   const pageUrl = `${ORIGIN}/${encodePath(req.page)}`
-  const scriptNames = trustedScripts(req)
-  const pageCsp = scriptNames.length ? trustedPageCsp(scriptNames) : PAGE_CSP
   /** each team file once (base64), whatever address it was asked by */
   const assets = new Map<string, { b64: string; mime: string } | null>()
   const loading = new Map<string, Promise<{ b64: string; mime: string } | null>>()
@@ -764,13 +742,6 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
         if (e.resourceType === 'Image' && requests <= L.maxRequests) return fulfill('image/svg+xml', PLACEHOLDER_B64, PLACEHOLDER_SVG.length)
         return cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: e.resourceType === 'Document' ? 'Aborted' : 'BlockedByClient' }, sid)
       }
-      // a trusted page's own script (HtmlPdfRequest.trusted.scripts), only as a script and only by its exact address
-      if (url.startsWith(`${ORIGIN}/${PRINT_SCRIPTS_PATH}`)) {
-        const name = url.slice(`${ORIGIN}/${PRINT_SCRIPTS_PATH}`.length)
-        const body = scriptNames.includes(name) ? req.trusted!.scripts![name] : undefined
-        if (!body || e.resourceType !== 'Script' || e.request.method !== 'GET' || ++requests > L.maxRequests) return refuse()
-        return fulfill('text/javascript; charset=utf-8', Buffer.from(body).toString('base64'), body.length, [{ name: 'Cache-Control', value: 'no-store' }])
-      }
       const team = teamPathOf(url)
       // Chromium asks for /favicon.ico by itself: no reference of the page, not counted or reported
       if (e.resourceType === 'Other' && team === 'favicon.ico') return cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' }, sid)
@@ -781,7 +752,7 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
         // once: a meta refresh to itself or a frame of itself gets nothing (no reload loop, no page in a page)
         if (pageServed) return refuse()
         pageServed = true
-        return fulfill(charset ? 'text/html' : 'text/html; charset=utf-8', html.toString('base64'), html.length, [{ name: 'Content-Security-Policy', value: pageCsp }, { name: 'Cache-Control', value: 'no-store' }])
+        return fulfill(charset ? 'text/html' : 'text/html; charset=utf-8', html.toString('base64'), html.length, [{ name: 'Content-Security-Policy', value: PAGE_CSP }, { name: 'Cache-Control', value: 'no-store' }])
       }
       // a team file only as a picture, a stylesheet or a font (never in a frame)
       const mime = assetMime(team)
@@ -816,7 +787,7 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
   await s('Page.setLifecycleEventsEnabled', { enabled: true })
   // only to hear what the CSP stopped: no copies of the page's files kept for the protocol
   await s('Network.enable', { maxTotalBufferSize: 64 * 1024, maxResourceBufferSize: 16 * 1024 })
-  await s('Emulation.setScriptExecutionDisabled', { value: scriptNames.length === 0 })
+  await s('Emulation.setScriptExecutionDisabled', { value: true })
   // laid out for print from the start, so the fonts and pictures print media needs are loaded before printing
   await s('Emulation.setEmulatedMedia', { media: 'print' })
   await s('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] })
@@ -827,17 +798,6 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
   while (!has('load')) await race(wait(25))
   const idleBy = Date.now() + 5_000
   while (!has('networkIdle') && Date.now() < idleBy) await race(wait(25))
-  // a trusted page that lays itself out (Paged.js): its "done" mark, looked up through the DOM domain
-  if (req.trusted?.ready) {
-    const by = Date.now() + (req.trusted.ready.timeoutMs ?? 30_000)
-    for (;;) {
-      const doc = await s('DOM.getDocument', { depth: 0 }) as { root: { nodeId: number } }
-      const hit = await s('DOM.querySelector', { nodeId: doc.root.nodeId, selector: req.trusted.ready.selector }).catch(() => ({ nodeId: 0 })) as { nodeId: number }
-      if (hit.nodeId) break
-      if (Date.now() > by) throw new HtmlPdfError('timeout', 'the page did not finish laying itself out')
-      await race(wait(50))
-    }
-  }
   for (const id of stoppedEarly) { const u = urls.get(id); if (u) block(u) }
   // the PDF as a stream (a temporary file in the work folder, whose size the watch above bounds), read 1 MiB at a time
   // and refused past its size limit: never the whole PDF in one message

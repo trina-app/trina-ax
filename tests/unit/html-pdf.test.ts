@@ -10,7 +10,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   _queueForTest, assetMime, browserArgs, BROWSER_SHELL, findPdfBrowser, HtmlPdfError, htmlPdfUnavailable, ORIGIN, PAGE_CSP, pdfPageCount, PINNED_BROWSER,
-  QUEUE_MAX, renderHtmlPdf, trustedPageCsp, RENDER_PARALLEL, renderParallel, renderSlot, serverFontDirs, teamPathOf, trustedBrowser, type HtmlPdfRequest,
+  QUEUE_MAX, renderHtmlPdf, RENDER_PARALLEL, renderParallel, renderSlot, serverFontDirs, teamPathOf, trustedBrowser, type HtmlPdfRequest,
 } from '../../server/src/files/html-pdf'
 import { makePagedPdf } from '../lib/pdf'
 import { BROWSER_MACH_SERVICES, browserProfileRules, isolation, sandboxProfile } from '../../server/src/tools/isolate'
@@ -620,40 +620,5 @@ describe('parts', () => {
     a2r(); c1r()
     await Promise.all(fill)
     expect(_queueForTest()).toEqual({ running: 0, waiting: 0 })
-  })
-})
-
-// A page the server drew itself (an artifact's print renderer, artifacts/export.ts PrintRenderer.pdf): its own scripts
-// from /_print/ only, by exact name, and a "laid out" selector the print waits for (Paged.js: html[data-paged="done"]).
-describe('a trusted page (artifact prints)', () => {
-  test('its CSP allows exactly the named script files', () => {
-    const csp = trustedPageCsp(['paged.js', '../x.js', 'a b.js'])
-    expect(csp).toContain(`script-src ${ORIGIN}/_print/paged.js;`)
-    expect(csp).not.toContain('x.js')
-    expect(csp).not.toContain("'unsafe-inline'; script")
-    expect(trustedPageCsp([])).toContain("script-src 'none'")
-  })
-
-  renders('the print waits for the mark its own script sets; another script, an inline one and a team file never run', async () => {
-    const paged = Buffer.from(`setTimeout(() => { document.querySelector('h1').textContent = 'LAID OUT'; document.documentElement.dataset.paged = 'done' }, 300)`)
-    const html = `<!doctype html><html><head><script src="${ORIGIN}/_print/paged.js"></script><script src="${ORIGIN}/_print/other.js"></script><script src="${ORIGIN}/sales/evil.js"></script><script>document.title='INLINE'</script></head><body><h1>WAITING</h1><p id="t"></p></body></html>`
-    const asked: string[] = []
-    const r = await render(html, { trusted: { scripts: { 'paged.js': paged }, ready: { selector: 'html[data-paged="done"]', timeoutMs: 10_000 } }, asset: (p) => { asked.push(p); return null } })
-    expect(r.pages).toBe(1)
-    const text = pdfText(r.pdf)
-    if (text !== null) { expect(text).toContain('LAID OUT'); expect(text).not.toContain('WAITING') }
-    expect(asked).toEqual([])
-    expect(r.blocked.some((b) => b.includes('other.js'))).toBe(true)
-  })
-
-  renders('a mark that never comes: the print fails with timeout', async () => {
-    const e = await render('<p>never</p>', { trusted: { ready: { selector: 'html[data-paged="done"]', timeoutMs: 600 } } }).then(() => null, (x) => x as HtmlPdfError)
-    expect(e?.code).toBe('timeout')
-  })
-
-  renders('without trusted scripts a page script still never runs', async () => {
-    const r = await render(`<html><body><h1>STATIC</h1><script>document.querySelector('h1').textContent='RAN'</script></body></html>`)
-    const text = pdfText(r.pdf)
-    if (text !== null) { expect(text).toContain('STATIC'); expect(text).not.toContain('RAN') }
   })
 })

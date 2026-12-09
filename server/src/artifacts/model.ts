@@ -14,6 +14,7 @@ import type { Locale } from '@mycel/shared/api'
 import type { Rendered } from './engine/display'
 import type { BrandTokens, Template as EngineTemplate } from './engine/template'
 import type { RoleName } from './engine/text'
+import type { TypstDoc } from './engine/typst'
 
 export type ArtifactKind = 'slides' | 'document' | 'dashboard'
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['slides', 'document', 'dashboard']
@@ -62,17 +63,16 @@ export interface Layout { slots: Record<string, Slot> }
 export interface PrintRenderer<C extends ArtifactContent = ArtifactContent> {
   /** the page as static HTML (no script), A4 for documents, a 12-column grid for dashboards */
   html(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string }): string
-  /** The PDF download (artifacts/export.ts, the server's headless print): the renderer's own script files by name, which
-   * the page loads from `/_print/<name>` (Paged.js for page boxes, running headers and page numbers), and the selector
-   * that matches once the page has laid itself out, which the print waits for (`html[data-paged="done"]`). None: the page
-   * prints as it is, with scripts off. */
-  pdf?: { scripts?: () => Record<string, Uint8Array>; ready?: { selector: string; timeoutMs?: number } }
+  /** The PDF download (artifacts/export.ts): typst source and its files, compiled in the same isolation and limits as
+   * the slides' PDF. Every artifact PDF is typst's: the headless-browser print runs with scripts off and is not used for
+   * artifacts. None: no PDF download. */
+  typst?(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read?: (src: string) => Uint8Array | null }): TypstDoc
 }
 
 /** A document template's Word writer (docs/design/artifacts.md §8: `docx`, D1 brings the first): the .docx bytes of
  * checked content. Offered as a download (artifacts/export.ts) only for a template that has one. */
 export interface DocxWriter<C extends ArtifactContent = ArtifactContent> {
-  docx(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read: (src: string) => Uint8Array | null }): Uint8Array | Promise<Uint8Array>
+  docx(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read: (src: string) => Uint8Array | null; /** the version's date: the same content gives the same file */ created?: string }): Uint8Array | Promise<Uint8Array>
 }
 
 /** A template (§3.3): what the `templates` action lists (name, layouts with their slots and limits, order) and how it

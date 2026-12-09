@@ -24,16 +24,18 @@
     - slides on the engine: PowerPoint from `engine/pptx.ts` (native tables and charts from #1314, Pretendard embedded)
       and PDF from `engine/typst.ts`, compiled in `tools/isolate.ts` with no network, only its work folder and the fonts
       readable, 2 minutes and 1 GiB;
-    - a template with a `print` renderer (documents and dashboards): PDF from the server's headless print
-      (`files/html-pdf.ts`). Scripts are off, unless the renderer names its own files in `print.pdf.scripts`
-      (Paged.js for D1): those are served only at `/_print/<name>`, the page's CSP allows exactly those addresses for
-      that print, and the print waits for `print.pdf.ready` (`html[data-paged="done"]`), looked up through the
-      DevTools DOM, up to its timeout. The page's markup is the server's, every string escaped, so content cannot add a
-      script;
+    - a template whose `print` renderer has a `typst` source (documents and dashboards): PDF from that source,
+      compiled by the same runner and limits as the slides' (`compileTypst`). **Every artifact PDF is typst's.** The
+      server's headless-browser print runs with scripts off and stays so; no artifact kind uses it (D1 in #1318 moves
+      its PDF to typst for that reason);
     - a document template with a `word` writer (`model.ts DocxWriter`): Word. None ships yet; D1 brings the first.
 
-    `meta.exports` lists what this server can build for the artifact (no typst: no PDF of slides), so the menu never
-    offers a line that cannot work. D1 and B1 plug in by giving their template `print` or `word`.
+    Every renderer gets the same inputs: `tokens` (the brand; none until the brand kit is wired in, as for the viewer's
+    pages), `read` (the pictures as the requester may use them), the title and the language, and the Word writer also
+    `created` (the version's date, so the same version gives the same file).
+
+    `meta.exports` lists what this server can build for the artifact (no typst: no PDF), so the menu never offers a line
+    that cannot work. D1 and B1 plug in by giving their template `print.typst` or `word`.
   - **Pictures** are looked at with the requester's own rights (the export is theirs alone): the read check, a plain file
     up to 20 MiB, not on the download-only list. They are read only inside the build, by their full signature
     (`engine/pptx.ts extOf`), and only while they are still the file that was looked at. A picture the requester
@@ -70,7 +72,8 @@
   - Rights: a shared artifact can name a picture that only some of its readers can open. Building with the requester's
     rights, and putting what they could read into the key, keeps the cache from becoming a way around the folder rules.
   - The print queue already gives fair per-person limits and cancellation for heavy work on small boxes.
-- **Left out:** vendoring Paged.js and the Word writer (with D1, which only fills `print.pdf` and `word`), PNG export, export from the chat
+- **Left out:** the documents' and dashboards' typst sources and the Word writer (with D1 and B1, which only fill
+  `print.typst` and `word`), PNG export, export from the chat
   card, a real-PowerPoint check on Windows and a Mac (manual, before release).
 - **Tests:** `tests/unit/artifacts-export-api.test.ts` covers the owner, a project member, a read-only member (can
   download), a non-member and a guest (404), Fetch Metadata, an old version and one no longer kept, a confidential
@@ -79,8 +82,8 @@
   bytes, a picture lost during the wait), the cache per version and per picture set, cancel, the per-person cap, the
   build limit (busy and cancel not counted), the request limit, two tabs (one build, two audit rows), HEAD, the file
   name (RLO, `../`, zero-width, device names, an emoji at the cut), the per-artifact and byte bounds, and pruning.
-  `tests/unit/html-pdf.test.ts` prints a trusted page whose own script sets the mark (another script, an inline one and a
-  team file never run) and one whose mark never comes (timeout). tests/security has the route in the matrix. Web unit: `test/unit/artifact-docs.test.ts`;
+  A test dashboard's PDF comes from its typst source (2 pages); a test document's Word writer gets the version's date,
+  the title, the language and the picture reader, and the document gets no PDF without a typst source. tests/security has the route in the matrix. Web unit: `test/unit/artifact-docs.test.ts`;
   e2e: `test/e2e/artifact-viewer.spec.ts` downloads PowerPoint and PDF from the viewer and shows the busy toast.
 - **No migration.**
 - **Version impact:** minor. A new route and the viewer's Download menu.
