@@ -14,7 +14,8 @@
 // of them (vector.ts: only numbers and checked colours reach it, ids unique per page); the AI's accent is an <img> of
 // its SVG as a data: address, never markup in the page.
 import type { Locale } from '@mycel/shared/api'
-import { SLIDE_H, SLIDE_W, type Fill, type Item, type Page, type Rendered } from './display'
+import { BRAND_FONT_FACES } from '@mycel/shared/brand-tokens'
+import { SLIDE_H, SLIDE_W, flat, type DeckFont, type Drawn, type Fill, type Item, type Page, type Rendered } from './display'
 import { svgInHtml, vectorSvg, withXmlns } from './vector'
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -36,7 +37,7 @@ function fill(f: Fill, ellipse: boolean): string {
   return `background:radial-gradient(${ellipse ? 'ellipse' : 'circle'} closest-side at 50% 50%,${f.radial.stops.map((s) => `${css(s.color)} ${r2(s.at * 100)}%`).join(',')})`
 }
 
-function item(it: Item): string {
+function item(it: Drawn): string {
   if (it.t === 'svg') {
     // the accent (already sanitized and coloured) as a picture: never markup in the page
     const svg = withXmlns(it.svg)
@@ -78,7 +79,7 @@ export function slideMarkup(s: Page, prefix = 's'): string {
     if (inner) parts.push(`<svg class="v" viewBox="0 0 ${SLIDE_W} ${SLIDE_H}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${inner}</svg>`)
     run = []
   }
-  for (const it of s.items) {
+  for (const it of flat(s.items)) {
     if (svgInHtml(it)) {
       // an outlined rect with a gradient: the gradient as before, its outline in the layer above it
       if (it.t === 'rect' && !('solid' in it.fill)) { flush(); parts.push(item(it)) }
@@ -165,6 +166,16 @@ try{document.fonts.ready.then(ready)}catch(e){ready()}setTimeout(ready,1500);
 
 const CHEVRON = (d: string) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
+/** The deck's own family over the page's (artifacts PR 4: the brand kit's font); none for Pretendard, so the intro
+ * deck's page stays exactly as it was. No word-break rule is needed for any face: every line is broken by the fitter
+ * (text.ts, keep-all: only at spaces in Hangul) and placed as its own `white-space: pre` element, so the browser never
+ * wraps it. */
+export function fontStyle(font: DeckFont | undefined): string {
+  if (!font || font === 'pretendard') return ''
+  const f = BRAND_FONT_FACES[font]
+  return f ? `body,html:lang(ja) body,html:lang(zh) body{font-family:${f.css}}` : ''
+}
+
 /** The artifact page: every slide, the pager, the font. */
 export function deckHtml(out: Rendered, o: { fontCss: string; lang: Locale; title: string }): string {
   const t = PAGER[o.lang]
@@ -173,7 +184,7 @@ export function deckHtml(out: Rendered, o: { fontCss: string; lang: Locale; titl
   const slides = out.slides.map((s, k) => `<section class="s${k === 0 ? ' on' : ''}" role="group" aria-roledescription="${esc(t.slide)}" aria-label="${label(s, k)}">${slideMarkup(s, `s${k + 1}`)}</section>`).join('')
   // the strip: one button a slide (the script copies the slide into it when the strip has room)
   const strip = N > 1 ? `<div class="tb" role="group" aria-label="${esc(t.all)}">${out.slides.map((s, k) => `<button type="button" class="th" aria-label="${label(s, k)}" aria-current="${k === 0}"></button>`).join('')}</div>` : ''
-  return `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><link rel="stylesheet" href="${esc(o.fontCss)}"><style>${STYLE}</style></head>`
+  return `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><link rel="stylesheet" href="${esc(o.fontCss)}"><style>${STYLE}${fontStyle(out.font)}</style></head>`
     + `<body><div class="dk" aria-roledescription="${esc(t.deck)}" aria-label="${esc(o.title)}"><div class="st">${slides}</div>`
     // the first slide's state as the page opens (the script's show(0) has nothing to change then)
     + `<div class="bar"><button type="button" class="pv" aria-label="${esc(t.prev)}" disabled>${CHEVRON('M10 3.5L5.5 8l4.5 4.5')}</button><span class="n" aria-live="polite">1 / ${N}</span><button type="button" class="nx" aria-label="${esc(t.next)}"${N < 2 ? ' disabled' : ''}>${CHEVRON('M6 3.5L10.5 8 6 12.5')}</button></div>${strip}</div>`
@@ -190,7 +201,7 @@ export function pageHtml(s: Page, o: { fontCss: string; lang: Locale; title: str
 }
 
 /** One slide alone at its full size (the quality gate's screenshots; never served). */
-export function slidePage(s: Page, fontCss: string, picBase = ''): string {
+export function slidePage(s: Page, fontCss: string, picBase = '', font?: DeckFont): string {
   const markup = slideMarkup(s, 'p').replace(/(src="|url\(&quot;)\/(?!\/)/g, `$1${picBase}/`)
-  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${esc(fontCss)}"><style>${STYLE}html,body{width:${SLIDE_W}px;height:${SLIDE_H}px;overflow:hidden}.one{position:relative;width:${SLIDE_W}px;height:${SLIDE_H}px;container-type:inline-size}</style></head><body><div class="one">${markup}</div></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${esc(fontCss)}"><style>${STYLE}${fontStyle(font)}html,body{width:${SLIDE_W}px;height:${SLIDE_H}px;overflow:hidden}.one{position:relative;width:${SLIDE_W}px;height:${SLIDE_H}px;container-type:inline-size}</style></head><body><div class="one">${markup}</div></body></html>`
 }

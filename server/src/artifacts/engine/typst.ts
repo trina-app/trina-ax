@@ -9,7 +9,7 @@
 // DrawingML draw them); each run of paths and patterns is one SVG file of the slide's size (vector.ts, the preview's
 // own SVG), drawn by typst through usvg (patterns, masks and clips included); the AI's accent is its SVG as a file.
 import type { Locale } from '@mycel/shared/api'
-import { SLIDE_H, SLIDE_W, type Fill, type Item, type Rendered, type Stroke } from './display'
+import { SLIDE_H, SLIDE_W, flat, type DeckFont, type Drawn, type Fill, type Item, type Rendered, type Stroke } from './display'
 import { extOf } from './pptx'
 import { recolorPng } from './png'
 import { dashOf, lineStroke, svgDoc, vectorSvg, withXmlns } from './vector'
@@ -30,6 +30,16 @@ const FONTS: Record<Locale, string> = {
   es: '("Pretendard", "Noto Sans CJK KR")',
   ja: '("Pretendard", "Noto Sans CJK JP", "Hiragino Sans")',
   zh: '("Pretendard", "Noto Sans CJK SC", "Hiragino Sans GB", "PingFang SC")',
+}
+
+/** The deck's family before the language's (artifacts PR 4, the brand kit's font): Noto Serif KR is drawn with the Noto
+ * Serif CJK the server has (scripts/system/packages.json), Malgun Gothic where it is installed, else the same chain. */
+const DECK_FONT: Record<Exclude<DeckFont, 'pretendard'>, string> = {
+  'noto-serif-kr': '"Noto Serif KR", "Noto Serif CJK KR", ',
+  'malgun-gothic': '"Malgun Gothic", ',
+}
+export function fontsOf(lang: Locale, font: DeckFont | undefined): string {
+  return !font || font === 'pretendard' ? FONTS[lang] : FONTS[lang].replace('(', `(${DECK_FONT[font]}`)
 }
 
 function stops(list: { at: number; color: string }[]): string {
@@ -73,7 +83,7 @@ export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
     const name = file(`svg|${inner}`, Buffer.from(svgDoc(inner, SLIDE_W, SLIDE_H), 'utf8'), 'svg')
     return place(0, 0, `image(${lit(name)}, width: ${pt(SLIDE_W)}, height: ${pt(SLIDE_H)})`)
   }
-  const one = (it: Item): string => {
+  const one = (it: Drawn): string => {
     if (it.t === 'rect') {
       const st = it.stroke ? `, stroke: ${stroke(it.stroke)}` : ''
       if (it.ellipse) return place(it.x, it.y, `ellipse(width: ${pt(it.w)}, height: ${pt(it.h)}, fill: ${fillOf(it.fill)}${st})`)
@@ -113,7 +123,7 @@ export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
       return place(it.x, y, body)
     }).join('\n')
   }
-  const body = (items: Item[], k: number): string[] => {
+  const body = (items: Drawn[], k: number): string[] => {
     const out: string[] = []
     let run: Item[] = [], n = 0
     const flush = () => { if (run.length) out.push(vectors(run, `s${k}v${n++}`)); run = [] }
@@ -124,10 +134,10 @@ export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
     flush()
     return out.filter(Boolean)
   }
-  const pages = deck.slides.map((s, k) => `#page(fill: ${col(s.ground)})[\n${body(s.items, k + 1).join('\n')}\n]`).join('\n')
+  const pages = deck.slides.map((s, k) => `#page(fill: ${col(s.ground)})[\n${body(flat(s.items), k + 1).join('\n')}\n]`).join('\n')
   const source = `#set document(title: ${lit(o.title)}, author: (), date: none)
 #set page(width: ${pt(SLIDE_W)}, height: ${pt(SLIDE_H)}, margin: 0pt)
-#set text(font: ${FONTS[o.lang]}, lang: ${lit(o.lang)}, top-edge: "baseline", bottom-edge: "baseline", hyphenate: false, cjk-latin-spacing: none)
+#set text(font: ${fontsOf(o.lang, deck.font)}, lang: ${lit(o.lang)}, top-edge: "baseline", bottom-edge: "baseline", hyphenate: false, cjk-latin-spacing: none)
 #set par(spacing: 0pt, leading: 0pt)
 ${pages}
 `
