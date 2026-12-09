@@ -55,15 +55,14 @@ Di komputer, **Trina** di bilah kiri membuka daftar chat Trina Anda di samping h
 |---|---|
 | **Menunggu jawaban Anda** | Hanya tampil selama ada chat yang menunggu jawaban Anda, dan membuka chat itu |
 | **Disematkan** | Chat yang Anda sematkan |
-| **Riwayat Trina** | Semua chat Anda yang lain, yang terbaru di atas. Chat di dalam proyek menampilkan nama proyeknya di ujung barisnya |
+| **Riwayat Trina** | Semua chat Anda yang lain, menurut tanggal, yang terbaru di atas. Chat di dalam proyek menampilkan nama proyeknya di ujung barisnya |
 
 Tanda kecil menunjukkan siapa yang melihat sebuah chat: gembok sebelum judul untuk chat di proyek tim yang hanya Anda lihat, dan
 ikon orang untuk chat yang dibagikan. Chat bersama yang juga ditulisi orang lain menampilkan wajah mereka di ujung barisnya (sampai 3, 2 di
 ponsel); arahkan kursor ke wajah itu untuk melihat namanya. Hal ini sama di riwayat Anda, di halaman proyek, dan di pencarian.
 
 **Trina** di bilah juga membuka chat yang menunggu selama ikonnya menampilkan **?**. Chat yang Anda hapus ada di **Riwayat terhapus**, di
-menu **⋯** di samping **Riwayat Trina**. Tombol filter di bagian atas daftar bisa menampilkan sebagian chat saja, misalnya
-chat yang sedang menjawab atau menunggu Anda. Proyek Anda punya tempat sendiri: **Proyek** di bilah kiri.
+menu **⋯** di samping **Riwayat Trina**. Proyek Anda punya tempat sendiri: **Proyek** di bilah kiri.
 
 Di ponsel, tab **Trina** terbuka di Beranda. **☰** di bagian atas membuka riwayat Anda: **Cari**, **Terjadwal**, **Skill
 tim**, lalu **Riwayat Trina** (chat yang disematkan lebih dulu, lalu yang terbaru, per tanggal), serta **Atur status** dan
@@ -431,9 +430,9 @@ berdua, dengan percakapannya sendiri. Pesan langsungnya tetap seperti semula.
 
 ## Menemukan apa saja
 
-Tekan ⌘K (Ctrl+K di Windows) atau pilih **Cari** di bawah **Tanya Trina** untuk menemukan chat, pesan di percakapan Anda, proyek, file, skill, tugas terjadwal, dan koneksi MCP. [Baca tentang pencarian dan pengaturan](settings-and-search.md).
+Tekan ⌘K (Ctrl+K di Windows) atau pilih **Cari** di bawah **Tanya Trina** untuk menemukan chat, pesan di percakapan Anda, proyek, file, skill, dan tugas terjadwal. [Baca tentang pencarian dan pengaturan](settings-and-search.md).
 
-**Berkas yang Anda kirim.** Ketik "Berkas yang Anda kirim" di Pencarian, atau buka dari pemberitahuan, untuk melihat berkas yang Anda kirim di percakapan Anda, yang terbesar lebih dulu, beserta ruang yang dipakainya. Menghapus satu berkas juga menghapus pesan yang dikirim bersamanya, untuk semua orang di percakapan.
+**Berkas yang Anda kirim.** Buka **Pengaturan › Penggunaan**, lalu di **Penyimpanan** pilih **Rapikan berkas yang Anda kirim**, untuk melihat berkas yang Anda kirim di percakapan Anda, yang terbesar lebih dulu, beserta ruang yang dipakainya. Pemberitahuan admin yang meminta orang merapikan berkas, dan pesan bahwa penyimpanan tim penuh, juga membukanya. Menghapus satu berkas juga menghapus pesan yang dikirim bersamanya, untuk semua orang di percakapan.
 
 ## Chat yang dihapus
 

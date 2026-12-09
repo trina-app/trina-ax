@@ -56,15 +56,14 @@ On a computer, **Trina** on the bar on the left opens your list of Trina chats b
 |---|---|
 | **Waiting for you** | Shows only while a chat waits for your answer, and opens it |
 | **Pinned** | The chats you pinned |
-| **Trina history** | All your other chats, newest first. A chat in a project shows the project's name at the end of its row |
+| **Trina history** | All your other chats by date, newest first. A chat in a project shows the project's name at the end of its row |
 
 A small mark says who sees a chat: a lock before the title for a chat only you see in a team project, and the
 people icon for a shared chat. A shared chat others wrote in shows their faces at the end of its row instead (up to 3, 2 on
 a phone); hover them to see their names. This is the same in your history, on a project's page and in search.
 
 **Trina** on the bar also opens the waiting chat while it shows **?**. Chats you deleted are in **Deleted history**, in
-the **⋯** menu next to **Trina history**. The filter button at the top of the list can show only some chats, for example the
-ones that are answering or wait for you. Your projects have their own place: **Projects** on the bar.
+the **⋯** menu next to **Trina history**. Your projects have their own place: **Projects** on the bar.
 
 On a phone, the **Trina** tab opens on Home. **☰** at the top opens your history: **Search**, **Scheduled**, **Team
 skills**, then **Trina history** (your pinned chats first, then newest first, by date), and **Set your status** and
@@ -434,9 +433,9 @@ of you, with its own chat room. The direct message stays as it is.
 
 ## Find anything
 
-Press ⌘K (Ctrl+K on Windows) or choose **Search** under **Ask Trina** to find chats, messages in your conversations, projects, files, skills, scheduled tasks and MCP connections. [Read about search and settings](settings-and-search.md).
+Press ⌘K (Ctrl+K on Windows) or choose **Search** under **Ask Trina** to find chats, messages in your conversations, projects, files, skills and scheduled tasks. [Read about search and settings](settings-and-search.md).
 
-**Files you sent.** Type "Files you sent" in Search, or open it from a notice, to see the files you sent in your conversations, largest first, with the space they take. Deleting one deletes the message it was sent with, for everyone in the conversation.
+**Files you sent.** Open **Settings › Usage**, and under **Storage** choose **Clean up files you sent**, to see the files you sent in your conversations, largest first, with the space they take. An admin's notice asking people to clean up, and the message that the team's storage is full, open it too. Deleting one deletes the message it was sent with, for everyone in the conversation.
 
 ## Deleted chats
 
