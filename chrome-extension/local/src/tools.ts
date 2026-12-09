@@ -7,14 +7,16 @@ import { PRODUCT } from '../../../shared/src/product'
 import { PANE_TOOLS } from '../../../server/src/realtime/browser-tools'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL } from '../../../server/src/chrome/history'
 import { SKILL_SAFETY, SKILL_WHEN } from './skill-text'
+import { CHROME_LOCAL_UPLOAD_MAX_FILES, CHROME_UPLOAD_MAX_BYTES } from '../../../shared/src/chrome-local'
 
 export const EXT = `${PRODUCT.displayName} in Chrome`
 export const LIST_PROFILES = 'list_browser_profiles'
 export const CONNECT_PROFILE = 'connect_browser_profile'
 export const CONNECT_ALL = 'connect_all_browser_profiles'
 export { HISTORY_TOOL }
-/** not here: the desktop pane's preview, and file_upload (it needs a team's file ticket) */
-const LEFT_OUT = new Set(['preview_start', 'file_upload'])
+export const FILE_UPLOAD = 'file_upload'
+/** not here: the desktop pane's preview; file_upload is its own below (files of this computer, not team files) */
+const LEFT_OUT = new Set(['preview_start', FILE_UPLOAD])
 
 const SAFETY = SKILL_SAFETY
 const PROFILE_PROP = { type: 'string', maxLength: 200, description: 'Which of the user\'s browser profiles: its name, account email or id (list_browser_profiles). Omit: the profile this session used last, or the only one connected. Use exactly the one the user named (or the one this task already uses) for every step, never another on your own.' }
@@ -31,6 +33,26 @@ export const BROWSER_TOOLS: ToolDef[] = PANE_TOOLS.filter((t) => !LEFT_OUT.has(t
     annotations: { readOnlyHint: ['read_page', 'find', 'get_page_text', 'read_console_messages', 'read_network_requests', 'tabs_context'].includes(t.name), destructiveHint: false, openWorldHint: true },
   }
 })
+
+/** file_upload of the person's own files (docs/decisions/20261209-chrome-local-file-upload.md): the team tool's ref,
+ * coordinate, how and tabId, with paths of this computer instead of team files */
+const teamUpload = PANE_TOOLS.find((t) => t.name === FILE_UPLOAD)!.inputSchema as { properties: Record<string, unknown> }
+const { files: _teamFiles, ...uploadProps } = teamUpload.properties
+export const FILE_UPLOAD_TOOL: ToolDef = {
+  name: FILE_UPLOAD,
+  description: `${EXT}: attach files from this computer to the page, as if the user picked them (a web mail's attachment, a form's file field). Give \`paths\` (the full path of each file, e.g. "~/Downloads/quote.pdf") and ref (or coordinate) of the file field, or of the button or area that opens the file picker ("Attach", "Add file"); the files go into the field behind it, else into the picker its click opens, else they are dropped there. Never click a file picker yourself. Only regular files, at most ${CHROME_LOCAL_UPLOAD_MAX_FILES} files and ${CHROME_UPLOAD_MAX_BYTES / 1024 / 1024} MB together in one call. Attach only files the user asked for or clearly meant. Take a screenshot afterwards; the page's own button sends, and sending still needs the user's OK. Not in browser_batch. ${SAFETY}`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ...uploadProps,
+      paths: { type: 'array', minItems: 1, maxItems: CHROME_LOCAL_UPLOAD_MAX_FILES, items: { type: 'string', maxLength: 4096 }, description: 'Absolute paths of the files on this computer ("~/" is the user\'s home), in this order.' },
+      profile: PROFILE_PROP,
+    },
+    required: ['paths'],
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+}
+BROWSER_TOOLS.push(FILE_UPLOAD_TOOL)
 export const BROWSER_TOOL_NAMES = new Set(BROWSER_TOOLS.map((t) => t.name))
 
 export const TOOLS: ToolDef[] = [
