@@ -10,7 +10,7 @@ import { roomAppPushPath } from '../rooms/apps/notice'
 import { fileSharePushPath } from '../files/share-push'
 import { chatThreadPath } from '../chat/threads'
 import { accessRequestPushPath } from '../chat/access-requests'
-import { chatMessagePath } from '../chat/message-notices'
+import { chatMessagePath, chatMessageWanted } from '../chat/message-notices'
 type Stop = (scope: { userId?: string; sessionId?: string }) => void
 const listeners = new WeakMap<AppContext, Stop>()
 export function onPushCancellation(ctx: AppContext, stop: Stop) { listeners.set(ctx, stop); return () => { if (listeners.get(ctx) === stop) listeners.delete(ctx) } }
@@ -39,12 +39,12 @@ export function cancelDisabledPushDeliveries(ctx: AppContext, userId: string, pr
   // a reply that does not mention me (the Inbox row stays; a mention is pushed whatever the switch)
   if (!preferences.roomThreadReplies) ctx.db.query(`UPDATE chat_thread_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
     (SELECT id FROM chat_thread_notices WHERE user_id=? AND mention_id IS NULL)`).run(userId)
-  // a person's message in a chat shared with people (migration 436): a room default of "nothing" stops what waits
-  if (!pushEventEnabled(preferences, 'chat.message')) {
-    ctx.db.query(`UPDATE chat_message_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
-    (SELECT id FROM chat_message_notices WHERE user_id=?)`).run(userId)
-    ctx.db.query(`UPDATE chat_people_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
-    (SELECT id FROM chat_people_notices WHERE user_id=?)`).run(userId)
+  // a person's message in a shared chat (migrations 436, 484): each one's level decides (chat/message-notices.ts
+  // chatMessageWanted), so a room default of "nothing" (or quiet hours) stops what waits where no level of its own says more
+  for (const [inbox, deliveries] of [['chat_message_notices', 'chat_message_push_deliveries'], ['chat_people_notices', 'chat_people_push_deliveries']] as const) {
+    const pending = ctx.db.query(`SELECT DISTINCT d.notification_id id FROM ${deliveries} d JOIN ${inbox} n ON n.id=d.notification_id
+      WHERE n.user_id=? AND d.state IN ('pending','sending')`).all(userId) as { id: string }[]
+    for (const p of pending) if (!chatMessageWanted(ctx, p.id)) ctx.db.query(`UPDATE ${deliveries} SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id=?`).run(p.id)
   }
   // room notices have their own deliveries (migration 241); each room's level decides (rooms/alerts.ts noticeWanted), so
   // a default of 받지 않음 or a narrower level stops what waits for a push

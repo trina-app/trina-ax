@@ -23,7 +23,7 @@ import { inQuietHours, plainLabel, type ChatNotifyLevel, type Locale } from '@my
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { teamTimeZone } from '../admin/settings'
-import { getPreferences, getPreferencesOf, pushEventEnabled, type Preferences } from '../notifications/preferences'
+import { getPreferences, getPreferencesOf, type Preferences } from '../notifications/preferences'
 import { chatOpenFor } from '../notifications/chat-answers'
 import { isPeopleRow, isSharedRow } from './chat-audience'
 import { Audiences, messageView } from './shared'
@@ -49,9 +49,9 @@ type ChatIds = Pick<ChatRow, 'id' | 'user_id' | 'shared_at' | 'project_id' | 'pe
 type Notice = { id: string; user_id: string; chat_id: string; source_id: string; by_user: string | null; kind: Kind; read_at: string | null; suppressed: number; quiet: number; mention: number; source_kind: 'answer' | 'people' }
 const noticeOf = (db: Database, id: string) => db.query('SELECT id, user_id, chat_id, source_id, by_user, kind, read_at, suppressed, quiet, mention, source_kind FROM chat_notices_all WHERE id = ?').get(id) as Notice | null
 
-/** Does a person's push for a message in a shared chat go now: the room default (Settings › Notifications: "nothing"
- * turns it off, as for a group chat), outside quiet hours. */
-const mayRing = (p: Preferences, tz: string, now: number) => pushEventEnabled(p, 'chat.message') && !inQuietHours(p.quietHours, tz, now)
+/** May a person's push for a message in a shared chat go now: outside quiet hours. Whether it is for them at all is
+ * their level (levelFrom: the room default "nothing" is 'off' for a chat without a level of its own, as for a room). */
+const mayRing = (p: Preferences, tz: string, now: number) => !inQuietHours(p.quietHours, tz, now)
 
 /** The kind's level: a chat shared with people is a group chat ('all'); a project's chat is the project's room
  * ('mentions'). */

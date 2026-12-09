@@ -24,7 +24,7 @@ export interface SendRouteInput {
 /** The send's way and its text (an "@<Trina>" at the start taken off when it decided the way). */
 export function sendRoute(i: SendRouteInput): { to: 'trina' | 'people'; text: string } {
   if (!i.shared) return { to: 'trina', text: i.text }
-  const lead = i.text.match(/^\s*@(\S+)[\s,:]*/u)
+  const lead = i.text.match(/^\s*@([^\s,:;.!?]+)[\s,:;.!?]*/u)
   if (lead && i.aiNames.some((n) => n.length > 0 && lead[1]!.normalize('NFC').toLowerCase() === n.normalize('NFC').toLowerCase())) {
     return { to: 'trina', text: i.text.slice(lead[0].length) }
   }
