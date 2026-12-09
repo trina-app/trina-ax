@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 01:12
 - Branch: `fix/local-claude-chat-engine`
-- Status: in progress
+- Status: done
 - Where: server (chat store, runtime). Why: the server reads the chat's engine back wrong (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a bug fix with no new feature
 
@@ -37,4 +37,4 @@ None: these places only read the stored engine.
 
 ## Result
 
--
+Done: three engine reads keep `local-claude`; a test PATCHes, GETs and lists the chat.
