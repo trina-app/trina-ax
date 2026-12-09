@@ -2,7 +2,7 @@
 // choice kept per person and place (the list by default, and when storage is blocked), which cards ask for a
 // thumbnail, the type tile's tag, and where the arrow keys move in a grid.
 import { describe, expect, test } from 'bun:test'
-import { cardKind, extTag, filesPlace, filesViewKey, gridMove, gridSections, readFilesView, wantsThumb, writeFilesView } from '../../src/lib/filesView'
+import { artifactTitle, cardKind, extTag, filesPlace, filesViewKey, gridMove, gridSections, readFilesView, wantsThumb, writeFilesView } from '../../src/lib/filesView'
 
 const memory = () => {
   const m = new Map<string, string>()
@@ -73,6 +73,20 @@ describe('the grid\'s sections', () => {
     ])
     expect(gridSections(items.filter((i) => i.name.endsWith('.pdf')), cardKind).map((s) => s.kind)).toEqual(['doc'])
     expect(gridSections([], cardKind)).toEqual([])
+  })
+  test('artifacts (marked by the listing) get their own section between folders and pictures', () => {
+    const art = (name: string, kind: 'slides' | 'document' | 'dashboard') => ({ name, type: 'file' as const, artifact: { id: name, kind, version: 1 } })
+    expect(cardKind(art('주간 보고.tslides', 'slides'))).toBe('artifact')
+    // a file named like one without the listing's mark is a document; a download-only one stays a document too
+    expect(cardKind({ name: 'fake.tslides', type: 'file' })).toBe('doc')
+    expect(cardKind({ ...art('held.tslides', 'slides'), downloadOnly: true })).toBe('doc')
+    const items = [{ name: 'b.pdf', type: 'file' as const }, art('회의록.tdoc', 'document'), { name: 'a.jpg', type: 'file' as const }, { name: 'Artifacts', type: 'folder' as const }, art('KPI.tboard', 'dashboard'), art('주간 보고.tslides', 'slides')]
+    expect(gridSections(items, cardKind).map((s) => [s.kind, s.items.map((i) => i.name)])).toEqual([
+      ['folder', ['Artifacts']], ['artifact', ['회의록.tdoc', 'KPI.tboard', '주간 보고.tslides']], ['picture', ['a.jpg']], ['doc', ['b.pdf']],
+    ])
+    expect(artifactTitle('주간 보고.tslides')).toBe('주간 보고')
+    expect(artifactTitle('Q4.TDOC')).toBe('Q4')
+    expect(artifactTitle('notes.tslides.md')).toBe('notes.tslides.md')
   })
 })
 

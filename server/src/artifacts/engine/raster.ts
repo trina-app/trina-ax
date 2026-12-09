@@ -23,12 +23,14 @@ import { buildTypst, type TypstOptions } from './typst'
 
 /** the typst binary (as files.ts finds it: MYCEL_TYPST_BIN, else on the PATH) */
 const typstBin = () => { const p = process.env.MYCEL_TYPST_BIN ?? which('typst'); return p && fs.existsSync(p) ? p : null }
+/** typst's memory cap for slide pictures (as make_file's typst PDF: tools/make-file.ts TYPST_PDF_RSS_MIB) */
+export const TYPST_PNG_RSS_MIB = 2048
 /** Can this server draw slide pictures? (typst and the bundled Pretendard, as for the PDF) */
 export const renderAvailable = () => !!typstBin() && !!pretendardDir()
 
 /** One typst run to PNG pages: `source` and its files in a fresh work folder, `pages` pages read back in order (null:
  * no typst, no fonts, a failed compile or a page missing). */
-async function typstPngs(source: string, files: [string, Uint8Array][], pages: number, o: { ppi: number; what: string; log?: Pick<Logger, 'warn'> }): Promise<Uint8Array[] | null> {
+async function typstPngs(source: string, files: [string, Uint8Array][], pages: number, o: { ppi: number; what: string; log?: Pick<Logger, 'warn'>; timeoutMs?: number; signal?: AbortSignal; maxRssMiB?: number; background?: boolean }): Promise<Uint8Array[] | null> {
   const typst = typstBin(), fonts = pretendardDir()
   if (!typst || !fonts || pages < 1) return null
   const work = makeWorkDir()
@@ -41,7 +43,10 @@ async function typstPngs(source: string, files: [string, Uint8Array][], pages: n
     const res = await runIsolated({
       cmd: typst,
       args: ['compile', ...(jobs ? ['--jobs', String(jobs)] : []), ...fontArgs, '--root', work, '--format', 'png', '--ppi', String(o.ppi), 'main.typ', 'out-{p}.png'],
-      workDir: work, readPaths: [fonts, ...(extra && extra !== fonts ? [extra] : [])], timeoutMs: 60_000,
+      workDir: work, readPaths: [fonts, ...(extra && extra !== fonts ? [extra] : [])], timeoutMs: o.timeoutMs ?? 60_000, signal: o.signal,
+      // memory capped like the other converters (make_file's typst PDF: 2 GiB); `background` given: never the background
+      // run's longer wall clock (isolate.ts BACKGROUND_WALL_FACTOR)
+      maxRssMiB: o.maxRssMiB ?? TYPST_PNG_RSS_MIB, ...(o.background !== undefined ? { background: o.background } : {}),
     })
     if (res.code !== 0) { o.log?.warn(`intro deck ${o.what} render failed`, { code: res.code, killed: res.killed, stderr: res.stderr.slice(-1500) }); return null }
     const out: Uint8Array[] = []
@@ -63,6 +68,14 @@ export interface RenderOptions extends TypstOptions {
   /** also every slide without its text items (the ground under the type, for the review) */
   ground?: boolean
   log?: Pick<Logger, 'warn'>
+  /** the run's wall-clock limit (default 60 s) */
+  timeoutMs?: number
+  /** stops typst when it fires (a cancelled request: the Drive grid's thumbnails) */
+  signal?: AbortSignal
+  /** the run's memory cap (default TYPST_PNG_RSS_MIB) */
+  maxRssMiB?: number
+  /** false: the wall-clock limit is timeoutMs even inside background work (a thumbnail someone waits for) */
+  background?: boolean
 }
 
 /** The slides as PNG pictures from one typst run (the same source as the PDF), and with `ground` the same slides with
@@ -71,10 +84,10 @@ export async function renderSlidePngs(slides: readonly Page[], o: RenderOptions)
   if (!slides.length || !renderAvailable()) return null
   const started = performance.now()
   const pages = o.ground ? [...slides, ...slides.map((s) => ({ ...s, items: flat(s.items).filter((it) => it.t !== 'text') }))] : slides
-  const { ppi, ground, log, ...typst } = o
+  const { ppi, ground, log, timeoutMs, signal, maxRssMiB, background, ...typst } = o
   let t: { source: string; files: [string, Uint8Array][] }
   try { t = buildTypst({ slides: pages }, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
-  const pngs = await typstPngs(t.source, t.files, pages.length, { ppi: ppi ?? 72, what: 'slide', log })
+  const pngs = await typstPngs(t.source, t.files, pages.length, { ppi: ppi ?? 72, what: 'slide', log, timeoutMs, signal, maxRssMiB, background })
   if (!pngs) return null
   return { full: pngs.slice(0, slides.length), ground: ground ? pngs.slice(slides.length) : null, ms: Math.round(performance.now() - started) }
 }
