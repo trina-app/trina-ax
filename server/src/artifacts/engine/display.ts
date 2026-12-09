@@ -81,7 +81,83 @@ export interface PatternItem {
  * viewBox 0 0 800 800 kept square, centred). Never inline in a page: an <img> in the preview, an image in the PDF, a
  * picture in the PowerPoint file. */
 export interface SvgItem { t: 'svg'; x: number; y: number; w: number; h: number; svg: string; role: string }
-export type Item = TextItem | ImageItem | RectItem | LineItem | PathItem | PatternItem | SvgItem
+/** A table (artifacts PR 4), already laid out: every cell's box and its text (lines broken by text.ts) are decided here.
+ * The preview and the PDF draw its expansion (`flat`: cell fills, the rules under rows, the texts); the PowerPoint file
+ * writes one native, editable table (a:tbl) with these column widths and row heights. */
+export interface TableCell {
+  x: number; y: number; w: number; h: number
+  /** "#rrggbb" or absent (no fill) */
+  fill?: string
+  /** the cell's text, placed in slide px (its left inset is text.x − x); null: an empty cell */
+  text: TextItem | null
+}
+export interface TableItem {
+  t: 'table'
+  x: number; y: number
+  /** column widths and row heights in px */
+  cols: number[]
+  rows: number[]
+  /** rows × cols */
+  cells: TableCell[][]
+  /** the hairline under each row (and over the first), "#rrggbb" */
+  rule: { color: string; width: number }
+  /** the first row is the header (PowerPoint's "Header Row") */
+  header: boolean
+  role: string
+}
+/** A chart's data as the PowerPoint file keeps it (the series colours already the theme's). */
+export interface ChartData {
+  type: 'bar' | 'line' | 'donut' | 'stacked'
+  labels: string[]
+  series: { name: string; color: string; values: number[] }[]
+  /** the look of the native chart: tick labels, gridlines, the font size of its texts in px */
+  muted: string
+  grid: string
+  ink: string
+  size: number
+  /** the value axis as drawn (bar, line, stacked): the native chart uses the same scale */
+  axis?: { min: number; max: number; step: number }
+  /** the donut: one colour per point (its labels) */
+  pointColors?: string[]
+}
+/** A chart (artifacts PR 4) in its box: `draw` is its picture as plain items (bars, lines, dots, ticks, the legend),
+ * the same in the preview and the PDF; the PowerPoint file writes a native chart with `data` instead (the numbers stay
+ * editable: Edit Data opens its own workbook). */
+export interface ChartItem {
+  t: 'chart'
+  x: number; y: number; w: number; h: number
+  data: ChartData
+  draw: Exclude<Item, TableItem | ChartItem>[]
+  role: string
+}
+export type Item = TextItem | ImageItem | RectItem | LineItem | PathItem | PatternItem | SvgItem | TableItem | ChartItem
+/** What the preview and the PDF draw: every item but tables and charts, which they draw as their parts. */
+export type Drawn = Exclude<Item, TableItem | ChartItem>
+
+/** A table as plain items: the cell fills, the rules (over the first row and under every row), then the texts. */
+export function tableParts(t: TableItem): Drawn[] {
+  const out: Drawn[] = []
+  for (const row of t.cells) for (const c of row) if (c.fill) out.push({ t: 'rect', x: c.x, y: c.y, w: c.w, h: c.h, fill: { solid: c.fill }, radius: 0 })
+  const w = t.cols.reduce((a, b) => a + b, 0)
+  let y = t.y
+  if (t.rule.width > 0) {
+    out.push({ t: 'line', x1: t.x, y1: y, x2: t.x + w, y2: y, color: t.rule.color, width: t.rule.width })
+    for (const h of t.rows) { y += h; out.push({ t: 'line', x1: t.x, y1: y, x2: t.x + w, y2: y, color: t.rule.color, width: t.rule.width }) }
+  }
+  for (const row of t.cells) for (const c of row) if (c.text) out.push(c.text)
+  return out
+}
+
+/** A page's items as the preview and the PDF draw them (tables and charts as their parts, in place). */
+export function flat(items: readonly Item[]): Drawn[] {
+  const out: Drawn[] = []
+  for (const it of items) {
+    if (it.t === 'table') out.push(...tableParts(it))
+    else if (it.t === 'chart') out.push(...it.draw)
+    else out.push(it)
+  }
+  return out
+}
 /** One page of the display list. `kind` and `variant` name the template's layout (a deck's slide kind); `ground` is
  * the page's background colour; `notes` become the speaker notes of the PowerPoint file. */
 export interface Page {
@@ -96,7 +172,14 @@ export interface Page {
 }
 /** What a template's layout gives the renderers: the pages in order. A template's own result (the deck's DeckOut)
  * carries more beside them. */
-export interface Rendered { slides: readonly Page[] }
+export interface Rendered {
+  slides: readonly Page[]
+  /** the deck's type family (artifacts PR 4: the brand kit's font); absent: Pretendard, as the intro deck always was */
+  font?: DeckFont
+}
+/** A brand kit font (shared/src/brand-tokens.ts BRAND_FONTS). Lines are always measured with Pretendard (text.ts)
+ * with 10 % to spare, which the other two faces fit in. */
+export type DeckFont = 'pretendard' | 'noto-serif-kr' | 'malgun-gothic'
 
 // ── pictures ───────────────────────────────────────────────────────────────────────────────────────────────────
 const FOCUS: Record<Focus, [number, number]> = { center: [0.5, 0.5], top: [0.5, 0.2], bottom: [0.5, 0.8], left: [0.2, 0.5], right: [0.8, 0.5] }
