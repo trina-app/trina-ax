@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 04:59
 - Branch: `feat/files-grid-view`
-- Status: in progress
+- Status: done
 - Where: web/ (Files, Recent, Shared with me), server/ (one read-only thumbnail route), shared/ (its contract). Why: the
   owner wants a grid of file cards with real previews next to today's list (see docs/REPOSITORY-RULES.md)
 - Version impact: minor. It is a new visible view and a new read-only API route (`GET /api/files/thumb`). Nothing
@@ -74,4 +74,9 @@ unit tests, and the files e2e specs (files.spec.ts, phone-files.spec.ts, the new
 
 ## Result
 
-(filled in at the end)
+Built as planned: the switch on the folder view, 최근 파일 and Shared with me (kept per person and place), uniform cards
+(the list row's FileRow drawn as a card, so opening, the ⋯ menu, the checkbox, drag and drop and long press are the
+same), picture thumbnails from `GET /api/files/thumb`, and type tiles for every other file. Differences from the plan:
+the cards show the short date (`12월 9일 오후 12:12`), so the size still fits on one line. The new feature is in
+docs/features.ts (`files.grid`) and has a line in the AI scenario scope (`reach: none`). Decision:
+docs/decisions/20261209-files-grid-view.md. The list stays the default until the owner decides.

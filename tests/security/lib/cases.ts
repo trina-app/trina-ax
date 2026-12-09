@@ -641,6 +641,14 @@ export const SPECS: Record<string, Spec> = {
       if (r.status !== status || r.json?.error?.code !== code) throw new Error(`${who} preview response must be ${status} ${code}`)
       if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('text-file preview must report no_preview')
     } },
+  // the Files grid's thumbnail (routes/files.ts thumb): nobody but alice gets anything of users/alice; her text file has
+  // no thumbnail (503 no_preview)
+  thumb: { build: (c) => c.get('/api/files/thumb?path=users%2Falice%2Ftodo.md'), scope: 'users-alice',
+    check: (r, _w, who) => {
+      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : who === 'memberIn' ? 503 : 404
+      if (r.status !== status) throw new Error(`${who} thumb status: ${r.status}`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('a text file\'s thumbnail must report no_preview')
+    } },
   // "PDF로 저장" (team-files/html-pdf-save.ts): nobody but alice learns or prints anything of users/alice; alice's text
   // file is no HTML page (400), so nothing is printed or saved
   saveHtmlPdf: { build: (c) => c.post('/api/files/html-pdf', { path: 'users/alice/todo.md' }), scope: 'users-alice',

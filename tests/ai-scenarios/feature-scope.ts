@@ -70,6 +70,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'projects.dev-env-sites': { reach: 'acts', tools: ['box_shell'], why: 'the site card of a command' },
   // Files
   'files.browse': { reach: 'acts', tools: ['list', 'glob'] },
+  'files.grid': { reach: 'none', why: 'how the Files screen shows a folder (list or cards), a choice kept in the browser: nothing for the AI to do or explain' },
   'files.view': { reach: 'acts', tools: ['read', 'hwp_render'] },
   'files.edit': { reach: 'acts', tools: ['write', 'edit', 'edit_files', 'edit_hwp', 'make_file'] },
   'files.upload': { reach: 'acts', tools: ['chat_file', 'save_url', 'save_room_file'], why: 'files sent in a chat or a room, saved to the team folder' },

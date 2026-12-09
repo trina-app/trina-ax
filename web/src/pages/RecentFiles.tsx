@@ -14,7 +14,7 @@ import { useMeStrict } from '../store/session'
 import { useLocale, useT } from '../i18n'
 import { errorText } from '../lib/api'
 import { useFolderWords } from '../lib/folderLabels'
-import { formatDateTime } from '../lib/format'
+import { formatDateTime, formatShortDateTime } from '../lib/format'
 import { useGoBack } from '../lib/back'
 import { useBackLabel } from '../lib/backStack'
 import { PhonePageBar } from '../components/phone/PhonePageBar'
@@ -22,6 +22,8 @@ import { parentPath } from '../lib/paths'
 import { readRecentFiles, useFileLists } from '../store/fileLists'
 import { accessChanged, filesChanged, reloadAsked } from '../store/live'
 import { Button, ErrorNote, Skeleton, useMediaQuery } from '../components/ui'
+import { CardGrid, CardPreview, CardText, cardClass, cardFocusClass, ViewToggle } from '../components/files/FileGrid'
+import { useFilesView } from '../lib/filesView'
 
 export default function RecentFiles() {
   const t = useT(), locale = useLocale()
@@ -33,6 +35,8 @@ export default function RecentFiles() {
   const phone = useMediaQuery('(max-width: 767.98px)')
   const back = useGoBack('/files')
   const me = useMeStrict()
+  // list or grid, as this person last chose here (lib/filesView.ts)
+  const [layout, setLayout] = useFilesView(me.user.id, 'recent')
   const navigate = useNavigate()
   const input = useRef<HTMLInputElement>(null)
   const pick = () => input.current?.click()
@@ -62,7 +66,7 @@ export default function RecentFiles() {
     return () => offs.forEach((off) => off())
   }, [load])
   return (
-    <div className="flex h-full flex-col" data-testid="recent-files">
+    <div className="@container flex h-full flex-col" data-testid="recent-files">
       {phone ? (
         <PhonePageBar
           onBack={back}
@@ -80,6 +84,7 @@ export default function RecentFiles() {
       ) : (
         <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-6">
           <h1 className="min-w-0 flex-1 text-title font-semibold">{t('filesPanel.recent')}</h1>
+          <ViewToggle value={layout} onChange={setLayout} />
           <Button size="sm" variant="primary" onClick={pick} title={t('files.uploadToMine')} data-testid="recent-upload">
             <Upload size={15} aria-hidden /> {t('files.upload')}
           </Button>
@@ -87,10 +92,27 @@ export default function RecentFiles() {
       )}
       {!phone && <input ref={input} type="file" multiple hidden onChange={(e) => picked(Array.from(e.target.files ?? []))} data-testid="recent-upload-input" />}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4">
+        {phone && items && items.length > 0 && (
+          <div className="flex justify-end px-1 pb-1">
+            <ViewToggle value={layout} onChange={setLayout} />
+          </div>
+        )}
         {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
         {!items && !error && <Skeleton lines={5} className="px-2" />}
         {items && !items.length && <p className="px-2 py-3 text-sm text-muted" data-testid="recent-files-empty">{t('filesPanel.recentEmpty')}</p>}
-        {items && items.length > 0 && (
+        {items && items.length > 0 && layout === 'grid' && (
+          <CardGrid testId="recent-grid">
+            {items.map((f) => (
+              <li key={f.path} className={cardClass(false)} data-testid="recent-card">
+                <Link to={`/files/view?path=${encodeURIComponent(f.path)}`} className={cardFocusClass} data-card-focus>
+                  <CardPreview name={f.name} path={f.downloadOnly ? null : f.path} />
+                  <CardText name={f.name} meta={`${formatShortDateTime(f.mtime, locale)} · ${words.crumbs(parentPath(f.path)).map((c) => c.name).pop() ?? t('files.root')}`} title={f.path} />
+                </Link>
+              </li>
+            ))}
+          </CardGrid>
+        )}
+        {items && items.length > 0 && layout === 'list' && (
           <ul>
             {items.map((f) => {
               const folder = parentPath(f.path)

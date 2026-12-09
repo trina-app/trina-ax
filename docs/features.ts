@@ -94,6 +94,7 @@ export const FEATURES: Feature[] = [
 
   // ---------------- Files ----------------
   { id: 'files.browse', name: 'Team folder: browse folders', area: 'Files', endpoints: ['tree', 'folderAudience'], screens: ['/files'] },
+  { id: 'files.grid', name: 'Files as a grid of cards: picture thumbnails, type tiles, list or grid per place', area: 'Files', endpoints: ['thumb'], screens: ['/files'] },
   { id: 'files.view', name: 'Open and preview a file (PDF, Office, HWP)', area: 'Files', endpoints: ['content', 'preview', 'hwpPreview', 'download'], screens: ['/files/view'] },
   { id: 'files.edit', name: 'Edit and save a text file; HTML to PDF', area: 'Files', endpoints: ['saveContent', 'saveHtmlPdf', 'downloadHtmlPdf'] },
   { id: 'files.upload', name: 'Upload files (also large, in pieces)', area: 'Files', endpoints: ['upload', '*UploadSession', 'uploadChunk', 'namesTaken'] },

@@ -14,6 +14,7 @@
 // its end by itself (the end of the list is in view), so a file on a later page is found too. Still no folder or path
 // in a row (docs/decisions/20261116-files-shared-with-me.md "No path, ever"): who shared it and when tell two
 // "QA-notes.txt" apart.
+import clsx from 'clsx'
 import { Folder, Search, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fileLinkUrl } from '@mycel/shared/api'
@@ -30,6 +31,10 @@ import { readMoreShared, readSharedWithMe, useFileLists } from '../store/fileLis
 import { accessChanged, fileSharesChanged, filesChanged, notificationsChanged, reloadAsked } from '../store/live'
 import { Button, EmptyState, ErrorNote, Skeleton, useMediaQuery } from '../components/ui'
 import { Tooltip } from '../components/Tooltip'
+import { CardGrid, CardPreview, CardText, cardClass, cardFocusClass, ViewToggle } from '../components/files/FileGrid'
+import { useFilesView } from '../lib/filesView'
+import { useMeStrict } from '../store/session'
+import { Link } from 'react-router-dom'
 
 /** the window back after this long: read again */
 const STALE_MS = 30_000
@@ -43,6 +48,10 @@ export default function SharedFiles() {
   const back = useGoBack('/files')
   const backLabel = useBackLabel('/files', () => null)
   const readAt = useRef(0)
+  // list or grid, as this person last chose here (lib/filesView.ts). A card shows its type tile, never a thumbnail: a row
+  // here has no path (docs/decisions/20261116-files-shared-with-me.md "No path, ever")
+  const me = useMeStrict()
+  const [layout, setLayout] = useFilesView(me.user.id, 'shared')
   const load = useCallback(async (fresh = false) => {
     try {
       await readSharedWithMe({ fresh })
@@ -123,17 +132,23 @@ export default function SharedFiles() {
     </label>
   )
   return (
-    <div className="flex h-full flex-col" data-testid="shared-files">
+    <div className="@container flex h-full flex-col" data-testid="shared-files">
       {phone ? (
         <PhonePageBar onBack={back} backLabel={backLabel} title={t('filesPanel.shared')} heading backTestId="files-back" titleTestId="files-title" />
       ) : (
         <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-6">
           <h1 className="text-title font-semibold">{t('filesPanel.shared')}</h1>
           {searchField}
+          <ViewToggle value={layout} onChange={setLayout} className={clsx(!searchField && 'ml-auto')} />
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2 sm:px-6">
-        {phone && searchField}
+        {phone && (
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">{searchField}</div>
+            <ViewToggle value={layout} onChange={setLayout} className="mb-1" />
+          </div>
+        )}
         {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
         {!items && !error && <Skeleton lines={5} className="py-2" />}
         {items && !items.length && !next && (
@@ -141,7 +156,19 @@ export default function SharedFiles() {
             <EmptyState title={want ? t('filesPanel.sharedNoMatch', { q: q.trim() }) : t('filesPanel.sharedEmptyFolders')} />
           </div>
         )}
-        {items && items.length > 0 && (
+        {items && items.length > 0 && layout === 'grid' && (
+          <CardGrid testId="shared-grid">
+            {items.map((f) => (
+              <li key={f.linkId} className={cardClass(false)} data-kind={f.kind ?? 'file'} data-testid="shared-card">
+                <Link to={fileLinkUrl(f.linkId)} state={{ from: SHARED_WITH_ME }} className={cardFocusClass} data-card-focus>
+                  <CardPreview name={f.name} folder={f.kind === 'folder'} thumb={false} />
+                  <CardText name={f.name} meta={t('filesPanel.sharedMeta', { name: f.sharedBy ?? t('filesPanel.formerMember'), date: formatShortDate(f.sharedAt, locale) })} />
+                </Link>
+              </li>
+            ))}
+          </CardGrid>
+        )}
+        {items && items.length > 0 && layout === 'list' && (
           <ul data-testid="shared-files-list">
             {items.map((f) => (
               <ListRow
