@@ -26,6 +26,9 @@ export { VERSION }
 /** the caller Chrome named is one of our extension ids */
 export const allowedCaller = (origin: string | undefined, ids: string[]) => typeof origin === 'string' && ids.some((id) => origin === `chrome-extension://${id}/`)
 
+/** how long a helper looks for its profile's folder (the browser writes the extension's mark to disk a moment late) */
+export const NAME_LOOKUP_MS = 10_000
+
 const CALL_ID = /^[A-Za-z0-9:_-]{1,80}$/
 const NAME_MAX = 80
 /** what one session may have waiting at once */
@@ -99,6 +102,8 @@ export interface HostDeps {
   token?: boolean
   /** what setupApps and uninstall use (tests give their own) */
   install?: Pick<InstallDeps, 'home' | 'run' | 'extraBin' | 'log'>
+  /** how long hello looks for the profile's folder before the helper gives up (tests give less) */
+  nameWaitMs?: number
 }
 
 /** An older session's first line (the token itself): true when it is exactly that token. Pure (tests). A session of
@@ -168,22 +173,27 @@ export function runHost(d: HostDeps): void {
   let sockPath = ''
   let connectAll: ConnectAll | null = null
   let ended = false
+  /** taken off the run folder: its profile was never found (hello) */
+  let unlisted = false
 
   const toExt = (m: unknown) => { const f = frame(m); if (f) d.stdout.write(f) }
   const clients = (): LocalClient[] => [...sessions.values()].filter((s) => s.name).map((s) => ({ id: s.id, name: s.name!, since: s.since }))
   const tellClients = () => toExt({ type: 'local.clients', clients: clients() })
 
+  /** the port is gone: everything goes and the process exits, whatever fails on the way */
   const end = () => {
     if (ended) return
     ended = true
-    connectAll?.stop()
-    for (const s of sessions.values()) s.sock.destroy()
-    try { server?.close() } catch { /* closed */ }
-    if (sockPath) try { fs.unlinkSync(sockPath) } catch { /* gone */ }
-    if (d.token && !pipe && sockPath) try { fs.unlinkSync(`${sockPath}.token`) } catch { /* gone */ }
-    // uninstalled while it ran (Windows): its moved-aside file and the folder go now
-    cleanUpAfterUninstall(d.paths)
-    d.exit(0)
+    try {
+      connectAll?.stop()
+      for (const s of sessions.values()) s.sock.destroy()
+      try { server?.close() } catch { /* closed */ }
+      removeEndpoint()
+      // uninstalled while it ran (Windows): its moved-aside file and the folder go now
+      cleanUpAfterUninstall(d.paths)
+    } catch { /* exits all the same */ } finally {
+      d.exit(0)
+    }
   }
 
   const fromExt = (m: unknown) => {
@@ -314,7 +324,8 @@ export function runHost(d: HostDeps): void {
     toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...readyExtra() })
     tellClients()
     if (mark && !profile) {
-      for (let i = 0; i < 40 && !profile && !ended; i++) {
+      const tries = Math.ceil((d.nameWaitMs ?? NAME_LOOKUP_MS) / 250)
+      for (let i = 0; i < tries && !profile && !ended; i++) {
         await new Promise((r) => setTimeout(r, 250))
         profile = await findProfile(mark)
       }
@@ -325,6 +336,24 @@ export function runHost(d: HostDeps): void {
         for (const s of sessions.values()) s.sock.write(`${JSON.stringify({ type: 'profile', profile })}\n`)
       }
     }
+    // never found: no AI app can use a helper without its profile (they wait for its name, then pass it by), so it is
+    // taken off the list (Windows QA 2026-12-09: a second helper left unnamed made every call wait 10 s). Its port
+    // stays for the extension's own frames (set up the AI apps, Connect all, uninstall).
+    if (!profile && !ended) unlist()
+  }
+
+  /** stop taking AI app sessions: the endpoint goes, the sessions close */
+  function unlist() {
+    if (unlisted) return
+    unlisted = true
+    for (const s of sessions.values()) s.sock.destroy()
+    try { server?.close() } catch { /* closed */ }
+    removeEndpoint()
+  }
+
+  function removeEndpoint() {
+    if (sockPath) try { fs.unlinkSync(sockPath) } catch { /* gone */ }
+    if (d.token && !pipe && sockPath) try { fs.unlinkSync(`${sockPath}.token`) } catch { /* gone */ }
   }
 
   async function findProfile(mark: string): Promise<LocalProfile | null> {
