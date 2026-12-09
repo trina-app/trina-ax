@@ -1490,6 +1490,8 @@ export const ko = {
   'files.gridLabel': '파일 카드',
   'files.gridKeys': '화살표 키로 이동, Enter로 열기, Space로 선택',
   'files.section.folders': '폴더',
+  'files.section.artifacts': '아티팩트',
+  'files.artifactVersion': 'v{v}',
   'files.section.pictures': '사진',
   'files.section.documents': '문서',
   'files.actions': '작업',

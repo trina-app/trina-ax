@@ -259,7 +259,7 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
 interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[] }
-interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[] }
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; kind?: 'slides' | 'document' | 'dashboard'; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
@@ -4252,6 +4252,8 @@ export class MockServer {
         .filter((e) => !(e.path.startsWith('users/') && e.access === 'none'))
         .filter((e) => !guest || (path === '' ? e.path === 'projects' || e.path === 'users' : e.access !== 'none'))
         .sort((a, b) => (a.type !== b.type ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name)))
+        // an artifact made from a template (server/src/artifacts/thumb.ts artifactMarks): its viewer id, kind and newest version
+        .map((e) => { const d = e.type === 'file' ? this.artifactDocs.find((x) => x.path === e.path) : undefined; return d ? { ...e, artifact: { id: d.id, kind: d.kind ?? 'slides', version: d.versions.length } } : e })
       return { path, access: this.access(path, c.user), entries, nextCursor: null }
     },
     // who can see a folder (server/src/team-files/service.ts audience): the tree's answers, a pass-through folder hidden,
@@ -4327,6 +4329,12 @@ export class MockServer {
       if (!n || this.access(p, c.user) === 'none') fail('not_found', 404)
       if (n!.type !== 'file') fail('validation', 400, '폴더예요.')
       if (this.downloadOnly.has(p)) fail('unavailable', 503, undefined, undefined, { reason: 'quarantined' })
+      // an artifact: the first page of its newest version (server/src/artifacts/thumb.ts), or none (no renderer yet)
+      const doc = this.artifactDocs.find((d) => d.path === p)
+      if (doc) {
+        if (!doc.thumb) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
+        return new Response(doc.thumb as unknown as BodyInit, { headers: { 'content-type': 'image/png', 'content-length': String(doc.thumb!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+      }
       const type = mimeOf(p)
       if (!type || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(type)) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
       return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': type!, 'content-length': String(n!.data!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
@@ -7445,6 +7453,22 @@ export class MockServer {
     else if (p === '/__test/download-only') {
       this.putFile(String(body.path), 'PK generated deck')
       this.downloadOnly.add(String(body.path))
+    }
+    else if (p === '/__test/artifact-doc') {
+      // an artifact made from a template, saved as a team file (POST {path, kind?, title?, versions?, thumb?: base64}):
+      // listed with its mark, its thumbnail through GET /api/files/thumb, opened by the viewer /a/<id>
+      const path = String(body.path)
+      const parts = path.split('/')
+      for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() }) }
+      const kind = (['slides', 'document', 'dashboard'] as const).find((k) => k === body.kind) ?? 'slides'
+      const title = String(body.title ?? parts[parts.length - 1]!.replace(/\.[^.]+$/, ''))
+      this.putFile(path, JSON.stringify({ format: 1, kind, title }))
+      const me = this.users.find((u) => u.username === String(body.username ?? 'olga')) ?? this.users[0]!
+      const n = Math.max(1, Number(body.versions ?? 1))
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)) }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}) })
+      return Response.json({ id })
     }
     else if (p === '/__test/artifact') this.nextArtifact = { type: (['html', 'svg', 'react', 'mermaid'] as const).find((t) => t === body.type) ?? 'html', content: String(body.content) }
     else if (p === '/__test/skills') {

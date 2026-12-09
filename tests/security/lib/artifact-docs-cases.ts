@@ -4,7 +4,7 @@
 // never the owner or admins); everyone else gets the 404 of a missing artifact and never a byte of it, its downloads
 // included. Her chat's answer cards are hers alone, like the chat.
 import { TurnFiles } from '../../../server/src/files/service'
-import { createDoc, saveVersion } from '../../../server/src/artifacts/store'
+import { createDoc, docRow, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
 import { resetArtifactExportCounts } from '../../../server/src/artifacts/export'
 import { artifactTemplate } from '../../../server/src/artifacts/catalogue'
@@ -35,6 +35,13 @@ function aliceDoc(w: World): Promise<string> {
     return doc.id
   })()
   return made
+}
+
+/** The Files grid's thumbnail of alice's artifact file (the matrix case `thumb`: routes/files.ts thumb, artifacts/thumb.ts),
+ * asked with the test templates registered for that request only, as every case here (the draw lays the deck out with
+ * its template). */
+export function thumbOfAliceDoc<R>(c: { get: (url: string) => Promise<R> }, w: World): Promise<R> {
+  return withTemplates(async () => c.get('/api/files/thumb?' + new URLSearchParams({ path: docRow(w.inst.ctx.db, await aliceDoc(w))!.path }).toString()))
 }
 
 let teamMade: Promise<string> | null = null

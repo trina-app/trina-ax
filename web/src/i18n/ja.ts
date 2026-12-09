@@ -1466,6 +1466,8 @@ export const ja: Record<MessageKey, string> = {
   'files.gridLabel': 'ファイルカード',
   'files.gridKeys': '矢印キーで移動、Enterで開く、Spaceで選択',
   'files.section.folders': 'フォルダ',
+  'files.section.artifacts': 'アーティファクト',
+  'files.artifactVersion': 'v{v}',
   'files.section.pictures': '写真',
   'files.section.documents': 'ドキュメント',
   'files.actions': "操作",
