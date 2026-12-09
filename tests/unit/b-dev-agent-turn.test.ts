@@ -217,6 +217,14 @@ describe('a turn', () => {
     } finally { setEnginesEnabled(h.ctx.db, { 'local-claude': true }) }
   })
 
+  test('a chat picked for Local Claude Code reads back as it (the picker jumped back to Claude: QA 12-09)', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const changed = await h.api('alice').call(API.updateChat, { params: { id: chat.id }, body: { engine: 'local-claude' as EngineId, model: 'claude-opus-5-5' } })
+    expect(changed).toMatchObject({ engine: 'local-claude', model: 'claude-opus-5-5' })
+    expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).engine).toBe('local-claude')
+    expect((await h.api('alice').call(API.listChats, { query: {} })).items.find((c) => c.id === chat.id)?.engine).toBe('local-claude')
+  })
+
   test('a schedule, Slack or any turn but the person\'s own send gets the team default for a Local Claude Code chat', () => {
     const chat = { engine: 'local-claude', model: null }
     const p = { id: 'alice', role: 'member' } as never
