@@ -95,8 +95,9 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
    (`server/src/admin/settings.ts:89-96`, no migration), on `TeamSettings` (`shared/src/api/entities.ts`, next to
    `autoMode`, `:1290`), in Admin › Team settings › General (`pages/admin/teamSettingsGroups.ts`). Its default is
    written **once**, the first time a server with this build starts:
-   - `shown` when **at least 2 different people** posted real messages in the last 30 days in rooms that are **not
-     project rooms** (group, channel and DM rooms: `rooms` without a `room_project_links` row); real = a person's own
+   - `shown` when **at least 2 different active members** (not guests, not disabled accounts) posted real messages in
+     the last 30 days in rooms that are **not project rooms** (group, channel and DM rooms: `rooms` without a
+     `room_project_links` row of mode `room`); real = a person's own
      message (`room_messages` with an author who is a person), **not** a welcome "Say hi" post, a system post, an app's
      post or the AI's;
    - else `hidden`; a new team starts `hidden`. It is stored at once, so it never flips by itself.

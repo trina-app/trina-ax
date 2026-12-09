@@ -9,6 +9,8 @@ import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harne
 import { addMember, harness, withOwner, type Harness as AHarness } from './a-lib'
 import { getSetting, setSetting } from '../../server/src/admin/settings'
 import { ensureTeamChat, TEAM_CHAT_KEY, teamChatDefault, teamChatHidden } from '../../server/src/admin/team-chat'
+import { roomMatchCount } from '../../server/src/rooms/reader'
+import { roomKeep } from '../../server/src/chat/room-tools'
 import { countedDone } from '../../server/src/onboarding/member-welcome'
 import { TEAM_CHAT_HIDDEN_POST } from '../../server/src/chat/post-to-room'
 
@@ -65,6 +67,18 @@ describe('the one-time default', () => {
     const r = room('group')
     for (let i = 0; i < 5; i++) say(r, 'alice', `note ${i}`, 1)
     expect(teamChatDefault(h.ctx.db, NOW)).toBe('hidden')
+  })
+  test('only active members count: a guest or a disabled account is no second person', () => {
+    const r = room('team')
+    say(r, 'alice', 'hello', 1)
+    say(r, 'erin', 'hi from a guest', 1)
+    h.ctx.db.query('UPDATE users SET guest = 1 WHERE id = ?').run('erin')
+    try {
+      expect(teamChatDefault(h.ctx.db, NOW)).toBe('hidden')
+      h.ctx.db.query('UPDATE users SET guest = 0, status = ? WHERE id = ?').run('disabled', 'erin')
+      expect(teamChatDefault(h.ctx.db, NOW)).toBe('hidden')
+    } finally { h.ctx.db.query("UPDATE users SET guest = 0, status = 'active' WHERE id = 'erin'").run() }
+    expect(teamChatDefault(h.ctx.db, NOW)).toBe('shown')
   })
   test('older than 30 days does not count', () => {
     const r = room('team')
@@ -152,6 +166,15 @@ describe('Me, the switch and the AI tools', () => {
     const listed = await ask(h, alice, 'alice', await chat(), fake({ tool: 'rooms', args: {}, sayResult: true }))
     expect(String(listed.done.content)).toContain('launch-room')
     expect(String(listed.done.content)).not.toContain('random-talk')
+    // a search with words: the project room's message, never the general room's
+    db.query('UPDATE rooms SET last_seq = 1 WHERE id = ?').run(general)
+    db.query("INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, body, created_at) VALUES (?, ?, 1, 'user', 'bob', 'Launch party in the general room', ?)").run(uuidv7(), general, now)
+    const searched = String((await ask(h, alice, 'alice', await chat(), fake({ tool: 'rooms', args: { query: 'Launch' }, sayResult: true }))).done.content)
+    expect(searched).toContain('Launch moves to Friday')
+    expect(searched).not.toContain('Launch party in the general room')
+    // the grep line's count (chat/room-hint.ts) is taken in the same rooms: the project room's message only
+    expect(roomMatchCount(db, 'alice', 'Launch', 20, roomKeep(db, 'alice')).messages).toBe(1)
+    expect(roomMatchCount(db, 'alice', 'Launch').messages).toBe(2)
     // the project's own room: read as today
     const read = await ask(h, alice, 'alice', await chat(), fake({ tool: 'room_read', args: { room: proj }, sayResult: true }))
     expect(String(read.done.content)).toContain('Launch moves to Friday')
@@ -162,6 +185,34 @@ describe('Me, the switch and the AI tools', () => {
     await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'no' } })
     const done = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
     expect(String(done.data.message.content)).not.toContain(TEAM_CHAT_HIDDEN_POST.slice(0, 60))
+  })
+
+  test('a guest\'s turn is the same whether the team hides its rooms or not', async () => {
+    const db = h.ctx.db
+    const g = room('group')
+    db.query('INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)').run(g, 'erin', new Date().toISOString())
+    const team = (db.query("SELECT id FROM engine_credentials WHERE kind = 'anthropic-api-key' AND owner_user_id IS NULL").get() as { id: string }).id
+    db.query('UPDATE users SET guest = 1 WHERE id = ?').run('erin')
+    db.query("INSERT INTO guests (user_id, place_kind, place_id, ai, team_credential_id, created_at) VALUES ('erin', 'room', ?, 'team', ?, ?)").run(g, team, new Date().toISOString())
+    // (a guest on the team's AI runs within a budget of their own, as chat/guest-ai.ts requires)
+    db.query("INSERT OR IGNORE INTO budgets (id, subject_type, subject_id, period, limit_usd, action) VALUES ('b-erin-tc', 'user', 'erin', 'month', 5, 'block')").run()
+    const erin = await h.ws('erin', { windowId: 'win-erin' }); await erin.next('hello')
+    try {
+      const toolsAs = async () => {
+        const c = await h.api('erin').call(API.createChat, { body: { engine: 'claude-code' } })
+        return String((await ask(h, erin, 'erin', c.id, fake({ echo: 'tools' }))).done.content).trim().split(',').sort()
+      }
+      setSetting(db, TEAM_CHAT_KEY, 'hidden')
+      const hidden = await toolsAs()
+      setSetting(db, TEAM_CHAT_KEY, 'shown')
+      expect(await toolsAs()).toEqual(hidden)
+      expect(hidden).toContain('room_read')
+    } finally {
+      erin.close()
+      db.query("DELETE FROM guests WHERE user_id = 'erin'").run()
+      db.query("DELETE FROM budgets WHERE id = 'b-erin-tc'").run()
+      db.query('UPDATE users SET guest = 0 WHERE id = ?').run('erin')
+    }
   })
 
   test('shown: the same turn has both again', async () => {
@@ -190,6 +241,10 @@ describe('the switch and Me.team.teamChat', () => {
     const admin = await addMember(a, owner, { username: 'adam', role: 'admin' })
     const member = await addMember(a, owner, { username: 'mia', role: 'member' })
     expect((await member.client.call('GET', '/api/me')).team.teamChat).toBeUndefined()
+    // a member may not switch it
+    const refused = await member.client.try('PATCH', '/api/admin/settings', { teamChat: 'hidden' })
+    expect(refused.status).toBe(403)
+    expect(teamChatHidden(a.ctx.db)).toBe(false)
     const s = await admin.client.call('PATCH', '/api/admin/settings', { teamChat: 'hidden' })
     expect(s.teamChat).toBe('hidden')
     expect(teamChatHidden(a.ctx.db)).toBe(true)

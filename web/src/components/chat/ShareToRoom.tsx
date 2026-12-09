@@ -23,7 +23,7 @@ import { useLocale, useT } from '../../i18n'
 import { ApiError, errorText } from '../../lib/api'
 import { navigateTo } from '../../lib/nav'
 import { matchRooms } from '../../lib/roomRefs'
-import { isProjectRoom } from '../../lib/rooms'
+import { roomsOffered } from '../../lib/rooms'
 import { useRoomsHidden } from '../../lib/teamChat'
 import { aiName } from '../../lib/tabs'
 import { useRooms } from '../../store/rooms'
@@ -91,7 +91,7 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
   // the team hides its general rooms and DMs (lib/teamChat.ts): a project's own rooms only
   const roomsHidden = useRoomsHidden()
-  const hits = useMemo(() => matchRooms(roomsHidden ? rooms.filter((r) => isProjectRoom(r)) : rooms, query, title, 50), [rooms, query, title, roomsHidden])
+  const hits = useMemo(() => matchRooms(roomsOffered(rooms, roomsHidden), query, title, 50), [rooms, query, title, roomsHidden])
   // a room the search no longer shows is not picked (nothing is sent to a room out of sight)
   const room = hits.find((r) => r.id === picked) ?? null
   const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))

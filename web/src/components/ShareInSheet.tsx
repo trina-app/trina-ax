@@ -24,7 +24,7 @@ import { appChangesTeam, changeTeamInApp } from '../lib/mobile'
 import { navigateTo } from '../lib/nav'
 import { newChatPath } from '../lib/newChat'
 import { matchRooms } from '../lib/roomRefs'
-import { isProjectRoom } from '../lib/rooms'
+import { roomsOffered } from '../lib/rooms'
 import { aiName } from '../lib/tabs'
 import { handFilesToComposer } from '../lib/teamAttach'
 import { uploadFile } from '../lib/upload'
@@ -88,7 +88,7 @@ function Sheet() {
   const files = share.files.length > 0
 
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
-  const hits = useMemo(() => matchRooms(roomsHidden ? rooms.filter((r) => isProjectRoom(r)) : rooms, query, title, 50), [rooms, query, title, roomsHidden])
+  const hits = useMemo(() => matchRooms(roomsOffered(rooms, roomsHidden), query, title, 50), [rooms, query, title, roomsHidden])
   const room = hits.find((r) => r.id === picked && (!files || roomTakesFiles(r))) ?? null
   const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))
   const ai = aiName(t)

@@ -3,7 +3,7 @@
 // only: rooms, their messages, their files and every address stay, and a project's room keeps its members.
 //
 // Its value is written once, the first time a server with this build starts (main.ts), and never flips by itself:
-//   - `shown` when at least TEAM_CHAT_PEOPLE different people posted a real message in the last TEAM_CHAT_DAYS days in
+//   - `shown` when at least TEAM_CHAT_PEOPLE different active members (not guests) posted a real message in the last TEAM_CHAT_DAYS days in
 //     a room that is not a project's own room (a 'room' link, rooms/project-room.ts isProjectRoom: the everyone room,
 //     team rooms, group chats and DMs count, also one only linked to a project);
 //   - else `hidden` (a new team has no messages, so it starts hidden).
@@ -29,6 +29,7 @@ export function roomTalkers(db: Database, since: string): number {
     SELECT COUNT(DISTINCT m.author_id) AS n
     FROM room_messages m
     JOIN rooms r ON r.id = m.room_id
+    JOIN users u ON u.id = m.author_id AND u.guest = 0 AND u.status = 'active' AND u.deleted_at IS NULL
     WHERE m.author_kind = 'user' AND m.author_id IS NOT NULL
       AND m.event IS NULL AND m.app_id IS NULL AND m.deleted_at IS NULL
       AND m.created_at >= ?

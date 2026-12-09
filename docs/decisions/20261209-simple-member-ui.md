@@ -50,7 +50,7 @@
   sheet and ⌘K (its rooms type, messages and room files) offer project rooms only; a person in ⌘K opens their card.
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
-  different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
+  different active members (not guests) posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
   group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
   itself. Project rooms are left out of the count because they stay visible from their project either way.
 - **Why:** in our app the talk about one project lived in four places (project room, AI chat, threads under answers,
