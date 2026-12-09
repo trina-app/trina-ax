@@ -74,9 +74,7 @@ import { buttonClass, EmptyState, IconButton, Skeleton, useMediaQuery } from '..
 import { LoadError } from '../components/LoadError'
 import { FileDropZone } from '../components/FileDropZone'
 import { Tooltip } from '../components/Tooltip'
-import { PresenceDot, PresenceText } from '../components/Presence'
 import { StatusDmLine } from '../components/StatusMessage'
-import { usePresenceOf } from '../store/presence'
 import { IncludesGuests, useGuestCount } from '../components/GuestTag'
 import { useGuestAiOff } from '../components/GuestView'
 
@@ -483,7 +481,6 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // a DM: the other person's online status (docs/DECISIONS.md "접속 상태"), on their picture on a computer and as a dot
   // before the name on a phone (which shows no picture here)
   const peerId = room?.kind === 'dm' ? (room.peers[0]?.id ?? null) : null
-  const peerState = usePresenceOf(peerId)
   const last = messages.at(-1)
   // a window around an older message: its bottom is not the room's, so nothing sticks to it (the store's timeline too:
   // a scroll event can come before the page has drawn a new window)
@@ -624,7 +621,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
             person's messages and the name is enough */}
         {room && (
           <span className="flex shrink-0 max-md:hidden">
-            <RoomIcon room={room} size={24} presence />
+            <RoomIcon room={room} size={24} />
           </span>
         )}
         {room && room.kind !== 'dm' && (
@@ -638,14 +635,12 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           <div className="flex min-w-0 items-center gap-2">
           <h1 className="flex min-w-0 text-title-sm font-semibold text-ink">
             {/* a phone: the count on its own line under the name (the name keeps the whole width) */}
-            <button type="button" disabled={!room} onClick={() => setShowMembers(true)} aria-haspopup="dialog" className="touch-hit -mx-1 flex max-w-[calc(100%+0.5rem)] min-w-0 items-baseline gap-2 rounded-md px-1 text-left hover:bg-hover [--presence-bg:var(--c-canvas)] hover:[--presence-bg:var(--c-hover)] max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-0" data-testid="room-members-button">
-              {peerId && peerState !== 'offline' && <PresenceDot state={peerState} className="self-center md:hidden" />}
+            <button type="button" disabled={!room} onClick={() => setShowMembers(true)} aria-haspopup="dialog" className="touch-hit -mx-1 flex max-w-[calc(100%+0.5rem)] min-w-0 items-baseline gap-2 rounded-md px-1 text-left hover:bg-hover max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-0" data-testid="room-members-button">
               <span className="truncate" data-testid="room-title">
                 {room ? title(room) : ''}
               </span>
               {/* a screen reader hears what the name does: it is the way to the members and the room's name (QA TC-257) */}
               <span className="sr-only">{t('rooms.nameOpensInfo')}</span>
-              {peerId && <PresenceText userId={peerId} offline />}
               {!wide && muted && <BellOff size={13} className="shrink-0 self-center text-faint" role="img" aria-label={t('rooms.notify.button', { level: t('rooms.notify.off') })} data-testid="room-muted" />}
               {room && room.kind !== 'dm' && (
                 <span className="shrink-0 text-xs font-normal text-faint max-md:min-w-0 max-md:shrink max-md:basis-full max-md:truncate max-md:leading-4" title={t('rooms.members', { n: room.memberCount }) + (headerGuests ? ` · ${t('guest.includes', { n: headerGuests })}` : '')} data-testid="room-member-count">

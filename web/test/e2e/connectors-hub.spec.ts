@@ -12,7 +12,13 @@ import { openSettings } from './nav'
 
 const header = (page: Page) => page.getByTestId('connectors-header')
 /** Discover is on the page under the connections: its heading is there */
-const discover = (page: Page, title = '둘러보기') => expect(page.getByTestId('connector-discover-title')).toHaveText(title)
+/** Discover, with every service in sight: Google's cards come first and the rest wait behind "More services" (Phase 1b
+ * of docs/decisions/20261209-simple-member-ui.md), opened here */
+const discover = async (page: Page, title = '둘러보기') => {
+  await expect(page.getByTestId('connector-discover-title')).toHaveText(title)
+  const more = page.getByTestId('connector-show-all')
+  if (title === '둘러보기' && (await more.count()) && (await more.getAttribute('aria-expanded')) === 'false') await more.click()
+}
 const card = (page: Page, id: string) => page.locator(`[data-testid="connector-card"][data-id="${id}"]`)
 
 test('Discover: the Google ones first (QA TC-138, also not set up), the rest behind Show all; a card opens its page with Connect', async ({ page }) => {
@@ -23,13 +29,14 @@ test('Discover: the Google ones first (QA TC-138, also not set up), the rest beh
   // no tabs
   await expect(header(page).getByRole('heading', { name: '커넥터', exact: true })).toBeVisible()
   await expect(header(page).getByRole('tab')).toHaveCount(0)
-  await discover(page)
+  await expect(page.getByTestId('connector-discover-title')).toHaveText('둘러보기')
   const top = page.getByTestId('connector-list').getByTestId('connector-card')
-  await expect(top).toHaveCount(10)
+  // Google's cards only, then "More services" for the rest (Phase 1b)
   await expect(top.first()).toHaveAttribute('data-id', 'google-drive')
-  await expect(top.nth(5)).toHaveAttribute('data-id', 'notion')
+  for (const id of await top.evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))) expect(['google-drive', 'gmail', 'calendar', 'docs', 'sheets']).toContain(id)
+  await expect(page.getByTestId('connector-show-all')).toContainText('다른 서비스 더 보기')
   await page.getByTestId('connector-show-all').click()
-  await expect(top).not.toHaveCount(10)
+  await expect(card(page, 'notion')).toBeVisible()
 
   // a card opens its page, laid out like the Google connectors' (QA TC-197): logo, name, the line, Connect, what it
   // does, its tools and the details; the keyboard starts on its name
@@ -143,13 +150,14 @@ test('Connectors is in Settings, not in the sidebar; the old addresses lead to i
   await openSettings(page)
   const settings = page.getByTestId('settings-dialog')
   const item = settings.getByTestId('settings-menu').getByRole('link', { name: '커넥터', exact: true })
-  // in the Connections group, first
-  await expect(settings.getByTestId('settings-group-connections').getByRole('link').first()).toHaveText('커넥터')
+  // in the main list (Phase 1b)
+  await expect(settings.getByTestId('settings-group-main').getByRole('link', { name: '커넥터', exact: true })).toHaveCount(1)
   await item.click()
   await expect(page).toHaveURL(/\/settings\/connectors$/)
   // (Admin's Connectors stays under the dialog, with the same cards: look inside Settings)
   await expect(settings.getByTestId('connectors-header').getByRole('heading', { name: '커넥터', exact: true })).toBeVisible()
   // a connector's page under it keeps the section marked, and its way back is the list
+  await settings.getByTestId('connector-show-all').click()
   await settings.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-open').click()
   await expect(page).toHaveURL(/\/settings\/connectors\/notion$/)
   await expect(item).toHaveClass(/font-medium/)

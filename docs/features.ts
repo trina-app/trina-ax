@@ -50,7 +50,7 @@ export const FEATURES: Feature[] = [
   { id: 'auth.admin-mfa-sms', name: 'Text-message codes for the admin step-up (hosted servers only): owners and admins add a Korean mobile number with a consent line, get a 6-digit code texted through the hosting service when they ask, "Didn\'t get it?" after 30 s; shown as its last 4 digits; paused without lockout', area: 'Sign-in & account', endpoints: ['startSmsEnrolment', 'confirmSmsEnrolment', 'sendSmsCode', 'removeSms'], screens: ['/settings/security'] },
   { id: 'auth.devices', name: 'Signed-in devices', area: 'Sign-in & account', endpoints: ['mySessions', 'revokeMySession'], screens: ['/settings/security', '/settings/security/devices'] },
   { id: 'account.profile', name: 'Profile, photo and language', area: 'Sign-in & account', endpoints: ['updateMe', 'updateMyProfile', 'putMyAvatar', 'deleteMyAvatar', 'personAvatar'], screens: ['/settings/profile'] },
-  { id: 'account.status', name: 'Status message and away', area: 'Sign-in & account', endpoints: ['setMyStatus', 'clearMyStatus', 'setMyAway'] },
+  { id: 'account.status', name: 'Status message (no away since Phase 1b: setMyAway stays for older apps)', area: 'Sign-in & account', endpoints: ['setMyStatus', 'clearMyStatus', 'setMyAway'] },
   { id: 'account.deletion', name: 'Account deletion', area: 'Sign-in & account', endpoints: ['myDeletionRequest', 'requestAccountDeletion', 'cancelAccountDeletion'], screens: ['/settings/account/delete'] },
   { id: 'account.usage', name: 'My own AI usage', area: 'Sign-in & account', endpoints: ['myUsage'], screens: ['/settings/usage'] },
   { id: 'people.directory', name: 'People of the team', area: 'Sign-in & account', endpoints: ['listPeople'] },

@@ -200,8 +200,7 @@ export async function showChats(page: Page) {
   else await showPanel(page, 'trina')
 }
 
-/** The AI's history list (`showChats` first): the Trina list, its filtered view while a filter is on, or a phone
- * drawer's history. Chat rows
+/** The AI's history list (`showChats` first): the Trina list, or a phone drawer's history. Chat rows
  * inside are `li` with a link to `/c/<id>`. */
 export const navChatList = (page: Page) => page.getByTestId('recents-list').or(page.getByTestId('trina-list').filter({ hasNot: page.getByTestId('recents-list') }))
 
@@ -223,16 +222,6 @@ export async function chatRow(page: Page, chat: { id: string } | { title: string
 
 /** The pinned chats' rows in the AI's history (the 트리나 list's 고정 section; most recently pinned first). */
 export const pinnedChats = (page: Page) => navChatList(page).locator('li[data-pinned]')
-
-/** The history's filter (status, last activity, group by, sort): the 트리나 panel's header button, the drawer's.
- * Opens its menu; its items are `recents-view-*` and `recents-<view>-<choice>`. */
-export async function openChatFilter(page: Page) {
-  await showChats(page)
-  await (isPhone(page) ? phoneTrinaHome(page) : panel(page, 'trina')).getByTestId('recents-filter').first().click()
-}
-
-/** The filter's "reset" (shown while a filter is on). */
-export const chatFilterClear = (page: Page) => page.getByTestId('recents-filter-clear')
 
 /** The list panel on a computer (a navigation landmark named by its title), shown: for "it shows up in the list". */
 export async function navLists(page: Page, place: Place = 'trina'): Promise<Locator> {
