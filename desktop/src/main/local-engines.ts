@@ -112,7 +112,7 @@ export class LocalEngines {
   /** the CLIs' environment: the app's without Electron's, one PATH with their folders and (a Mac, Linux) the system's
    * (they run git, node and the system's tools themselves); Windows: no POSIX folder, and a command a CLI runs is never
    * looked for in its current folder first (NoDefaultCurrentDirectoryInExePath) */
-  env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  private env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     if (this.win()) return envFor({ ...extra, NoDefaultCurrentDirectoryInExePath: '1' }, this.dirs(), this.baseEnv(), 'win32')
     return envFor(extra, [...new Set([...this.dirs(), '/usr/bin', '/bin', '/usr/sbin', '/sbin'])], this.baseEnv(), this.platform())
   }
@@ -149,12 +149,6 @@ export class LocalEngines {
     return null
   }
 
-  /** the CLI as find() gives it, after Windows' registry Path was read (Local Claude Code, main/dev-agent.ts) */
-  async locate(engine: LocalEngineId): Promise<ReturnType<LocalEngines['find']>> {
-    await this.readRegistry()
-    return this.find(engine)
-  }
-
   /** start a found CLI with fixed arguments, no shell (Windows: not detached, so taskkill can end its tree by its PID) */
   private start(l: EngineLaunch, args: string[], cwd: string, env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
     return (this.d.spawn ?? nodeSpawn)(l.file, [...l.pre, ...args], { cwd, env, stdio: 'pipe', detached: !this.win(), windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
@@ -162,7 +156,7 @@ export class LocalEngines {
 
   /** run a CLI with fixed arguments, no shell, a time limit; its output (null: it did not start or timed out). Past the
    * limit its whole tree ends (Windows: taskkill; an npm shim's node.exe has the CLI's own .exe under it). */
-  check(l: EngineLaunch, args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; out: string } | null> {
+  private check(l: EngineLaunch, args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; out: string } | null> {
     return new Promise((resolve) => {
       let late = false
       try {
@@ -181,7 +175,7 @@ export class LocalEngines {
   /** end a CLI this app started and what it started: a Mac and Linux its process group (SIGTERM, then SIGKILL after a
    * grace period, or at once when `hard`); Windows taskkill.exe from System32 by full path with /T /F by this PID only,
    * never by a name */
-  endTree(child: { pid?: number; kill: (s?: NodeJS.Signals) => boolean }, hard: boolean): void {
+  private endTree(child: { pid?: number; kill: (s?: NodeJS.Signals) => boolean }, hard: boolean): void {
     if (this.win()) {
       if (child.pid) { try { (this.d.killTree ?? ((p: number) => this.taskkill(p)))(child.pid) } catch { /* gone */ } }
       try { child.kill() } catch { /* gone */ }

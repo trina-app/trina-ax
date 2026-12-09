@@ -62,15 +62,15 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | Sending and sharing (다른 사람에게 보내기·공유) | 17 | 9 | 8 | 0 | 0 |
 | Connectors (커넥터) | 17 | 7 | 10 | 0 | 0 |
 | Websites (웹사이트) | 10 | 7 | 3 | 0 | 0 |
-| Commands and dev environment (명령 실행·개발 환경) | 3 | 3 | 0 | 0 | 0 |
+| Commands and dev environment (명령 실행·개발 환경) | 2 | 2 | 0 | 0 | 0 |
 | Memory, skills and schedules (기억·스킬·예약) | 10 | 6 | 4 | 0 | 0 |
 | Rooms (대화방) | 5 | 4 | 1 | 0 | 0 |
 | AI questions (AI의 질문) | 2 | 0 | 2 | 0 | 0 |
 | When guests are there (게스트가 있을 때) | 4 | 0 | 4 | 0 | 0 |
-| Screen confirm dialogs (화면 확인창) | 108 | 4 | 104 | 0 | 0 |
+| Screen confirm dialogs (화면 확인창) | 107 | 4 | 103 | 0 | 0 |
 | Sign-in, setup and updates (로그인·설정·업데이트) | 17 | 8 | 9 | 0 | 0 |
 | System permissions (시스템 권한) | 22 | 19 | 3 | 0 | 0 |
-| **all** | 223 | 75 | 148 | 0 | 1 |
+| **all** | 221 | 74 | 147 | 0 | 0 |
 
 ## Registry
 
@@ -165,7 +165,6 @@ open, `share.read` come first; the hard blocks (read permission, the safety chec
 |---|---|---|---|---|---|---|---|---|---|---|
 | `dev.login` | `server/src/chat/tools.ts:354` and `server/src/devenv/tool.ts:634` | A command that can use a login, after other people changed project files since this person's last command. | This command can use a login: {command}. Other people changed files in the project… (English only in code; ko missing) | Run it / Always allow / Do not run | `card:dev_login` | Settings › 트리나에게 허용한 것 | runs under Always (the result lists the changes), else refused | Always holds with a guest too (one Always, decision 20261123-one-always-allow) | security | OK (wording not translated: a finding) |
 | `dev.site` | `server/src/chat/tools.ts:441` and `server/src/devenv/tool.ts` (askHostsOnce) | A command needs sites not on the allowed lists: the hosts srt refused during a foreground command (its deny record), or the hosts the AI names up front (`request_sites`). ONE card for all of them (docs/decisions/20261207-devenv-net-one-card.md). No card: No network, Full on, a bad host, a host denied in this answer, a sub-agent, a scheduled run. | An AI command tried to reach {host} / {count} sites / AI 명령이 {host}에 접속하려고 했어요 / 사이트 {count}곳에 접속하려고 했어요 (web `devEnvSite.title`, `devEnvSite.titleMany`), at most 8 hosts listed, the rest counted | Allow all sites / Allow only this site (these sites) / Don't allow; with the team's Always switch off: This answer only / Don't allow | "Allow all sites": the person's own command internet: all sites (`dev_env_user_net`; offered only while the team's "allow all sites" policy is on, else the card says the team does not allow it); "only these": exactly the listed hosts on the person's own list (a full list, 2,000: this answer only, and the card says so) | Settings › AI command internet (AI 명령의 인터넷; on a phone inside 트리나에게 허용한 것) | refused at once; listed sites and all sites work | Always kept for good even with a guest | security, sends-to-others | OK (one card per command, no run again by the server; decision 20261207-devenv-net-one-card) |
-| `dev.localclaude.approve` | `web/src/components/chat/DevApproval.tsx` (DevApprovalCard) and `server/src/chat/dev-agent.ts` (DevAgentRun.ask) | Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): the person's own `claude` in a private chat's linked folder asks to run a tool (its permission prompt). The card sits on the call's own step (`Step.approval`) and shows the command in mono, an edit's path and diff, a new file's first lines or another tool's input. No card: Full access, an edit inside the folder in Auto-edit (the desktop app decides), a rule the person's Always added. Nobody answers in 10 minutes: a no. | Run this command? / 이 명령을 실행할까요? (`devAgent.ask.command`); Edit this file? / 이 파일을 수정할까요? (`devAgent.ask.edit`); Write this file? / 이 파일을 저장할까요? (`devAgent.ask.write`); Use {tool}? / {tool} 도구를 써도 될까요? (`devAgent.ask.other`) | Allow / Always allow / Deny (no Always while the team's "Always allow" switch is off, for an edit or a chained command) | per person, in all their Local Claude Code chats (`card_always_allow` kind `devagent:<rule>`): a command's prefix, or the exact line for runners, shells, the network and destructive commands; never an edit tool | Settings › 트리나에게 허용한 것 ("Local Claude Code · Bash(cargo test:*)") | n/a (the engine never runs in a scheduled run) | n/a (never a guest) | security, irreversible | OK |
 
 ### Memory, skills and schedules (기억·스킬·예약)
 
@@ -224,7 +223,6 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.chat.threadDelete` | `web/src/components/chat/ChatThreadPanel.tsx:300` | Delete my reply in a chat thread. | Delete this reply? / 이 답글을 삭제할까요? (`chat.thread.deleteTitle`) | Cancel / Delete | none | n/a | n/a | same | irreversible | OK |
 | `ui.chat.claudeSession` | `web/src/components/chat/ClaudeSessionReview.tsx:64` | In the desktop app, the person picks a Claude Code session: on Home, from "Continue from Claude Code on this computer" (recent sessions of any folder; Continue makes a new chat of theirs and links the session's folder before sending), or in the folder panel of their own private chat (the chat's folder; it is sent in that chat). docs/AGENTS/plan/20261207-0954-continue-claude-session.md, 20261208-0220-claude-session-home.md. It shows the session's summary as editable text before anything leaves the computer. | Continue a Claude Code session / Claude Code 세션 이어 하기 (`claudeSession.reviewTitle`; note `claudeSession.note`) | Cancel / Continue | none (a one-off review of what is sent) | n/a | n/a | hidden for guests | security (the session can hold keys; the person checks the text before it leaves the computer) | OK |
 | `ui.auto_mode.intro` | `web/src/components/chat/AutoModePill.tsx:13` | The first tap on the composer's auto mode pill that turns it on, once per browser (docs/decisions/20261125-auto-mode.md). Later taps change it at once; turning it off never asks. | Turn on auto mode? / 자동 모드를 켤까요? (`autoMode.intro.title`) | Turn on auto mode / Cancel | none (a one-off notice; the browser keeps that it was shown) | the pill or Settings › 트리나에게 허용한 것 turns auto mode off | n/a | hidden for guests (no auto mode) | other:mode-switch | OK |
-| `ui.devagent.full` | `web/src/components/chat/DevModePicker.tsx` | Local Claude Code's mode control in the composer: picking Full access (docs/decisions/20261208-dev-mode-local-claude.md). Ask and Auto-edit change at once; the server takes Full access only with `confirmFull`. | Turn on full access? / 전체 허용으로 바꿀까요? (`devAgent.full.title`) | Cancel / Turn on full access | none (asked each time Full access is picked) | the same control, back to Ask | n/a | n/a (never a guest) | security, irreversible | OK |
 | `ui.file.discardEdit` | `web/src/components/FilePanel.tsx:309` | Closing the file panel with unsaved edits. | Discard your changes? / 고친 내용을 버릴까요? (`preview.discardTitle`) | Cancel / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
 | `ui.share.file` | `web/src/components/FileShareDialog.tsx:84` | The file Share dialog: pick people, then Share (no second confirm). | Share / 공유 (`fileShare.share`) | Share | none | n/a | n/a | guests are never offered | sends-to-others | OK |
 | `ui.share.fileAskOwner` | `web/src/components/FileShareDialog.tsx:222` | Someone who may not share asks the owner. | Ask {owner} / {owner}님에게 요청 (`fileShare.askOwner`) | Ask {owner} | none | n/a | n/a | hidden for guests | sends-to-others | OK |
@@ -440,7 +438,6 @@ and one with `sends-to-others` is never `auto`.
 | `allowance:person_alias` | `post.room.pick`, `share.files.pick` | n/a |
 | `allowance:connector_send` | `conn.write` | ask |
 | `allowance:picture` | `files.picture.notown` | ask |
-| `allowance:devagent` | `dev.localclaude.approve` | ask |
 | `waits:delete_files` | `files.delete` | n/a |
 | `waits:share_with_person` | `share.files` | n/a |
 | `waits:share_folder` | `share.folder` | n/a |
@@ -554,7 +551,6 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/ProjectMembersDialog.tsx` | 4 | `ui.project.members`, `ui.project.addMe` |
 | `web/src/components/chat/ChatShareDialog.tsx` | 1 | `ui.chat.shareDiscard` |
 | `web/src/components/chat/AutoModePill.tsx` | 1 | `ui.auto_mode.intro` |
-| `web/src/components/chat/DevModePicker.tsx` | 2 | `ui.devagent.full` |
 | `web/src/components/chat/ChatThreadPanel.tsx` | 1 | `ui.chat.threadDelete` |
 | `web/src/components/chat/ClaudeSessionReview.tsx` | 1 | `ui.chat.claudeSession` |
 | `web/src/components/chat/SideChatShareDialog.tsx` | 1 | `ui.share.sideRoom` |

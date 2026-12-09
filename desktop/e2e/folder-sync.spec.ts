@@ -30,7 +30,7 @@ test('first send asked in the folder panel; team changes received; pulled code a
   try {
     const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
     // the app keeps folders in step (pane version 4)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(8)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(6)
     const chat = uuid7()
     await fake('/test/project-chat', { id: chat })
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
@@ -56,8 +56,6 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect(term.getByTestId('term-link-ask')).toHaveAttribute('data-kind', 'sync-first')
     await expect(term.getByTestId('term-link-ask')).toContainText('1')
     await expect(term.getByTestId('term-link-ask')).not.toContainText('projects/')
-    // and who sees the files once sent, in one plain line
-    await expect(term.getByTestId('term-link-who')).toBeVisible()
     await expect(term.getByTestId('term-link-team')).toHaveCount(0)
     await term.getByTestId('term-link-yes').click()
     await expect.poll(async () => (await fake('/test/sync-state')).files['index.html']).toBe('<h1>Demo</h1>\n')

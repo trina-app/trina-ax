@@ -156,17 +156,10 @@ export const TERMINAL_BRIDGE_VERSION_SYNC = 4
 // (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
 // both, so Auto's sheet and block card sit in that app's trusted run card)
 export const TERMINAL_BRIDGE_VERSION_AUTO = 6
-/** The pane version of a desktop app that runs Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): it
- * takes DEVAGENT_RUN_CALL / DEVAGENT_STOP_CALL, starts the person's own `claude` in the chat's linked folder, sends its
- * stream-json lines to the server and serves its permission prompts. The server offers the engine only to such a window
- * (older apps never get it). A pane (terminal) version step like TERMINAL_BRIDGE_VERSION_AUTO, not a bridge of its own:
- * an app of 7 has everything of 6. */
-export const TERMINAL_BRIDGE_VERSION_DEV_AGENT = 7
-/** The pane version of a desktop app whose Local Claude Code takes every effort level (DevAgentRunArgs.effort: low,
- * medium, high, xhigh, max) and the answers of the CLI's AskUserQuestion (DevAgentAskResult.answers;
- * docs/decisions/20261208-engine-picker-t3-style.md). An older app gets low / high / none, and the answers as a "no"
- * whose message carries them. An app of 8 has everything of 7. */
-export const TERMINAL_BRIDGE_VERSION_DEV_ASK = 8
+// (7 and 8 were Local Claude Code's pane versions, TERMINAL_BRIDGE_VERSION_DEV_AGENT and _DEV_ASK, removed with it:
+// docs/decisions/20261209-remove-local-claude-code.md. Desktop apps 0.47.x report them, so they are never used again; the
+// next pane version step is 9. An app without Local Claude Code reports TERMINAL_BRIDGE_VERSION_AUTO, so an older server
+// never offers it there.)
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

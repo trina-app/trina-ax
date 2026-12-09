@@ -209,12 +209,6 @@ export function stopTurnsOf(ctx: AppContext, userId: string, why?: StoppedFor): 
   return runtimes.get(ctx)?.stopUserTurns(userId, why) ?? 0
 }
 
-/** Admin › Engines switched Local Claude Code off: every running turn of it stops now (its routes refuse already:
- * routes/dev-agent.ts ownDevTurn). Returns how many. */
-export function stopLocalClaudeTurns(ctx: AppContext): number {
-  return runtimes.get(ctx)?.stopLocalClaudeTurns() ?? 0
-}
-
 /** Why an answer was stopped for its requester (messages.stopped_for, migration 435): their account was deleted or
  * switched off. The people still in a shared chat read it under the answer (Message.stoppedFor, QA TC-7431). */
 export type StoppedFor = 'requester_removed' | 'requester_disabled'
@@ -254,7 +248,7 @@ export function readSetting<T>(db: AppContext['db'], key: string, ok: (v: unknow
 const isInt = (min: number, max: number) => (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
 
 /** A stored depth (chats.effort, turns.effort) as Effort; anything else (NULL, a value of a later version) = not chosen. */
-export const effortOf = (v: string | null | undefined): Effort | null => (v === 'quick' || v === 'normal' || v === 'thorough' || v === 'xhigh' || v === 'max' ? v : null)
+export const effortOf = (v: string | null | undefined): Effort | null => (v === 'quick' || v === 'normal' || v === 'thorough' ? v : null)
 
 export class ChatRuntime {
   readonly store: ChatStore
@@ -755,12 +749,6 @@ export class ChatRuntime {
   }
 
   /** Stop this person's running and queued turns in these chats (they lost the chats: stopTurnsIn). */
-  stopLocalClaudeTurns(): number {
-    let n = 0
-    for (const e of [...this.running.values()]) if (e.devAgent && !e.stopReason) { e.stop('stopped'); n++ }
-    return n
-  }
-
   stopUserTurnsIn(userId: string, chatIds: readonly string[]): number {
     // their messages waiting there no longer hold a place in line (shared-waiting.ts)
     this.sharedWaiting.dropUser(userId, chatIds)

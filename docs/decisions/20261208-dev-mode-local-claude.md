@@ -1,7 +1,7 @@
 # A private folder chat can run the person's own local Claude Code, on the team's AI
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: superseded by [20261209-remove-local-claude-code](20261209-remove-local-claude-code.md)
 - Supersedes: for the `local-claude` engine only, the "no Trina token for the local CLI" rule of
   [20261129-chrome-local-engines](20261129-chrome-local-engines.md) and the "every command is approved on the app's own
   card" rule of [20261130-desktop-terminal-ai](20261130-desktop-terminal-ai.md). Both stay as they are for everything

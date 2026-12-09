@@ -180,9 +180,7 @@ export const SUBSCRIPTION_DEFAULT_MODEL = 'opus'
 
 /** The depth a person chose (Effort) as Claude Code's --effort: 보통 (and nothing chosen) sends no flag, so the model
  * keeps its own default (medium on the 5.5 models). xhigh and max are never offered (they burn the limits). */
-// (Extra high and Max are offered for Local Claude Code only; a stored one on the server engine runs as high:
-// docs/decisions/20261208-engine-picker-t3-style.md)
-export const CLAUDE_EFFORT: Record<Effort, 'low' | 'high' | undefined> = { quick: 'low', normal: undefined, thorough: 'high', xhigh: 'high', max: 'high' }
+export const CLAUDE_EFFORT: Record<Effort, 'low' | 'high' | undefined> = { quick: 'low', normal: undefined, thorough: 'high' }
 
 /** Claude Code gives up on an MCP tool call after this (ask_user / browser site confirmations wait up to 15 minutes). */
 export const MCP_TOOL_TIMEOUT_MS = 1_800_000

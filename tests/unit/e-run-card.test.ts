@@ -167,7 +167,7 @@ describe('the card\'s place (B2)', () => {
     expect(p.y).toBe(40 + 10 + 28 + 6)
     expect(panelRect(col, null, 300).y).toBe(40 + 56)
   })
-  // Local Claude Code QA 12-08: the mode sheet the Auto pill opened floated near the column's bottom, far from the pill
+  // QA 12-08: the mode sheet the Auto pill opened floated near the column's bottom, far from the pill
   // on Home (the box high on a tall window)
   test('the Auto pill\'s sheet: beside the pill, above it when it fits, its left edge in line', () => {
     const tall = { x: 0, y: 28, width: 1900, height: 1920 }
