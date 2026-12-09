@@ -2,22 +2,30 @@
 // alice's artifact is a Drive file in users/alice/Artifacts/, made by the artifact_doc store from a test template, its
 // title and first slide carrying her canary, with two versions. Only alice reads it (the folder rules of users/alice:
 // never the owner or admins); everyone else gets the 404 of a missing artifact and never a byte of it, its downloads
-// included. Her chat's
-// answer cards are hers alone, like the chat.
+// included. Her chat's answer cards are hers alone, like the chat.
 import { TurnFiles } from '../../../server/src/files/service'
 import { createDoc, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
 import { resetArtifactExportCounts } from '../../../server/src/artifacts/export'
-import { deck, TEST_SLIDES, useTestTemplates } from '../../lib/artifact-test-template'
+import { artifactTemplate } from '../../../server/src/artifacts/catalogue'
+import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../../lib/artifact-test-template'
 import type { Spec } from './cases'
 import { uuidv7 } from '@mycel/shared/api'
 import { C, type World } from './world'
+
+/** The test templates only for the length of one case (registered here, dropped after): the matrix runs in one process
+ * with other test files on CI, and a template left in the catalogue changes the tool list those files pin
+ * (tests/unit/engine-prompt-pin.test.ts). */
+async function withTemplates<T>(run: () => Promise<T>): Promise<T> {
+  const mine = !artifactTemplate(TEST_SLIDES.id)
+  if (mine) useTestTemplates()
+  try { return await run() } finally { if (mine) dropTestTemplates() }
+}
 
 let made: Promise<string> | null = null
 /** alice's artifact (made once, on the first case that needs it): its id */
 function aliceDoc(w: World): Promise<string> {
   made ??= (async () => {
-    useTestTemplates()
     const ctx = w.inst.ctx
     const c = { user: ctx.files.principal('alice'), turnId: null, files: new TurnFiles() }
     const content = deck('en'); content.slides[0]!.slots.title = C.aliceArtifact
@@ -34,7 +42,6 @@ let teamMade: Promise<string> | null = null
  * reads: its title carries her canary. The chat's card list must leave it out for erin. */
 function aliceTeamDoc(w: World): Promise<string> {
   teamMade ??= (async () => {
-    useTestTemplates()
     const ctx = w.inst.ctx
     const turnId = uuidv7()
     ctx.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, message_id) VALUES (?, ?, 'alice', 'claude-code', 'done', ?)").run(turnId, w.ids.teamChat, uuidv7())
@@ -54,23 +61,23 @@ const onlyAlice = (r: { status: number; text: string }, _w: World, who: string) 
 }
 
 export const ARTIFACT_DOC_SPECS: Record<string, Spec> = {
-  getArtifactDoc: { build: async (c, w) => c.get(`/api/artifact-docs/${await aliceDoc(w)}`), scope: 'users-alice', check: onlyAlice },
-  listArtifactDocVersions: { build: async (c, w) => c.get(`/api/artifact-docs/${await aliceDoc(w)}/versions`), scope: 'users-alice', check: onlyAlice },
-  getArtifactDocPages: { build: async (c, w) => c.get(`/api/artifact-docs/${await aliceDoc(w)}/pages?version=1`), scope: 'users-alice', check: onlyAlice },
+  getArtifactDoc: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}`)), scope: 'users-alice', check: onlyAlice },
+  listArtifactDocVersions: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}/versions`)), scope: 'users-alice', check: onlyAlice },
+  getArtifactDocPages: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}/pages?version=1`)), scope: 'users-alice', check: onlyAlice },
   // a download (artifacts/export.ts): the PowerPoint file of her v1, built as the requester; alice only, everyone else
   // the 404 of a missing artifact with none of its bytes (no attachment)
-  exportArtifactDoc: { build: async (c, w) => { resetArtifactExportCounts(); return c.get(`/api/artifact-docs/${await aliceDoc(w)}/export/pptx?version=1`) }, scope: 'users-alice',
+  exportArtifactDoc: { build: (c, w) => withTemplates(async () => { resetArtifactExportCounts(); return c.get(`/api/artifact-docs/${await aliceDoc(w)}/export/pptx?version=1`) }), scope: 'users-alice',
     check: (r, w, who) => {
       onlyAlice(r, w, who)
       if (who === 'memberIn' && !r.text.startsWith('PK')) throw new Error('alice did not get a PowerPoint file')
     } },
   // a restore writes her file: alice only (each of her runs adds a version); everyone else learns nothing
-  restoreArtifactDoc: { build: async (c, w) => { resetArtifactDocRestores(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/restore`, { version: 1 }) }, scope: 'users-alice', check: onlyAlice },
+  restoreArtifactDoc: { build: (c, w) => withTemplates(async () => { resetArtifactDocRestores(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/restore`, { version: 1 }) }), scope: 'users-alice', check: onlyAlice },
   // the cards of a chat two people see (Team plan's shared chat: alice and erin): alice gets her card; erin sees the
   // chat but cannot read the file, so its card is left out and nothing of it reaches her; everyone else: the chat's 404
-  listChatArtifactDocs: { build: async (c, w) => { await aliceTeamDoc(w); return c.get(`/api/chats/${w.ids.teamChat}/artifact-docs`) }, scope: 'team-chat',
+  listChatArtifactDocs: { build: (c, w) => withTemplates(async () => { await aliceTeamDoc(w); return c.get(`/api/chats/${w.ids.teamChat}/artifact-docs`) }), scope: 'team-chat',
     check: async (r, w, who) => {
-      const id = await aliceTeamDoc(w)
+      const id = await withTemplates(() => aliceTeamDoc(w))
       if (who === 'memberIn') { if (r.status !== 200 || !r.text.includes(id)) throw new Error(`alice did not get her card (${r.status})`); return }
       if (who === 'other') { if (r.status !== 200) throw new Error(`erin could not list the chat's cards: ${r.status}`) }
       else if (r.status < 400) throw new Error(`${who} listed the shared chat's cards`)
