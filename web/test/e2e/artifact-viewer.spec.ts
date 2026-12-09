@@ -164,6 +164,10 @@ test('Download ▾: PowerPoint and PDF of the shown version, and a toast when th
   let got = page.waitForEvent('download')
   await page.getByTestId('artifact-download-pptx').click()
   expect((await got).suggestedFilename()).toBe('주간 영업 보고 v2.pptx')
+  // the focus is back on Download, and the "preparing" words went through the status line, not the button's name
+  await expect(button).toBeFocused()
+  await expect(button).toHaveAttribute('aria-label', '받기')
+  await expect(page.getByTestId('artifact-download-status')).toHaveText('')
   // PDF of the older version shown
   await page.getByTestId('artifact-version-prev').click()
   await expect(page.getByTestId('artifact-version')).toHaveText('v1 / 2')
@@ -177,6 +181,12 @@ test('Download ▾: PowerPoint and PDF of the shown version, and a toast when th
   await button.click()
   await page.getByTestId('artifact-download-pdf').click()
   await expect(page.getByText('서버가 다른 파일을 만드는 중이에요')).toBeVisible()
-  await expect(button).toBeEnabled()
-  expect(realErrors(errors).filter((e) => !/503/.test(e))).toEqual([])
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+  // a version no longer kept says so
+  await page.unroute('**/api/artifact-docs/*/export/*')
+  await page.route('**/api/artifact-docs/*/export/*', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { code: 'not_found', message: 'gone', params: { reason: 'version_gone' } } }) }))
+  await button.click()
+  await page.getByTestId('artifact-download-pptx').click()
+  await expect(page.getByText('이 버전은 더 이상 보관되지 않아요').or(page.getByText('This version is no longer kept'))).toBeVisible()
+  expect(realErrors(errors).filter((e) => !/503|404/.test(e))).toEqual([])
 })

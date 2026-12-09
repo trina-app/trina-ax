@@ -64,6 +64,8 @@ describe('Download ▾ (docs/decisions/20261209-artifacts-export.md)', () => {
 
   test('a failure says why in every language: busy, too many, or could not make it', () => {
     expect(exportErrorKey('unavailable', 'busy')).toBe('artifactDoc.exportBusy')
+    expect(exportErrorKey('not_found', 'version_gone')).toBe('artifactDoc.versionGone')
+    expect(exportErrorKey('not_found', undefined)).toBe('artifactDoc.exportFailed')
     expect(exportErrorKey('rate_limited', undefined)).toBe('artifactDoc.exportLimit')
     expect(exportErrorKey('unavailable', 'export_failed')).toBe('artifactDoc.exportFailed')
     expect(exportErrorKey(undefined, undefined)).toBe('artifactDoc.exportFailed')

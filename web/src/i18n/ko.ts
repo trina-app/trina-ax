@@ -8320,6 +8320,7 @@ export const ko = {
   "teamSettings.fileSharesRemoved": "파일 공유를 모두 없앴어요.",
   "files.narrowLinkPeople": "{n}명이 링크로 이 파일을 열 수 있어요.",
   "files.narrowLinkPeopleFolder": "{n}명이 링크로 이 안의 파일을 열 수 있어요.",
+  "audit.act.artifact.export": "아티팩트를 받음 (PowerPoint, PDF, Word)",
   "audit.act.file.share": "파일을 사람에게 공유함",
   "audit.act.file.unshare": "공유한 파일에서 사람을 뺌",
   "audit.act.file.access_request": "파일 열람을 요청함",

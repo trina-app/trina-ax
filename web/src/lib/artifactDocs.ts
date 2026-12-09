@@ -43,8 +43,10 @@ export function exportFileName(header: string | null, fallback: string): string 
   return base && !/^\.+$/.test(base) ? base : fallback
 }
 
-/** The toast's words for a failed download: busy (the queue), too many (the limit), else a plain failure. */
+/** The toast's words for a failed download: the version is no longer kept, busy (the queue), too many (the limit), else
+ * a plain failure. */
 export function exportErrorKey(code: string | undefined, reason: unknown): MessageKey {
+  if (code === 'not_found' && reason === 'version_gone') return 'artifactDoc.versionGone'
   if (code === 'rate_limited') return 'artifactDoc.exportLimit'
   if (code === 'unavailable' && reason === 'busy') return 'artifactDoc.exportBusy'
   return 'artifactDoc.exportFailed'

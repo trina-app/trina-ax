@@ -207,7 +207,12 @@ function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta
       const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
       toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
     } finally {
-      if (abort.current === ac) { abort.current = null; setBusy(null) }
+      if (abort.current === ac) {
+        abort.current = null
+        setBusy(null)
+        // the focus back on Download when nothing else took it (the menu's line went with the menu)
+        if (!document.activeElement || document.activeElement === document.body) box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus()
+      }
     }
   }
   const onKeyDown = (e: ReactKeyboardEvent) => {
@@ -235,12 +240,15 @@ function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta
   return (
     <div ref={box} className="relative" onKeyDown={onKeyDown}>
       <Tooltip label={busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}>
-        <Button size="sm" aria-haspopup="menu" aria-expanded={open} aria-busy={busy !== null} disabled={busy !== null} aria-label={busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')} onClick={() => setOpen((v) => !v)} data-testid="artifact-download">
+        {/* not disabled while it works (aria-disabled): a disabled button drops the focus the menu gave back to it */}
+        <Button size="sm" aria-haspopup="menu" aria-expanded={open} aria-busy={busy !== null} aria-disabled={busy !== null} aria-label={t('artifactDoc.download')} onClick={() => { if (!busy) setOpen((v) => !v) }} data-testid="artifact-download">
           {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden data-testid="artifact-download-busy" /> : <Download size={15} aria-hidden />}
-          <span className="max-sm:sr-only" aria-live="polite">{busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}</span>
+          <span className="max-sm:sr-only" aria-hidden>{busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}</span>
           {!busy && <ChevronDown size={14} className="text-faint max-sm:hidden" aria-hidden />}
         </Button>
       </Tooltip>
+      {/* "Preparing PowerPoint…" said once, outside the labelled button (a live region inside a name is not read) */}
+      <span className="sr-only" role="status" aria-live="polite" data-testid="artifact-download-status">{busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : ''}</span>
       {open && (
         <div role="menu" aria-label={t('artifactDoc.downloadMenu')} className="absolute top-full right-0 z-30 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" data-testid="artifact-download-menu">
           {formats.map((f) => {

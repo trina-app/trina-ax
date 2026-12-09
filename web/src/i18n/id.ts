@@ -8319,6 +8319,7 @@ export const id: Record<MessageKey, string> = {
   "teamSettings.fileSharesRemoved": "Berbagi file dihapus.",
   "files.narrowLinkPeople": "{n} orang punya file ini lewat tautannya.",
   "files.narrowLinkPeopleFolder": "{n} orang punya file di dalamnya lewat tautan.",
+  "audit.act.artifact.export": "Mengunduh artefak (PowerPoint, PDF, atau Word)",
   "audit.act.file.share": "Membagikan file dengan orang",
   "audit.act.file.unshare": "Menghapus orang dari file yang dibagikan",
   "audit.act.file.access_request": "Meminta untuk membuka file",

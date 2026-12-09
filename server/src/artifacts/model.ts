@@ -62,6 +62,11 @@ export interface Layout { slots: Record<string, Slot> }
 export interface PrintRenderer<C extends ArtifactContent = ArtifactContent> {
   /** the page as static HTML (no script), A4 for documents, a 12-column grid for dashboards */
   html(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string }): string
+  /** The PDF download (artifacts/export.ts, the server's headless print): the renderer's own script files by name, which
+   * the page loads from `/_print/<name>` (Paged.js for page boxes, running headers and page numbers), and the selector
+   * that matches once the page has laid itself out, which the print waits for (`html[data-paged="done"]`). None: the page
+   * prints as it is, with scripts off. */
+  pdf?: { scripts?: () => Record<string, Uint8Array>; ready?: { selector: string; timeoutMs?: number } }
 }
 
 /** A document template's Word writer (docs/design/artifacts.md §8: `docx`, D1 brings the first): the .docx bytes of

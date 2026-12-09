@@ -8275,6 +8275,7 @@ export const ja: Record<MessageKey, string> = {
   "teamSettings.fileSharesRemoved": "ファイルの共有を削除しました。",
   "files.narrowLinkPeople": "{n, plural, one {#人} other {#人}}がリンクでこのファイルを開けます。",
   "files.narrowLinkPeopleFolder": "{n, plural, one {#人} other {#人}}がリンクでこの中のファイルを開けます。",
+  "audit.act.artifact.export": "アーティファクトをダウンロード (PowerPoint、PDF、Word)",
   "audit.act.file.share": "ファイルをユーザーと共有",
   "audit.act.file.unshare": "共有ファイルからユーザーを削除",
   "audit.act.file.access_request": "ファイルを開くリクエストを送信",

@@ -4,18 +4,23 @@
 //   slides on the engine    PowerPoint (engine/pptx.ts: native tables and charts, Pretendard embedded, EMBED_FONTS)
 //                           PDF (engine/typst.ts compiled in tools/isolate.ts: no network, nothing outside its work
 //                           folder and the fonts readable, a time and a memory cap)
-//   a print renderer        PDF from the server's headless print (files/html-pdf.ts, scripts off)
+//   a print renderer        PDF from the server's headless print (files/html-pdf.ts: scripts off, or only the
+//                           renderer's own files from /_print/ with a "laid out" selector to wait for: PrintRenderer.pdf)
 //   a Word writer           Word (documents: the template's own writer; none ships yet)
 // The caller opens the artifact as themselves first (http.ts open: the viewer's read check, a version only as the
-// versions list shows it). Pictures are read with the requester's own rights, by their bytes' full signature
-// (engine/pptx.ts extOf), and never when the bytes are on the download-only list: what they cannot read is drawn as an
-// empty frame. So a build depends on the version's bytes, the format, the language and the pictures the requester
-// could read; that is its cache key, and a kept file never carries a picture to someone who could not read it.
-// Kept under <data>/artifact-exports/<doc id>/<version>-<key>.<ext> (0700 / 0600, outside the team folder); a file not
-// downloaded for 30 days, a version no longer kept and an artifact that is gone are removed (pruneArtifactExports).
+// versions list shows it). Pictures are looked at with the requester's own rights (pictureView: the read check, not on
+// the download-only list) and read in the build by their bytes' full signature (engine/pptx.ts extOf), only while they
+// are the file that was looked at: what they cannot use is drawn as an empty frame. So a build depends on the version's
+// bytes, the format, the language and each picture's identity as the requester may use it; that is its cache key
+// (no picture is read or hashed to find a kept file), and a kept file never carries a picture to someone who could not
+// read it.
+// Kept under <data>/artifact-exports/<doc id>/<version>-<key>.<ext> (0700 / 0600, outside the team folder): at most 8
+// files an artifact and 2 GiB in all (MYCEL_ARTIFACT_EXPORT_CACHE_MB), the least recently downloaded going first; a file
+// not downloaded for 30 days, a version no longer kept and an artifact that is gone are removed (pruneArtifactExports).
 // Builds wait in the print queue (files/html-pdf.ts renderSlot: one running and one waiting per person, a few on the
 // server, the heavy-job budget); a request the browser cancels leaves the queue or stops typst or the print. A person
-// builds at most 20 files in 10 minutes; a kept file is free.
+// makes at most 60 download requests a minute and starts at most 20 builds in 10 minutes (counted when a build starts in
+// its slot); a kept file is not a build.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -48,6 +53,15 @@ export const EXPORT_KEPT_MS = 30 * 24 * 3600_000
 /** typst's limits for one PDF */
 export const TYPST_TIMEOUT_MS = 120_000
 export const TYPST_RSS_MIB = 1024
+/** download requests a person may make in a minute, kept files included */
+export const EXPORT_REQUESTS_PER_MINUTE = 60
+/** the kept files' total size before the least recently downloaded go (MYCEL_ARTIFACT_EXPORT_CACHE_MB, default 2 GiB) */
+export const exportCacheBytes = (env: Record<string, string | undefined> = process.env) => {
+  const mb = Number(env.MYCEL_ARTIFACT_EXPORT_CACHE_MB)
+  return (Number.isFinite(mb) && mb >= 16 ? mb : 2048) * 1024 * 1024
+}
+/** the newest kept files of one artifact (versions, formats, picture sets together); older ones go */
+export const EXPORT_FILES_PER_DOC = 8
 /** the largest picture an export reads */
 const PICTURE_MAX = 20 * 1024 * 1024
 
@@ -76,28 +90,44 @@ const exportsRoot = (ctx: AppContext) => path.join(ctx.engineConfig.dataDir, 'ar
 const DOC_ID = /^[A-Za-z0-9_-]{1,64}$/
 const sha = (b: Uint8Array | string) => crypto.createHash('sha256').update(b).digest('hex')
 
-/** Pictures as `user` may read them now: their own read check, at most 20 MiB, a known picture by its full signature,
- * never bytes on the download-only list. `webp: false` (PowerPoint: Apple's renderers show a WebP inside a .pptx as an
- * empty box): a WebP is not used either. */
-export function pictureReader(ctx: AppContext, user: Principal, o: { webp: boolean }): (src: string) => Uint8Array | null {
+/** A picture as `user` may use it now, without reading it: their own read check, a regular file of at most 20 MiB, not on
+ * the download-only list. `id`: its identity (device, inode, size, change times in ns), so a kept file is found again
+ * without hashing a byte; any change to the file is a new identity. Null: not theirs to use (an empty frame). */
+export function pictureView(ctx: AppContext, user: Principal, src: string): { abs: string; id: string } | null {
+  try {
+    const r = authorize(ctx.files.fx, ctx.files.rules(), user, src, 'read', { mustExist: true })
+    if (!r.st!.isFile() || r.st!.size > PICTURE_MAX) return null
+    const st = fs.lstatSync(r.abs, { bigint: true })
+    if (!st.isFile() || st.nlink !== 1n || Number(st.size) > PICTURE_MAX) return null
+    if (ctx.files.quarantine.hasFile(r.abs)) return null
+    return { abs: r.abs, id: `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` }
+  } catch { return null }
+}
+
+/** The pictures of a build, read once with the requester's rights: only the paths of `views` (the ones the cache key was
+ * made from), only while each still has the identity the key saw, by their full signature (engine/pptx.ts extOf).
+ * `webp: false` (PowerPoint: Apple's renderers show a WebP inside a .pptx as an empty box): a WebP is not used. */
+export function pictureReader(views: ReadonlyMap<string, { abs: string; id: string } | null>, o: { webp: boolean }): (src: string) => Uint8Array | null {
   const got = new Map<string, Uint8Array | null>()
   return (src) => {
     if (got.has(src)) return got.get(src)!
     let b: Uint8Array | null = null
-    try {
-      const r = authorize(ctx.files.fx, ctx.files.rules(), user, src, 'read', { mustExist: true })
-      if (r.st!.isFile() && r.st!.size <= PICTURE_MAX) {
-        const bytes = new Uint8Array(readRegular(r.abs, PICTURE_MAX, r.st).bytes)
+    const v = views.get(src)
+    if (v) {
+      try {
+        const bytes = new Uint8Array(readRegular(v.abs, PICTURE_MAX).bytes)
+        const st = fs.lstatSync(v.abs, { bigint: true })
         const ext = extOf(bytes)
-        if (ext && (o.webp || ext !== 'webp') && !ctx.files.quarantine.hasBytes(bytes)) b = bytes
-      }
-    } catch { b = null }
+        if (`${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` === v.id && ext && (o.webp || ext !== 'webp')) b = bytes
+      } catch { b = null }
+    }
     got.set(src, b)
     return b
   }
 }
 
-/** Every Drive path the content names as a picture (an image value's `path`), in a stable order. */
+/** Every Drive path the content names as a picture (an image value's `path`), in a stable order. A picture the layout
+ * draws that is not here (none today: a brand logo comes with the brand kit) is drawn as unreadable. */
 export function contentPictures(content: unknown): string[] {
   const out = new Set<string>()
   const walk = (v: unknown, depth: number) => {
@@ -117,25 +147,48 @@ export function framePictures(out: Rendered, read: (src: string) => Uint8Array |
   return { ...out, slides: out.slides.map((s) => ({ ...s, items: s.items.flatMap((it) => (it.t === 'image' && !read(it.src) ? frame(it) : [it])) })) }
 }
 
-/** The cache key: what the built bytes depend on. */
-function keyOf(o: { format: ArtifactDocExport; raw: Uint8Array; template: string; lang: Locale; pictures: [string, string | null][] }): string {
-  return sha(JSON.stringify([EXPORT_REV, o.format, sha(o.raw), o.template, o.lang, o.pictures])).slice(0, 40)
+/** What a build of `opened` in `format` depends on, worked out without reading a picture: the version's bytes (already
+ * read by openDoc, at most 2 MiB), the template, the format, the language and each picture's identity as the requester
+ * may use it (pictureView). Its file under the cache, and the views to build with. */
+function planOf(ctx: AppContext, user: Principal, t: ArtifactTemplate, op: Opened, format: ArtifactDocExport, lang: Locale) {
+  const views = new Map(contentPictures(op.file.content).map((s) => [s, pictureView(ctx, user, s)] as const))
+  const key = sha(JSON.stringify([EXPORT_REV, format, sha(op.raw), `${t.id}@${t.version}`, lang, [...views].map(([s, v]) => [s, v?.id ?? null])])).slice(0, 40)
+  return { file: path.join(exportsRoot(ctx), op.doc.id, `${op.version}-${key}.${EXT[format]}`), views }
 }
 
 // ── limits ─────────────────────────────────────────────────────────────────────────────────────────────────────
-const builds = new Map<string, number[]>()
-function countBuild(userId: string): void {
-  const at = Date.now(), win = 10 * 60_000
-  const recent = (builds.get(userId) ?? []).filter((x) => at - x < win)
-  if (recent.length >= EXPORT_BUILDS_PER_10_MIN) throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((win - (at - recent[0]!)) / 1000)) })
-  recent.push(at)
-  builds.set(userId, recent)
-  if (builds.size > 10_000) for (const [k, ts] of builds) if (!ts.some((x) => at - x < win)) builds.delete(k)
+/** A sliding window of times per person. */
+class Window {
+  private at = new Map<string, number[]>()
+  constructor(readonly max: number, readonly ms: number) {}
+  private recent(userId: string, now: number) { return (this.at.get(userId) ?? []).filter((x) => now - x < this.ms) }
+  /** 429 when `userId` is at the limit (nothing counted) */
+  check(userId: string, now = Date.now()) {
+    const r = this.recent(userId, now)
+    if (r.length >= this.max) throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((this.ms - (now - r[0]!)) / 1000)) })
+  }
+  /** check, then count one */
+  take(userId: string, now = Date.now()) {
+    this.check(userId, now)
+    const r = this.recent(userId, now)
+    r.push(now)
+    this.at.set(userId, r)
+    if (this.at.size > 10_000) for (const [k, ts] of this.at) if (!ts.some((x) => now - x < this.ms)) this.at.delete(k)
+  }
+  clear() { this.at.clear() }
+  count(userId: string, now = Date.now()) { return this.recent(userId, now).length }
+  fill(userId: string, n: number) { this.at.set(userId, Array.from({ length: n }, () => Date.now())) }
 }
-/** Tests only: forget the build counts. */
-export const resetArtifactExportCounts = () => builds.clear()
-/** Tests only: `n` builds of `userId` just now. */
-export const fillArtifactExportCountsForTest = (userId: string, n: number) => builds.set(userId, Array.from({ length: n }, () => Date.now()))
+/** builds that started (in the queue's slot); a kept file is not a build (§7.4) */
+const builds = new Window(EXPORT_BUILDS_PER_10_MIN, 10 * 60_000)
+/** every download request, kept files included: the hit path stats a few files and streams one, but not without end */
+const requests = new Window(EXPORT_REQUESTS_PER_MINUTE, 60_000)
+/** Tests only: how many builds and requests `userId` has in their windows now. */
+export const artifactExportCountsForTest = (userId: string) => ({ builds: builds.count(userId), requests: requests.count(userId) })
+/** Tests only: forget the counts. */
+export const resetArtifactExportCounts = () => { builds.clear(); requests.clear() }
+/** Tests only: `n` builds (or download requests) of `userId` just now. */
+export const fillArtifactExportCountsForTest = (userId: string, n: number, which: 'builds' | 'requests' = 'builds') => (which === 'builds' ? builds : requests).fill(userId, n)
 
 function queueError(e: unknown): unknown {
   if (e instanceof HtmlPdfError) {
@@ -184,8 +237,12 @@ async function buildSlidesPdf(b: BuildInput): Promise<Uint8Array> {
 async function buildPrintPdf(b: BuildInput): Promise<Uint8Array> {
   const browser = findPdfBrowser()
   if (!browser) throw new HttpError('not_found', undefined, { params: { reason: 'no_export' } })
-  const html = b.template.print!.html(b.opened.file.content, { lang: b.lang, title: b.opened.file.title })
+  const print = b.template.print!
+  const html = print.html(b.opened.file.content, { lang: b.lang, title: b.opened.file.title })
+  const scripts = print.pdf?.scripts?.()
   const r = await renderHtmlPdf({
+    // the template's own page: its scripts (Paged.js) from /_print/ only, and its "laid out" mark waited for
+    ...(print.pdf ? { trusted: { ...(scripts ? { scripts } : {}), ...(print.pdf.ready ? { ready: print.pdf.ready } : {}) } } : {}),
     browser, html: Buffer.from(html, 'utf8'), page: b.opened.doc.path, workBase: b.ctx.engineConfig.dataDir, fonts: serverFontDirs(), signal: b.signal,
     // a picture the page names: as the requester reads it (the same reader as the other exports); nothing else
     asset: (p) => { const bytes = b.read(p); return bytes ? Buffer.from(bytes) : null },
@@ -210,51 +267,88 @@ export interface ExportOptions {
   reopen: () => Opened
 }
 
-/** The file of `format` of the opened version, built now or kept from before: its path on disk and download name. */
+/** A kept file: a plain file of ours, touched so the budget keeps what people download (least recently used goes). */
+function kept(abs: string): boolean {
+  try {
+    const st = fs.lstatSync(abs)
+    if (!st.isFile() || st.nlink !== 1) return false
+    const now = new Date()
+    fs.utimesSync(abs, now, now)
+    return true
+  } catch { return false }
+}
+
+/** The file of `format` of the opened version, built now or kept from before: its path on disk and download name.
+ * Order: the request limit; the plan (stats only); a kept file is sent; else the build limit is checked (nothing
+ * counted), the queue is waited for, and inside the slot the artifact is opened again, the pictures are looked at again
+ * with the requester's rights as they are now, a file another tab built meanwhile is sent, and only then a build counts
+ * and runs. */
 export async function exportArtifactDoc(ctx: AppContext, user: Principal, opened: Opened, format: ArtifactDocExport, o: ExportOptions): Promise<{ abs: string; name: string; cached: boolean }> {
   const t = artifactTemplate(opened.doc.template_id)
   if (!t || !exportFormats(t, opened.doc.kind).includes(format) || !DOC_ID.test(opened.doc.id)) throw new HttpError('not_found', undefined, { params: { reason: 'no_export' } })
-  const read = pictureReader(ctx, user, { webp: format !== 'pptx' })
-  const plan = (op: Opened) => {
-    const srcs = new Set(contentPictures(op.file.content))
-    if (t.engine && op.file.kind === 'slides') for (const s of t.engine.layout(op.file.content as SlidesContent).slides) for (const it of flat(s.items)) if (it.t === 'image') srcs.add(it.src)
-    const pictures = [...srcs].sort().map((s): [string, string | null] => { const b = read(s); return [s, b ? sha(b) : null] })
-    const key = keyOf({ format, raw: op.raw, template: `${t.id}@${t.version}`, lang: o.lang, pictures })
-    return path.join(exportsRoot(ctx), op.doc.id, `${op.version}-${key}.${EXT[format]}`)
+  requests.take(user.id)
+  const done = (op: Opened, abs: string, cached: boolean) => {
+    audit(ctx.db, { actor: user.id, action: 'artifact.export', target: `artifact:${op.doc.id}`, detail: { format, version: op.version, cached } })
+    return { abs, name: exportName(op.file.title, op.version, format), cached }
   }
-  const name = exportName(opened.file.title, opened.version, format)
-  const kept = (abs: string) => {
-    try {
-      const st = fs.lstatSync(abs)
-      if (!st.isFile() || st.nlink !== 1) return false
-      const now = new Date()
-      fs.utimesSync(abs, now, now)
-      return true
-    } catch { return false }
-  }
-  const file = plan(opened)
-  if (kept(file)) { audit(ctx.db, { actor: user.id, action: 'artifact.export', target: `artifact:${opened.doc.id}`, detail: { format, version: opened.version, cached: true } }); return { abs: file, name, cached: true } }
-  countBuild(user.id)
+  const first = planOf(ctx, user, t, opened, format, o.lang)
+  if (kept(first.file)) return done(opened, first.file, true)
+  builds.check(user.id)
   let release: () => void
   try { release = await renderSlot(user.id, o.signal, 'print') } catch (e) { throw queueError(e) }
   try {
-    // after the wait: still theirs to open, and maybe built meanwhile (their other tab)
     const again = o.reopen()
-    const target = plan(again)
-    if (kept(target)) return { abs: target, name: exportName(again.file.title, again.version, format), cached: true }
+    const plan = planOf(ctx, user, t, again, format, o.lang)
+    if (kept(plan.file)) return done(again, plan.file, true)
+    if (o.signal?.aborted) throw queueError(new HtmlPdfError('aborted', 'stopped'))
+    builds.take(user.id)
     const started = Date.now()
     const created = versionsOf(ctx.db, again.doc.id).find((v) => v.version === again.version)?.created_at ?? again.doc.created_at
+    const read = pictureReader(plan.views, { webp: format !== 'pptx' })
     let bytes: Uint8Array
     try { bytes = await builder(t, format)({ ctx, opened: again, template: t, read, lang: o.lang, created, signal: o.signal }) } catch (e) { throw queueError(e) }
-    const dir = path.dirname(target)
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const part = `${target}.${crypto.randomBytes(6).toString('hex')}.part`
+    fs.mkdirSync(path.dirname(plan.file), { recursive: true, mode: 0o700 })
+    const part = `${plan.file}.${crypto.randomBytes(6).toString('hex')}.part`
     fs.writeFileSync(part, bytes, { flag: 'wx', mode: 0o600 })
-    fs.renameSync(part, target)
+    fs.renameSync(part, plan.file)
     ctx.log.info('artifact export built', { doc: again.doc.id, format, version: again.version, ms: Date.now() - started, bytes: bytes.length })
-    audit(ctx.db, { actor: user.id, action: 'artifact.export', target: `artifact:${again.doc.id}`, detail: { format, version: again.version, cached: false } })
-    return { abs: target, name: exportName(again.file.title, again.version, format), cached: false }
+    try { trimArtifactExports(ctx, { keep: plan.file }) } catch (e) { ctx.log.debug('artifact export trim failed', { err: e }) }
+    return done(again, plan.file, false)
   } finally { release() }
+}
+
+/** The cache within its bounds: each artifact keeps its newest EXPORT_FILES_PER_DOC files, and all together stay under
+ * exportCacheBytes(), the least recently downloaded going first (`kept` touches a file on every download). `keep`: the
+ * file just built, never removed here. */
+export function trimArtifactExports(ctx: AppContext, o: { keep?: string; budget?: number } = {}): number {
+  const root = exportsRoot(ctx)
+  const files: { abs: string; size: number; at: number }[] = []
+  let n = 0
+  let ids: string[]
+  try { ids = fs.readdirSync(root) } catch { return 0 }
+  for (const id of ids) {
+    let names: string[]
+    try { names = fs.readdirSync(path.join(root, id)) } catch { continue }
+    const mine: typeof files = []
+    for (const f of names) {
+      if (f.endsWith('.part')) continue
+      const abs = path.join(root, id, f)
+      try { const st = fs.lstatSync(abs); if (st.isFile()) mine.push({ abs, size: st.size, at: st.mtimeMs }) } catch { /* gone */ }
+    }
+    mine.sort((a, b) => b.at - a.at)
+    for (const [i, f] of mine.entries()) {
+      if (i < EXPORT_FILES_PER_DOC || f.abs === o.keep) files.push(f)
+      else { try { fs.rmSync(f.abs, { force: true }); n++ } catch { /* the next pass */ } }
+    }
+  }
+  const budget = o.budget ?? exportCacheBytes()
+  let total = files.reduce((s, f) => s + f.size, 0)
+  for (const f of files.sort((a, b) => a.at - b.at)) {
+    if (total <= budget) break
+    if (f.abs === o.keep) continue
+    try { fs.rmSync(f.abs, { force: true }); total -= f.size; n++ } catch { /* the next pass */ }
+  }
+  return n
 }
 
 /** Remove what is no longer wanted: files not downloaded for `ageMs`, files of versions no longer kept, left-over parts,
@@ -284,5 +378,5 @@ export function pruneArtifactExports(ctx: AppContext, ageMs = EXPORT_KEPT_MS, no
     }
     try { if (!fs.readdirSync(dir).length) fs.rmdirSync(dir) } catch { /* in use */ }
   }
-  return n
+  return n + trimArtifactExports(ctx)
 }

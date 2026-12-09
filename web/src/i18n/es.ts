@@ -8275,6 +8275,7 @@ export const es: Record<MessageKey, string> = {
   "teamSettings.fileSharesRemoved": "Se quitaron los archivos compartidos.",
   "files.narrowLinkPeople": "{n, plural, one {# persona tiene} other {# personas tienen}} este archivo por su enlace.",
   "files.narrowLinkPeopleFolder": "{n, plural, one {# persona tiene} other {# personas tienen}} archivos de aquí por su enlace.",
+  "audit.act.artifact.export": "Descargó un artefacto (PowerPoint, PDF o Word)",
   "audit.act.file.share": "Compartió un archivo con personas",
   "audit.act.file.unshare": "Quitó personas de un archivo compartido",
   "audit.act.file.access_request": "Pidió abrir un archivo",

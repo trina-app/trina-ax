@@ -8247,6 +8247,7 @@ export const zh: Record<MessageKey, string> = {
   "teamSettings.fileSharesRemoved": "已移除文件共享。",
   "files.narrowLinkPeople": "{n, plural, one {# 人} other {# 人}}可通过链接打开此文件。",
   "files.narrowLinkPeopleFolder": "{n, plural, one {# 人} other {# 人}}可通过链接打开其中的文件。",
+  "audit.act.artifact.export": "下载了制品 (PowerPoint、PDF 或 Word)",
   "audit.act.file.share": "与他人共享了文件",
   "audit.act.file.unshare": "从共享文件中移除了人员",
   "audit.act.file.access_request": "请求打开文件",

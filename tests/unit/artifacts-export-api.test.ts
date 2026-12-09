@@ -9,7 +9,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createDoc, saveVersion } from '../../server/src/artifacts/store'
-import { exportName, fillArtifactExportCountsForTest, pruneArtifactExports, resetArtifactExportCounts } from '../../server/src/artifacts/export'
+import { artifactExportCountsForTest, exportName, fillArtifactExportCountsForTest, pruneArtifactExports, resetArtifactExportCounts, trimArtifactExports, EXPORT_FILES_PER_DOC } from '../../server/src/artifacts/export'
 import { renderAvailable } from '../../server/src/artifacts/engine/raster'
 import { registerArtifactTemplate, unregisterArtifactTemplate, artifactTemplate } from '../../server/src/artifacts/catalogue'
 import type { ArtifactTemplate } from '../../server/src/artifacts/model'
@@ -42,6 +42,13 @@ let A: CApp
 let mine = '', atlas = '', falcon = '', pics = '', odd = '', doc = ''
 const projectChat = (user: Person, project: string) => { const c = A.chat(user); A.ctx.db.query('UPDATE chats SET project_id = ? WHERE id = ?').run(project, c); return c }
 const put = (rel: string, b: Uint8Array) => { const abs = path.join(A.team, ...rel.split('/')); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, b) }
+/** a new newest version of `id` (alice writes it): its number */
+const bump = (id: string, title: string) => {
+  const latest = (A.ctx.db.query('SELECT MAX(version) AS v FROM artifact_doc_versions WHERE doc_id = ?').get(id) as { v: number }).v
+  const v = deck('en'); v.slides[0]!.slots.title = title
+  saveVersion(A.ctx, A.toolCtx('alice'), id, { base: latest, content: v })
+  return latest + 1
+}
 const exportsDir = (id: string) => path.join(A.ctx.engineConfig.dataDir, 'artifact-exports', id)
 
 beforeAll(async () => {
@@ -237,12 +244,63 @@ describe('pictures', () => {
   })
 })
 
+describe('rights and work across the queue', () => {
+  test('a picture lost while the request waits is an empty frame in what is built', async () => {
+    resetArtifactExportCounts()
+    put('users/alice/photo.png', logoPng())
+    const c = A.toolCtx('alice')
+    const pd = deck('en'); pd.slides.splice(1, 0, { layout: 'picture', slots: { title: 'Photo again', photo: { path: 'users/alice/photo.png' } } })
+    const latest = (A.ctx.db.query('SELECT MAX(version) AS v FROM artifact_doc_versions WHERE doc_id = ?').get(pics) as { v: number }).v
+    saveVersion(A.ctx, c, pics, { base: latest, content: pd })
+    const hold = await renderSlot('alice')
+    const p = A.req(url(pics, 'pptx'), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })
+    await Bun.sleep(50)
+    expect(_queueForTest().waiting).toBe(1)
+    // the photo goes while the request waits
+    fs.renameSync(path.join(A.team, 'users/alice/photo.png'), path.join(A.team, 'users/alice/photo-moved.png'))
+    hold()
+    const res = await p
+    expect(res.status).toBe(200)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    expect([...entries(bytes).keys()].some((n) => n.startsWith('ppt/media/'))).toBe(false)
+    expect(text(bytes, 'ppt/slides/slide2.xml')).toContain('<a:custDash>')
+    fs.renameSync(path.join(A.team, 'users/alice/photo-moved.png'), path.join(A.team, 'users/alice/photo.png'))
+  })
+
+  test('two tabs at once: one build, the other gets the kept file, both in the audit log', async () => {
+    resetArtifactExportCounts()
+    const c = A.toolCtx('alice')
+    const v = deck('en'); v.slides[0]!.slots.title = 'two tabs'
+    const latest = (A.ctx.db.query('SELECT MAX(version) AS v FROM artifact_doc_versions WHERE doc_id = ?').get(odd) as { v: number }).v
+    saveVersion(A.ctx, c, odd, { base: latest, content: v })
+    const before = (A.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'artifact.export' AND target = ?").get(`artifact:${odd}`) as { n: number }).n
+    const go = () => A.req(url(odd, 'pptx'), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })
+    const [a, b] = await Promise.all([go(), go()])
+    expect([a.status, b.status]).toEqual([200, 200])
+    expect(artifactExportCountsForTest('alice').builds).toBe(1)
+    const rows = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'artifact.export' AND target = ? ORDER BY id DESC LIMIT 2").all(`artifact:${odd}`) as { detail: string }[]
+    expect((A.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'artifact.export' AND target = ?").get(`artifact:${odd}`) as { n: number }).n).toBe(before + 2)
+    expect(rows.map((r) => JSON.parse(r.detail).cached).sort()).toEqual([false, true])
+  })
+
+  test('HEAD builds nothing', async () => {
+    resetArtifactExportCounts()
+    const c = A.toolCtx('alice')
+    const v = deck('en'); v.slides[0]!.slots.title = 'head only'
+    const latest = (A.ctx.db.query('SELECT MAX(version) AS v FROM artifact_doc_versions WHERE doc_id = ?').get(odd) as { v: number }).v
+    saveVersion(A.ctx, c, odd, { base: latest, content: v })
+    const r = await A.req(url(odd, 'pptx'), { as: 'alice', method: 'HEAD', headers: { 'sec-fetch-site': 'same-origin' } })
+    expect(r.status).toBe(405)
+    expect(r.headers.get('allow')).toBe('GET')
+    expect(fs.readdirSync(exportsDir(odd)).some((f) => f.startsWith(`${latest + 1}-`))).toBe(false)
+    expect(artifactExportCountsForTest('alice')).toEqual({ builds: 0, requests: 0 })
+  })
+})
+
 describe('the queue and the limits', () => {
   test('a request the browser cancels leaves the queue, and builds nothing', async () => {
     resetArtifactExportCounts()
-    const c = A.toolCtx('alice')
-    const v = deck('en'); v.slides[0]!.slots.title = 'cancel me'
-    saveVersion(A.ctx, c, odd, { base: 1, content: v })
+    const cancelled = bump(odd, 'cancel me')
     const hold = await renderSlot('alice')
     try {
       const ac = new AbortController()
@@ -257,16 +315,28 @@ describe('the queue and the limits', () => {
       await Bun.sleep(20)
       expect(_queueForTest().waiting).toBe(0)
     } finally { hold() }
-    expect((fs.existsSync(exportsDir(odd)) ? fs.readdirSync(exportsDir(odd)) : []).filter((f) => f.startsWith('2-'))).toHaveLength(0)
+    expect((fs.existsSync(exportsDir(odd)) ? fs.readdirSync(exportsDir(odd)) : []).filter((f) => f.startsWith(`${cancelled}-`))).toHaveLength(0)
+    // neither the cancelled request nor the busy one counts as a build
+    expect(artifactExportCountsForTest('alice').builds).toBe(0)
   })
 
   test('20 builds in 10 minutes, then 429; a kept file is still free', async () => {
+    const fresh = bump(odd, 'over the limit')
     fillArtifactExportCountsForTest('alice', 20)
-    const r = await A.json(url(odd, 'pptx', 2), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })
+    const r = await A.json(url(odd, 'pptx', fresh), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })
     expect(r.status).toBe(429)
     const kept = await A.req(url(mine, 'pptx', 1), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })
     expect(kept.status).toBe(200)
     resetArtifactExportCounts()
+  })
+
+  test('60 download requests a minute, kept files included, then 429', async () => {
+    resetArtifactExportCounts()
+    fillArtifactExportCountsForTest('alice', 60, 'requests')
+    const r = await A.req(url(mine, 'pptx', 1), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })
+    expect(r.status).toBe(429)
+    resetArtifactExportCounts()
+    expect((await A.req(url(mine, 'pptx', 1), { as: 'alice', headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(200)
   })
 
   test('each download is in the audit log', () => {
@@ -290,6 +360,34 @@ describe('the file name', () => {
 })
 
 describe('the kept files', () => {
+  test('the newest few per artifact, and a byte budget with the least recently downloaded going first', () => {
+    // fakes in the folder of an artifact that has no real kept files (the document without an exporter)
+    const dir = path.join(A.ctx.engineConfig.dataDir, 'artifact-exports', doc)
+    fs.mkdirSync(dir, { recursive: true })
+    const t0 = Date.now() / 1000
+    for (let i = 0; i < EXPORT_FILES_PER_DOC + 3; i++) {
+      const f = path.join(dir, `1-fake${String(i).padStart(2, '0')}.pdf`)
+      fs.writeFileSync(f, Buffer.alloc(1000))
+      fs.utimesSync(f, t0 - 1000 + i, t0 - 1000 + i)
+    }
+    trimArtifactExports(A.ctx, { budget: 1e12 })
+    const left = fs.readdirSync(dir)
+    expect(left.length).toBe(EXPORT_FILES_PER_DOC)
+    expect(left.includes('1-fake00.pdf')).toBe(false)
+    expect(left.includes(`1-fake${String(EXPORT_FILES_PER_DOC + 2).padStart(2, '0')}.pdf`)).toBe(true)
+    // a budget of the real files plus 3 KB: the real ones (downloaded just now) stay, the oldest fakes go until it fits,
+    // and `keep` (the oldest of all) is never removed
+    const root = path.join(A.ctx.engineConfig.dataDir, 'artifact-exports')
+    const listAll = () => fs.readdirSync(root).flatMap((d) => fs.readdirSync(path.join(root, d)).map((f) => path.join(d, f)))
+    const real = listAll().filter((f) => !f.includes('fake')).reduce((n, f) => n + fs.statSync(path.join(root, f)).size, 0)
+    const keep = path.join(dir, '1-fake03.pdf')
+    fs.utimesSync(keep, t0 - 5000, t0 - 5000)
+    trimArtifactExports(A.ctx, { budget: real + 3000, keep })
+    const pad = (i: number) => `${doc}/1-fake${String(i).padStart(2, '0')}.pdf`
+    expect(listAll().filter((f) => f.includes('fake')).sort()).toEqual([pad(3), pad(EXPORT_FILES_PER_DOC + 1), pad(EXPORT_FILES_PER_DOC + 2)].sort())
+    expect(listAll().filter((f) => !f.includes('fake')).length).toBeGreaterThan(0)
+  })
+
   test('an artifact that is gone loses its files; old files go after 30 days unused', async () => {
     expect(fs.existsSync(exportsDir(atlas))).toBe(true)
     A.ctx.db.query("UPDATE artifact_docs SET state = 'dead' WHERE id = ?").run(atlas)

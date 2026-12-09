@@ -32,6 +32,8 @@ export const artifactDocsRoutes: RouteModule = {
     prune()
     setInterval(prune, 24 * 3600_000).unref?.()
     kit.handle(API.exportArtifactDoc, async ({ c, params, query, auth }) => {
+      // a HEAD would build the file only to send its headers: refused before anything runs
+      if (c.req.method === 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' } })
       sameSite(c.req.header('sec-fetch-site'))
       const f = await artifactDocExportFile(ctx, auth.user.id, params.id, params.format, query.version, { lang: c.get('locale'), signal: c.req.raw.signal })
       const res = await streamFile({ abs: f.abs, name: f.name, req: c.req.raw, disposition: 'attachment', via: c.get('info')?.via, cache: 'private, no-store' })
