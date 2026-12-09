@@ -2366,8 +2366,15 @@ button.fp-row:disabled {
   font-family: inherit;
 }
 .fp-empty,
-.fp-note {
+.fp-note,
+.fp-what {
   padding: 4px 10px 2px;
+}
+.fp-what {
+  padding-left: 36px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 /* the folder sync's and GitHub mode's lines: muted meta under the folder, aligned to the rows' labels */
 .fp-line {
@@ -2415,7 +2422,8 @@ button.fp-row:disabled {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.fp-notice-more {
+.fp-notice-more,
+.fp-notice-who {
   padding-left: 14px;
 }
 .fp-notice-actions {
