@@ -19,8 +19,8 @@
 import type { Locale } from '@mycel/shared/api'
 import { DECK_FIGURES } from '@mycel/shared/api'
 import { SLIDE_W, type Fill, type Item, type SlideOut, type TextItem } from './layout'
-import type { Rgba } from './png'
-import { width, type Weight } from './text'
+import type { Rgba } from '../artifacts/engine/png'
+import { width, type Weight } from '../artifacts/engine/text'
 
 export type FindingCode = 'contrast' | 'busy' | 'small' | 'overlap' | 'repeat' | 'empty'
 export interface Finding {

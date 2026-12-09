@@ -1,5 +1,5 @@
 // The type scale on every main screen (docs/DESIGN-SYSTEM.md "Typography"; docs/DECISIONS.md "Settings rows: one
-// component, the lists' sizes"), at a phone's 390px and a computer's 1440px: a list row's name is 15px on a computer and
+// component, the lists' sizes"), at a phone's 390px and a computer's 1440px: a list row's name is 14px on a computer and
 // 16px on a phone (text-row) in every list, Settings and Admin included (a setting's name too); a row's second line, a
 // setting's line, hints and times are 13px (text-meta, text-xs); body text is 15px (text-sm); nothing reads under 12px
 // but a badge. A screen whose rows or body leave the scale fails here, so the next one-off size is caught in CI.
@@ -38,7 +38,7 @@ function offScale(phone: boolean): Omit<Off, 'screen'>[] {
     }
     return true
   }
-  const row = phone ? 16 : 15
+  const row = phone ? 16 : 14
   const out: Omit<Off, 'screen'>[] = []
   const add = (rule: string, el: Element, px: number) => out.push({ rule, px, text: (el.textContent ?? '').trim().slice(0, 40), cls: cls(el).slice(0, 120), testid: el.closest('[data-testid]')?.getAttribute('data-testid') ?? '' })
   const px = (el: Element) => Number.parseFloat(getComputedStyle(el).fontSize)
@@ -86,10 +86,11 @@ for (const width of [390, 1440]) {
 
 // The rail's five panels at 1440 (docs/DECISIONS.md "Lists: one set of rows and headers"): 트리나's section headers read
 // as the other panels' headers. 트리나's 고정 · 최근 기록 rows (nav/ChatItem.tsx, a ListRow scale="history") are the other
-// panels' 30px rows with no gap, as a room's row in 대화, and 14px names (docs/decisions/20261121-trina-history-like-rooms.md).
+// panels' 32px rows, 2px apart, as a room's row in 대화, and 14px names (docs/decisions/20261121-trina-history-like-rooms.md,
+// docs/decisions/20261209-ui-polish-t3-chrome.md).
 // The trailing tags (a chat's project, a task's last run) are 13px, end at one edge on every row and never take
 // more than 40% of the row.
-test('panel rows at 1440px: 트리나\'s rows 30px / 14px, its headers and tags as 대화, 프로젝트, 파일 and 활동\'s', async ({ page }) => {
+test('panel rows at 1440px: 트리나\'s rows 32px / 14px, its headers and tags as 대화, 프로젝트, 파일 and 활동\'s', async ({ page }) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await reset(page)
@@ -124,21 +125,21 @@ test('panel rows at 1440px: 트리나\'s rows 30px / 14px, its headers and tags 
   const ai = looks.ai!
   for (const item of ['chats', 'projects', 'files', 'activity']) {
     const o = looks[item]!
-    expect({ size: o.row.size, lh: o.row.lh }, `${item}'s row`).toEqual({ size: '15px', lh: '20px' })
+    expect({ size: o.row.size, lh: o.row.lh }, `${item}'s row`).toEqual({ size: '14px', lh: '20px' })
     if (o.head) expect(ai.head, `트리나's section header against ${item}'s`).toEqual(o.head)
   }
-  // a read row: 14px / 20px at 400 in a 30px row, as 파일's and a room's
-  expect(ai.row).toEqual({ size: '14px', lh: '20px', weight: '400', height: 30 })
-  expect(looks.files!.row.height).toBe(30)
-  // every row of 트리나's list is one height, with no gap; the tags end at one edge, 12px in from the row's (no room kept
+  // a read row: 14px / 20px at 400 in a 32px row, as 파일's and a room's
+  expect(ai.row).toEqual({ size: '14px', lh: '20px', weight: '400', height: 32 })
+  expect(looks.files!.row.height).toBe(32)
+  // every row of 트리나's list is one height, 2px apart; the tags end at one edge, 12px in from the row's (no room kept
   // for the "···" at rest, as a room's row), 13px, at most 40% of their row
   const list = page.getByTestId('trina-list')
   const heights = await list.locator('li > a').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))
-  expect(new Set(heights)).toEqual(new Set([30]))
+  expect(new Set(heights)).toEqual(new Set([32]))
   // the rows of one date (Today: every chat here), by date as the default (docs/decisions/20261122-history-view-per-person.md)
   const gaps = await list.getByTestId('history-date').first().locator('ul > li').evaluateAll((els) => els.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - els[i]!.getBoundingClientRect().bottom)))
   expect(gaps.length).toBeGreaterThan(0)
-  expect(new Set(gaps)).toEqual(new Set([0]))
+  expect(new Set(gaps)).toEqual(new Set([2]))
   const tags = await list.locator('[data-testid="chat-row-project"], [data-testid="task-runs-row"] .text-meta').evaluateAll((els) => els.map((e) => {
     const r = e.getBoundingClientRect(), row = e.closest('a')!.getBoundingClientRect()
     return { right: Math.round(r.right), inset: Math.round(row.right - r.right), share: r.width / row.width, size: getComputedStyle(e).fontSize, text: e.textContent }

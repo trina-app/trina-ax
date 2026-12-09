@@ -268,13 +268,14 @@ test('two notices to one project: only the one opened is selected, at 1440 and 3
   const two = rows(page)
   await expect(two).toHaveCount(2)
   const text = (i: number) => two.nth(i).getByTestId('activity-panel-text')
-  for (const i of [0, 1]) await expect(text(i)).not.toHaveClass(/font-semibold/)
+  for (const i of [0, 1]) await expect(text(i)).not.toHaveClass(/font-(semibold|medium)/)
   await two.nth(1).click()
   await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
   await expect(two.nth(1)).toHaveAttribute('aria-current', 'page')
   await expect(two.nth(0)).not.toHaveAttribute('aria-current', 'page')
-  await expect(text(1)).toHaveClass(/font-semibold/)
-  await expect(text(0)).not.toHaveClass(/font-semibold/)
+  // the open row is medium (docs/decisions/20261209-ui-polish-t3-chrome.md), the others read weight
+  await expect(text(1)).toHaveClass(/font-medium/)
+  await expect(text(0)).not.toHaveClass(/font-(semibold|medium)/)
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/activity-one-selected-1440-light.png` })
   // the other one: it alone
   await two.nth(0).click()

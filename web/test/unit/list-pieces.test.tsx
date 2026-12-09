@@ -21,10 +21,10 @@ afterAll(() => {
 })
 
 describe('rowName', () => {
-  test('read rows use the read tokens; unread and selected are semibold in ink', () => {
+  test('read rows use the read tokens; unread is semibold and selected medium, both in ink', () => {
     expect(rowName()).toBe('text-row font-row-read text-row-read')
     expect(rowName({ unread: true })).toBe('text-row font-semibold text-ink')
-    expect(rowName({ selected: true })).toBe('text-row font-semibold text-ink')
+    expect(rowName({ selected: true })).toBe('text-row font-medium text-ink')
   })
   test('no one-off sizes or colours in a row name', () => {
     for (const c of [rowName(), rowName({ unread: true })]) expect(c).not.toMatch(/text-(xs|sm|base|\[)|text-muted|text-faint/)
@@ -48,7 +48,7 @@ describe('ListRow', () => {
       expect(row.className).toContain('min-h-row-min')
       expect(row.className).toContain('bg-hover')
       expect(m.get('row-name').textContent).toBe('Acme launch')
-      expect(m.get('row-name').className).toContain('font-semibold')
+      expect(m.get('row-name').className).toContain('font-medium')
       expect(m.get('row-meta').className).toContain('text-meta')
     } finally {
       await m.unmount()
@@ -211,7 +211,7 @@ describe('ListSection and ListHeading', () => {
     try {
       // open: no pill, the usual weight, every row
       expect(m.find('pill')).toBeNull()
-      expect(m.get('label').querySelector('h3')?.className ?? '').toContain('font-semibold')
+      expect(m.get('label').querySelector('h3')?.className ?? '').toContain('font-list-head')
       await m.click('panel-section-fold')
       await m.until(() => m.find('inside') === null, 'the section folded')
       expect(m.get('panel-section-fold').getAttribute('aria-expanded')).toBe('false')
@@ -263,7 +263,7 @@ describe('ListSection and ListHeading', () => {
     const m = await mount(<ListHeading as="h2" testId="h">고정됨</ListHeading>)
     try {
       expect(m.get('h').localName).toBe('h2')
-      expect(m.get('h').className).toContain('text-list-head font-semibold text-list-head-ink')
+      expect(m.get('h').className).toContain('text-list-head font-list-head text-list-head-ink')
     } finally {
       await m.unmount()
     }

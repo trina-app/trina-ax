@@ -5,7 +5,7 @@ import { iconItems } from './icons'
 import type { Fade, Fill, Item, PathItem, PatternItem, PicInfo, Stroke, TextRun } from './layout'
 import { cropFor, type Focus } from './layout'
 import type { G2 } from './look'
-import { fitText, perLine, width, type Fitted, type Role, type Weight } from './text'
+import { fitText, perLine, width, type Fitted, type Role, type Weight } from '../artifacts/engine/text'
 
 export const W = 1920
 export const H = 1080

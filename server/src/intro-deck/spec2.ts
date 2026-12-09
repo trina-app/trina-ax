@@ -18,7 +18,7 @@ import { sanitizeAccent } from './accent'
 import { PIC_RULES, type DeckLogo, type PicInfo } from './layout'
 import { layoutSlide2, type DeckDoc2 } from './layout2'
 import { hueless, lookFor2, themeFor2 } from './look'
-import { isCutout } from './png'
+import { isCutout } from '../artifacts/engine/png'
 import { DECK_PICTURE_MIN_PX, logoLook, SUPERLATIVES, type OwnOutputs } from './spec'
 
 export interface Sources { text: string; tight: string; paths: string[]; parts: { path: string; text: string }[] }
