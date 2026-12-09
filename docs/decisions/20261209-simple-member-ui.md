@@ -47,7 +47,8 @@
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
   group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
-  itself. Project rooms are left out of the count because they stay visible from their project either way.
+  itself. Project rooms are left out of the count because they stay visible from their project either way. A team with Slack connected
+  defaults to `hidden` whatever its rooms show (Slack-first, [20261209-simple-member-ui-slack](20261209-simple-member-ui-slack.md)).
 - **Why:** in our app the talk about one project lived in four places (project room, AI chat, threads under answers,
   DMs), and the AI saw people's talk only when asked. ChatGPT retired group chats (July 2026) for Spaces + Pages with
   comments and @ChatGPT; Docs, Notion, Linear and Copilot Pages attach talk to the object; YC teams that built a new
