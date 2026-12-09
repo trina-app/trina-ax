@@ -88,12 +88,17 @@ export interface ArtifactTemplate {
 }
 
 // ── content ────────────────────────────────────────────────────────────────────────────────────────────────────
-const line = (max: number) => z.string().trim().min(1, 'empty').max(max, `longer than ${max} characters`)
+/** Control and direction characters never belong in content (an RLO reverses what follows it on screen). A line break
+ * only where the slot is several lines by design (`multi`). */
+export const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+const clean = (multi: boolean) => (s: string) => !CONTROL.test(s) && (multi || !s.includes('\n'))
+const NO_CONTROL = 'control or text-direction characters (or a line break where the slot is one line): remove them'
+const line = (max: number, multi = false) => z.string().trim().min(1, 'empty').max(max, `longer than ${max} characters`).refine(clean(multi), NO_CONTROL)
 /** a Drive path: never a web or data address, never ".." */
 export const DrivePath = z.string().trim().min(1).max(1000)
   .refine((p) => !/^[a-z][a-z0-9+.-]*:/i.test(p), 'a Drive path, not a web address')
   .refine((p) => !p.split('/').includes('..'), 'no ".." in a path')
-const Cell = z.union([z.string().max(200, 'a cell longer than 200 characters'), z.number().finite()])
+const Cell = z.union([z.string().max(200, 'a cell longer than 200 characters').refine(clean(false), NO_CONTROL), z.number().finite()])
 
 export interface TableValue { columns: string[]; rows: (string | number)[][]; caption?: string }
 export interface ChartValue { type: ChartType; title?: string; labels: string[]; series: { name: string; values: number[] }[] }
@@ -120,13 +125,14 @@ const chartRefine = (v: ChartValue, c: z.RefinementCtx, at: (string | number)[] 
 }
 export const tableSchema = (cols: [number, number], rows: [number, number]) => z.object(tableShape(cols, rows)).strict().superRefine((v, c) => tableRefine(v, c))
 export const chartSchema = (types: readonly ChartType[], series: [number, number], points: [number, number]) => z.object(chartShape(types, series, points)).strict().superRefine((v, c) => chartRefine(v, c))
-const numberSchema = z.object({ value: z.union([z.number().finite(), z.string().trim().min(1).max(24)]), label: line(40), delta: line(24).optional(), unit: line(12).optional() }).strict()
+const numberSchema = z.object({ value: z.union([z.number().finite(), z.string().trim().min(1).max(24).refine(clean(false), NO_CONTROL)]), label: line(40), delta: line(24).optional(), unit: line(12).optional() }).strict()
 const imageSchema = z.object({ path: DrivePath, alt: line(200).optional() }).strict()
 
 function slotSchema(s: Slot): z.ZodType {
   const base = ((): z.ZodType => {
     switch (s.t) {
-      case 'text': return line(s.max)
+      // several lines by design: a line break is allowed (the fitter breaks paragraphs at it)
+      case 'text': return line(s.max, (s.lines ?? 1) > 1)
       case 'bullets': return z.array(line(s.max)).min(s.items[0], `at least ${s.items[0]} items`).max(s.items[1], `at most ${s.items[1]} items`)
       case 'number': return numberSchema
       case 'table': return tableSchema(s.cols, s.rows)
@@ -166,18 +172,18 @@ const D = LIMITS.document
  * names the slide and the slot. */
 export const SHAPE = {
   slides: z.object({
-    slides: z.array(z.object({ layout: z.string().min(1).max(40), slots: slotsBag, notes: z.string().max(2000).optional() }).strict())
+    slides: z.array(z.object({ layout: z.string().min(1).max(40), slots: slotsBag, notes: z.string().max(2000).refine(clean(true), NO_CONTROL).optional() }).strict())
       .min(LIMITS.slides.min, `at least ${LIMITS.slides.min} slides`).max(LIMITS.slides.max, `at most ${LIMITS.slides.max} slides`),
   }).strict(),
   document: z.object({
     meta: z.object({ title: line(120), date: line(40), author: line(80), docNo: line(40).optional() }).strict(),
     blocks: z.array(z.discriminatedUnion('t', [
       z.object({ t: z.literal('heading'), level: z.union([z.literal(1), z.literal(2), z.literal(3)]), text: line(120) }).strict(),
-      z.object({ t: z.literal('para'), text: line(D.text) }).strict(),
+      z.object({ t: z.literal('para'), text: line(D.text, true) }).strict(),
       z.object({ t: z.literal('bullets'), items: z.array(line(400)).min(1).max(D.items) }).strict(),
       z.object({ t: z.literal('table'), ...tableShape([1, D.tableCols], [1, D.tableRows]) }).strict(),
       z.object({ t: z.literal('chart'), ...chartShape(['bar', 'line', 'donut', 'stacked'], [1, D.series], [1, D.points]) }).strict(),
-      z.object({ t: z.literal('callout'), text: line(600), tone: z.enum(['info', 'warn']).optional() }).strict(),
+      z.object({ t: z.literal('callout'), text: line(600, true), tone: z.enum(['info', 'warn']).optional() }).strict(),
       z.object({ t: z.literal('signature'), names: z.array(line(40)).min(1).max(6) }).strict(),
       z.object({ t: z.literal('pagebreak') }).strict(),
     ])).min(1, 'at least one block').max(D.blocks, `at most ${D.blocks} blocks`),

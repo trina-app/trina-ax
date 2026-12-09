@@ -1,0 +1,186 @@
+// A chart slot drawn into its box (artifacts PR 4; docs/design/artifacts.md §8 "Charts in the preview"): the picture
+// the preview and the PDF show, made of the engine's plain items, and the data the PowerPoint file writes as a native
+// chart (engine/chart-xml.ts) on the same scale. The look follows shadcn/ui's chart pattern for Recharts: dashed light
+// horizontal gridlines and no axis lines, muted tick labels, bars with rounded ends and a small gap within a group,
+// a 3 px line with white-ringed dots, a donut with a gap between slices and its total in the middle, and a legend of
+// small rounded squares. Kinds: bar (grouped), stacked, line, donut. Tick and category labels are fitted like every
+// other text; one that does not fit is a problem with its path.
+import { mix } from '@mycel/shared/colour'
+import type { ChartItem, Drawn } from '../engine/display'
+import { width } from '../engine/text'
+import type { ChartValue } from '../model'
+import { R, WORDS, place, type Deck } from './kit'
+import { alpha } from './theme'
+
+/** a number as a tick or a total shows it: thousands separated, at most 2 decimals */
+export function fmt(v: number): string {
+  const r = Math.round(v * 100) / 100
+  return r.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
+
+/** A nice axis from `lo` to `hi` (0 always on it) in about `n` steps. */
+export function niceAxis(lo: number, hi: number, n = 4): { min: number; max: number; step: number } {
+  const min0 = Math.min(0, lo), max0 = Math.max(0, hi)
+  const span = max0 - min0 || 1
+  const raw = span / n
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag
+  return { min: Math.floor(min0 / step) * step, max: Math.ceil(max0 / step) * step || step, step }
+}
+
+/** a bar with rounded ends on its outer side (up for a positive value, down for a negative one) */
+function bar(x: number, y0: number, y1: number, w: number, r: number, color: string, round: boolean): Drawn {
+  const top = Math.min(y0, y1), bot = Math.max(y0, y1), h = bot - top
+  const rr = round ? Math.min(r, w / 2, h) : 0
+  const up = y1 <= y0
+  if (!rr) return { t: 'rect', x, y: top, w, h, fill: { solid: color }, radius: 0 }
+  const k = 0.5523 * rr
+  const d = up
+    ? `M ${x} ${bot} L ${x} ${top + rr} C ${x} ${top + rr - k} ${x + rr - k} ${top} ${x + rr} ${top} L ${x + w - rr} ${top} C ${x + w - rr + k} ${top} ${x + w} ${top + rr - k} ${x + w} ${top + rr} L ${x + w} ${bot} Z`
+    : `M ${x} ${top} L ${x + w} ${top} L ${x + w} ${bot - rr} C ${x + w} ${bot - rr + k} ${x + w - rr + k} ${bot} ${x + w - rr} ${bot} L ${x + rr} ${bot} C ${x + rr - k} ${bot} ${x} ${bot - rr + k} ${x} ${bot - rr} Z`
+  return { t: 'path', d, fill: color, role: 'bar' }
+}
+
+/** an arc of a ring from angle a0 to a1 (radians, 0 at 12 o'clock, clockwise) as cubic pieces of at most 90° */
+function ringSlice(cx: number, cy: number, R0: number, r0: number, a0: number, a1: number): string {
+  const pt = (r: number, a: number) => [cx + r * Math.sin(a), cy - r * Math.cos(a)] as const
+  const arc = (r: number, from: number, to: number) => {
+    const parts: string[] = []
+    const n = Math.max(1, Math.ceil(Math.abs(to - from) / (Math.PI / 2)))
+    const step = (to - from) / n
+    for (let i = 0; i < n; i++) {
+      const s = from + i * step, e = s + step
+      const k = (4 / 3) * Math.tan((e - s) / 4) * r
+      const [x1, y1] = pt(r, s), [x2, y2] = pt(r, e)
+      const c1 = [x1 + k * Math.cos(s), y1 + k * Math.sin(s)], c2 = [x2 - k * Math.cos(e), y2 - k * Math.sin(e)]
+      parts.push(`C ${r2(c1[0]!)} ${r2(c1[1]!)} ${r2(c2[0]!)} ${r2(c2[1]!)} ${r2(x2)} ${r2(y2)}`)
+    }
+    return parts.join(' ')
+  }
+  const [ox, oy] = pt(R0, a0), [ix, iy] = pt(r0, a1)
+  return `M ${r2(ox)} ${r2(oy)} ${arc(R0, a0, a1)} L ${r2(ix)} ${r2(iy)} ${arc(r0, a1, a0)} Z`
+}
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** The chart in its box; problems go to `at` (the slot's path). */
+export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string): ChartItem {
+  const p = d.pal
+  const draw: Drawn[] = []
+  const series = v.series.map((s, i) => ({ ...s, color: p.series[i % p.series.length]! }))
+  const tickColor = p.muted
+  const grid = p.line
+  const legendH = series.length > 1 && v.type !== 'donut' ? 56 : 0
+
+  if (v.type === 'donut') {
+    const vals = series[0]!.values.map((x) => Math.max(0, x))
+    const total = vals.reduce((a, b) => a + b, 0) || 1
+    const colors = v.labels.map((_, i) => donutColor(d, i))
+    const R0 = Math.min(box.h / 2 - 8, box.w * 0.3), r0 = R0 * 0.62
+    const cx = box.x + R0 + 8, cy = box.y + box.h / 2
+    const gap = vals.filter((x) => x > 0).length > 1 ? 0.012 : 0
+    let a = 0
+    vals.forEach((x, i) => {
+      const sweep = (x / total) * Math.PI * 2
+      if (sweep > gap * 2) draw.push({ t: 'path', d: ringSlice(cx, cy, R0, r0, a + gap, a + sweep - gap), fill: colors[i]!, role: 'slice' })
+      a += sweep
+    })
+    draw.push(place(fmt(total), R.title, { x: cx - r0, y: cy - 52, w: r0 * 2, lines: 1, color: p.ink, align: 'c', tabular: true, name: 'stat' }).item)
+    draw.push(place(WORDS[d.lang].total, R.tick, { x: cx - r0, y: cy + 26, w: r0 * 2, lines: 1, color: tickColor, align: 'c', name: 'label' }).item)
+    // the legend on the right: a square, the label, its share
+    const lx = cx + R0 + 64, lw = box.x + box.w - lx
+    const rowH = Math.min(64, (box.h - 16) / v.labels.length)
+    let ly = cy - (rowH * v.labels.length) / 2
+    v.labels.forEach((label, i) => {
+      draw.push({ t: 'rect', x: lx, y: ly + rowH / 2 - 9, w: 18, h: 18, fill: { solid: colors[i]! }, radius: 5 })
+      const pct = `${Math.round((vals[i]! / total) * 1000) / 10}%`
+      const pw = 120
+      draw.push(place(label, R.cell, { x: lx + 36, y: ly + rowH / 2 - 20, w: Math.max(80, lw - 36 - pw), lines: 1, color: p.ink, name: 'label' }, (r) => d.problem(`${at}.labels[${i}]`, r)).item)
+      draw.push(place(pct, R.cell, { x: lx + lw - pw, y: ly + rowH / 2 - 20, w: pw, lines: 1, color: tickColor, align: 'r', tabular: true, name: 'label' }).item)
+      ly += rowH
+    })
+    return { t: 'chart', x: box.x, y: box.y, w: box.w, h: box.h, data: { type: 'donut', labels: v.labels, series: series.map((s) => ({ name: s.name, color: s.color, values: s.values })), muted: tickColor, grid, ink: p.ink, size: R.tick.size, pointColors: colors }, draw, role: 'chart' }
+  }
+
+  // axes: stacked sums per point, else every value
+  const all = v.type === 'stacked'
+    ? v.labels.flatMap((_, k) => [series.reduce((a, s) => a + Math.max(0, s.values[k]!), 0), series.reduce((a, s) => a + Math.min(0, s.values[k]!), 0)])
+    : series.flatMap((s) => s.values)
+  const axis = niceAxis(Math.min(...all), Math.max(...all))
+  const ticks: number[] = []
+  for (let t = axis.min; t <= axis.max + axis.step / 1e6; t += axis.step) ticks.push(Math.round(t * 1e9) / 1e9)
+  const tickW = Math.ceil(Math.max(...ticks.map((t) => width(fmt(t), R.tick.size, 400, 0)))) + 20
+  const plot = { x: box.x + tickW, y: box.y + 16, w: box.w - tickW, h: box.h - 16 - 56 - legendH }
+  const yOf = (val: number) => plot.y + plot.h - ((val - axis.min) / (axis.max - axis.min)) * plot.h
+  for (const t of ticks) {
+    const y = r2(yOf(t))
+    draw.push({ t: 'line', x1: plot.x, y1: y, x2: plot.x + plot.w, y2: y, color: grid, width: 2, dash: [8, 8] })
+    draw.push(place(fmt(t), R.tick, { x: box.x, y: y - 15, w: tickW - 16, lines: 1, color: tickColor, align: 'r', tabular: true, name: 'label' }).item)
+  }
+  const n = v.labels.length
+  const gw = plot.w / n
+  // category labels under the plot: two lines at most, as wide as a group
+  v.labels.forEach((label, k) => {
+    draw.push(place(label, R.tick, { x: r2(plot.x + k * gw + 4), y: plot.y + plot.h + 14, w: r2(gw - 8), lines: 2, color: tickColor, align: 'c', name: 'tick' }, (r) => d.problem(`${at}.labels[${k}]`, r)).item)
+  })
+  const zero = yOf(0)
+  if (v.type === 'line') {
+    for (const s of series) {
+      const pts = s.values.map((val, k) => [r2(plot.x + gw * (k + 0.5)), r2(yOf(val))] as const)
+      draw.push({ t: 'path', d: `M ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')}`, stroke: { color: s.color, width: 6, cap: 'round', join: 'round' }, role: 'line' })
+      for (const [x, y] of pts) draw.push({ t: 'rect', x: x - 9, y: y - 9, w: 18, h: 18, fill: { solid: s.color }, radius: 9, ellipse: true, stroke: { color: p.paper, width: 4 } })
+    }
+  } else if (v.type === 'stacked') {
+    const bw = Math.min(gw * 0.56, 120)
+    v.labels.forEach((_, k) => {
+      let up = 0, down = 0
+      const x = r2(plot.x + gw * k + (gw - bw) / 2)
+      const lastUp = series.map((s) => s.values[k]!).reduce((last, val, i) => (val > 0 ? i : last), -1)
+      const lastDown = series.map((s) => s.values[k]!).reduce((last, val, i) => (val < 0 ? i : last), -1)
+      series.forEach((s, i) => {
+        const val = s.values[k]!
+        if (!val) return
+        const from = val > 0 ? up : down, to = from + val
+        if (val > 0) up = to; else down = to
+        draw.push(bar(x, r2(yOf(from)), r2(yOf(to)), r2(bw), 8, s.color, i === (val > 0 ? lastUp : lastDown)))
+      })
+    })
+  } else {
+    const inner = Math.min(gw * 0.7, series.length * 96)
+    const gap = series.length > 1 ? 8 : 0
+    const bw = (inner - gap * (series.length - 1)) / series.length
+    v.labels.forEach((_, k) => {
+      series.forEach((s, i) => {
+        const val = s.values[k]!
+        if (!val) return
+        const x = r2(plot.x + gw * k + (gw - inner) / 2 + i * (bw + gap))
+        draw.push(bar(x, r2(zero), r2(yOf(val)), r2(bw), 8, s.color, true))
+      })
+    })
+  }
+  if (axis.min < 0) draw.push({ t: 'line', x1: plot.x, y1: r2(zero), x2: plot.x + plot.w, y2: r2(zero), color: alpha(p.ink, 0.5), width: 2 })
+  if (legendH) {
+    // centred under the labels: a rounded square and the series name each
+    const items = series.map((s) => ({ s, w: 18 + 12 + Math.ceil(width(s.name, R.tick.size, 400, 0)) }))
+    const total = items.reduce((a, b) => a + b.w, 0) + 40 * (items.length - 1)
+    let lx = r2(plot.x + (plot.w - total) / 2)
+    const ly = box.y + box.h - legendH + 16
+    items.forEach(({ s, w }, i) => {
+      draw.push({ t: 'rect', x: lx, y: ly + 6, w: 18, h: 18, fill: { solid: s.color }, radius: 5 })
+      draw.push(place(s.name, R.tick, { x: lx + 30, y: ly, w: Math.max(40, w - 30 + 8), lines: 1, color: p.ink, name: 'label' }, (r) => d.problem(`${at}.series[${i}].name`, r)).item)
+      lx += w + 40
+    })
+  }
+  return {
+    t: 'chart', x: box.x, y: box.y, w: box.w, h: box.h,
+    data: { type: v.type, labels: v.labels, series: series.map((s) => ({ name: s.name, color: s.color, values: s.values })), muted: tickColor, grid, ink: p.ink, size: R.tick.size, axis },
+    draw, role: 'chart',
+  }
+}
+
+/** a donut's slice colours: the series colours, then lighter steps of the brand */
+function donutColor(d: Deck, i: number): string {
+  const p = d.pal
+  if (i < p.series.length) return p.series[i]!
+  const base = p.series[i % p.series.length]!
+  return mix(base, p.paper, 0.35 + 0.1 * Math.floor(i / p.series.length))
+}

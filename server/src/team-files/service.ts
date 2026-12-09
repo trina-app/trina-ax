@@ -45,6 +45,7 @@ import crypto from 'node:crypto'
 import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
+import { artifactDocsForgotten, artifactDocsMoved, artifactDocsPurged, artifactDocsRestored, artifactDocsTrashed } from '../artifacts/file-life'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
 import { markPurge } from '../sync/purge-due'
@@ -1007,8 +1008,8 @@ export class TeamFiles {
         if (moved.length) markTeamShares(db, userId, 'moved', moved)
       }
       re('file_versions', 'path')
-      // an artifact's row follows its file (artifacts/store.ts)
-      re('artifact_docs', 'path')
+      // an artifact's row follows its file (artifacts/file-life.ts)
+      artifactDocsMoved(db, fr.rel, toRel)
       re('file_versions', 'conflict_path')
       // a shared file's link follows it (files/shares.ts)
       sharesMoved(db, fr.rel, toRel)
@@ -1640,6 +1641,7 @@ export class TeamFiles {
       if (isDir) rebaseFolders(db, r.rel, storage)
       // shared files' links wait in the trash with them (files/shares.ts)
       sharesTrashed(db, r.rel, id)
+      artifactDocsTrashed(db, r.rel, id)
       // the team projects of this folder and below go with it: nobody reads them until it comes back, the owner and admins
       // manage them (chat/projects.ts canSeeProject, mayManageProject), and they follow it when it is restored. A project already marked keeps the
       // folder trashed first. Personal projects are their person's in the trash too.
@@ -2496,6 +2498,7 @@ export class TeamFiles {
           .run(r.rel, t.original_path, t.id)
         back = this.projectsBack(t, r.rel)
         sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
+        artifactDocsRestored(this.ctx.db, t.id, t.original_path, r.rel)
         teamFs.rename(this.root, src, r.abs)
       })()
     } else {
@@ -2503,6 +2506,7 @@ export class TeamFiles {
       // .system/trash is on the team folder's volume: a rename, never a copy
       installRenamed(this.root, r.segs, src)
       sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
+      artifactDocsRestored(this.ctx.db, t.id, t.original_path, r.rel)
     }
     this.ctx.db.query('UPDATE trash_items SET restored_at = ? WHERE id = ?').run(new Date().toISOString(), id)
     this.hookSafe(userId, r.abs)
@@ -2595,6 +2599,7 @@ export class TeamFiles {
       dropPurgedSyncRoots(this.ctx, ids)
     }
     sharesPurged(db, t.id)
+    artifactDocsPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)
   }
 
@@ -2729,6 +2734,7 @@ export class TeamFiles {
     const db = this.ctx.db
     const under = "(path = ? OR substr(path, 1, length(?) + 1) = ? || '/')"
     sharesForgotten(db, prefix)
+    artifactDocsForgotten(db, prefix)
     let versions = 0
     for (const v of db.query(`SELECT id, storage_path FROM file_versions WHERE ${under}`).all(prefix, prefix, prefix) as { id: string; storage_path: string | null }[]) {
       if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })

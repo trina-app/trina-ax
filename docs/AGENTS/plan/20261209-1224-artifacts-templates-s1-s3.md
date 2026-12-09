@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 12:24
 - Branch: `feat/artifacts-templates-s1-s3` (stacked on #1310 `feat/artifacts-content-model`; merges after it)
-- Status: in progress
+- Status: done
 - Where: `server/src/artifacts/` (templates, engine). Why: the artifacts design's phase 1 PR 4
   ([docs/design/artifacts.md](../../design/artifacts.md) §3.3, §4, §5, §8, §11)
 - Version impact: minor. The AI can now make decks from two built-in templates, which turns the `artifact_doc` tool
@@ -68,4 +68,17 @@ shrink); embedding a font other than Pretendard (Noto Serif KR is named, not emb
 
 ## Result
 
-(at the end)
+Built as planned. S1 has eight layouts and S3 has five, in `server/src/artifacts/templates/`. They are registered
+with the `artifact_doc` tool, so production offers it. The display list gains `table` and `chart` items. The
+PowerPoint writer writes native tables and native charts (bar, line, donut, stacked bar), each chart with its own
+workbook. The deck font reaches all three outputs. Without the font, the intro deck's golden hashes are unchanged.
+
+Differences from the plan:
+- The chart XML lives in `engine/chart-xml.ts`, not `office-chart.ts`'s `docChartXml`. It needs the theme's colours,
+  the drawn axis scale and the deck's face. The workbook still comes from `chartWorkbook`.
+- The tool registers the built-in templates when it is registered (`registerArtifactDoc`), so the server's start
+  path does not change.
+- The fixed words (목차, 대외비, status words) follow the deck's own language: Korean when any text in the deck is
+  Hangul. The layout has no locale input.
+
+Screenshots for the owner's review (HTML, PDF pages, and LibreOffice renders of the PPTX) were made outside the repo.

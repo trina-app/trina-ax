@@ -11,7 +11,7 @@
 // Who: offered where other file-writing tools are, but never to a guest (not in chat/guest-tools.ts GUEST_TURN_TOOLS,
 // and refused here), a template or restricted run (chat/tools.ts), a shared chat (not in rooms/ai-tools.ts
 // SHARED_TOOLS) or a sub-agent (chat/subagents.ts PARENT_ONLY_TOOLS: the chat card and the source chat are the main
-// turn's). Not offered at all while the catalogue is empty: production until PR 4 adds S1 and S3.
+// turn's). Not offered at all while the catalogue is empty (S1 and S3 are registered with the tool, artifacts PR 4).
 // Every call runs with the caller's rights (§6.4): the file is read and written through the folder rules as them, new
 // pictures must be files they can read, and the chat an artifact was made in is named to its creator only.
 import { z } from 'zod'
@@ -22,6 +22,7 @@ import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalogue'
+import { registerBuiltInTemplates } from './templates'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate } from './model'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, saveVersion, versionsOf, type DocRow } from './store'
@@ -126,7 +127,8 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     const base = need(a.base, 'base (the version you read)', 'edit')
     const ops = need(a.patch, 'patch', 'edit')
     if (!ops.length) throw new ToolError('edit needs at least one patch operation')
-    const cur = openDoc(ctx, c, id)
+    // changed outside the tool: refused first, before its content is used (a broken file is that refusal too)
+    const cur = openDoc(ctx, c, id, undefined, { change: true })
     if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
     const t = templateOf(cur.doc)
     let next: unknown
@@ -139,20 +141,30 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   }
   // restore
   const want = need(a.version, 'version', 'restore')
+  const now = openDoc(ctx, c, id, undefined, { change: true })
+  if (want === now.latest) return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
   const old = openDoc(ctx, c, id, want)
-  if (want === old.latest) return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
-  const v = saveVersion(ctx, c, id, { base: old.latest, content: old.file.content, request: a.request, restoredFrom: want })
+  // checked like an edit, as the person restoring (review of #1310): a picture taken out since may come back only when
+  // they can read it themselves; the pictures of the newest version stay allowed
+  const t = templateOf(now.doc)
+  const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
+  const checked = await validateArtifact(t, old.file.content, groundingFor(ctx, c, kept))
+  if (!checked.ok) return { text: `Version ${want} cannot be restored as it is. ${problemsText(checked.stage, checked.problems)}
+Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
+  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request: a.request, restoredFrom: want })
   return { text: `Restored version ${want} of "${oneLine(old.file.title, 120)}" (id ${id}) as version ${v.version}; earlier versions are kept. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> v${v.version}`, structured: { id, version: v.version, restoredFrom: want } }
 }
 
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {
+  // the built-in templates (S1, S3): from here on the catalogue has templates and the tool is offered
+  registerBuiltInTemplates()
   reg.register({
     name: ARTIFACT_DOC_TOOL,
     description: ARTIFACT_DOC_DESCRIPTION,
     input: ArtifactDocInput,
     // the templates on this server, read when a turn starts (short: one line a layout)
     listing: () => ({ description: `${ARTIFACT_DOC_DESCRIPTION}\nTemplates:\n${catalogueText()}`, input: ArtifactDocInput }),
-    // inert until a template exists (production: PR 4)
+    // inert while the catalogue is empty (built-ins registered above; a test may drop them)
     available: () => hasArtifactTemplates(),
     describe: (a) => `${ARTIFACT_DOC_TOOL} ${a.action}${a.template ? ` ${a.template}` : ''}${a.id ? ` ${a.id}` : ''}`,
     run: (a, t) => runArtifactDoc(ctx, a, t),

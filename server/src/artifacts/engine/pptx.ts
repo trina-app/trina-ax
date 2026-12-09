@@ -13,13 +13,18 @@
 // `group` are one group (an icon, a slab); outlines on rects and ellipses, dashed and capped lines; a drawn ground
 // (pattern) is a picture of exactly its geometry (grounds.ts), the AI's accent a PNG made from its SVG by the caller
 // (`svgPng`; none: the accent is left out).
+// Artifacts PR 4: a table is one native table (a:tbl: the layout's column widths and row heights, each cell's text with
+// our line breaks, eaLnBrk="0", its insets, fill and rules), a chart one native chart (chart-xml.ts) with its own
+// workbook; the deck's face (Rendered.font: the brand kit's) names every run, and only Pretendard is embedded.
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Locale } from '@mycel/shared/api'
 import { writeZip, type ZipEntry } from '../../files/zip-write'
 import { eotOf, panoseHex } from './eot'
 import { patternPng } from './grounds'
-import { SLIDE_H, SLIDE_W, type Fill, type Item, type Page, type PathItem, type Rendered, type Stroke, type TextItem } from './display'
+import { chartWorkbook } from '../../tools/office-chart'
+import { chartPartXml } from './chart-xml'
+import { SLIDE_H, SLIDE_W, type ChartItem, type DeckFont, type Fill, type Item, type Page, type PathItem, type Rendered, type Stroke, type TableItem, type TextItem } from './display'
 import { gradientPng, recolorPng } from './png'
 import { dashOf, lineStroke, parsePath, pathBox, withXmlns } from './vector'
 
@@ -117,11 +122,14 @@ function picture(c: Ctx, name: string, rid: string, bx: number, by: number, bw: 
  * runs name a face PowerPoint has (it falls back to the system's own when it lacks it). */
 const EA_FACE: Partial<Record<Locale, string>> = { ja: 'Yu Gothic', zh: 'Microsoft YaHei' }
 /** A run's fonts: Regular and Bold are "Pretendard" (bold by b="1"), ExtraBold its own family. */
-function rPr(lang: Locale, size: number, weight: number, tracking: number, c: string, tag = 'a:rPr'): string {
+/** The Office name of a deck face that is not Pretendard (shared/src/brand-tokens.ts BRAND_FONT_FACES `office`). */
+const OFFICE_FACE: Record<Exclude<DeckFont, 'pretendard'>, string> = { 'noto-serif-kr': 'Noto Serif KR', 'malgun-gothic': 'Malgun Gothic' }
+function rPr(lang: Locale, size: number, weight: number, tracking: number, c: string, tag = 'a:rPr', font?: DeckFont): string {
   // a Japanese or Chinese run has no ExtraBold family in its East Asian face: those runs are Pretendard Bold with b="1"
-  // (a real bold in both faces), never ExtraBold made bolder still
-  const cjk = !!EA_FACE[lang]
-  const face = weight >= 800 && !cjk ? 'Pretendard ExtraBold' : 'Pretendard'
+  // (a real bold in both faces), never ExtraBold made bolder still; another deck face has no ExtraBold family either
+  const other = font && font !== 'pretendard' ? OFFICE_FACE[font] : null
+  const cjk = !!EA_FACE[lang] || !!other
+  const face = other ?? (weight >= 800 && !cjk ? 'Pretendard ExtraBold' : 'Pretendard')
   const eaFace = EA_FACE[lang] ?? face
   const b = weight >= 600 && (weight < 800 || cjk) ? ' b="1"' : ' b="0"'
   const spc = Math.round(tracking * size * 50)
@@ -132,18 +140,64 @@ function rPr(lang: Locale, size: number, weight: number, tracking: number, c: st
 /** text roles that are one line by design */
 const SINGLE = new Set(['eyebrow', 'label', 'footer', 'numeral', 'stat', 'offer', 'website', 'company', 'arrow', 'who', 'note'])
 
-interface Ctx { lang: Locale; id: number; rels: { id: string; type: string; target: string }[]; media: (key: string, bytes: Uint8Array, ext: string) => string }
+interface Ctx {
+  lang: Locale; id: number; rels: { id: string; type: string; target: string }[]; media: (key: string, bytes: Uint8Array, ext: string) => string
+  font?: DeckFont
+  /** a chart part with its workbook; returns the slide's relationship id */
+  chart: (xml: string, workbook: Uint8Array) => string
+}
+
+/** A text item's lines as runs, the line break between them and the paragraph's end, in the deck's face. */
+function paraRuns(c: Ctx, t: TextItem): { runs: string[]; br: string; end: string } {
+  const runs = t.lines.map((rs) => rs.map((r) => `<a:r>${rPr(c.lang, r.size ?? t.size, r.weight ?? t.weight, t.tracking, r.color, 'a:rPr', c.font)}<a:t>${x(r.text)}</a:t></a:r>`).join(''))
+  const first = t.lines[0]?.[0]
+  const br = first ? `<a:br>${rPr(c.lang, t.size, t.weight, t.tracking, first.color, 'a:rPr', c.font)}</a:br>` : '<a:br/>'
+  const end = first ? rPr(c.lang, t.size, t.weight, t.tracking, first.color, 'a:endParaRPr', c.font) : ''
+  return { runs, br, end }
+}
+const pPr = (t: TextItem) => `<a:pPr algn="${t.align === 'r' ? 'r' : t.align === 'c' ? 'ctr' : 'l'}" eaLnBrk="0" latinLnBrk="0"><a:lnSpc><a:spcPts val="${Math.round(t.lh * 50)}"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft><a:buNone/></a:pPr>`
+
+/** A table as one native PowerPoint table: the layout's grid, each cell's text in its insets, centred upright, its
+ * fill, and a hairline over the first row and under every row (no table style: every look is in the cells). */
+function tableFrame(c: Ctx, t: TableItem): string {
+  const id = ++c.id
+  const W = t.cols.reduce((a, b) => a + b, 0), H = t.rows.reduce((a, b) => a + b, 0)
+  const rule = t.rule.width > 0 ? `<a:ln w="${e(t.rule.width)}" cap="flat" cmpd="sng" algn="ctr">${`<a:solidFill>${color(t.rule.color)}</a:solidFill>`}<a:prstDash val="solid"/></a:ln>` : '<a:ln w="0"><a:noFill/></a:ln>'
+  const none = (tag: string) => `<a:${tag} w="0"><a:noFill/></a:${tag}>`
+  const rows = t.cells.map((row, r) => `<a:tr h="${e(t.rows[r]!)}">${row.map((cell) => {
+    const tx = cell.text
+    let body: string
+    let marL = 0, marR = 0
+    if (tx && tx.lines.length) {
+      const { runs, br, end } = paraRuns(c, tx)
+      body = `<a:p>${pPr(tx)}${runs.join(br)}${end}</a:p>`
+      marL = Math.max(0, tx.x - cell.x); marR = Math.max(0, cell.x + cell.w - (tx.x + tx.w))
+    } else body = `<a:p><a:endParaRPr lang="${LANG[c.lang]}" dirty="0"/></a:p>`
+    const top = r === 0 ? rule.replace(/a:ln\b/g, 'a:lnT') : none('lnT')
+    const bottom = rule.replace(/a:ln\b/g, 'a:lnB')
+    const f = cell.fill ? `<a:solidFill>${color(cell.fill)}</a:solidFill>` : '<a:noFill/>'
+    return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${body}</a:txBody><a:tcPr marL="${e(marL)}" marR="${e(marR)}" marT="0" marB="0" anchor="ctr">${none('lnL')}${none('lnR')}${top}${bottom}${f}</a:tcPr></a:tc>`
+  }).join('')}</a:tr>`).join('')
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${e(t.x)}" y="${e(t.y)}"/><a:ext cx="${e(W)}" cy="${e(H)}"/></p:xfrm>`
+    + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${t.header ? 1 : 0}" bandRow="0"/><a:tblGrid>${t.cols.map((w) => `<a:gridCol w="${e(w)}"/>`).join('')}</a:tblGrid>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+}
+
+/** A chart as one native chart (its part and workbook made here, chart-xml.ts) in the item's box. */
+function chartFrame(c: Ctx, it: ChartItem): string {
+  const id = ++c.id
+  const face = c.font && c.font !== 'pretendard' ? OFFICE_FACE[c.font] : 'Pretendard'
+  const wb = chartWorkbook({ type: 'column', categories: it.data.labels, series: it.data.series.map((s) => ({ name: s.name, values: s.values })) })
+  const rid = c.chart(chartPartXml(it.data, face, c.lang), wb)
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Chart ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${e(it.x)}" y="${e(it.y)}"/><a:ext cx="${e(it.w)}" cy="${e(it.h)}"/></p:xfrm>`
+    + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`
+}
 
 function textBox(c: Ctx, t: TextItem): string {
   const id = ++c.id
   // the box's top so that its first baseline lands where the layout puts it
   const base = t.y + (t.lh - 1.193 * t.size) / 2 + 0.952 * t.size
   const top = base - PPT_BASELINE * t.lh
-  const algn = t.align === 'r' ? 'r' : t.align === 'c' ? 'ctr' : 'l'
-  const lines = t.lines.map((runs) => runs.map((r) => `<a:r>${rPr(c.lang, r.size ?? t.size, r.weight ?? t.weight, t.tracking, r.color)}<a:t>${x(r.text)}</a:t></a:r>`).join(''))
-  const first = t.lines[0]?.[0]
-  const br = first ? `<a:br>${rPr(c.lang, t.size, t.weight, t.tracking, first.color)}</a:br>` : '<a:br/>'
-  const end = first ? rPr(c.lang, t.size, t.weight, t.tracking, first.color, 'a:endParaRPr') : ''
+  const { runs: lines, br, end } = paraRuns(c, t)
   // wider than its column by up to 12 %, into the gutter: a viewer without Pretendard (Keynote, Quick Look, Google
   // Slides) sets a wider face, and a line that would not fit there would break inside a Hangul word; the box has no
   // fill, so the extra width shows nowhere (the layout's 10 % slack stays inside the column)
@@ -155,13 +209,15 @@ function textBox(c: Ctx, t: TextItem): string {
   // paragraphs wrap in their column when someone edits them
   const wrap = t.lines.length === 1 && SINGLE.has(t.role) ? 'none' : 'square'
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(left, top, w, t.lh * t.lines.length + 8)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`
-    + `<p:txBody><a:bodyPr wrap="${wrap}" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="${algn}" eaLnBrk="0" latinLnBrk="0"><a:lnSpc><a:spcPts val="${Math.round(t.lh * 50)}"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft><a:buNone/></a:pPr>`
+    + `<p:txBody><a:bodyPr wrap="${wrap}" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>${pPr(t)}`
     + lines.join(br) + end + '</a:p></p:txBody></p:sp>'
 }
 
 function item(c: Ctx, it: Item, o: PptxOptions): string {
   const read = o.read
   if (it.t === 'text') return textBox(c, it)
+  if (it.t === 'table') return tableFrame(c, it)
+  if (it.t === 'chart') return chartFrame(c, it)
   if (it.t === 'path') return pathShape(c, it)?.xml ?? ''
   if (it.t === 'pattern') {
     const bytes = patternPng(it)
@@ -238,8 +294,8 @@ export function extOf(b: Uint8Array): string | null {
 
 /** Malgun Gothic, the Hangul fallback PowerPoint for Windows uses when Pretendard is missing */
 const MALGUN = '\uB9D1\uC740 \uACE0\uB515'
-const THEME = (name: string) => `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${x(name)}"><a:themeElements><a:clrScheme name="Deck"><a:dk1><a:srgbClr val="111111"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="141414"/></a:dk2><a:lt2><a:srgbClr val="F7F6F2"/></a:lt2><a:accent1><a:srgbClr val="2B2B2B"/></a:accent1><a:accent2><a:srgbClr val="555555"/></a:accent2><a:accent3><a:srgbClr val="8A8A8A"/></a:accent3><a:accent4><a:srgbClr val="B5B5B5"/></a:accent4><a:accent5><a:srgbClr val="DCDAD4"/></a:accent5><a:accent6><a:srgbClr val="EFEEEA"/></a:accent6><a:hlink><a:srgbClr val="2B2B2B"/></a:hlink><a:folHlink><a:srgbClr val="555555"/></a:folHlink></a:clrScheme>`
-  + `<a:fontScheme name="Pretendard"><a:majorFont><a:latin typeface="Pretendard"/><a:ea typeface="Pretendard"/><a:cs typeface=""/><a:font script="Hang" typeface="${MALGUN}"/><a:font script="Jpan" typeface="Yu Gothic"/></a:majorFont><a:minorFont><a:latin typeface="Pretendard"/><a:ea typeface="Pretendard"/><a:cs typeface=""/><a:font script="Hang" typeface="${MALGUN}"/><a:font script="Jpan" typeface="Yu Gothic"/></a:minorFont></a:fontScheme>`
+const THEME = (name: string, face = 'Pretendard') => `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${x(name)}"><a:themeElements><a:clrScheme name="Deck"><a:dk1><a:srgbClr val="111111"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="141414"/></a:dk2><a:lt2><a:srgbClr val="F7F6F2"/></a:lt2><a:accent1><a:srgbClr val="2B2B2B"/></a:accent1><a:accent2><a:srgbClr val="555555"/></a:accent2><a:accent3><a:srgbClr val="8A8A8A"/></a:accent3><a:accent4><a:srgbClr val="B5B5B5"/></a:accent4><a:accent5><a:srgbClr val="DCDAD4"/></a:accent5><a:accent6><a:srgbClr val="EFEEEA"/></a:accent6><a:hlink><a:srgbClr val="2B2B2B"/></a:hlink><a:folHlink><a:srgbClr val="555555"/></a:folHlink></a:clrScheme>`
+  + `<a:fontScheme name="${x(face)}"><a:majorFont><a:latin typeface="${x(face)}"/><a:ea typeface="${x(face)}"/><a:cs typeface=""/><a:font script="Hang" typeface="${MALGUN}"/><a:font script="Jpan" typeface="Yu Gothic"/></a:majorFont><a:minorFont><a:latin typeface="${x(face)}"/><a:ea typeface="${x(face)}"/><a:cs typeface=""/><a:font script="Hang" typeface="${MALGUN}"/><a:font script="Jpan" typeface="Yu Gothic"/></a:minorFont></a:fontScheme>`
   + '<a:fmtScheme name="Deck"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>'
   + '<a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>'
   + '<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>'
@@ -271,12 +327,19 @@ export function buildPptx(deck: Rendered, o: PptxOptions): Uint8Array {
   const mediaFiles: { name: string; bytes: Uint8Array }[] = []
   const exts = new Set<string>()
   const N = deck.slides.length
+  const charts: { xml: string; workbook: Uint8Array }[] = []
 
   deck.slides.forEach((s: Page, i) => {
     const rels: Ctx['rels'] = [{ id: 'rId1', type: `${REL}/slideLayout`, target: '../slideLayouts/slideLayout1.xml' }, { id: 'rId2', type: `${REL}/notesSlide`, target: `../notesSlides/notesSlide${i + 1}.xml` }]
     const local = new Map<string, string>()
     const c: Ctx = {
-      lang: o.lang, id: 1, rels,
+      lang: o.lang, id: 1, rels, font: deck.font,
+      chart: (xml, workbook) => {
+        charts.push({ xml, workbook })
+        const rid = `rId${rels.length + 1}`
+        rels.push({ id: rid, type: `${REL}/chart`, target: `../charts/chart${charts.length}.xml` })
+        return rid
+      },
       media: (key, bytes, ext) => {
         let name = media.get(key)
         if (!name) { name = `image${media.size + 1}.${ext}`; media.set(key, name); mediaFiles.push({ name, bytes }); exts.add(ext) }
@@ -308,7 +371,7 @@ export function buildPptx(deck: Rendered, o: PptxOptions): Uint8Array {
   // the fonts: Regular and Bold of "Pretendard", Regular of "Pretendard ExtraBold"
   const fonts: { face: string; regular: string; bold?: string; panose: string }[] = []
   const fontFiles: { name: string; bytes: Uint8Array }[] = []
-  if ((o.embed ?? EMBED_FONTS) && o.fonts) {
+  if ((o.embed ?? EMBED_FONTS) && o.fonts && (!deck.font || deck.font === 'pretendard')) {
     try {
       const read = (f: string) => new Uint8Array(fs.readFileSync(path.join(o.fonts!, f)))
       const reg = read(PRETENDARD_FILES.regular), bold = read(PRETENDARD_FILES.bold), xb = read(PRETENDARD_FILES.extrabold)
@@ -335,7 +398,8 @@ export function buildPptx(deck: Rendered, o: PptxOptions): Uint8Array {
   put('ppt/presProps.xml', `${XML}<p:presentationPr ${NS}/>`)
   put('ppt/viewProps.xml', `${XML}<p:viewPr ${NS}><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`)
   put('ppt/tableStyles.xml', `${XML}<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>`)
-  put('ppt/theme/theme1.xml', THEME('Deck'))
+  const face = deck.font && deck.font !== 'pretendard' ? OFFICE_FACE[deck.font] : 'Pretendard'
+  put('ppt/theme/theme1.xml', THEME('Deck', face))
   put('ppt/theme/theme2.xml', THEME('Notes'))
   put('ppt/slideMasters/slideMaster1.xml', `${XML}<p:sldMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${SP_TREE_START}</p:spTree></p:cSld><p:clrMap ${CLRMAP}/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle>${LVL1(4400)}</p:titleStyle><p:bodyStyle>${LVL1(2000)}</p:bodyStyle><p:otherStyle>${LVL1(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`)
   put('ppt/slideMasters/_rels/slideMaster1.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL}/theme" Target="../theme/theme1.xml"/></Relationships>`)
@@ -343,6 +407,11 @@ export function buildPptx(deck: Rendered, o: PptxOptions): Uint8Array {
   put('ppt/slideLayouts/_rels/slideLayout1.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`)
   put('ppt/notesMasters/notesMaster1.xml', `${XML}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${SP_TREE_START}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="381000" y="685800"/><a:ext cx="6096000" cy="3429000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4343400"/><a:ext cx="5486400" cy="4114800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="${LANG[o.lang]}"/></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMap ${CLRMAP}/><p:notesStyle>${LVL1(1200)}</p:notesStyle></p:notesMaster>`)
   put('ppt/notesMasters/_rels/notesMaster1.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/theme" Target="../theme/theme2.xml"/></Relationships>`)
+  charts.forEach((ch, i) => {
+    put(`ppt/charts/chart${i + 1}.xml`, ch.xml)
+    put(`ppt/charts/_rels/chart${i + 1}.xml.rels`, `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/Microsoft_Excel_Worksheet${i + 1}.xlsx"/></Relationships>`)
+    files.push({ name: `ppt/embeddings/Microsoft_Excel_Worksheet${i + 1}.xlsx`, data: ch.workbook, store: true })
+  })
   for (const m of mediaFiles) files.push({ name: `ppt/media/${m.name}`, data: m.bytes, store: m.name.endsWith('.jpeg') })
   for (const f of fontFiles) files.push({ name: `ppt/fonts/${f.name}`, data: f.bytes })
   const now = (o.created ? new Date(o.created) : new Date(0)).toISOString().replace(/\.\d+Z$/, 'Z')
@@ -353,8 +422,10 @@ export function buildPptx(deck: Rendered, o: PptxOptions): Uint8Array {
   const types = `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>`
     + [...exts].map((ex) => `<Default Extension="${ex}" ContentType="image/${ex}"/>`).join('')
     + (fontFiles.length ? '<Default Extension="fntdata" ContentType="application/x-fontdata"/>' : '')
+    + (charts.length ? '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>' : '')
     + `<Override PartName="/ppt/presentation.xml" ContentType="${ct}.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${ct}.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${ct}.slideLayout+xml"/><Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="${ct}.notesMaster+xml"/>`
     + `<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/presProps.xml" ContentType="${ct}.presProps+xml"/><Override PartName="/ppt/viewProps.xml" ContentType="${ct}.viewProps+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="${ct}.tableStyles+xml"/>`
+    + charts.map((_, i) => `<Override PartName="/ppt/charts/chart${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`).join('')
     + deck.slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${ct}.slide+xml"/><Override PartName="/ppt/notesSlides/notesSlide${i + 1}.xml" ContentType="${ct}.notesSlide+xml"/>`).join('')
     + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>'
   return writeZip([{ name: '[Content_Types].xml', data: Buffer.from(types, 'utf8') }, ...files])
