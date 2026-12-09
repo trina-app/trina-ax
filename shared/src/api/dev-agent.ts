@@ -104,10 +104,6 @@ export const DevAgentRunArgs = z.object({
   /** POST here for a fresh dev token before this one ends (DEV_TOKEN_RENEW_MS); an app that has none uses `token` alone */
   tokenPath: z.string().max(200).optional(),
   minCliVersion: z.string().max(40),
-  /** the person undid earlier turns (docs/decisions/20261208-local-claude-checkpoints.md): `at` is the CLI's last message
-   * to keep (--resume-session-at with --fork-session); with none, or a CLI older than REWIND_MIN_CLI, the app starts a
-   * fresh session and puts `note` before the message */
-  rewind: z.object({ at: z.string().regex(/^[A-Za-z0-9-]{1,100}$/).nullable(), note: z.string().max(1000) }).optional(),
   /** the team's tools for this turn (docs/decisions/20261208-local-claude-team-tools.md): the app serves them to the CLI
    * as MCP server DEV_TEAM_MCP_SERVER and forwards each message here (POST, the turn's dev token). Absent: an older
    * server, no team tools */

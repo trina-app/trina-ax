@@ -753,9 +753,6 @@ export const SPECS: Record<string, Spec> = {
   devAgentTeamMcp: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), scope: 'nobody' },
   getDevAgentChat: { build: (c) => c.get('/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent'), scope: 'nobody' },
   setDevAgentMode: { build: (c) => c.req('PUT', '/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent', { mode: 'ask' }), scope: 'nobody' },
-  // Local Claude Code checkpoints (routes/dev-checkpoints.ts): a turn or answer of nobody here, the same 404
-  devAgentChanges: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/changes', { before: 0, after: 1, files: [], count: 0, add: 0, del: 0 }), scope: 'nobody' },
-  devChangesUndone: { build: (c) => c.post('/api/chats/00000000-0000-7000-8000-00000000dead/messages/00000000-0000-7000-8000-00000000beef/changes-undone', {}), scope: 'nobody' },
   devProxyMessages: { build: (c) => c.post('/api/dev-proxy/v1/messages', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
   devProxyCountTokens: { build: (c) => c.post('/api/dev-proxy/v1/messages/count-tokens', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',

@@ -166,9 +166,6 @@ export interface TerminalHostOptions {
   openExternal?: (url: string) => void
   /** the team server's clock minus this computer's (a call's deadline is in server time); absent: 0 */
   clockOffset?: () => number
-  /** a folder is no longer linked to a project (unlinked, or another linked in its place): its Local Claude Code
-   * checkpoints go (main/dev-checkpoints.ts) */
-  unlinked?: (folder: string) => void
   /** test seam: how long a request's questions wait for an answer (default ASK_WAIT_MS) */
   askWaitMs?: number
   /** Auto mode's facts for the team shown, from the app's own request to the team server (main.ts autoFactsOf, cached):
@@ -681,8 +678,6 @@ export class TerminalHost {
       if (overlap) { this.pickRefused = key; this.tell(); return { overlap } }
     }
     this.pickRefused = null
-    const was = this.saved.projects[projectKey(this.team, p.id)]
-    if (was && was !== path) this.o.unlinked?.(was)
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
     // a link question of the folder before waits no more
