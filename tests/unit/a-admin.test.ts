@@ -51,9 +51,7 @@ describe('engines', () => {
 
   test('installed + logged in + pinned version -> ok, with models; no model call is made', async () => {
     const r = await admin.call('GET', '/api/admin/engines')
-    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', CODEX_PIN, 'local-login'], ['api', 'not_installed', null, 'api-key'],
-      // Local Claude Code runs on the person's computer behind the dev proxy: never on a server without AI connections
-      ['local-claude', 'not_installed', null, 'local-login']])
+    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', CODEX_PIN, 'local-login'], ['api', 'not_installed', null, 'api-key']])
     expect(r.engines[0].models.map((m: any) => m.id)).toEqual(['opus', 'sonnet', 'haiku'])
     expect(r.engines[1].models).toEqual([{ id: 'gpt-x', label: 'GPT-X' }])
     expect(r).toMatchObject({ defaultEngine: 'claude-code', defaultModel: null, concurrency: 3, accounts: [] })
@@ -85,16 +83,6 @@ describe('engines', () => {
         expect(await check('codex')).toMatchObject({ version, status: version === '0.162.0' ? 'version_unsupported' : 'ok' })
       }
     } finally { h.ctx.config.engine.codexBin = path.join(bins, 'codex-ok') }
-  })
-  test('Local Claude Code: its own lines, never Claude Code\'s; no account points at Claude Code\'s Add account', async () => {
-    const env = engineEnv(h.ctx)
-    for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
-      expect(await checkEngine('local-claude', env, false, locale)).toMatchObject({ status: 'not_installed', detail: T.localClaudeManaged![locale] })
-      const managed = (total: number) => ({ ...env, authMode: 'managed' as const, credentials: () => ({ usable: false, total, reasons: [] }) as never })
-      expect(await checkEngine('local-claude', managed(0), true, locale)).toMatchObject({ status: 'not_logged_in', detail: T.localClaudeNone![locale] })
-      expect(await checkEngine('local-claude', managed(1), true, locale)).toMatchObject({ status: 'not_logged_in', detail: T.localClaudeNoneDetail![locale] })
-    }
-    expect(T.localClaudeNone!.en).toContain('under Claude Code')
   })
   test('version diagnostics in every locale retain lockdown failures, including unknown versions', async () => {
     const result = path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json')

@@ -1,0 +1,236 @@
+// Files' grid view (docs/decisions/20261209-files-grid-view.md): the list/grid switch in a place's header, and the grid
+// in sections, each its own grid, in this order (the listing's own order kept inside each):
+//   - 폴더: compact 48 px pills (the folder or project mark, the name, ⋯ under the pointer);
+//   - 사진: tall cards with the picture's thumbnail (GET /api/files/thumb, after the server's read check), loaded lazily
+//     in a fixed 4:3 box so nothing jumps;
+//   - 문서: short cards (about 80 px) for every file without a picture: the coloured type tile on the left (the kind's
+//     icon and its extension), the name and the meta line beside it.
+// Three grids rather than one: a tall picture card next to a short document card leaves a ragged hole in every row of
+// a single grid, and a big empty box for a PDF says less than its tile. The arrow keys move across the sections in
+// reading order (lib/filesView.ts gridMove: by where the cards are on screen).
+import clsx from 'clsx'
+import { File as FileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, FolderKanban, LayoutGrid, List, Presentation } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { useT } from '../../i18n'
+import { api, API } from '../../lib/api'
+import { extTag, gridMove, wantsThumb, type CardKind, type FilesLayout } from '../../lib/filesView'
+import { iconKind, type FileIconKind } from '../../lib/preview'
+import { Tooltip } from '../Tooltip'
+
+const ICONS: Record<FileIconKind, typeof FileIcon> = { folder: Folder, image: FileImage, pdf: FileText, doc: FileText, sheet: FileSpreadsheet, slides: Presentation, audio: FileAudio, video: FileVideo, code: FileCode, archive: FileArchive, text: FileText, other: FileIcon }
+/** a type tile's colours, from the app's own tokens (no new colours): its background, and the icon and tag on it */
+const TONES: Partial<Record<FileIconKind, { bg: string; fg: string }>> = {
+  pdf: { bg: 'bg-danger-soft', fg: 'text-danger' },
+  sheet: { bg: 'bg-ok-soft', fg: 'text-ok' },
+  slides: { bg: 'bg-warn-soft', fg: 'text-warn' },
+  doc: { bg: 'bg-accent-soft', fg: 'text-accent-text' },
+  image: { bg: 'bg-accent-soft', fg: 'text-accent-text' },
+}
+const PLAIN = { bg: 'bg-hover', fg: 'text-muted' }
+
+/** The two-button switch between the list and the grid (aria-pressed; each button its tooltip). */
+export function ViewToggle({ value, onChange, className }: { value: FilesLayout; onChange: (v: FilesLayout) => void; className?: string }) {
+  const t = useT()
+  const one = (v: FilesLayout, label: string, Icon: typeof List) => (
+    <Tooltip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-pressed={value === v}
+        onClick={() => onChange(v)}
+        className={clsx('inline-flex size-7 items-center justify-center rounded-md transition max-md:size-10', value === v ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
+        data-testid={`files-layout-${v}`}
+      >
+        <Icon size={15} aria-hidden />
+      </button>
+    </Tooltip>
+  )
+  return (
+    <div role="group" aria-label={t('files.layout')} className={clsx('inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5', className)} data-testid="files-layout">
+      {one('list', t('files.layoutList'), List)}
+      {one('grid', t('files.layoutGrid'), LayoutGrid)}
+    </div>
+  )
+}
+
+/**
+ * The grid's sections, one keyboard area: the arrow keys, Home and End move between the cards' main buttons
+ * (`data-card-focus`) in reading order, from one section into the next.
+ */
+export function GridSections({ children, testId = 'file-grid' }: { children: ReactNode; testId?: string }) {
+  const t = useT()
+  return (
+    <div
+      role="group"
+      aria-label={t('files.gridLabel')}
+      aria-description={t('files.gridKeys')}
+      className="flex flex-col gap-4 px-1 py-2"
+      onKeyDown={(ev) => {
+        if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return
+        const at = (ev.target as HTMLElement).closest<HTMLElement>('[data-card-focus]')
+        if (!at || at !== ev.target) return
+        const all = [...ev.currentTarget.querySelectorAll<HTMLElement>('[data-card-focus]')]
+        const boxes = all.map((el) => {
+          const r = (el.closest('li') ?? el).getBoundingClientRect()
+          return { top: Math.round(r.top), mid: r.left + r.width / 2 }
+        })
+        const to = gridMove(all.indexOf(at), ev.key, boxes)
+        if (to === null) return
+        ev.preventDefault()
+        all[to]!.focus()
+        all[to]!.scrollIntoView({ block: 'nearest' })
+      }}
+      data-testid={testId}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** the columns of each section: 2 on a phone (a narrow page); on a wider page as many as fit, folders and pictures at
+ * least 156 px wide (6 at 1440 px with the panels open), documents at least 232 px (their name sits beside the tile)
+ * and one a row on a phone */
+const COLUMNS: Record<CardKind, string> = {
+  folder: 'grid-cols-2 @lg:grid-cols-[repeat(auto-fill,minmax(156px,1fr))]',
+  picture: 'grid-cols-2 @lg:grid-cols-[repeat(auto-fill,minmax(156px,1fr))]',
+  doc: 'grid-cols-1 @lg:grid-cols-[repeat(auto-fill,minmax(232px,1fr))]',
+}
+
+/** One section: a small muted label (폴더 / 사진 / 문서), then its own grid. */
+export function GridSection({ kind, children }: { kind: CardKind; children: ReactNode }) {
+  const t = useT()
+  const label = t(kind === 'folder' ? 'files.section.folders' : kind === 'picture' ? 'files.section.pictures' : 'files.section.documents')
+  return (
+    <section aria-label={label} data-testid={`file-grid-${kind}s`}>
+      <h2 className="mb-1.5 px-1 text-meta font-medium text-muted">{label}</h2>
+      <ul className={clsx('grid gap-2.5 @lg:gap-3', COLUMNS[kind])}>{children}</ul>
+    </section>
+  )
+}
+
+/** A picture card's picture: the thumbnail of a picture the server may show (`path` given), else its type tile (a
+ * picture the server could not make a thumbnail of). */
+export function CardPreview({ name, path, thumb = true, dim = false }: { name: string; path?: string | null; thumb?: boolean; dim?: boolean }) {
+  const [failed, setFailed] = useState(false)
+  const show = thumb && !!path && !failed && wantsThumb(name)
+  return (
+    <span className={clsx('relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-t-[11px] bg-subtle', dim && 'opacity-60')} data-testid="file-card-preview" data-preview={show ? 'thumb' : 'tile'}>
+      {show ? (
+        <img
+          src={api.url(API.thumb, { query: { path: path! } })}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="size-full object-cover"
+          data-testid="file-card-thumb"
+        />
+      ) : (
+        <TypeTile name={name} />
+      )}
+    </span>
+  )
+}
+
+/** The coloured type tile, 40 px: the kind's icon and its extension ("PDF", "XLSX"). */
+export function TypeTile({ name, dim = false }: { name: string; dim?: boolean }) {
+  const kind = iconKind(name)
+  const Icon = ICONS[kind]
+  const tone = TONES[kind] ?? PLAIN
+  const tag = extTag(name)
+  return (
+    <span className={clsx('flex size-10 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg', tone.bg, tone.fg, dim && 'opacity-60')} data-testid="file-card-preview" data-preview="tile">
+      <Icon size={tag ? 14 : 20} strokeWidth={1.75} aria-hidden />
+      {tag && <span className="font-mono text-nano leading-none font-bold tracking-tight" aria-hidden data-testid="file-card-tag">{tag}</span>}
+    </span>
+  )
+}
+
+/** A folder pill's mark: the folder, or a project's mark. */
+export function FolderMark({ project = false, dim = false }: { project?: boolean; dim?: boolean }) {
+  const Icon = project ? FolderKanban : Folder
+  return <Icon size={18} className={clsx('shrink-0 text-accent-text', dim && 'opacity-60')} aria-hidden data-testid="file-card-preview" data-preview="folder" />
+}
+
+/** A card's frame: 12 px corners (8 px on a pill), a hairline border, ink at 6 % under the pointer; `active` the accent
+ * (open or selected), as a list row shows it. */
+export const cardClass = (active: boolean, dim = false, kind: CardKind = 'picture') =>
+  clsx(
+    'group relative flex min-w-0 border transition-colors',
+    kind === 'folder' ? 'rounded-lg' : 'rounded-xl',
+    kind === 'picture' && 'flex-col',
+    active ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-[color-mix(in_srgb,var(--c-ink)_6%,var(--c-surface))]',
+    dim && 'text-muted',
+  )
+
+/** The words under a picture: the name on at most two lines (14 px, text-row-history), then one muted line (13 px). */
+export function CardText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode; badges?: ReactNode }) {
+  return (
+    <span className="flex min-w-0 flex-col gap-1 px-3 pt-2 pb-2.5">
+      <CardName name={name} title={title} />
+      <CardMeta meta={meta} badges={badges} />
+    </span>
+  )
+}
+
+export function CardName({ name, title, lines = 2 }: { name: string; title?: string; lines?: 1 | 2 }) {
+  return <span className={clsx('text-row-history break-words [overflow-wrap:anywhere]', lines === 2 ? 'line-clamp-2' : 'truncate')} title={title ?? name} data-testid="file-card-name">{name}</span>
+}
+
+export function CardMeta({ meta, badges }: { meta: ReactNode; badges?: ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
+      <span className="min-w-0 truncate" data-testid="file-card-meta">{meta}</span>
+      {badges}
+    </span>
+  )
+}
+
+/** The class of a card's main button or link: the whole card, a visible focus ring inside its corners. A picture card
+ * stacks the picture over its words; a document card puts the tile beside them; a pill is one line. */
+export const cardFocusClass = (kind: CardKind = 'picture') =>
+  clsx(
+    'flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
+    kind === 'picture' && 'flex-col rounded-xl',
+    kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3 pr-10',
+    kind === 'folder' && 'h-12 items-center gap-2.5 rounded-lg pr-10 pl-3',
+  )
+
+/** A short card's words: the name (2 lines) and the meta line under it. */
+export function DocText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode; badges?: ReactNode }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-1">
+      <CardName name={name} title={title} />
+      <CardMeta meta={meta} badges={badges} />
+    </span>
+  )
+}
+
+/** A card that is a link (최근 파일, Shared with me): the same three shapes, no checkbox or ⋯. A folder (Shared with
+ * me) gets the pill; a picture with a `thumb` path the tall card; anything else the short card. */
+export function LinkCard({ kind, to, state, name, title, meta, thumb = null, testId }: { kind: CardKind; to: string; state?: unknown; name: string; title?: string; meta: ReactNode; thumb?: string | null; testId: string }) {
+  return (
+    <li className={cardClass(false, false, kind)} data-kind={kind} data-testid={testId}>
+      <Link to={to} state={state} className={cardFocusClass(kind)} title={kind === 'folder' ? (title ?? name) : undefined} data-card-focus>
+        {kind === 'folder' ? (
+          <>
+            <FolderMark />
+            <CardName name={name} title={title} lines={1} />
+          </>
+        ) : kind === 'picture' ? (
+          <>
+            <CardPreview name={name} path={thumb} />
+            <CardText name={name} title={title} meta={meta} />
+          </>
+        ) : (
+          <>
+            <TypeTile name={name} />
+            <DocText name={name} title={title} meta={meta} />
+          </>
+        )}
+      </Link>
+    </li>
+  )
+}

@@ -120,7 +120,7 @@ export function expectation(route: string, scope: Scope, who: Who): Exp {
   if (lvl !== 'allow') return lvl
   // The preview probe uses Alice's text file: she passes access checks but gets 503 no_preview (and 400 "not an HTML
   // file" from the HTML print, whether this machine has a browser or not).
-  if (['preview', 'hwpPreview', 'saveHtmlPdf', 'downloadHtmlPdf'].includes(route) && scope === 'users-alice' && usersAliceAllows(who)) return 'pass-auth'
+  if (['preview', 'thumb', 'hwpPreview', 'saveHtmlPdf', 'downloadHtmlPdf'].includes(route) && scope === 'users-alice' && usersAliceAllows(who)) return 'pass-auth'
   // the room HWP preview probe uses the DM's picture: its two people pass the room checks and get 503 unsupported
   if (route === 'roomFileHwpPreview' && scope === 'room-dm' && scopeAllows(scope, who)) return 'pass-auth'
   // "Resume now" on an app that is not paused: the owner and an admin pass the checks and get 409 not_paused
@@ -641,6 +641,14 @@ export const SPECS: Record<string, Spec> = {
       if (r.status !== status || r.json?.error?.code !== code) throw new Error(`${who} preview response must be ${status} ${code}`)
       if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('text-file preview must report no_preview')
     } },
+  // the Files grid's thumbnail (routes/files.ts thumb): nobody but alice gets anything of users/alice; her text file has
+  // no thumbnail (503 no_preview)
+  thumb: { build: (c) => c.get('/api/files/thumb?path=users%2Falice%2Ftodo.md'), scope: 'users-alice',
+    check: (r, _w, who) => {
+      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : who === 'memberIn' ? 503 : 404
+      if (r.status !== status) throw new Error(`${who} thumb status: ${r.status}`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('a text file\'s thumbnail must report no_preview')
+    } },
   // "PDF로 저장" (team-files/html-pdf-save.ts): nobody but alice learns or prints anything of users/alice; alice's text
   // file is no HTML page (400), so nothing is printed or saved
   saveHtmlPdf: { build: (c) => c.post('/api/files/html-pdf', { path: 'users/alice/todo.md' }), scope: 'users-alice',
@@ -743,21 +751,6 @@ export const SPECS: Record<string, Spec> = {
   // Auto mode's verdict check: nobody's here (a made-up call id is the same 404 for every signed-in caller; another
   // person's real verdict too: tests/unit/b-terminal-auto-mode.test.ts "gate 1")
   terminalVerdict: { build: (c) => c.get('/api/terminal/verdicts/no-such-call'), scope: 'nobody' },
-  // ---- Local Claude Code (routes/dev-agent.ts): a turn or chat of nobody here, the same 404 (401 without a dev token on
-  // the proxy) for every signed-in caller; the owner's own and another person's real ones: tests/security/dev-proxy-route.test.ts
-  devAgentEvents: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/events', { seq: 0, lines: [] }), scope: 'nobody' },
-  devAgentAsk: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/ask', { askId: 'a1', tool: 'Bash', input: {} }), scope: 'nobody' },
-  devAgentAnswer: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/asks/a1/answer', { allow: true }), scope: 'nobody' },
-  devAgentToken: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/token', {}), scope: 'nobody' },
-  // (the team tools' route: 401 without the turn's dev token; real turns: tests/security/dev-agent-team-mcp.test.ts)
-  devAgentTeamMcp: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), scope: 'nobody' },
-  getDevAgentChat: { build: (c) => c.get('/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent'), scope: 'nobody' },
-  setDevAgentMode: { build: (c) => c.req('PUT', '/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent', { mode: 'ask' }), scope: 'nobody' },
-  // Local Claude Code checkpoints (routes/dev-checkpoints.ts): a turn or answer of nobody here, the same 404
-  devAgentChanges: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/changes', { before: 0, after: 1, files: [], count: 0, add: 0, del: 0 }), scope: 'nobody' },
-  devChangesUndone: { build: (c) => c.post('/api/chats/00000000-0000-7000-8000-00000000dead/messages/00000000-0000-7000-8000-00000000beef/changes-undone', {}), scope: 'nobody' },
-  devProxyMessages: { build: (c) => c.post('/api/dev-proxy/v1/messages', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
-  devProxyCountTokens: { build: (c) => c.post('/api/dev-proxy/v1/messages/count-tokens', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',
     check: (r) => { /* unknown call -> 404; never another window's */ } },
   // ---- local relay: apps on the person's computer (own session/window) ----

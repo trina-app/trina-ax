@@ -1,7 +1,7 @@
 # The AI picker works like T3 Code's: engine rail, models, reasoning levels and the permission mode in one panel
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: accepted (its Local Claude Code parts, the permission footer's Ask / Auto-edit / Full access, the laptop mark, Extra high and Max, the question cards and pane version 8: superseded by [20261209-remove-local-claude-code](20261209-remove-local-claude-code.md))
 - Supersedes: for Local Claude Code only, the three depth words and "xhigh and max are never offered" of
   [20261126-model-effort-choice](20261126-model-effort-choice.md); the look (not the rule) of
   [20261120-one-engine-picker](20261120-one-engine-picker.md); the separate mode pill of
