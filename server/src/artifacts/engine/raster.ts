@@ -15,7 +15,7 @@ import type { Logger } from '../../log'
 import { typstJobs } from '../../system/limits'
 import { makeWorkDir, readOutput, runIsolated } from '../../tools/isolate'
 import { imageSize } from '../../uploads/image'
-import { SLIDE_H, SLIDE_W, type Page } from './display'
+import { SLIDE_H, SLIDE_W, flat, type Page } from './display'
 import { pretendardDir } from './fonts'
 import { decodePng, type Rgba } from './png'
 import { extOf } from './pptx'
@@ -83,7 +83,7 @@ export interface RenderOptions extends TypstOptions {
 export async function renderSlidePngs(slides: readonly Page[], o: RenderOptions): Promise<{ full: Uint8Array[]; ground: Uint8Array[] | null; ms: number } | null> {
   if (!slides.length || !renderAvailable()) return null
   const started = performance.now()
-  const pages = o.ground ? [...slides, ...slides.map((s) => ({ ...s, items: s.items.filter((it) => it.t !== 'text') }))] : slides
+  const pages = o.ground ? [...slides, ...slides.map((s) => ({ ...s, items: flat(s.items).filter((it) => it.t !== 'text') }))] : slides
   const { ppi, ground, log, timeoutMs, signal, maxRssMiB, background, ...typst } = o
   let t: { source: string; files: [string, Uint8Array][] }
   try { t = buildTypst({ slides: pages }, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
