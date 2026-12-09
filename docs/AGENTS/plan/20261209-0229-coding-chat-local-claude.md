@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 02:29
 - Branch: `feat/coding-chat-local-claude`
-- Status: in progress
+- Status: done
 - Where: web/ (picker, chat page, new-chat box), server/src/chat/dev-agent.ts (mode default), desktop/ (one optional
   bridge call). Why: the picker and the per-chat mode live there (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a coding chat's engine and its mode default change; an additive bridge call and API field)
@@ -65,4 +65,10 @@ ask-registry; web/test/unit model-picker and a new coding-chat test; desktop e2e
 
 ## Result
 
-(filled in at the end)
+Built as planned. A coding chat is detected from the folder chip (`useChatFolderLinked`), a new chat's project from the
+new optional `terminalChat.projectLinked` (desktop main/terminal.ts, yes or no only). The mode default is decided on read
+(no row: Auto-edit unless the chat has an earlier Local Claude Code answer) and stored at the chat's first Local Claude
+Code turn, so existing chats keep Ask and no migration is needed. Beyond the plan: the web mock server mirrors the new
+mode default and `older` marks; `local-claude.spec.ts` expected "허용함" though dev's word is "허용했어요" since #1277
+(fixed here); the elsewhere line shows only while Local Claude Code is on for the person (admin off: as before). PR: see
+the branch's PR into dev.

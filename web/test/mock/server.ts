@@ -3035,6 +3035,12 @@ export class MockServer {
    * as the app's no_folder; otherwise it reads a file, then asks to run a command (Ask mode: the card on the call's step,
    * Step.approval) and waits for the person's answer; allowed, it runs and answers. Full access runs it without a card.
    */
+  /** the chat's Local Claude Code mode (server chat/dev-agent.ts devAgentSettings): none set, Auto-edit for a new chat and
+   * Ask for one that already ran on it (docs/decisions/20261209-coding-chat-local-claude.md) */
+  devModeOf(chatId: string, except?: string): 'ask' | 'auto-edit' | 'full' {
+    return this.devModes.get(chatId) ?? (this.messages.some((m) => m.chatId === chatId && m.role === 'assistant' && m.engine === 'local-claude' && m.id !== except) ? 'ask' : 'auto-edit')
+  }
+
   async runLocalClaude(chatId: string, prompt: string, assistant: Message, pub: (ev: ServerEventInput) => void) {
     const turnId = assistant.turnId!
     const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
@@ -3079,7 +3085,8 @@ export class MockServer {
     put({ id: 'tu-read', kind: 'tool', tool: 'Read', label: stepLabel('Read', { file_path: '/Users/test/shop/package.json' }, 'ko', new Set()), status: 'ok', startedAt: at, endedAt: at })
     const command = 'bun test tests/checkout.test.ts'
     const bash: Step = { id: 'tu-bash', kind: 'tool', tool: 'Bash', label: stepLabel('Bash', { command }, 'ko', new Set()), status: 'running', startedAt: now(), endedAt: null }
-    const mode = this.devModes.get(chatId) ?? 'ask'
+    const mode = this.devModeOf(chatId, assistant.id)
+    if (!this.devModes.has(chatId)) this.devModes.set(chatId, mode)
     let allowed = true
     if (mode !== 'full') {
       const askId = 'ask-1'
@@ -3511,7 +3518,7 @@ export class MockServer {
         // Local Claude Code: listed with `local` (server admin/engine-choice.ts chatEnginesFor), never for a guest
         // (the levels per engine and, for Local Claude Code, per model: docs/decisions/20261208-engine-picker-t3-style.md)
         engines: canChoose ? [...e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api', ...(x.id !== 'api' ? { efforts: ['quick', 'normal', 'thorough'] as Effort[] } : {}) })),
-          ...(this.localClaude && c.user.role !== 'guest' ? [{ id: 'local-claude' as const, label: 'Local Claude Code', models: LOCAL_CLAUDE_MODELS.map((m) => { const ef = claudeModelEfforts(m.id); return { id: m.id, label: m.label, ...(ef.length < 5 ? { efforts: ef } : {}) } }), effort: true, efforts: ['quick', 'normal', 'thorough', 'xhigh', 'max'] as Effort[], local: true as const }] : [])] : [],
+          ...(this.localClaude && c.user.role !== 'guest' ? [{ id: 'local-claude' as const, label: 'Local Claude Code', models: LOCAL_CLAUDE_MODELS.map((m) => { const ef = claudeModelEfforts(m.id); return { id: m.id, label: m.label, ...(ef.length < 5 ? { efforts: ef } : {}), ...(m.older ? { older: true as const } : {}) } }), effort: true, efforts: ['quick', 'normal', 'thorough', 'xhigh', 'max'] as Effort[], local: true as const }] : [])] : [],
       }
     },
     createChat: (c) => {
@@ -3963,7 +3970,7 @@ export class MockServer {
     // person's answer on a card of their running turn
     getDevAgentChat: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)
-      return { mode: this.devModes.get(chat!.id) ?? 'ask', always: [] }
+      return { mode: this.devModeOf(chat!.id), always: [] }
     },
     setDevAgentMode: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)

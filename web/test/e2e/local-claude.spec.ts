@@ -62,15 +62,16 @@ test('desktop app: pick Local Claude Code, its mode in the box, send, the approv
   await expect(page.getByTestId('dev-mode-picker')).toHaveCount(0)
   await pickLocal(page)
 
-  // the mode, in the picker's footer: Ask first; Full access only after the second confirm (Cancel keeps Ask)
+  // the mode, in the picker's footer: a new chat starts in Auto-edit (docs/decisions/20261209-coding-chat-local-claude.md);
+  // Full access only after the second confirm (Cancel keeps it)
   const mode = await openMode(page)
-  await expect(mode).toContainText('매번 묻기')
+  await expect(mode).toContainText('자동 수정')
   await expect(page.getByTestId('auto-mode-pill')).toHaveCount(0)
   await mode.click()
   await page.getByTestId('dev-mode-full').click()
   await expect(page.getByTestId('dev-mode-full-confirm')).toContainText('묻지 않고')
   await page.getByRole('button', { name: '취소' }).click()
-  await expect(await openMode(page)).toContainText('매번 묻기')
+  await expect(await openMode(page)).toContainText('자동 수정')
   await (await openMode(page)).click()
   await page.getByTestId('dev-mode-full').click()
   await page.getByRole('button', { name: '전체 허용 켜기' }).click()
@@ -115,7 +116,7 @@ test('desktop app: pick Local Claude Code, its mode in the box, send, the approv
   await expect(page.getByText('The checkout tests pass (12 passed).')).toBeVisible()
   await expect(page.getByTestId('stop')).toHaveCount(0)
   await page.getByTestId('steps').getByRole('button').first().click()
-  await expect(page.getByTestId('devagent-approval-state')).toContainText('허용함')
+  await expect(page.getByTestId('devagent-approval-state')).toContainText('허용했어요')
   await page.screenshot({ path: `${SHOTS}/approval-answered.png` })
 })
 
@@ -142,6 +143,44 @@ test('a plain browser never offers Local Claude Code', async ({ page }) => {
   await page.getByTestId('engine-picker').click()
   await expect(page.getByTestId('rail-claude-code')).toBeVisible()
   await expect(page.getByTestId('rail-local-claude')).toHaveCount(0)
+})
+
+// a coding chat (docs/decisions/20261209-coding-chat-local-claude.md): the fake app's chip names a linked folder
+test('desktop app, a coding chat: one Claude in the picker, and a chat on the server\'s Claude becomes Local Claude Code on its next send', async ({ page }) => {
+  await reset(page)
+  await page.addInitScript(fakeDesktop)
+  await signIn(page)
+  await page.request.post('/__test/local-claude', { data: { on: true } })
+  const id = await emptyChat(page)
+  expect((await (await page.request.get(`/api/chats/${id}`)).json()).engine).toBe('claude-code')
+  await page.goto(`/c/${id}`)
+  const picker = page.getByTestId('engine-picker')
+  await expect(picker).toHaveAttribute('data-engine', 'local-claude')
+  await picker.click()
+  await expect(page.getByTestId('rail-local-claude')).toBeVisible()
+  await expect(page.getByTestId('rail-claude-code')).toHaveCount(0)
+  // Claude's own mark, no laptop badge: nothing to tell apart
+  await expect(page.getByTestId('engine-rail').getByTestId('local-mark')).toHaveCount(0)
+  // the current models first
+  await expect(page.getByTestId('model-list').getByTestId('model-option')).toHaveCount(4)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('composer-input').fill('hello from the folder')
+  await page.getByTestId('send').click()
+  await expect.poll(async () => (await (await page.request.get(`/api/chats/${id}`)).json()).engine).toBe('local-claude')
+})
+
+test('a plain browser: a Local Claude Code chat says where it goes on, stays readable and is not switched', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await page.request.post('/__test/local-claude', { data: { on: true } })
+  const id = await emptyChat(page)
+  await page.request.patch(`/api/chats/${id}`, { headers: { [CSRF_HEADER]: '1' }, data: { engine: 'local-claude', model: 'claude-opus-5-5' } })
+  await page.goto(`/c/${id}`)
+  await expect(page.getByTestId('composer-hold')).toContainText('폴더가 있는 컴퓨터의 데스크톱 앱')
+  await page.getByTestId('composer-input').fill('go on here')
+  await expect(page.getByTestId('send')).toBeDisabled()
+  expect((await (await page.request.get(`/api/chats/${id}`)).json()).engine).toBe('local-claude')
+  await page.screenshot({ path: `${SHOTS}/elsewhere.png` })
 })
 
 /** a box whole inside the viewport */

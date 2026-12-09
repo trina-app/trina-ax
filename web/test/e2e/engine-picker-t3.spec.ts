@@ -54,9 +54,10 @@ test('Local Claude Code › a model › Max › Full access (with its confirm): 
   await expect(page.getByTestId('rail-local-claude')).toHaveAttribute('aria-label', /이 컴퓨터에서 실행돼요/)
   await page.getByTestId('rail-local-claude').click()
   await expect(page.getByTestId('engine-where')).toContainText('Local Claude Code')
-  // every Claude model the account serves: four, then the rest under "더 보기"
+  // every Claude model the account serves: the current four, then the older ones under "더 보기"
+  // (docs/decisions/20261209-coding-chat-local-claude.md)
   const list = page.getByTestId('model-list')
-  await expect(list.getByTestId('model-option')).toHaveCount(6)
+  await expect(list.getByTestId('model-option')).toHaveCount(4)
   await page.getByTestId('model-more').click()
   await expect(list.getByTestId('model-option').filter({ hasText: 'Claude Haiku 4.5' })).toBeVisible()
   await page.getByTestId('model-search').fill('fable')
@@ -76,7 +77,8 @@ test('Local Claude Code › a model › Max › Full access (with its confirm): 
 
   // Full access in the footer, only after its second confirm
   const mode = page.getByTestId('picker-footer').getByTestId('dev-mode-picker')
-  await expect(mode).toContainText('매번 묻기')
+  // a new Local Claude Code chat starts in Auto-edit
+  await expect(mode).toContainText('자동 수정')
   await mode.click()
   await page.getByTestId('dev-mode-full').click()
   await expect(page.getByTestId('dev-mode-full-confirm')).toBeVisible()
