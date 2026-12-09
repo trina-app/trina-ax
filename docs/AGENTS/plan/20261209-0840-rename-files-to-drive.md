@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 08:40
 - Branch: `feat/rename-files-to-drive`
-- Status: in progress
+- Status: done
 - Where: web/ (i18n, rail, panel, phone tab, page titles), desktop/src/common/i18n.ts, server text that names the
   area to the user. Why: the owner renamed the area (2026-12-09); see docs/REPOSITORY-RULES.md
 - Version impact: patch. Only words change; no API, route, path or data change.
@@ -52,4 +52,8 @@ e2e for rail, files, phone tabs and onboarding, the server unit tests that match
 
 ## Result
 
-(at the end)
+Built as planned in web i18n (six locales), desktop i18n, the server words the AI repeats, the help docs and the
+tests. Two additions: the app map tells the AI that Drive is the app's own file area, not Google Drive; and the demo
+practice label became "Practice: Gmail, Google Drive, Higgsfield" to stay within its 42 characters. The engine prompt
+pin fixtures were updated by hand (the fake engine does not run on macOS); Linux CI checks them.
+PR: https://github.com/trina-app/trina-ax/pull/1302
