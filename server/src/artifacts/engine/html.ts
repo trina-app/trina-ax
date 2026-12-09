@@ -167,11 +167,13 @@ try{document.fonts.ready.then(ready)}catch(e){ready()}setTimeout(ready,1500);
 const CHEVRON = (d: string) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
 /** The deck's own family over the page's (artifacts PR 4: the brand kit's font); none for Pretendard, so the intro
- * deck's page stays exactly as it was. Hangul keeps its words whole (keep-all) should a line ever re-wrap. */
+ * deck's page stays exactly as it was. No word-break rule is needed for any face: every line is broken by the fitter
+ * (text.ts, keep-all: only at spaces in Hangul) and placed as its own `white-space: pre` element, so the browser never
+ * wraps it. */
 export function fontStyle(font: DeckFont | undefined): string {
   if (!font || font === 'pretendard') return ''
   const f = BRAND_FONT_FACES[font]
-  return f ? `body,html:lang(ja) body,html:lang(zh) body{font-family:${f.css}}.c .t{word-break:keep-all}` : ''
+  return f ? `body,html:lang(ja) body,html:lang(zh) body{font-family:${f.css}}` : ''
 }
 
 /** The artifact page: every slide, the pager, the font. */

@@ -1,5 +1,47 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`S1 and S3: every layout, golden S1 ko ink serif 1`] = `
+{
+  "deck": "7cdbecd0e9367d5ec70721e69080c8dae1b45e4e5af5a211b281db706ad82528",
+  "pages": {
+    "1 cover": {
+      "html": "bd43f4318f21ad6f8e5ff47acb03d5b971f9c2aa7bbe858f7b179150ba4a462e",
+      "list": "7533c4d38a9ede57b91ecb822dc84891b7ab17573f402016b8677cc0ade6dd71",
+    },
+    "2 agenda": {
+      "html": "97a9be9cf0580cac98818f1da2ff4c39ca34e0518f4cb15208d1a7fa56d91f50",
+      "list": "6cf0d8afce764af5526220d4363ed03adcc48456e20b65e2242dc2a956635792",
+    },
+    "3 section": {
+      "html": "ca9866e4cfd65e3cef772732d5becf8e41c59d14073ce6304565a77e31bd2d87",
+      "list": "db923188d77cce5ac54c27f54e68d8e7d0bcde14dbbc7e20d0514bc4fe8617ec",
+    },
+    "4 bullets": {
+      "html": "6a933ffad3d0ccad016f372cd62c163e0e3e99e0ba8f63749dfa4a71fac53d0a",
+      "list": "30d1ebf46f72aa93b7123e6b697f7cb4ee619e2fc3fd10d50014d115c366224e",
+    },
+    "5 two-column": {
+      "html": "db14e3f2524c2e411279ac73bbafa7861813c8d265e34ff01c18dee8cb8c1f30",
+      "list": "0b789a51bb6d8d130e1708f804c35ac63e515471fb09345238f5e0a893d9bca4",
+    },
+    "6 chart": {
+      "html": "761b7d060c205ba71c676caf5b97a5c667fa5c9219c19dd8935f0f24bad2f480",
+      "list": "04028b6437af4b89ad59af39ff63c73e55952b952a2ecb30ad20181690ae4f79",
+    },
+    "7 table": {
+      "html": "0dffd30058cb974878cb289248a6b614c3af132b4426e63b93ea1bb58203513e",
+      "list": "330031b0867651f5e4f3859a6de1c4838133944cc8aaebe76a3cf905d7cdb90b",
+    },
+    "8 closing": {
+      "html": "9083c4bf5ef8988fa78b5d896cfa4371e109b0c5cb4a71c2b9cdaa7aec39368e",
+      "list": "6075e6ff4500105caefe792827f0ff891bdae7e4e6c13d32fff8a9e19fb4221e",
+    },
+  },
+  "pptx": "c74c6d3cf31abe6ea51c9464aea776388762544d333d6789083e4b87cc6b78dc",
+  "typst": "fe0d91bf9bd7b5b801ab1712a3386dc2b66c8a77c291bd02373a89770e001cdc",
+}
+`;
+
 exports[`S1 and S3: every layout, golden S1 ko 1`] = `
 {
   "deck": "b724bce48220a8a1065c9b90cc960aef60fd4e20c2ada1de27691e4fddec42c8",
@@ -111,48 +153,6 @@ exports[`S1 and S3: every layout, golden S1 ko charts 1`] = `
   },
   "pptx": "ef560440ff4246645429485279772680dcd4a99e688b039f56637254d8369ffb",
   "typst": "9d51424a0986d474abc58ce1f56fcb8624c7007204f8089ddb7b91ddb9ed17cb",
-}
-`;
-
-exports[`S1 and S3: every layout, golden S1 ko ink serif 1`] = `
-{
-  "deck": "6ba6cd760449ab1ec88858d5e33146f03ece456bd200e5ebca4901e028f4ee82",
-  "pages": {
-    "1 cover": {
-      "html": "761a23fb243caa1f2e6dd40b82edab9e3a759b86d76846f3ef723f9aa60e976a",
-      "list": "7533c4d38a9ede57b91ecb822dc84891b7ab17573f402016b8677cc0ade6dd71",
-    },
-    "2 agenda": {
-      "html": "c9095c668f342d511b14c29bb14fd6481f949e1398031f7921a6462e5ab45335",
-      "list": "6cf0d8afce764af5526220d4363ed03adcc48456e20b65e2242dc2a956635792",
-    },
-    "3 section": {
-      "html": "d9cf09910cd3f8d9914742cb77a7770628f8af0b38d8957e54cdd6e7f6af2a2d",
-      "list": "db923188d77cce5ac54c27f54e68d8e7d0bcde14dbbc7e20d0514bc4fe8617ec",
-    },
-    "4 bullets": {
-      "html": "14eaf8cde4de0ba08d7e61f79e7369d2d04a4a54d2a362f98cdbe04915cc7ef8",
-      "list": "30d1ebf46f72aa93b7123e6b697f7cb4ee619e2fc3fd10d50014d115c366224e",
-    },
-    "5 two-column": {
-      "html": "b88b3bcc9d403d9f14b09e47f0d36c5933f4c7c1685d08c6539a7cc96ae9f7da",
-      "list": "0b789a51bb6d8d130e1708f804c35ac63e515471fb09345238f5e0a893d9bca4",
-    },
-    "6 chart": {
-      "html": "2af1733d7a8aad5dfe3e1305c9313b9f3715d07cdb825be3894db4ac47cd3ed2",
-      "list": "04028b6437af4b89ad59af39ff63c73e55952b952a2ecb30ad20181690ae4f79",
-    },
-    "7 table": {
-      "html": "1cd0e507462586a6b9169e3322716773c2caf1686532fd65a3022390994452e8",
-      "list": "330031b0867651f5e4f3859a6de1c4838133944cc8aaebe76a3cf905d7cdb90b",
-    },
-    "8 closing": {
-      "html": "803ac15dbb9036739190863a8a7725081fc9aa4fbbda9270697c157ca9a07e8c",
-      "list": "6075e6ff4500105caefe792827f0ff891bdae7e4e6c13d32fff8a9e19fb4221e",
-    },
-  },
-  "pptx": "c74c6d3cf31abe6ea51c9464aea776388762544d333d6789083e4b87cc6b78dc",
-  "typst": "fe0d91bf9bd7b5b801ab1712a3386dc2b66c8a77c291bd02373a89770e001cdc",
 }
 `;
 

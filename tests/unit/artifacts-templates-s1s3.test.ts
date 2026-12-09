@@ -18,6 +18,8 @@ import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 import { S1, S1_ENGINE } from '../../server/src/artifacts/templates/s1'
 import { S3, S3_ENGINE } from '../../server/src/artifacts/templates/s3'
 import { paletteOf } from '../../server/src/artifacts/templates/theme'
+import { langOf } from '../../server/src/artifacts/templates/kit'
+import { extOf } from '../../server/src/artifacts/engine/pptx'
 import { niceAxis } from '../../server/src/artifacts/templates/chart'
 import { LOGO_PATH, logoPng, s1Charts, s1Deck, s3Deck, tokensOf } from '../lib/artifact-s1s3-fixtures'
 import { sha, shaZipEntries } from '../lib/intro-deck-golden'
@@ -255,5 +257,85 @@ describe('artifact_doc creates S1 from content and reads it back', () => {
     expect(r.isError).toBe(true)
     expect(r.text).toContain('Some text does not fit its box. Nothing was saved.')
     expect(r.text).toContain('- slides[3].slots.milestones.rows[0][1]:')
+  })
+})
+
+describe('extreme numbers never reach the page as NaN or Infinity', () => {
+  const withChart = (chart: unknown) => { const c = s1Deck('ko'); c.slides[5]!.slots.chart = chart; return c }
+  const cases: [string, unknown, string][] = [
+    ['stacked [1.7e308, 1.7e308]', { type: 'stacked', labels: ['a', 'b'], series: [{ name: 'x', values: [1.7e308, 1.7e308] }] }, 'slides[5].slots.chart.series[0].values[0]'],
+    ['bar [1.7e308, -1.7e308]', { type: 'bar', labels: ['a', 'b'], series: [{ name: 'x', values: [1.7e308, -1.7e308] }] }, 'slides[5].slots.chart.series[0].values[1]'],
+    ['donut whose sum overflows', { type: 'donut', labels: ['a', 'b', 'c'], series: [{ name: 'x', values: [1e308, 1e308, 1e308] }] }, 'slides[5].slots.chart.series[0].values[2]'],
+  ]
+  for (const [name, chart, path] of cases) {
+    test(`${name}: refused with its path`, async () => {
+      const r = await validateArtifact(S1, withChart(chart), { canRead: () => true })
+      expect(r.ok).toBe(false)
+      if (!r.ok) {
+        expect(r.stage).toBe('schema')
+        expect(r.problems.map((p) => p.path)).toContain(path)
+        expect(r.problems[0]!.message).toMatch(/at (most|least) -?1e\+15/)
+      }
+    })
+    test(`${name}: a layout of unchecked content still draws finite numbers`, () => {
+      const out = layout('S1', withChart(chart))
+      const json = JSON.stringify(out.slides[5])
+      expect(json).not.toContain('null')
+      expect(json).not.toMatch(/NaN|Infinity|∞/)
+      const texts = flat(out.slides[5]!.items).flatMap((i) => (i.t === 'text' ? i.lines.flat().map((r) => r.text) : []))
+      expect(texts.join(' ')).not.toMatch(/NaN|Infinity|∞/)
+    })
+  }
+  test('bar [5e-324, 0]: within bounds, drawn on a 0..1 axis', async () => {
+    const c = withChart({ type: 'bar', labels: ['a', 'b'], series: [{ name: 'x', values: [5e-324, 0] }] })
+    expect((await validateArtifact(S1, c, { canRead: () => true })).ok).toBe(true)
+    const out = layout('S1', c)
+    expect(out.issues).toEqual([])
+    expect(JSON.stringify(out.slides[5])).not.toMatch(/null|NaN|Infinity/)
+    expect((out.slides[5]!.items.find((i) => i.t === 'chart') as { data: { axis: unknown } }).data.axis).toEqual({ min: 0, max: 1, step: 0.25 })
+  })
+  test('niceAxis stays finite on anything', () => {
+    for (const [lo, hi] of [[1.7e308, 1.7e308], [-1.7e308, 1.7e308], [5e-324, 0], [Number.NaN, 3], [0, Infinity]] as const) {
+      const a = niceAxis(lo, hi)
+      expect(Number.isFinite(a.min) && Number.isFinite(a.max) && a.step > 0 && a.max > a.min).toBe(true)
+    }
+  })
+})
+
+describe('the fixed words follow the deck\'s visible language', () => {
+  test('an English deck with Korean speaker notes stays English', () => {
+    const c = s1Deck('en')
+    for (const s of c.slides) s.notes = '발표할 때 이 숫자를 천천히 읽어 주세요. 질문은 마지막에 받습니다.'
+    expect(langOf(c)).toBe('en')
+    const out = layout('S1', c)
+    const words = out.slides.flatMap((s) => flat(s.items)).flatMap((i) => (i.t === 'text' ? i.lines.flat().map((r) => r.text) : []))
+    expect(words).toContain('KEY TAKEAWAY')
+    expect(words).not.toContain('핵심')
+  })
+  test('an English deck with a Korean name in a table and one in a bullet stays English', () => {
+    const c = s1Deck('en')
+    ;(c.slides[6]!.slots.table as { rows: (string | number)[][] }).rows[0]![0] = '서울 본사'
+    ;(c.slides[3]!.slots.points as string[])[0] = 'Revenue of 9.0 billion won (김하늘 team), up 18%'
+    expect(langOf(c)).toBe('en')
+  })
+  test('a Korean deck with English product names is Korean', () => {
+    const c = s1Deck('ko')
+    ;(c.slides[3]!.slots.points as string[])[0] = 'Trina AX Enterprise Plan 매출 증가'
+    expect(langOf(c)).toBe('ko')
+  })
+})
+
+describe('pictures are recognised by their full signature', () => {
+  test('PNG, JPEG, GIF and WebP; a truncated or look-alike header is not', () => {
+    expect(extOf(logo)).toBe('png')
+    expect(extOf(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull()
+    expect(extOf(new Uint8Array([0x89, 0x50, 0x00, 0x00, 0x0d, 0x0a, 0x1a, 0x0a]))).toBeNull()
+    expect(extOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]))).toBe('jpeg')
+    expect(extOf(new Uint8Array([0xff, 0xd8, 0x00]))).toBeNull()
+    expect(extOf(new TextEncoder().encode('GIF89a....'))).toBe('gif')
+    expect(extOf(new TextEncoder().encode('GIF87a....'))).toBe('gif')
+    expect(extOf(new TextEncoder().encode('GIxx'))).toBeNull()
+    expect(extOf(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8 '))).toBe('webp')
+    expect(extOf(new TextEncoder().encode('XXXX\0\0\0\0WEBPVP8 '))).toBeNull()
   })
 })

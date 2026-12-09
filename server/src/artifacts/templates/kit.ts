@@ -32,8 +32,23 @@ export const R = {
 
 export type Lang = 'ko' | 'en'
 /** A deck in which any text is Hangul gets the Korean fixed words; else English. */
+/** The text a viewer reads as the deck's own words: the text and bullet slots (titles, subtitles, points, takeaways).
+ * Speaker notes, table cells, chart labels and series names are left out: a Korean name in a table or Korean notes do
+ * not make an English deck Korean. */
+function visibleText(c: SlidesContent): string {
+  const out: string[] = []
+  for (const s of c.slides) for (const v of Object.values(s.slots)) {
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) for (const x of v) if (typeof x === 'string') out.push(x)
+  }
+  return out.join(' ')
+}
+/** Korean fixed words when more than 30 % of the letters in the visible text are Hangul; else English. */
 export function langOf(c: SlidesContent): Lang {
-  return /\p{Script=Hangul}/u.test(JSON.stringify(c.slides)) ? 'ko' : 'en'
+  const text = visibleText(c)
+  const letters = text.match(/\p{L}/gu)?.length ?? 0
+  const hangul = text.match(/\p{Script=Hangul}/gu)?.length ?? 0
+  return letters > 0 && hangul / letters > 0.3 ? 'ko' : 'en'
 }
 export const WORDS = {
   ko: { agenda: '목차', takeaway: '핵심', source: '출처', total: '합계', confidential: '대외비', weekly: '주간 보고', done: '이번 주 완료', next: '다음 주 계획', risks: '리스크·이슈', none: '없음', overall: '전체 상태', status: { 'on-track': '정상', 'at-risk': '주의', 'late': '지연', 'done': '완료' } },

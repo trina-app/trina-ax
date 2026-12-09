@@ -8,7 +8,7 @@
 import { mix } from '@mycel/shared/colour'
 import type { ChartItem, Drawn } from '../engine/display'
 import { width } from '../engine/text'
-import type { ChartValue } from '../model'
+import { CHART_VALUE_MAX, type ChartValue } from '../model'
 import { R, WORDS, place, type Deck } from './kit'
 import { alpha } from './theme'
 
@@ -20,11 +20,16 @@ export function fmt(v: number): string {
 
 /** A nice axis from `lo` to `hi` (0 always on it) in about `n` steps. */
 export function niceAxis(lo: number, hi: number, n = 4): { min: number; max: number; step: number } {
-  const min0 = Math.min(0, lo), max0 = Math.max(0, hi)
-  const span = max0 - min0 || 1
-  const raw = span / n
+  // the schema keeps values within ±1e15 (model.ts CHART_VALUE_MAX); this stays finite for anything else too: a span
+  // that is not finite or too small for a power of ten is drawn as 0..1
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e300
+  const min0 = ok(lo) ? Math.min(0, lo) : 0, max0 = ok(hi) ? Math.max(0, hi) : 0
+  const span = max0 - min0
+  const raw = Number.isFinite(span) && span > 1e-9 ? span / n : 1 / n
   const mag = 10 ** Math.floor(Math.log10(raw))
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag
+  if (!(Number.isFinite(step) && step > 0)) return { min: 0, max: 1, step: 0.25 }
+  if (span <= 1e-9 || !Number.isFinite(span)) return { min: 0, max: 1, step: 0.25 }
   return { min: Math.floor(min0 / step) * step, max: Math.ceil(max0 / step) * step || step, step }
 }
 
@@ -66,7 +71,10 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string): ChartItem {
   const p = d.pal
   const draw: Drawn[] = []
-  const series = v.series.map((s, i) => ({ ...s, color: p.series[i % p.series.length]! }))
+  // values as the schema bounds them (model.ts CHART_VALUE_MAX), so a layout called on unchecked content never draws
+  // NaN or Infinity either
+  const bound = (x: number) => (Number.isFinite(x) ? Math.max(-CHART_VALUE_MAX, Math.min(CHART_VALUE_MAX, x)) : 0)
+  const series = v.series.map((s, i) => ({ ...s, values: s.values.map(bound), color: p.series[i % p.series.length]! }))
   const tickColor = p.muted
   const grid = p.line
   const legendH = series.length > 1 && v.type !== 'donut' ? 56 : 0
