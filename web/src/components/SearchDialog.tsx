@@ -48,7 +48,7 @@
 import { useRoomsHidden } from '../lib/teamChat'
 import { TYPED } from '../lib/provenance'
 import clsx from 'clsx'
-import { Bell, BookMarked, Paperclip, Cable, CalendarClock, CalendarPlus, Check, ChevronDown, CornerDownLeft, File as FileIcon, FileSearch, Folder, FolderKanban, FolderOpen, FolderPlus, Gauge, Image as ImageIcon, MessageSquare, MoreHorizontal, Plus, Shield, UserPlus, X } from 'lucide-react'
+import { Bell, BookMarked, Cable, CalendarClock, CalendarPlus, Check, ChevronDown, CornerDownLeft, File as FileIcon, FileSearch, Folder, FolderKanban, FolderOpen, FolderPlus, Gauge, Image as ImageIcon, MessageSquare, MoreHorizontal, Plus, Shield, UserPlus, X } from 'lucide-react'
 import { menuItem, orderMenu } from './menus/entityMenu'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router-dom'
@@ -129,12 +129,20 @@ const AskAi = () => <AiMark place="nav" />
 export const SEARCH_TABS = ['all', 'chats', 'projects', 'files', 'skills', 'scheduled', 'mcp'] as const
 export type SearchTab = (typeof SEARCH_TABS)[number]
 /** the types: 대화 too (rooms, people, messages), right after 전체 */
-type SearchType = SearchTab | 'rooms'
+export type SearchType = SearchTab | 'rooms'
 export const SEARCH_TYPES: readonly SearchType[] = ['all', 'rooms', ...SEARCH_TABS.slice(1)]
 const TAB_LABEL: Record<SearchType, MessageKey> = {
   all: 'search.tab.all', rooms: 'search.tab.rooms', chats: 'search.tab.chats', projects: 'search.tab.projects', files: 'search.tab.files',
   skills: 'search.tab.skills', scheduled: 'search.tab.scheduled', mcp: 'search.tab.mcp',
 }
+/** The palette's types for this person. A guest: only what they can reach (no team skills, scheduled tasks or
+ * services; 프로젝트 only with a project, 기록 only with AI): docs/DECISIONS.md "Search results and Open in Files for
+ * guests". Nobody gets the 예약 작업 or MCP type (docs/decisions/20261209-simple-member-ui.md: scheduled tasks are in
+ * 더보기 since Phase 1a, AI apps and connectors in Settings since Phase 1b); 전체 still finds both. */
+export const searchTypes = (o: { guest: boolean; guestHasProject: boolean; guestAiOff: boolean }): SearchType[] =>
+  o.guest
+    ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && o.guestHasProject) || (x === 'chats' && !o.guestAiOff))
+    : SEARCH_TYPES.filter((x) => x !== 'scheduled' && x !== 'mcp')
 /** the rooms and people found on the 대화 type, and my rooms listed there before anything is typed */
 const ROOMS_FEW = 10
 
@@ -699,8 +707,6 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     // may not add their own). "MCP", "Connectors" and "Settings" find it.
     if (m) list.push({ key: 'act:mcp', kind: 'action', icon: Plus, title: t('search.addMcp'), href: admin && m.personalAllowed ? `${CONNECTORS_HOME}?add=1` : CONNECTORS_HOME, terms: `MCP ${t('integrations.title')} ${t('settings.title')}` })
     if (!guest) list.push({ key: 'act:files', kind: 'action', icon: FolderOpen, title: t('search.openFiles'), href: '/files', terms: t('files.root') })
-    // my own files in conversations, largest first, to tidy (guests too: pages/SentFiles.tsx)
-    list.push({ key: 'act:sentFiles', kind: 'action', icon: Paperclip, title: t('sentFiles.title'), href: '/sent-files', terms: `${t('search.tab.files')} ${t('rooms.title')}`, typed: true })
     // 모든 프로젝트 and Usage (in Settings) are found here too
     list.push(
       { key: 'act:projects', kind: 'action', icon: FolderKanban, title: t('sidebar.projects'), href: '/projects', typed: true },
@@ -932,10 +938,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     if (!row || row.scrollWidth <= row.clientWidth) return
     row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [tab])
-  // a guest: only what they can reach (no team skills, scheduled tasks or services; 프로젝트 only with a project, 기록
-  // only with AI): docs/DECISIONS.md "Search results and Open in Files for guests"
-  // (no 예약 작업 type: scheduled tasks are in 더보기, docs/decisions/20261209-simple-member-ui.md; 전체 still finds them)
-  const types = guest ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && guestHasProject) || (x === 'chats' && !guestAiOff)) : SEARCH_TYPES.filter((x) => x !== 'scheduled')
+  const types = searchTypes({ guest, guestHasProject, guestAiOff })
   const moveTab = (d: 1 | -1) => setTab((x) => types[(Math.max(0, types.indexOf(x)) + d + types.length) % types.length]!)
   // a from:/in: that named nobody or none of my conversations (the messages' answer, or the room files' on 파일)
   const missingFilters = (wantMessages ? hitsNow?.filters : wantNames ? roomFilesNow?.filters : undefined)?.missing

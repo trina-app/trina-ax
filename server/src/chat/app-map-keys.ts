@@ -4,11 +4,11 @@
 export const APP_MAP_KEYS = [
   'settings.title', 'admin.title', 'sidebar.files', 'more.title', 'more.skills', 'rooms.aiName', 'inbox.title', 'projects.title', 'projects.new',
   // chats
-  'chat.rename', 'chat.pin', 'sidebarSections.new', 'sidebarSections.moveTo', 'chat.regenerate', 'chat.edit', 'projects.share',
+  'chat.rename', 'chat.pin', 'chat.regenerate', 'chat.edit', 'projects.share',
   // account: Settings › Profile and Security & devices, the status from the account menu
-  'settings.security', 'auth.changePassword', 'settings.devices', 'status.set', 'presence.setAway',
+  'settings.security', 'auth.changePassword', 'settings.devices', 'status.set',
   // cards and allowances (the card's own "Always allow" is the server's: chat/i18n.ts cardAlways)
-  'settings.allowances', 'settings.allowancesAi',
+  'settings.allowances', 'settings.allowancesAi', 'settings.group.advanced',
   // rooms
   'roomApps.menuAdd', 'roomApps.menuList', 'roomApps.address', 'rooms.menu.notify', 'rooms.notify.mentions', 'rooms.notify.off',
   'rooms.info.addPeople', 'rooms.react',

@@ -1173,7 +1173,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               <button type="button" onClick={() => setOutside([])} aria-label={t('common.close')} className="touch-hit shrink-0 rounded-md px-1 text-faint hover:text-ink">×</button>
             </p>
           )}
-          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} onSend={(text) => void onSend(text, [], APP).catch(fail)} />}
+          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} />}
           <Composer
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button

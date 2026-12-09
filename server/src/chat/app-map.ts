@@ -89,7 +89,7 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     'Asked where or how in the app: answer from this map, with its labels; not here: say you are not sure, never that it does not exist, and never describe it as a feature.',
     // where a chat is shared (web HeaderShare in the chat's title row, chatMenuItems "Share"; lib/sharedChat.ts
     // shareKindOf): asked "how do I show this chat to Daniel?", the AI said it did not know where (AI scenario CHT-04.how)
-    `- Chat title menu (its creator): ${q('chat.rename')}; top right ${q('projects.share')} (its starter): with people or groups, who then see it all and can ask (a team project's chat: with its members). A chat's ⋯ in the list: ${q('chat.pin')}, ${q('sidebarSections.moveTo')} (my own sections of the history, only I see them; ${q('sidebarSections.new')} is in the history's filter menu). Answer: ${q('chat.regenerate')}; own message: ${q('chat.edit')}.`,
+    `- Chat title menu (its creator): ${q('chat.rename')}; top right ${q('projects.share')} (its starter): with people or groups, who then see it all and can ask (a team project's chat: with its members). A chat's ⋯ in the list: ${q('chat.pin')} (the history is pinned, then by date). Answer: ${q('chat.regenerate')}; own message: ${q('chat.edit')}.`,
     // a shared chat's own section (prompt.ts sharedSection, after this one) says how the AI reads the thread
     // (share-words.ts answerCommentsLine): there only the labels and who is told
     // a shared chat is a group chat with the AI in it (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any
@@ -97,7 +97,7 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     o.view === 'shared'
       ? `- Any message here: ${q('chat.group.reply')} quotes it (a reply to your answer asks you). The box's switch (Tab) sends to you or ${q('chat.group.toPeople')}: people's talk does not ask you. Older threads under answers: read only.`
       : `- Shared chat (a project's or shared with people) is a group chat: ${q('chat.group.reply')} on any message (a reply to the AI's answer asks it); the box's switch (Tab) sends to the AI or ${q('chat.group.toPeople')}. Not in a private chat.`,
-    `- ${tr('cardAlways', L)} on a card: not asked again; undo in ${set(PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi')}.`,
+    `- ${tr('cardAlways', L)} on a card: not asked again; undo in ${q('settings.title', 'settings.group.advanced', PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi')}.`,
     // a free-roam demo fences adding room apps (demo/guard.ts ROOM_APPS)
     o.freeRoam
       ? `- Room ⋯: ${q('chat.pin')}. A group chat's also ${q('chat.rename')}, ${q('rooms.info.addPeople')}; a team room: people follow its group, owners and admins rename.`
@@ -108,8 +108,8 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     // a free-roam demo hides Security, Apps, AI apps (FREE_ROAM_HIDDEN_SETTINGS), fences connecting services and the
     // engine and model (demo/guard.ts connect, usage)
     o.freeRoam
-      ? `- ${q('settings.title')}: ${q('settings.profile')} (photo, name), ${q('settings.about')} (version). Own photo menu: ${q('status.set')}, ${q('presence.setAway')}.`
-      : `- ${q('settings.title')}: ${q('settings.profile')} (photo, name${o.pickModel === undefined ? '; own AI and model, if allowed' : o.pickModel ? '; own AI and model for new chats' : ''}), ${q('settings.security')} (${q('auth.changePassword')}; ${q('settings.devices')}: sign one out), ${q('integrations.title')} (own Slack, Google…), ${q('settings.apps')} (phone, computer apps), ${q('settings.about')} (version), ${q('aiApps.title')} (team files from Claude or another AI app). Own photo menu: ${q('status.set')}, ${q('presence.setAway')}.`,
+      ? `- ${q('settings.title')}: ${q('settings.profile')} (photo, name), ${q('settings.about')} (version). Own photo menu: ${q('status.set')}.`
+      : `- ${q('settings.title')}: ${q('settings.profile')} (photo, name${o.pickModel === undefined ? '; own AI and model, if allowed' : o.pickModel ? '; own AI and model for new chats' : ''}), ${q('settings.security')} (${q('auth.changePassword')}; ${q('settings.devices')}: sign one out), ${q('integrations.title')} (own Slack, Google…), ${q('settings.apps')} (phone, computer apps), ${q('settings.about')} (version); folded ${q('settings.group.advanced')}: ${q('aiApps.title')} (team files from Claude or another AI app), the AI's allowances and Auto. Own photo menu: ${q('status.set')}.`,
     `- ${q('projects.title')} › ${q('projects.new')}: anyone (the team may keep team projects to owners and admins). ${q('more.title')} › ${q('more.skills')}: ${q('skills.catalog.more')} (ready-made; owners and admins see it while some are missing); ${q('skills.catalog.bring')} (on a computer; a member's are reviewed).`,
     // QA TC-7391: "several people can edit the PPT at once in Files" (web FilePanel.tsx edits plain text only)
     `- ${q('sidebar.files')} (the app's own file area, not Google Drive): a file opens to view and download (text files edit there; Word, Excel, PowerPoint and PDF are never edited in the app, nobody edits live together). ${q('sidebar.files')} › ${q('filesPanel.shared')}: files and folders shared with them, newest first. In ${ownFolderLabel(L)}, a folder's ⋯ › ${q('folderAccess.menu')}: view only, later files too; take people off or ${q('fileShare.stop')} anytime, ${q('common.undo')} right after; the team can turn members' sharing off. Team folders: owners and admins share.`,

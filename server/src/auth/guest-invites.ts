@@ -120,6 +120,9 @@ export function createGuestInvite(c: Context<AppEnv>, ctx: AppContext, b: In<typ
   const locale = c.get('locale')
   const ai: GuestAiChoice = b.ai
   const place = b.place
+  // the owner and admins only since Phase 1b (docs/decisions/20261209-simple-member-ui.md): a member asks an admin
+  // (Admin › Guests). Links a member made before keep working: an accept still checks inviteMakerOk, not this.
+  if (!isStaffRole(roleOf(ctx.db, auth.user.id))) fail('forbidden', AUTH_MESSAGES.guestInviteStaffOnly[locale] ?? AUTH_MESSAGES.guestInviteStaffOnly.en, { params: { reason: 'staff_only' } })
   // one answer for a place that does not exist and one the caller may not open a guest into: 403 (no probing)
   if (!inviteMakerOk(ctx.db, auth.user.id, place, ai)) fail('forbidden')
   // a guest on the team's AI connection is management: an owner or admin whose sign-in passed its step-up (auth/mfa.ts)

@@ -4,7 +4,7 @@
 // every link into a place they may invite into; another member, a guest, a used link and a member invite: 404 / 403.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { addMember, harness, withOwner, type Harness } from './a-lib'
-import { teamProject } from './guest-lib'
+import { teamProject, guestInviteCall, guestInviteTry } from './guest-lib'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
 
 setDefaultTimeout(60_000)
@@ -27,8 +27,8 @@ async function setup() {
 
 test('its maker lists, renews and cancels their own link; nothing of the token comes back in the list', async () => {
   const { mia, place, list } = await setup()
-  const a = await mia.client.call('POST', '/api/guest-invites', { place, name: 'Kim from Acme' })
-  const b = await mia.client.call('POST', '/api/guest-invites', { place })
+  const a = await guestInviteCall(h, mia.client, { place, name: 'Kim from Acme' })
+  const b = await guestInviteCall(h, mia.client, { place })
   const items = (await list(mia.client)).items as { id: string; guestName?: string; mine: boolean; ai: string }[]
   expect(items.map((i) => i.id).sort()).toEqual([a.invite.id, b.invite.id].sort())
   expect(items.find((i) => i.id === a.invite.id)).toMatchObject({ guestName: 'Kim from Acme', mine: true, ai: 'none' })
@@ -55,20 +55,20 @@ test('its maker lists, renews and cancels their own link; nothing of the token c
 test('a renewed link takes no second guest place; a cancelled one frees its place', async () => {
   const { mia, place } = await setup()
   setPlanForTests(plan(1))
-  const a = await mia.client.call('POST', '/api/guest-invites', { place })
+  const a = await guestInviteCall(h, mia.client, { place })
   // the one place is held by the open link
-  expect((await mia.client.try('POST', '/api/guest-invites', { place })).body.error.params.reason).toBe('guest_limit')
+  expect((await guestInviteTry(h, mia.client, { place })).body.error.params.reason).toBe('guest_limit')
   // renewing it is allowed (it replaces the link, it does not add one)
   const renewed = await mia.client.call('POST', `/api/guest-invites/${a.invite.id}/renew`)
-  expect((await mia.client.try('POST', '/api/guest-invites', { place })).status).toBe(409)
+  expect((await guestInviteTry(h, mia.client, { place })).status).toBe(409)
   // cancelled: the place is free again
   await mia.client.call('DELETE', `/api/guest-invites/${renewed.invite.id}`)
-  expect((await mia.client.try('POST', '/api/guest-invites', { place })).status).toBe(201)
+  expect((await guestInviteTry(h, mia.client, { place })).status).toBe(201)
 })
 
 test('another member, a guest-less outsider and a member invite: refused; the owner and admins see and cancel every link', async () => {
   const { owner, mia, nora, place, list } = await setup()
-  const a = await mia.client.call('POST', '/api/guest-invites', { place })
+  const a = await guestInviteCall(h, mia.client, { place })
   // nora is no member of the project and did not make it: may not invite there (403), and the link is not hers (404)
   expect((await nora.client.try('GET', `/api/guest-invites?kind=project&id=${encodeURIComponent(place.id)}`)).status).toBe(403)
   expect((await nora.client.try('DELETE', `/api/guest-invites/${a.invite.id}`)).status).toBe(404)
@@ -87,7 +87,7 @@ test('another member, a guest-less outsider and a member invite: refused; the ow
 
 test('a used link is not listed and can no longer be cancelled or renewed; a guest is refused', async () => {
   const { mia, place, list } = await setup()
-  const a = await mia.client.call('POST', '/api/guest-invites', { place })
+  const a = await guestInviteCall(h, mia.client, { place })
   const g = h.client({ ip: '10.0.0.9' })
   await g.call('POST', `/api/invites/${tokenOf(a)}/accept`, { username: 'gus', name: 'Gus', password: 'guest river lamp 77' })
   expect((await list(mia.client)).items).toHaveLength(0)

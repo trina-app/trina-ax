@@ -49,7 +49,10 @@ async function me(page: Page, row?: string) {
   await page.goto('/')
   await openTab(page, 'me')
   await expect(page.getByTestId('settings-menu')).toBeVisible()
-  if (row) await page.getByTestId(row).click()
+  if (!row) return
+  // a row of the folded 고급 (Phase 1b of docs/decisions/20261209-simple-member-ui.md): open the group first
+  if (!(await page.getByTestId(row).count())) await page.getByTestId('settings-advanced-toggle').click()
+  await page.getByTestId(row).click()
 }
 
 test.describe('TC-261: phone Settings sections use rows and switches, not web buttons (owner, 390)', () => {
@@ -273,6 +276,8 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
   test('1. Me › Connectors, tap + — one line "connect on a computer", no form, Save or Advanced', async ({ page }) => {
     await me(page, 'settings-row-connectors')
     await expect(page).toHaveURL(/\/settings\/connectors$/)
+    // the listed services are behind "More services" (Phase 1b)
+    await page.getByTestId('connector-show-all').click()
     const card = page.locator('[data-testid="connector-card"][data-id="notion"]')
     await card.getByTestId('connector-add').click()
     await expect(page.getByTestId('integration-on-computer')).toBeVisible()
@@ -367,6 +372,7 @@ test.describe('TC-263: phone Settings has no duplicate entries or loops (owner, 
     await me(page)
     await expect(page.getByTestId('settings-row-dev-env-sites')).toHaveCount(0)
     await expect(page.getByTestId('settings-row-browser')).toHaveCount(0)
+    await page.getByTestId('settings-advanced-toggle').click()
     await page.getByTestId('settings-row-allowances').click()
     await expect(page.getByTestId('settings-section-title')).toHaveText(t['settings.allowances'])
     await expect(page.getByTestId('ai-allowances')).toBeVisible()
