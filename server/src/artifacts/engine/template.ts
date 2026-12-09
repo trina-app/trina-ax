@@ -26,7 +26,18 @@ export interface BrandTokens {
   line?: string
   /** the type family (--font) */
   font?: string
+  /** the logo, a team path (the brand kit's upload or the team icon) */
+  logo?: string
+  /** the footer line and its marks (page numbers, the confidentiality mark "대외비") */
+  footer?: { text: string; pageNumbers: boolean; confidential: boolean }
+  /** the look the brand kit resolved ('auto' already decided) */
+  theme?: 'paper' | 'ink' | 'brand'
 }
+
+/** A problem a template found while laying content out (an overflow the slot limits did not catch, a picture that
+ * cannot fill its frame), for the artifact_doc repair loop (docs/design/artifacts.md §4.2): `path` as the AI writes it
+ * ("slides[3].slots.title"), `reason` what to change. */
+export interface LayoutProblem { path: string; reason: string }
 
 export interface LayoutOptions {
   /** The brand to draw with (see BrandTokens). Absent: the template's own colours from its document. */
@@ -34,13 +45,19 @@ export interface LayoutOptions {
 }
 
 /** What every template gives the engine. `Doc` is its checked document; `Out` its laid-out result, the pages the
- * renderers draw plus whatever else the template reports (problems, the slides that lost their pictures). */
+ * renderers draw plus whatever else the template reports (the slides that lost their pictures).
+ * Slides only: the display list is a fixed 1920 × 1080 page. Documents and dashboards are not drawn on it (§8: a
+ * browser print with Paged.js, and DOCX); their renderer is a separate seam (artifacts/model.ts PrintRenderer). The
+ * template's catalogue facts (names, layouts and their slots, order) are in artifacts/model.ts ArtifactTemplate, which
+ * holds this as its `engine`. */
 export interface Template<Doc, Out extends Rendered = Rendered> {
-  /** stable id ('intro-deck'; the design's 'S1', 'D1', … later) */
+  /** stable id ('intro-deck'; the design's 'S1', … later) */
   id: string
   /** bumped on any change to the layout: an artifact keeps drawing with the version it was made with */
   version: number
-  kind: 'slides' | 'document' | 'dashboard'
+  kind: 'slides'
   /** The document as pages of the display list. Pure: the same document (and tokens) give the same list. */
   layout(doc: Doc, o?: LayoutOptions): Out
+  /** What the layout could not place, with exact paths (empty: all placed). */
+  problems(out: Out): LayoutProblem[]
 }

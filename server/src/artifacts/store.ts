@@ -1,0 +1,175 @@
+// An artifact is a Drive file (docs/design/artifacts.md §3.1, §3.2; decision
+// docs/decisions/20261209-artifacts-content-model.md). Its JSON (`{ format, kind, template, brandKit, title, content }`)
+// is written through the team-files write path, FileService.writeBytes, never around it: the folder rules' write check
+// as the person whose turn it is, the size limits, the produced-type check, file events, and the file_versions row
+// that keeps the content it replaces. artifact_docs / artifact_doc_versions (migration 710) keep what the file cannot.
+//
+// Where a new artifact goes (§3.1, decision 20261117-ai-save-my-files-default):
+//   a person's own chat (or no chat)  users/<me>/Artifacts/
+//   a project chat                    <project folder>/Artifacts/
+//   a folder the person named         that folder, after the wider-audience card (ToolCtx.confirmWidening)
+// Version n's bytes: the newest is the file itself; an older one is the file_versions row of this path with the hash
+// that version recorded (file_versions.path follows moves, as artifact_docs.path does: team-files/service.ts).
+// Reads and writes run with the caller's own rights (§6.4): a person reaches an artifact only through the folder
+// rules of where its file is (grants come with sharing, PR 7).
+import crypto from 'node:crypto'
+import path from 'node:path'
+import type { Database } from 'bun:sqlite'
+import type { AppContext } from '../context'
+import type { ToolCtx } from '../files/service'
+import { readRegular } from '../files/store'
+import { authorize } from '../policy/authorize'
+import { Denied, ToolError } from '../policy/errors'
+import { confidentialChat } from '../safe-ops/confidential'
+import { ARTIFACT_FORMAT, ARTIFACT_MAX_BYTES, ARTIFACT_REQUEST_MAX, ArtifactFileShape, KIND_EXT, type ArtifactContent, type ArtifactFile, type ArtifactTemplate } from './model'
+
+export interface DocRow {
+  id: string; path: string; ino: number | null; dev: number | null
+  kind: ArtifactFile['kind']; template_id: string; template_version: number
+  created_by: string; source_chat_id: string | null; confidential: number
+  share_id: string | null; thumb_version: number | null; created_at: string; updated_at: string
+}
+export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string }
+
+/** The folder for new artifacts, under My files or a project folder (a plain folder people may rename or move). */
+export const ARTIFACTS_FOLDER = 'Artifacts'
+const sha = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
+const now = () => new Date().toISOString()
+/** a link id like file_shares.id: 16 random bytes, base64url */
+const newDocId = () => crypto.randomBytes(16).toString('base64url')
+
+export const docRow = (db: Database, id: string) => db.query('SELECT * FROM artifact_docs WHERE id = ?').get(id) as DocRow | null
+export const versionsOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version').all(id) as VersionRow[]
+export const latestOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(id) as VersionRow | null
+
+/** A file name from the title: no path or reserved characters, at most 80 characters. */
+export function fileTitle(title: string): string {
+  const t = title.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^[.\s]+/, '').trim()
+  return t || 'Artifact'
+}
+
+/** The folder a new artifact goes to (see the header). Throws when the person may not write there. */
+export async function placeFolder(ctx: AppContext, c: ToolCtx, chatId: string | null, place?: string): Promise<string> {
+  const own = `users/${c.user.id}`
+  let folder: string
+  if (place) folder = place.replace(/^\/+|\/+$/g, '')
+  else {
+    const p = chatId ? ctx.db.query('SELECT p.folder_path FROM chats c JOIN projects p ON p.id = c.project_id WHERE c.id = ? AND p.trashed_with IS NULL').get(chatId) as { folder_path: string } | null : null
+    folder = `${p ? p.folder_path : own}/${ARTIFACTS_FOLDER}`
+  }
+  // the folder rules decide, as for any write (a guest: only their own places; another person's folder: no)
+  const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, folder, 'write', { mustExist: false, createDirs: true })
+  if (r.exists && !r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a file, not a folder`, 'not_folder')
+  const isOwn = r.rel === own || r.rel.startsWith(own + '/')
+  // the wider-audience card, as save_url and make_file: more people can read the target than this chat's material
+  if (!c.confirmWidening && !isOwn && place) throw new ToolError('outside a chat an artifact can only be saved in your own folder (users/<you>/)')
+  const refusal = isOwn ? null : await c.confirmWidening?.(`${r.rel}/x${KIND_EXT.slides}`, [])
+  if (refusal) throw new ToolError(refusal)
+  return r.rel
+}
+
+/** A free name in `folder`: "<title>.<ext>", then "<title> (2).<ext>" … */
+function freeName(ctx: AppContext, c: ToolCtx, folder: string, title: string, ext: string): string {
+  const base = fileTitle(title)
+  for (let n = 1; n <= 200; n++) {
+    const rel = `${folder}/${base}${n > 1 ? ` (${n})` : ''}${ext}`
+    const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'write', { mustExist: false, createDirs: true })
+    if (!r.exists) return r.rel
+  }
+  throw new ToolError(`too many artifacts named "${base}" in ${folder}: pick another title`)
+}
+
+export const fileBytes = (f: ArtifactFile) => Buffer.from(JSON.stringify(f), 'utf8')
+
+/** Write the file through the team-files path; `expect`: the hash of the content it replaces (null: a new file). */
+function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expect: string | null): { rel: string; ino: number; dev: number } {
+  if (data.length > ARTIFACT_MAX_BYTES) throw new ToolError(`the artifact is ${data.length} bytes, at most ${ARTIFACT_MAX_BYTES}`)
+  const seen = new Map<string, string>()
+  if (expect) seen.set(rel, expect)
+  const out = ctx.files.writeBytes(c, rel, data, seen, 'artifact_doc')
+  if (out.isError) throw new ToolError(out.text)
+  const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'read')
+  // a change between our read and the write makes writeBytes keep both files: the artifact is then not saved
+  if (sha(readRegular(r.abs, undefined, r.st).bytes) !== sha(data)) throw new ToolError('the file changed while it was being saved: read it again and repeat the change', 'stale')
+  return { rel: r.rel, ino: r.st!.ino, dev: r.st!.dev }
+}
+
+export interface CreateInput { template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string }
+/** A new artifact: its file (version 1) and its rows. */
+export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Promise<{ doc: DocRow; version: VersionRow }> {
+  const folder = await placeFolder(ctx, c, o.chatId, o.place)
+  const rel = freeName(ctx, c, folder, o.title, KIND_EXT[o.template.kind])
+  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: o.title.trim().slice(0, 120), content: o.content }
+  const data = fileBytes(file)
+  const w = writeFile(ctx, c, rel, data, null)
+  const id = newDocId(), at = now()
+  const confidential = o.chatId ? confidentialChat(ctx.db, o.chatId) : false
+  ctx.db.transaction(() => {
+    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, w.rel, w.ino, w.dev, file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at)
+    addVersion(ctx.db, id, 1, data, { askedBy: c.user.id, request: o.request, turnId: c.turnId, at })
+  })()
+  return { doc: docRow(ctx.db, id)!, version: latestOf(ctx.db, id)! }
+}
+
+function addVersion(db: Database, id: string, version: number, data: Buffer, o: { askedBy: string; request?: string; restoredFrom?: number; turnId: string | null; at: string }) {
+  db.query('INSERT INTO artifact_doc_versions (doc_id, version, sha256, size, asked_by, request, restored_from, turn_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(id, version, sha(data), data.length, o.askedBy, o.request ? o.request.trim().slice(0, ARTIFACT_REQUEST_MAX) : null, o.restoredFrom ?? null, o.turnId, o.at)
+}
+
+export interface Opened { doc: DocRow; file: ArtifactFile; version: number; latest: number; /** the file was changed outside artifact_doc since its newest version */ outside: boolean; raw: Buffer }
+const NO_DOC = (id: string) => new Denied(`no artifact ${id} you can open (it may have been moved to a folder you cannot read, or deleted)`)
+
+/** The artifact `id` as the caller may see it: its file read with their rights (op 'read'), version `version` or the
+ * newest. Someone the folder rules do not let read the file learns nothing about it. */
+export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: number): Opened {
+  const doc = docRow(ctx.db, id)
+  if (!doc) throw NO_DOC(id)
+  let r
+  try { r = authorize(ctx.files.fx, ctx.files.rules(), c.user, doc.path, 'read') } catch (e) { if (e instanceof Denied || e instanceof ToolError) throw NO_DOC(id); throw e }
+  if (!r.exists || !r.st!.isFile()) throw NO_DOC(id)
+  const latest = latestOf(ctx.db, id)!
+  const cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes
+  const outside = sha(cur) !== latest.sha256
+  const want = version ?? latest.version
+  if (want < 1 || want > latest.version) throw new ToolError(`version ${want} does not exist: versions 1 to ${latest.version}`)
+  let raw: Buffer
+  // the newest: the file as it is now (changed outside or not: `outside` says which)
+  if (want === latest.version) raw = cur
+  else {
+    const v = ctx.db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? AND version = ?').get(id, want) as VersionRow
+    if (v.sha256 === sha(cur)) raw = cur
+    else {
+      const fv = ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ? AND sha256 = ? AND storage_path IS NOT NULL ORDER BY version DESC LIMIT 1').get(doc.path, v.sha256) as { storage_path: string } | null
+      if (!fv) throw new ToolError(`version ${want} is no longer kept (older file versions are removed by the team's version rules)`, 'version_gone')
+      raw = readRegular(path.join(ctx.files.fx.root, fv.storage_path)).bytes
+    }
+  }
+  const parsed = parseFile(raw)
+  if (!parsed) throw new ToolError(`the file ${doc.path} is not a readable artifact any more (changed outside artifact_doc)`, 'bad_file')
+  return { doc, file: parsed, version: want, latest: latest.version, outside, raw }
+}
+
+export function parseFile(raw: Buffer): ArtifactFile | null {
+  try {
+    const j = ArtifactFileShape.safeParse(JSON.parse(raw.toString('utf8')))
+    return j.success ? (j.data as ArtifactFile) : null
+  } catch { return null }
+}
+
+/** A new version: `content` written over the newest, which must be `base` (else 'stale'). The write checks the
+ * caller's write access to the file's folder. */
+export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number }): VersionRow {
+  const cur = openDoc(ctx, c, id)
+  if (cur.outside) throw new ToolError(`the file ${cur.doc.path} was changed outside artifact_doc since version ${cur.latest}: nothing was saved. Read it again (action "read") and tell the user`, 'outside')
+  if (o.base !== cur.latest) throw new ToolError(`stale: you edited version ${o.base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
+  const file: ArtifactFile = { ...cur.file, content: o.content }
+  const data = fileBytes(file)
+  const w = writeFile(ctx, c, cur.doc.path, data, sha(cur.raw))
+  const at = now()
+  ctx.db.transaction(() => {
+    ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, at, id)
+    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, restoredFrom: o.restoredFrom, turnId: c.turnId, at })
+  })()
+  return latestOf(ctx.db, id)!
+}

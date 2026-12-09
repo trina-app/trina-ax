@@ -70,6 +70,7 @@ export const FILE_STEP_VERB: Record<string, T> = {
   promo_video: t('홍보 영상 만들기', 'Make promo video', 'Buat video promosi', "プロモーション動画を作成", "Crear vídeo promocional", "制作宣传视频"),
   promo_video_versions: t('홍보 영상 버전 보기', 'View promo video versions', 'Lihat versi video promosi', 'プロモーション動画のバージョンを見る', 'Ver versiones del vídeo promocional', '查看宣传视频版本'),
   save_promo_video: t('홍보 영상 파일로 저장', 'Save promo video as a file', 'Simpan video promosi sebagai berkas', "プロモーション動画をファイルに保存", "Guardar el vídeo promocional como archivo", "将宣传视频保存为文件"),
+  artifact_doc: t('아티팩트 만들기', 'Make artifact', 'Buat artefak', 'アーティファクトを作成', 'Crear artefacto', '制作工件'),
   intro_deck: t('회사 소개서 만들기', 'Make company profile', 'Buat profil perusahaan', "会社紹介資料を作成", "Crear presentación corporativa", "制作公司介绍"),
   box_shell: t('개발 환경 명령', 'Dev environment command', 'Perintah lingkungan pengembangan', "開発環境のコマンド", "Comando del entorno de desarrollo", "开发环境命令"),
   ask_user: t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问"),
@@ -626,6 +627,7 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     case 'comment_docx': return `${verb} · ${clip(a.file_path, 80)}`
     case 'edit_office': return `${verb} · ${clip(a.output ?? a.file_path, 80)}`
     case 'promo_video': case 'intro_deck': return `${verb} · ${clip(a.title, 80)}`
+    case 'artifact_doc': return a.title ? `${verb} · ${clip(a.title, 80)}` : a.id ? `${verb} · ${clip(a.id, 40)}` : verb!
     case 'save_promo_video': return a.save_as ? `${verb} · ${clip(a.save_as, 80)}` : verb!
     case 'skill': return `${verb} · ${clip(a.name, 80)}`
     case 'move_skill': return `${verb} · ${clip(a.skill, 60)} → ${clip(a.to === 'group' ? a.group ?? a.to : a.to === 'project' ? a.project ?? a.to : a.to, 40)}`

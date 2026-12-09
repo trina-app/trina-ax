@@ -121,6 +121,7 @@ import { projectMembersTool } from './project-members'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { WEB_ACCESS_CHANGED } from '../admin/settings'
+import { ARTIFACT_DOC_TOOL } from '../artifacts/tool'
 import { isGuestUser } from '../credentials/guest-ai'
 import { afterSkillWrite, beforeSkillWrite, deletePersonalSkills } from './personal-skills'
 import { GUEST_ROOM_TOOLS, GUEST_TURN_TOOLS, guestToolDescription } from './guest-tools'
@@ -299,6 +300,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       } }
     }
     if(confidential && !localTool(t.name)) return false
+    // artifacts (artifacts/tool.ts): never in an approved template run (its scope is fixed) or a restricted one (a draft,
+    // a judge: no chat card, nobody who asked)
+    if (t.name === ARTIFACT_DOC_TOOL && (exec.templateRun || exec.restricted)) return false
     if (guest && !GUEST_TURN_TOOLS.has(t.name)) return false
     // ...and the room tools only for a guest whose place is a group chat (the one room they may read, chat/room-tools.ts)
     if (guest && GUEST_ROOM_TOOLS.has(t.name) && !guestInRoom) return false

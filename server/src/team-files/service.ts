@@ -1007,6 +1007,8 @@ export class TeamFiles {
         if (moved.length) markTeamShares(db, userId, 'moved', moved)
       }
       re('file_versions', 'path')
+      // an artifact's row follows its file (artifacts/store.ts)
+      re('artifact_docs', 'path')
       re('file_versions', 'conflict_path')
       // a shared file's link follows it (files/shares.ts)
       sharesMoved(db, fr.rel, toRel)

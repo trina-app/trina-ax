@@ -52,6 +52,9 @@ export interface AppMapInput {
   pickModel?: boolean
   /** a free-roam demo instance (app-config.ts isFreeRoam): the map names no page the demo fences or hides; absent: not one */
   freeRoam?: boolean
+  /** the artifact_doc tool is offered (a template exists: artifacts/catalogue.ts; never in a shared chat, which does not
+   * have the tool); absent: no artifacts line */
+  artifacts?: boolean
 }
 
 /** What the dev environment does, in everyday words: "server" and "programs" came back in answers to members (AI
@@ -119,6 +122,8 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     lines.push(`- ${q('admin.title')} and every page in it are not in the demo: never send anyone there, whatever they ask about.`)
     return lines.join('\n')
   }
+  // (not in a free-roam demo, above) slides, documents and dashboards (docs/design/artifacts.md): made by the AI from templates, kept as Drive files
+  if (o.artifacts) lines.push(`- Slides, documents and dashboards: the AI makes them as artifacts from the team's templates and saves each in ${q('sidebar.files')} (${ownFolderLabel(L)} › Artifacts, or the project's folder); people change one by asking the AI, and every version is kept.`)
   if (o.view === 'member') {
     // situation.ts's member line already names folders, groups, connected apps, plugins, AI accounts and team settings
     lines.push(`- Also the owner's or an admin's, in ${q('admin.title')}: invites, roles (admins: the owner only), a forgotten password (they make a reset link), guests, handover, usage and limits, activity log, time zone, voice input, ${o.pickModel === false ? 'who may pick their own AI model, ' : ''}system (storage, updates, backups, team address), ${q('devEnv.title')} (${DEV_ENV_WORDS}${o.devEnv ? '' : `; not on ${here}, so nobody can turn it on`}).`)
