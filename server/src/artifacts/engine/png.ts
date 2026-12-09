@@ -1,10 +1,12 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // A small PNG reader and writer for the intro deck's logos (docs/DECISIONS.md "D2"): a transparent logo that does not
 // read on a ground is drawn in one colour (its alpha kept), which the PowerPoint file and the PDF need as a picture of
 // its own (the preview uses a CSS mask). Also the logo's pixels for its treatment, where no ffmpeg is installed (hosted
 // Linux has none). Non-interlaced PNGs of 8 or 16 bits per channel, every colour type; anything else is not read
 // (null), and the logo then sits on a light card instead.
 import zlib from 'node:zlib'
-import { crc32 } from '../files/zip-write'
+import { crc32 } from '../../files/zip-write'
 
 export interface Rgba { width: number; height: number; data: Uint8Array }
 

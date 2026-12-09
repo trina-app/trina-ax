@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // The intro deck's drawn grounds (DESIGN.md §8 "Grounds"; docs/DECISIONS.md "D2"): dots, lines and contours, made
 // from a seed so a rebuild looks the same, drawn the same in every output. The preview and the PDF draw the SVG
 // fragment (patternSvg); the PowerPoint file places a picture of exactly the same geometry (patternPng, one slide px per
@@ -11,7 +13,7 @@
 //   the box (marching squares), chained into polylines, coordinates to 0.1 px, `size` wide with round caps and joins.
 // Everything is cut to the box, coloured `color` at `opacity` (a colour's own alpha multiplies it) and faded by `fade`:
 // a linear or radial mask whose value is exactly 0 where the fade says 0 (the type sits there).
-import type { Fade, PatternItem } from './layout'
+import type { Fade, PatternItem } from './display'
 import { encodePng } from './png'
 
 // ── seeds and noise ────────────────────────────────────────────────────────────────────────────────────────────

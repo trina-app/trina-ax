@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // The intro deck as a PowerPoint file (docs/DECISIONS.md "D2"), our own writer on files/zip-write.ts (no pptxgenjs:
 // it writes the Chinese charset on Hangul runs, has no gradients, no line-break control and no font embedding). It
 // draws only what the display list says (layout.ts): one master and one blank layout; one text box per paragraph
@@ -14,10 +16,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Locale } from '@mycel/shared/api'
-import { writeZip, type ZipEntry } from '../files/zip-write'
+import { writeZip, type ZipEntry } from '../../files/zip-write'
 import { eotOf, panoseHex } from './eot'
 import { patternPng } from './grounds'
-import { SLIDE_H, SLIDE_W, type DeckOut, type Fill, type Item, type PathItem, type SlideOut, type Stroke, type TextItem } from './layout'
+import { SLIDE_H, SLIDE_W, type Fill, type Item, type Page, type PathItem, type Rendered, type Stroke, type TextItem } from './display'
 import { gradientPng, recolorPng } from './png'
 import { dashOf, lineStroke, parsePath, pathBox, withXmlns } from './vector'
 
@@ -262,7 +264,7 @@ export interface PptxOptions {
   svgPng?: (svg: string, w: number, h: number) => Uint8Array | null
 }
 
-export function buildPptx(deck: DeckOut, o: PptxOptions): Uint8Array {
+export function buildPptx(deck: Rendered, o: PptxOptions): Uint8Array {
   const files: ZipEntry[] = []
   const put = (name: string, s: string) => files.push({ name, data: Buffer.from(s, 'utf8') })
   const media = new Map<string, string>()
@@ -270,7 +272,7 @@ export function buildPptx(deck: DeckOut, o: PptxOptions): Uint8Array {
   const exts = new Set<string>()
   const N = deck.slides.length
 
-  deck.slides.forEach((s: SlideOut, i) => {
+  deck.slides.forEach((s: Page, i) => {
     const rels: Ctx['rels'] = [{ id: 'rId1', type: `${REL}/slideLayout`, target: '../slideLayouts/slideLayout1.xml' }, { id: 'rId2', type: `${REL}/notesSlide`, target: `../notesSlides/notesSlide${i + 1}.xml` }]
     const local = new Map<string, string>()
     const c: Ctx = {

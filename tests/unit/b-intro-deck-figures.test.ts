@@ -5,11 +5,11 @@ import type { DeckFigure, DeckSlide2, DeckTheme } from '@mycel/shared/api'
 import { contrast } from '../../server/src/promo-video/colors'
 import { BAND_BOTTOM, BAND_TOP, Canvas, CW, H, ML, W } from '../../server/src/intro-deck/draw'
 import { drawFigure, FIGURE_BAND, parseNum, comparable, type FigEnv } from '../../server/src/intro-deck/figures'
-import { fadeAt } from '../../server/src/intro-deck/grounds'
+import { fadeAt } from '../../server/src/artifacts/engine/grounds'
 import type { Item, PathItem, PicInfo, SlideOut, TextItem } from '../../server/src/intro-deck/layout'
 import { glyphOf, layoutDeck2, layoutSlide2, type DeckDoc2 } from '../../server/src/intro-deck/layout2'
 import { fittingThemes2, lookFor2, themeFor2, type G2 } from '../../server/src/intro-deck/look'
-import { fitText, width, type Weight } from '../../server/src/intro-deck/text'
+import { fitText, width, type Weight } from '../../server/src/artifacts/engine/text'
 
 // ── pictures and a document (sizes only matter for the layout) ─────────────────────────────────────────────────────
 const IMG = 'shared/브랜드/이미지/'

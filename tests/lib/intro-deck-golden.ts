@@ -6,13 +6,13 @@
 // hand, not for the snapshot. Every company here is made up.
 import crypto from 'node:crypto'
 import type { DeckSlide, DeckSlide2, DeckTheme, Locale } from '@mycel/shared/api'
-import { pretendardDir } from '../../server/src/intro-deck/files'
-import { deckHtml, slidePage } from '../../server/src/intro-deck/html'
+import { pretendardDir } from '../../server/src/artifacts/engine/fonts'
+import { deckHtml, slidePage } from '../../server/src/artifacts/engine/html'
 import { layoutDeck, type DeckDoc, type DeckOut, type PicInfo } from '../../server/src/intro-deck/layout'
 import { layoutDeck2, type DeckDoc2 } from '../../server/src/intro-deck/layout2'
-import { encodePng } from '../../server/src/intro-deck/png'
-import { buildPptx } from '../../server/src/intro-deck/pptx'
-import { buildTypst } from '../../server/src/intro-deck/typst'
+import { encodePng } from '../../server/src/artifacts/engine/png'
+import { buildPptx } from '../../server/src/artifacts/engine/pptx'
+import { buildTypst } from '../../server/src/artifacts/engine/typst'
 
 export const sha = (b: Uint8Array | string) => crypto.createHash('sha256').update(b).digest('hex')
 

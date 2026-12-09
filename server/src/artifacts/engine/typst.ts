@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // The intro deck as a PDF (docs/DECISIONS.md "D2"): a typst document that places what the display list says (layout.ts)
 // on 13.333 × 7.5 in pages (1 px = 0.5 pt), each line `place`d at its baseline (typst breaks Hangul between any two
 // syllables, so it never wraps a line here), pictures in clipped boxes offset by the crop, gradients with alpha. Every
@@ -7,7 +9,7 @@
 // DrawingML draw them); each run of paths and patterns is one SVG file of the slide's size (vector.ts, the preview's
 // own SVG), drawn by typst through usvg (patterns, masks and clips included); the AI's accent is its SVG as a file.
 import type { Locale } from '@mycel/shared/api'
-import { SLIDE_H, SLIDE_W, type DeckOut, type Fill, type Item, type Stroke } from './layout'
+import { SLIDE_H, SLIDE_W, type Fill, type Item, type Rendered, type Stroke } from './display'
 import { extOf } from './pptx'
 import { recolorPng } from './png'
 import { dashOf, lineStroke, svgDoc, vectorSvg, withXmlns } from './vector'
@@ -55,7 +57,7 @@ const fillOf = (f: Fill) => ('solid' in f && /^#[0-9a-f]{6}00$/i.test(f.solid) ?
 export interface TypstOptions { title: string; lang: Locale; read: (src: string) => Uint8Array | null }
 export interface TypstDoc { source: string; files: [string, Uint8Array][] }
 
-export function buildTypst(deck: DeckOut, o: TypstOptions): TypstDoc {
+export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
   const files: [string, Uint8Array][] = []
   const named = new Map<string, string>()
   const file = (key: string, bytes: Uint8Array, ext: string) => {

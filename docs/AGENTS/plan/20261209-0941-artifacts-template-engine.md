@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 09:41
 - Branch: `feat/artifacts-template-engine`
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts/engine/ (new) and server/src/intro-deck/. Why: the artifacts design (PR #1300,
   `docs/design/artifacts.md` §2, §3.3, §8, §11 PR 2) builds every template on the deck's display list and renderers
 - Version impact: none. A refactor: no route, tool, file or output changes for anyone
@@ -60,9 +60,14 @@ deck.
 ## Tests
 
 `bun run typecheck`, `bun run check:prepush`, `bun run check:docs`, every `tests/unit/b-intro-deck*.test.ts`, the
-golden test, `tests/unit/b-shared-chat-intro-deck.test.ts`, the intro deck security cases, and the web tests for
-DeckProgress.
+golden test, `tests/unit/b-shared-chat-intro-deck.test.ts` and the intro deck security cases. There are no web tests
+for DeckProgress, and this PR changes nothing in web/.
 
 ## Result
 
-Filled in at the end.
+Built as planned. The engine is at `server/src/artifacts/engine/` (display, text, html, pptx, typst, raster, vector,
+grounds, png, eot, fonts, template). The deck's template is `server/src/intro-deck/template.ts`. What differs from the
+plan: `icons.ts` stayed in the deck, because the Lucide notices and `scripts/gen-deck-icons.ts` name its path.
+`RenderOptions.look` in raster.ts was dropped: no caller passed it, and typst never read it. The golden snapshot is
+unchanged after the move. The 14 PDFs compiled with the local typst 0.15.1 are identical before and after. PR: see the
+branch's pull request into `dev`.
