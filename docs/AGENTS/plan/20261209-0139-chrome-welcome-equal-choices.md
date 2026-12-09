@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 01:39
 - Branch: `feat/chrome-welcome-equal-choices`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/ (popup.ts, popup.css, welcome.ts, messages.ts). Why: the welcome tab lives in the extension
   (docs/REPOSITORY-RULES.md)
 - Version impact: extension minor (a screen change, docs/RELEASE-CI.md "어느 자리"; `bun run chrome:bump minor`), app none
