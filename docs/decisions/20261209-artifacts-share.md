@@ -35,7 +35,15 @@
     `restoreChecked` still runs with the editor's own rights (§6.4). A file changed since it was read is refused as
     `stale` before the write, so the write path never leaves a conflict copy in the owner's folder.
   - **Pictures for a grant reader.** The pages are laid out from a copy of the content where every picture they cannot
-    open themselves points at a placeholder (`maskPictures`), so no path of the owner's folders reaches the page.
+    open themselves points at a placeholder (`maskPictures`), so no path of the owner's folders reaches the page. A
+    restore or copy refused for such a picture does not name it to them either.
+  - **Through a grant, an artifact is its viewer only.** Its raw JSON names the owner's pictures, so a file share or a
+    shared folder never serves it: the download answers 409 `artifact_use_viewer` (with the artifact id for a file
+    share), and the AI's reads through a grant (a `/f/` link, a shared path, a file inside a shared folder) refuse with
+    the same code. The AI's `artifact_doc` stays on the folder rules until PR 8. Shared with me, the `/f/<id>` page and
+    the AI's shared-with-me list point at `/a/<id>`. Someone a shared folder lets in has no viewer yet (the viewer opens
+    through a file share only); that is a follow-up with L5 below.
+  - **Undo** of a removal brings an editor back as an editor, while the file is still a live artifact.
   - **The request words do not widen.** `requestVisible` and the stored `request_scope` (#1312) decide them as before.
     A grant changes who opens the artifact, not whose words they read.
   - **The link page** `/a/<id>`: signed out → sign in and back (`?next=`). Someone it does not open for gets the one 404
@@ -51,8 +59,10 @@
       way.
     - Every refusal behind it (already asked, nobody to ask, the owner's daily limit of 5) is answered `sent` too. The
       per-owner daily limit stays a weak oracle in what it does, not in the answer: after about 6 links to one owner the
-      owner is no longer asked, which the asker could notice only by never being let in. A real id also does a little
-      more work than an unknown one (timing).
+      owner is no longer asked, which the asker could notice only by never being let in.
+    - Timing: a real id does more work than an unknown one (about 2 ms against 0.2 ms), so every call is padded to at
+      least 5 ms (`ARTIFACT_REQUEST_MIN_MS`), refusals included. We chose a fixed floor over doing the same lookups
+      for fake ids: it covers every path, now and as the work changes.
   - **사본 만들기** `POST /api/artifact-docs/:id/copy`: anyone who opens the artifact (also through a grant) copies one
     version into `users/<me>/Artifacts/` as a new artifact, through `createDoc`. It has its own history from v1, no
     request words, no source chat, and the source's `confidential`. It is checked like a new artifact with the copier's

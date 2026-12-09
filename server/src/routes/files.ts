@@ -13,7 +13,7 @@ import { ARTIFACT_THUMBS, artifactAt, artifactThumb } from '../artifacts/thumb'
 import { kindOfPath } from '../artifacts/model'
 import { checkRegular } from '../team-files/place'
 import { componentC } from '../team-files/component'
-import { fileSharesOf, registerFileShareCleanup } from '../files/shares'
+import { artifactAt as artifactFileAt, artifactViewerOnly, fileSharesOf, registerFileShareCleanup } from '../files/shares'
 import { folderSharesOf } from '../files/folder-shares'
 import { undoShares } from '../files/share-undo'
 import { takeBackShares } from '../files/share-take-back'
@@ -302,6 +302,8 @@ export const filesRoutes: RouteModule = {
       }
       const o = shares.open(auth.user.id, params.id)
       if (o.kind !== 'open') throw new HttpError('not_found')
+      // an artifact through a grant: its viewer only (files/shares.ts artifactViewerOnly)
+      if (o.by === 'grant') { const art = artifactFileAt(ctx.db, o.share.path); if (art) throw artifactViewerOnly(art.id) }
       ctx.files.quarantine.assertDownload(o.abs, c.req.raw.headers)
       return streamFile({ abs: o.abs, seen: o.st, name: o.name, req: c.req.raw, disposition: query.disposition, via: c.get('info')?.via })
     }))

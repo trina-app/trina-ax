@@ -153,7 +153,8 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   // its file name only (the path is in the version's content, which they may read; the picture's bytes they may not)
   if (r.kind === 'problems') {
     const pic = r.pictures[0]
-    throw new HttpError('conflict', undefined, { params: { reason: 'not_restorable', ...(pic ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
+    // through a grant the picture's name is the owner's (a file the editor cannot open): left out
+    throw new HttpError('conflict', undefined, { params: { reason: 'not_restorable', ...(pic && o.via === 'rules' ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
   }
   return { version: r.version, restoredFrom: version }
 }
@@ -165,7 +166,7 @@ export const ARTIFACT_DOC_COPIES_PER_MINUTE = 20
 const copies = new Map<string, number[]>()
 /** POST /api/artifact-docs/:id/copy: Make a copy (tool.ts copyChecked). Anyone who can open it (also through a grant). */
 export async function copyArtifactDocByPerson(ctx: AppContext, userId: string, id: string, version: number | undefined): Promise<{ id: string; version: 1 }> {
-  const { c } = open(ctx, userId, id, version)
+  const { c, o } = open(ctx, userId, id, version)
   if (c.user.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
   const at = Date.now()
   const recent = (copies.get(userId) ?? []).filter((x) => at - x < 60_000)
@@ -175,9 +176,10 @@ export async function copyArtifactDocByPerson(ctx: AppContext, userId: string, i
   if (copies.size > 10_000) for (const [k, ts] of copies) if (!ts.some((x) => at - x < 60_000)) copies.delete(k)
   let r
   try { r = await copyChecked(ctx, c, id, version) } catch (e) { throw httpOf(e) }
+  const viaRules = o.via === 'rules'
   if (r.kind === 'problems') {
     const pic = r.pictures[0]
-    throw new HttpError('conflict', undefined, { params: { reason: 'not_copyable', ...(pic ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
+    throw new HttpError('conflict', undefined, { params: { reason: 'not_copyable', ...(pic && viaRules ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
   }
   // the source by its link id only (its path may be one the copier cannot read); the copy is the caller's own
   audit(ctx.db, { actor: userId, action: 'artifact.copy', target: `artifact:${r.id}`, detail: { from: id, ...(version ? { version } : {}) } })
@@ -195,7 +197,17 @@ export async function copyArtifactDocByPerson(ctx: AppContext, userId: string, i
 /** Request access calls that wrote no request row (an unknown, trashed, confidential, already-open or already-asked
  * artifact), per asker: they cost the hourly budget like a real request, so the budget tells nothing either */
 const quietAsks = new Map<string, number[]>()
-export function requestArtifactDocAccess(ctx: AppContext, userId: string, id: string, locale: Locale): { status: 'sent'; askedAt: string } {
+/** Request access takes at least this long, whatever the artifact (a real one does a little more work than an unknown
+ * id: about 2 ms against 0.2 ms), so the answer's time tells nothing either (review of #1323) */
+export const ARTIFACT_REQUEST_MIN_MS = 5
+export async function requestArtifactDocAccess(ctx: AppContext, userId: string, id: string, locale: Locale): Promise<{ status: 'sent'; askedAt: string }> {
+  const started = performance.now()
+  try { return requestArtifactDocAccessNow(ctx, userId, id, locale) } finally {
+    const left = ARTIFACT_REQUEST_MIN_MS - (performance.now() - started)
+    if (left > 0) await Bun.sleep(left)
+  }
+}
+function requestArtifactDocAccessNow(ctx: AppContext, userId: string, id: string, locale: Locale): { status: 'sent'; askedAt: string } {
   let p
   try { p = ctx.files.principal(userId) } catch { throw new HttpError('not_found') }
   if (!p || p.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })

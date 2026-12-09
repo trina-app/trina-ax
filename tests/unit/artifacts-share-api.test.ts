@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createDoc, docRow, saveVersion, versionsOf } from '../../server/src/artifacts/store'
-import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
+import { ARTIFACT_REQUEST_MIN_MS, resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { HIDDEN_PICTURE, maskPictures } from '../../server/src/artifacts/validate'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
@@ -329,5 +329,88 @@ describe('review of #1323', () => {
     expect(r.status).toBe(400)
     expect(r.body.error.params.reason).toBe('edit_no_owner')
     expect((await share('carol', d.doc.path, { add: [user('bob')] })).status).toBe(200)
+  })
+})
+
+describe('second review of #1323', () => {
+  const photoDeck = async (title: string) => {
+    fs.writeFileSync(path.join(A.team, 'users/alice/secret-plan-photo.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+    const c = deck('en')
+    c.slides.splice(1, 0, { layout: 'picture', slots: { title: 'Office', photo: { path: 'users/alice/secret-plan-photo.png' } } })
+    return (await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title, content: c, chatId: null })).doc
+  }
+
+  test('a grant reader never gets the raw file: download 409 artifact_use_viewer; Shared with me and the link page point at /a/<id>; the AI\'s reads refuse', async () => {
+    const d = await photoDeck('Raw guard')
+    const s = await share('alice', d.path, { add: [user('erin')] })
+    const linkId = s.body.link.id as string
+    const list = await get('/api/files/shared-with-me', 'erin')
+    expect(list.body.items.find((x: { linkId: string }) => x.linkId === linkId)).toMatchObject({ artifact: d.id })
+    expect((await get(`/api/files/shared/${linkId}`, 'erin')).body).toMatchObject({ status: 'open', artifact: d.id })
+    const dl = await A.req(`/api/files/shared/${linkId}/download`, { as: 'erin' })
+    expect(dl.status).toBe(409)
+    const text = await dl.text()
+    expect(JSON.parse(text).error.params).toEqual({ reason: 'artifact_use_viewer', artifact: d.id })
+    expect(text).not.toContain('secret-plan-photo')
+    // its owner, who reads it by the folder rules, still downloads it
+    expect((await A.req(`/api/files/shared/${linkId}/download`, { as: 'alice' })).status).toBe(200)
+    // the AI's reads through the grant: by the link, and by the path
+    const erin = A.ctx.files.principal('erin')
+    expect(() => A.ctx.files.shared!.link(erin, `/f/${linkId}`)).toThrow(/artifact/)
+    expect(() => A.ctx.files.shared!.at(erin, d.path)).toThrow(/artifact/)
+    // a plain file shared the same way still downloads
+    fs.writeFileSync(path.join(A.team, 'users/alice/plain-note.txt'), 'hello')
+    const p = await share('alice', 'users/alice/plain-note.txt', { add: [user('erin')] })
+    expect((await A.req(`/api/files/shared/${p.body.link.id}/download`, { as: 'erin' })).status).toBe(200)
+  })
+
+  test('copy through a grant does not name the picture it cannot copy', async () => {
+    resetArtifactDocRestores()
+    const d = await photoDeck('Copy guard')
+    await share('alice', d.path, { add: [user('erin')] })
+    const r = await A.json(`/api/artifact-docs/${d.id}/copy`, { as: 'erin', ...jsonBody({}) })
+    expect(r.status).toBe(409)
+    expect(r.body.error.params.reason).toBe('not_copyable')
+    expect(r.body.error.params.picture).toBeUndefined()
+    expect(JSON.stringify(r.body)).not.toContain('secret-plan-photo')
+  })
+
+  test('Undo of a removal brings an editor back as an editor', async () => {
+    const d = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'Undo edit', content: deck('en'), chatId: null })
+    await share('alice', d.doc.path, { add: [user('erin', true)] })
+    const rm = await share('alice', d.doc.path, { remove: [user('erin')] })
+    expect(rm.body.undo?.id).toBeTruthy()
+    const back = await A.json('/api/files/shares/undo', { as: 'alice', ...jsonBody({ id: rm.body.undo.id }) })
+    expect(back.status).toBe(200)
+    expect(back.body.people.find((x: { subjectId: string }) => x.subjectId === 'erin')).toMatchObject({ edit: true })
+  })
+
+  test('Request access takes at least its minimum time, for a made-up id too', async () => {
+    resetArtifactDocRestores()
+    const t0 = performance.now()
+    expect((await A.json('/api/artifact-docs/YYYYYYYYYYYYYYYYYYYYYY/request', { as: 'carol', ...jsonBody({}) })).status).toBe(200)
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(ARTIFACT_REQUEST_MIN_MS - 0.5)
+    resetArtifactDocRestores()
+  })
+})
+
+describe('second review of #1323: a shared folder', () => {
+  test('an artifact inside a folder shared with someone: never its raw file, by the page or the AI', async () => {
+    fs.mkdirSync(path.join(A.team, 'users/alice/Box'), { recursive: true })
+    const c = deck('en')
+    const d = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'In a box', content: c, chatId: null, place: 'users/alice/Box' })
+    fs.writeFileSync(path.join(A.team, 'users/alice/Box/readme.txt'), 'plain')
+    const s = await share('alice', 'users/alice/Box', { add: [user('erin')] })
+    expect(s.status).toBe(200)
+    const linkId = s.body.link.id as string
+    const sub = path.basename(d.doc.path)
+    const dl = await A.req(`/api/files/shared/${linkId}/download?sub=${encodeURIComponent(sub)}`, { as: 'erin' })
+    expect(dl.status).toBe(409)
+    expect(JSON.parse(await dl.text()).error.params.reason).toBe('artifact_use_viewer')
+    // a plain file beside it still downloads
+    expect((await A.req(`/api/files/shared/${linkId}/download?sub=readme.txt`, { as: 'erin' })).status).toBe(200)
+    // the AI's read inside the shared folder
+    const { sharedFolderChild } = await import('../../server/src/files/shared-folder-reads')
+    expect(() => sharedFolderChild(A.ctx, A.ctx.files.principal('erin'), `/f/${linkId}/${sub}`, 'en')).toThrow(/artifact/)
   })
 })

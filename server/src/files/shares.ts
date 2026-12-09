@@ -48,6 +48,7 @@ import { notificationsOf } from '../notifications/service'
 import { roomsOf } from '../rooms/service'
 import { FILE_REQUESTS_PER_HOUR, FILE_REQUESTS_PER_OWNER_DAY, FILE_SHARE_EVERYONE, FILE_SHARE_MAX, fileLinkUrl, plainLabel, type FileLink, type FileShareRow, type FileShares as FileSharesView, type InboxNotification, type Locale, type ShareCardState, type SharedBatchView, type SharedFileView, type SharedWithMe, type SharedWithMeItem, type ShareFilesBatchResult } from '@mycel/shared/api'
 import { lstatPinned, openPinned } from '../policy/pinned'
+import { ToolError } from '../policy/errors'
 
 /** `kind`, `folder_id`, `paused_at` (migration 360): a folder in a person's own files (files/folder-shares.ts) */
 export interface ShareRow { id: string; path: string; ino: number | null; dev: number | null; sha256: string | null; size: number | null; mtime_ms: number | null; ctime_ms: number | null; owner_id: string | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null; created_by: string; created_at: string; kind: 'file' | 'folder'; folder_id: string | null; paused_at: string | null }
@@ -59,6 +60,12 @@ export type LeveledSubject = Subject & { edit?: boolean }
 export function artifactAt(db: Database, rel: string): { id: string; confidential: number } | null {
   return db.query("SELECT id, confidential FROM artifact_docs WHERE state = 'live' AND path = ? LIMIT 1").get(rel) as { id: string; confidential: number } | null
 }
+/** An artifact's file reached through a grant (a file share or a shared folder) is never served as its raw JSON, which
+ * names the pictures of its owner's folders: it opens only in its viewer /a/<id>, which masks them (decision
+ * docs/decisions/20261209-artifacts-share.md; review of #1323). For the routes: 409 artifact_use_viewer. */
+export const artifactViewerOnly = (id: string | null) => new HttpError('conflict', 'This is an artifact: open it in its viewer.', { params: { reason: 'artifact_use_viewer', ...(id ? { artifact: id } : {}) } })
+/** The same for the AI's reads: the words it gets instead of the file. */
+export const artifactViewerOnlyTool = (name: string) => new ToolError(`'${name}' is an artifact shared with the user: it opens only in its viewer (the link the user was sent), not as a file. Its raw file is not readable through a share.`, 'artifact_use_viewer')
 export type Via = 'dialog' | 'ai' | 'request'
 /** accounts looked at for "who can still open it" after a stop (stillOpens) */
 export const RESIDUAL_SCAN = 200
@@ -1068,7 +1075,8 @@ export class FileShares {
         }
         const by = this.sharerFor(me, s.id, readable)
         if (!by) continue
-        items.push({ linkId: s.id, name: plainLabel(baseName(s.path), 200), sharedBy: by.name, sharedAt: by.at, ...(s.kind === 'folder' ? { kind: 'folder' as const } : {}) })
+        const art = s.kind === 'folder' ? null : artifactAt(this.db, s.path)
+        items.push({ linkId: s.id, name: plainLabel(baseName(s.path), 200), sharedBy: by.name, sharedAt: by.at, ...(s.kind === 'folder' ? { kind: 'folder' as const } : {}), ...(art ? { artifact: art.id } : {}) })
       }
       // every row read and the SQL cap reached: more may follow in this part
       return budget <= 0 && last ? last : null
@@ -1102,7 +1110,9 @@ export class FileShares {
       // "Shared by": the qualifying grant (sharerFor), whether the file opens by a grant or by the folder rules; a grant
       // counts only while the owner can still edit the file
       const g = me && this.ownerStillEdits(o.share, this.rules(), segsOf(o.share.path)) ? this.sharerFor(me, o.share.id, o.by === 'rules') : null
-      return { status: 'open', name: o.name, size: o.size, mime: mimeOf(o.name), sharedBy: g?.name ?? null, ...(g && !g.name ? { formerSharer: true as const } : {}), mine: o.share.owner_id === userId }
+      // an artifact: the link page goes to its viewer (for a grant reader the only way it opens)
+      const art = artifactAt(this.db, o.share.path)
+      return { status: 'open', name: o.name, size: o.size, mime: mimeOf(o.name), sharedBy: g?.name ?? null, ...(g && !g.name ? { formerSharer: true as const } : {}), mine: o.share.owner_id === userId, ...(art ? { artifact: art.id } : {}) }
     }
     const me = this.principal(userId)
     const asked = o.share ? this.db.query("SELECT created_at FROM file_access_requests WHERE share_id = ? AND requester_id = ? AND state = 'pending'").get(o.share.id, userId) as { created_at: string } | null : null
@@ -1342,7 +1352,9 @@ export class FileShares {
     const s = this.liveAt(teamPathOf(input))
     if (!s) return null
     const o = this.open(userId, s.id)
-    return o.kind === 'open' && o.by === 'grant' ? this.resolve(s.path, this.rules()) : null
+    if (o.kind !== 'open' || o.by !== 'grant') return null
+    if (artifactAt(this.db, s.path)) throw artifactViewerOnlyTool(o.name)
+    return this.resolve(s.path, this.rules())
   }
 
   /** The file behind a file link (/f/<id>, any origin) the AI was given, when it opens for `userId` now (by the folder
@@ -1351,7 +1363,9 @@ export class FileShares {
     const id = typeof input === 'string' ? linkIdOf(input) : null
     if (!id) return null
     const o = this.open(userId, id)
-    return o.kind === 'open' ? this.resolve(o.share.path, this.rules()) : null
+    if (o.kind !== 'open') return null
+    if (o.by === 'grant' && artifactAt(this.db, o.share.path)) throw artifactViewerOnlyTool(o.name)
+    return this.resolve(o.share.path, this.rules())
   }
 
   /** The files shared with `userId` by a grant (their own, a group's, or the whole team's) that open for them now and that the folder
