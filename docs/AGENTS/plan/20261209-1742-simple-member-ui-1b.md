@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 17:42
 - Branch: `feat/simple-member-ui-1b`
-- Status: in progress
+- Status: done
 - Where: web (composer, Settings, history list, ⌘K, Files panel, presence), server (the weekly suggestion only). Why:
   Phase 1b of [20261209-0655-simple-member-ui](20261209-0655-simple-member-ui.md) and the decision
   [20261209-simple-member-ui](../../decisions/20261209-simple-member-ui.md) (see docs/REPOSITORY-RULES.md)
@@ -54,4 +54,15 @@ A local UI walk at 1440 and 390 as owner, admin, member and guest.
 
 ## Result
 
-Filled in at the end.
+Built as scoped. Differences from the plan, each to keep something people use or to follow the code as it is:
+
+- Dev environment sites stay the person's own (no admin counterpart exists), in 고급, not in Admin.
+- The phone's 트리나에게 허용한 것 now shows the Auto switch too (it was hidden in the folded phone page), so a member
+  without the AI picker can turn Auto on from a phone.
+- The weekly suggestion's `kind: 'schedule'` stays in the contract; the web app ignores it from an older server.
+- History: the stored sections and view choices stay on the server and in the account's prefs; nothing reads them.
+- Guest invites: owners and admins keep "Invite a guest" in a group chat's people list and a project's members; members
+  no longer see it (the server is unchanged).
+- Room apps: already handled in 1a (#1303), nothing more here.
+- Not in this PR: the docs site pages that still describe Away, the history filter and sections, and "Files you sent"
+  (six languages); the clean-up notice's "See the files you sent." words (it now opens Drive).
