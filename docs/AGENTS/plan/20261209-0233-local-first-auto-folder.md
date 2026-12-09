@@ -33,10 +33,11 @@ In a private desktop chat the owner (Dion) asked "트리숲 소개영상 hyperfr
 
 ### Owner decisions (2026-12-09; decided)
 
-1. No "which folder?" question. Trina makes `~/Trina/<project or chat name>` itself (visible, like Orca's
+1. No "which folder?" question. Trina makes `~/Trina/<project name>` or `~/Trina/Chats/<chat name>` itself (visible, like Orca's
    `~/orca/workspaces`); the person can change or unlink it from the header folder icon (PR #1283).
 2. No cards for work inside that folder. Only out-of-folder work asks, and that card has 항상 허용 (Always allow is
-   final, Rule A).
+   final, Rule A). Exceptions kept: a teammate's changed code (R3.5), runs in 매번 묻기 mode (Q1), and the
+   whole-home-folder walk (Q2).
 3. The folder panel shows the folder name, Open in Finder / Explorer, Change, Unlink; running programs only when
    something runs.
 4. Renders run as background jobs; any stop says why in plain words; a finished render is attached to the chat.
@@ -137,7 +138,8 @@ characters is cut at a word). A chat with no title yet: "Chat <date time>", rena
 R2.3 The app records the folders it made (`terminal.json`, `saved.made`); a name taken by a folder not ours gets
 " (2)"; two people signed in on one computer get their own (`projectKey` gains the person, `terminal.ts:200`).
 R2.4 Never inside a cloud folder (extend `cloudFolder`, `terminal.ts:2216`, for OneDrive on Windows); if `~/Trina`
-itself is a link or a cloud folder, local is off for this computer (R1.1) and the step says so once.
+itself is a link or a cloud folder, the app does not make the folder there and the step says so once; from PR 5,
+local is off for this computer (R1.1).
 R2.5 A renamed project keeps its folder name. Removed from the project or the chat deleted: the sync stops, the files
 stay, and the panel says so once.
 
@@ -145,8 +147,8 @@ stay, and the panel says so once.
 
 R3.1 **Nothing asks inside the folder.** `terminal_files` in a private chat or the person's own project: no card for
 `out` (the sync table C16 applies) or `in`; remove the asks at `terminal.ts:1813`, `:1845` there; the server's checks
-stay. In a synced folder the AI is told not to send files with `terminal_files` (the sync does) and to give the team
-path. Shared chats keep today's once-per-person notice (`server/src/chat/turn.ts:5674`), then nothing per file.
+stay. (Once R4.2 syncs every chat, PR 4 also tells the AI not to send files with `terminal_files` in a synced folder,
+since the sync does, and to give the team path.) Shared chats keep today's once-per-person notice (`server/src/chat/turn.ts:5674`), then nothing per file.
 R3.2 **Outside the folder** a run keeps its card, now with 항상 허용 scoped to that outside folder. The whole-home-folder
 walk keeps its card without Always (Q2).
 R3.3 **The person's own edits are not "received code".** A file this person's own turn changed in this chat with the
@@ -164,7 +166,7 @@ where a server run did not (Q1).
 
 R4.1 **First link of a folder Trina made is silent**: empty → the team's files come down; files only here → sent; both
 → Combine, flagging only the team-only paths that came down. A first link is not refused while the AI's own run works
-in a folder that was empty at the link (`engine.ts:414`).
+in a folder that was empty at the link (`engine.ts:413`).
 R4.2 **Sync moments**: at turn start and before each local run, for **the chat of the call, not the chat on screen**
 (refactor C7: `syncFor` per chat, `projectOf` per team); after each local run a send, and the folder counts as
 "unsent" until it finishes; before a server tool reads or writes the synced folder, the server asks the app to send
@@ -189,7 +191,7 @@ removed. The chip shows nothing to choose before a folder exists.
 R6.1 Renders and builds run as **jobs** by default (`job: true`, 6 h, `tool.ts:58`): the tool description and the
 prompt say so; a command that hits the 120 s limit is rerun as a job.
 R6.2 Every stop shows its reason on the step in plain words: "2분 제한에 걸려 멈췄어요. 백그라운드 작업으로 다시
-시작해요"; "팀 서버의 메모리 한도(3 GB)를 넘어서 멈췄어요"; disk full and the other stops that say only
+시작해요"; "팀 서버의 메모리 한도(<the plan's GB>)를 넘어서 멈췄어요" (Starter 1.5, Team 3, Business 6 GiB); disk full and the other stops that say only
 "Stopped." today (`runner.ts:1302`); a job that hit a blocked site; a job lost to a server restart
 (`server/src/devenv/request-outcome.ts:35`). A stopped answer says who or what stopped it where the server knows
 ("중지를 눌러서", "대화가 삭제되어서", "프로젝트에서 빠져서"). The plan's memory for video is raised (Team 3 GiB is tight
@@ -200,7 +202,7 @@ that answer, the team paths it received in that send inside the chat's folder (c
 never names the app reports). A new step-update path is needed (a finished step is patched once today). One app
 notification when the window is not in front. A server job's end does the same.
 R6.4 Confirm the owner's case before building: on that team server, read-only, the turn's status and stop reason and
-the `dev_env.command` audit row's `result.signal` (`tool.ts:541`).
+the `dev_env.command` audit row's `result.signal` (`tool.ts:418-421`).
 
 ### R7. Laptop closed, offline, app quit
 
@@ -235,10 +237,13 @@ Each PR: plan link, `changes/<topic>.md`, its decision file, version impact (a v
    [20261206-chat-folder-first](../../decisions/20261206-chat-folder-first.md) and the `terminal_files` card rule of
    20261201-terminal-shared-heavy-jobs (change both Status lines). Minor.
 4. **PR 4: one set of files and the finished-run file card** (desktop + server). R3.3, R4.2, R4.4, R6.3. Minor.
-5. **PR 5: this computer first, by rule** (server + desktop). R1 (turn-start call, program check, `box_shell` gate,
+5. **PR 5: this computer first, by rule** (server + desktop). R1, R3.6 (the 자동 모드 offer, Q1) (turn-start call, program check, `box_shell` gate,
    prompt and memory lines, step word). Updates docs/CONNECTIONS.md (the desktop terminal bullet, line 91). Decision
    `<date>-local-first-runs.md`. Minor.
 6. **PR 6: laptop closed, app quit** (desktop + server). R7. Decision `<date>-run-handover.md`. Minor.
+
+R8 (migration) is part of each PR: PR 3 keeps today's questions for folders not in `saved.made`; PR 3, 4, 5 and 6 each
+add their own bridge version and keep the old-app and old-server behaviour.
 
 ## Tests
 
@@ -247,28 +252,35 @@ tests; UI changes in the desktop e2e on macOS, Windows (the Windows QA PC, with 
 
 - PR 1: each stop's words (120 s, memory, disk, blocked site, restart, Stop by me or another member, chat deleted,
   project left), five app languages; a render command becomes a job.
-- PR 2: `desktop/e2e/folder-side-panel.spec.ts` (only name, Open, Change, Unlink; Running only while running; no Claude
-  hint); `tests/unit/e-run-card.test.ts` (card words).
+- PR 2: `desktop/e2e/folder-side-panel.spec.ts` (only name, Open, Change, Unlink; Running only while running; the sync
+  line only when needed; no Claude hint; the chip offers nothing to choose before a folder exists);
+  `tests/unit/e-run-card.test.ts` (run card words and received-code card words).
 - PR 3: `e-run-card.test.ts` (no folder question; names: project, the server's chat name, Korean, device names, 80 and
-  240 characters, " (2)", `~/Trina` as a link, OneDrive, two people); `e-folder-sync*.test.ts` (made folder: no
+  240 characters, " (2)", `~/Trina` as a link, OneDrive, two people; a gone folder made again; "Chat <date time>"
+  renamed once; a renamed project keeps its folder; removed from the project → sync stops, files stay; a folder linked
+  before PR 3 still asks; an old app keeps the folder question); `e-folder-sync*.test.ts` (made folder: no
   question; picked folder still asks; team-only paths flagged; created-file deletes without a card, older ones with;
   `.pfx` never sent, a Keynote `.key` sent); `e-terminal*.test.ts` (no `terminal_files` card; outside card with Always;
   home walk without); `desktop/e2e/terminal-ai.spec.ts` (a new chat's first run: zero cards).
 - PR 4: a chat not on screen syncs; the server reads a file right after a local run; `box_shell` in a no-project chat
-  works in the synced folder; the AI's own `write` then a local run → no card; a stale base and `box_shell` code →
-  card; a 60 s local render after its answer → the step turns done with the mp4 as a file card.
+  works in the synced folder; the AI's own `write` then a local run → no card; a stale base, `box_shell` code and
+  `terminal_files in` → card; a 60 s local render after its answer → the step turns done with the mp4 as a file card.
 - PR 5: each condition of R1.1-R1.4 (phone, Slack, schedule, store build, side chat, reader, GitHub, old app, missing
-  `ffmpeg`, declined run not moved to the server); a queued message in a shared chat never reaches another member's
+  `ffmpeg`, declined run not moved to the server, a run unanswered for 3 minutes moved, a skill's scripts on the
+  server, low disk, a first download over 2 GB); the step word; the first local run in 매번 묻기 offers 자동 모드; a queued message in a shared chat never reaches another member's
   window; prompt and memory lines; Codex and API engines routed the same.
 - PR 6: idle sleep held and released; socket closed mid-render → server goes on with the line and a new file name;
-  heartbeat lost with the socket open; the app returns → run stopped, leftovers moved aside; app quit mid-render.
+  heartbeat lost with the socket open; the app returns → run stopped, leftovers moved aside; a local run that
+  finished first is kept and the server's run cancelled; a run that outlived its answer → the step's line; app quit
+  mid-render; the banner blames the internet only when the person's connection is down.
 - The owner's case end to end: "트리숲 소개영상 hyperframe으로 10초짜리 만들어봐" → one message, zero folder, sync and
   send cards, the mp4 in `~/Trina/Chats/<title>/` and as a file card, no memory about where to run.
 
 ## Open questions
 
-- **Q0. 내 컴퓨터 먼저, 안 되면 팀 서버?** Recommendation: yes (owner decision 5; the server sandbox is capped at Team
-  1.5 CPU / 3 GiB / 2 shared runs and lacks several tools, see the appendix). PR 1 and PR 2 are needed either way.
+- **Q0. 내 컴퓨터 먼저, 안 되면 팀 서버 — 추천: 네.** Owner decision 5 says so; the owner confirms it once more after
+  floating server-only. The server is capped (C9; Team 1.5 CPU / 3 GiB / 2 shared runs) and lacks several tools
+  (appendix). PR 1 and PR 2 are needed either way.
 - **Q1. Run cards in 매번 묻기.** A local run asks where a server run did not. Recommendation: keep the rules; offer
   "자동 모드로 바꿀까요?" at the first local run (the walk never saw that offer: find out why in PR 5).
 - **Q2. The whole-home-folder walk card has no Always.** Recommendation: keep it so (it reads every file the person
