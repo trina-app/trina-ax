@@ -28,7 +28,8 @@
   group: Export, Allowances, Browser, AI apps (Trina AX MCP).
 - **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
   Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 대화방 rail item and phone tab
-  cover both rooms and DMs, and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
+  cover rooms and DMs in this order: a "프로젝트" section of the person's project rooms (each opens the same
+  프로젝트 대화 view as the project page: one place), then general 대화방, then DMs; side 동료 대화 never appear there; and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
   there.
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections

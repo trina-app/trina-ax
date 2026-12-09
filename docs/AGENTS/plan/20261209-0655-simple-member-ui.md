@@ -138,6 +138,17 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
    the person's card instead of the new-DM picker (`SearchDialog.tsx:108-112,122-123`); its Scheduled tab goes
    (Scheduled is in More).
 7. Old addresses keep their routes (`App.tsx:445-455`): `/rooms`, `/rooms/:id`, its threads, `/activity`, `/f/:id`.
+7b. **The 대화방 list while `teamChat = shown`** (the owner, 2026-12-09; as Slack and Google Chat order it): a
+   **"프로젝트"** section first, listing the person's project rooms (each is that project's 프로젝트 대화), then the
+   general 대화방 (channels and group rooms), then DMs. Opening a project room there opens the same view as the
+   project page's 프로젝트 대화 (`/rooms/:id`, lit as Projects): **one place**, never a second copy. Side 동료 대화
+   (Phase 3) never appear in this list. With `hidden`, nothing changes (the rail has no 대화방; project rooms are
+   reached from their project). Today's list already has the section (`nav/RoomsList.tsx:27-33`, `isProjectRoom`) but
+   second: `ROOM_SECTIONS = ['team', 'project', 'dm']`. **What 1a (#1303) must change:** #1303 does not touch
+   `RoomsList.tsx` and does not hide that section when rooms are shown (checked on its head 1036e95017), so the only
+   change is the order, `ROOM_SECTIONS = ['project', 'team', 'dm']` (`RoomsList.tsx:27`, and its comment at `:23`),
+   with the section title "프로젝트" (`rooms.section.project`), the phone's 대화방 tab (the same list) following, and a
+   unit test for the order.
 8. Guests unchanged: a guest's one place is their room or project (`components/GuestView.tsx:151-168`); `teamChat`
    never applies to a guest.
 9. Docs: `docs/CONNECTIONS.md` row "Room apps" (Phase 1a, see below). `changes/simple-member-ui-rooms.md`.
@@ -246,8 +257,8 @@ rooms rail item, when `teamChat = shown`, is **대화방**; a Trina chat stays *
    [20261120-project-is-room](../../decisions/20261120-project-is-room.md)) is shown on the project page as
    **프로젝트 대화**, for general project talk, **people only** (no AI in its mentions, no ✦ side chat entry), and it
    shows **whatever `teamChat` says**. It opens the room page as today (`/rooms/:id`, lit as Projects, its phone
-   back-parent the project). With `teamChat = shown` it is also in the 대화방 rail list's "프로젝트" section as today
-   (`nav/RoomsList.tsx:32-33`). Its notices follow today's project-room rule (Mentions by default:
+   back-parent the project). With `teamChat = shown` it is also the first section, "프로젝트", of the 대화방 list
+   (Phase 1a item 7b), opening the same view. Its notices follow today's project-room rule (Mentions by default:
    [20261130-qa1130-project-room-count](../../decisions/20261130-qa1130-project-room-count.md)), with the badge rule of
    item 2. **Trina does not read it by default**; only a chat's own 동료 대화 is read by default (`room_read` on request
    stays, with its card). Its apps: see the CONNECTIONS row below.
@@ -538,7 +549,8 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 
 - 1a: unit: the one-time `teamChat` default (2 people in a group/channel/DM in 30 days → shown; 1 person, only "Say hi",
   only system/app/AI posts, or only project rooms → hidden; stored once); `RAIL_ITEMS`/tabs per `teamChat`; which item
-  is lit for `/rooms/:id`; back-parents; room tools offered per `teamChat`; e2e: a member's rail and tabs, More, the
+  is lit for `/rooms/:id`; back-parents; with `shown`, the 대화방 list's sections in the order 프로젝트, general, DMs
+  and a project room from there opening the same 프로젝트 대화 view; room tools offered per `teamChat`; e2e: a member's rail and tabs, More, the
   share sheet (project rooms in, general rooms and DMs out), "send to room" offering project rooms only, MemberWelcome,
   Admin › Members' Copy message, PersonCard without Message, ⌘K finding project-room messages but no general room or
   DM and no Scheduled tab, Continue from Claude Code in More; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
