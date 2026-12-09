@@ -1,7 +1,8 @@
 /// <reference path="../../chrome-extension/src/chrome.d.ts" />
 // The first install's one tab (chrome-extension/src/welcome.ts, welcome-tab.ts): someone who adds the extension from
-// the store on its own (the desktop app did not link it) gets one tab with the two ways to use it and one big button
-// for what is on this computer; once, on install only; a link the app makes later shows "Connected" in that same tab.
+// the store on its own (the desktop app did not link it) gets one tab with the two ways to use it, weighed by what is
+// on this computer (the app: two equal buttons; else one big button); once, on install only; a link the app makes
+// later shows "Connected" in that same tab.
 // The real click path in a browser: tests/e2e/chrome-welcome-tab.test.ts.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { CHROME_EXTENSION_IDS, CHROME_NATIVE_HOST } from '@mycel/shared/chrome-native'
@@ -11,8 +12,8 @@ import { parsePick, shouldWelcome, WELCOME_KEY, WELCOME_TAB_KEY, welcomePath, we
 
 const ORIGIN = `chrome-extension://${CHROME_EXTENSION_IDS.dev}/`
 
-describe('which way gets the big button', () => {
-  test('the desktop app on this computer: the team, whatever else is there', () => {
+describe('which screen: the app here, only the connector, or neither', () => {
+  test('the desktop app on this computer: team (both ways as equal buttons), whatever else is there', () => {
     expect(welcomePick('present', 'missing')).toBe('team')
     expect(welcomePick('present', 'present')).toBe('team')
     // there, but too old for this copy (Chrome refuses our id): the app is on this computer all the same
@@ -53,6 +54,9 @@ describe('the words', () => {
   const keys = ['welcomeTitle', 'welcomeTeamBody', 'welcomeLocalBody', 'welcomeAskTitle', 'welcomeAskBody', 'welcomeHaveTeam', 'welcomeNotNow', 'welcomeLater'] as const
   test('every language has them', () => {
     for (const l of LOCALES) for (const k of keys) expect(MESSAGES[l][k].trim().length).toBeGreaterThan(0)
+  })
+  test('with the app here the words name both ways, Claude Code / Codex and the team (two equal buttons)', () => {
+    for (const l of LOCALES) expect(MESSAGES[l].welcomeTeamBody).toMatch(/Claude Code.*Codex/)
   })
   test('plain words: no jargon on the screen people see first', () => {
     for (const k of keys) expect(MESSAGES.en[k]).not.toMatch(/native|helper|extension|messaging|MCP|pair|token|install/i)
