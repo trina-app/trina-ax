@@ -343,6 +343,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own team chat rooms (chat/room-tools.ts): not in a shared, confidential or draft chat (add() above
   // keeps those to their own tools) nor in an approved scheduled template's run (its scope is fixed; it would refuse
   // them anyway)
+  // (while the team hides its general rooms and DMs, the rooms tool lists a project's own rooms only and post_to_room
+  // posts only there: chat/room-tools.ts roomKeep, chat/post-to-room.ts)
   if (!exec.templateRun && !exec.shared) for (const t of roomReadTools(exec)) add(t)
   // a shared chat: the same tools, what a call found behind the read card for anyone here who is not in that room; a
   // project's shared chat reads its own chat room as before, with no card (chat/room-tools.ts sharedRoomTools,

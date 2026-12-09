@@ -80,7 +80,7 @@ const signIn = (role: 'member' | 'admin' | 'owner' | 'guest' = 'member', creator
 
 describe('C: the Projects group of the Chats list', () => {
   const titleOf = (r: Room) => r.name ?? ''
-  test('Pinned › my sections › Channels › Projects › Direct messages; projects by name, numbers by their value', () => {
+  test('Pinned › my sections › Projects › Channels › Direct messages (projects first since 2026-12-09); projects by name, numbers by their value', () => {
     const rooms = [
       plain('ch', { name: 'general' }),
       proj('p10', 'Site 10'), proj('p2', 'Site 2'), proj('pa', 'Atlas'),
@@ -89,8 +89,8 @@ describe('C: the Projects group of the Chats list', () => {
       plain('filed', { name: 'filed', folderId: 's1' }),
     ]
     const s = withKinds(roomsByKind(rooms, titleOf, 'en', [section('s1', 'Mine')]))
-    expect(keys(s)).toEqual(['pinned', 'section:Mine', 'team', 'project', 'dm'])
-    expect(ids(s)).toEqual([['pin'], ['filed'], ['ch'], ['pa', 'p2', 'p10'], ['dm']])
+    expect(keys(s)).toEqual(['pinned', 'section:Mine', 'project', 'team', 'dm'])
+    expect(ids(s)).toEqual([['pin'], ['filed'], ['pa', 'p2', 'p10'], ['ch'], ['dm']])
   })
   test('by the projectRoom flag: a member who cannot open the project (no Room.project) still sees it under Projects', () => {
     const r = proj('p', 'Atlas', { project: undefined })
@@ -100,11 +100,11 @@ describe('C: the Projects group of the Chats list', () => {
   })
   test('a pinned or filed project room stays out of Projects; the header stays while one is filed or pinned', () => {
     let s = withKinds(roomsByKind([proj('p', 'Atlas', { folderId: 's1' })], titleOf, 'en', [section('s1', 'Mine')]))
-    expect(keys(s)).toEqual(['section:Mine', 'team', 'project', 'dm'])
+    expect(keys(s)).toEqual(['section:Mine', 'project', 'team', 'dm'])
     expect(s.find((x) => x.key === 'project')!.rooms).toEqual([])
     expect(s.find((x) => x.folder)!.rooms.map((r) => r.id)).toEqual(['p'])
     s = withKinds(roomsByKind([proj('p', 'Atlas', { pinnedAt: at(0) })], titleOf, 'en'))
-    expect(keys(s)).toEqual(['pinned', 'team', 'project', 'dm'])
+    expect(keys(s)).toEqual(['pinned', 'project', 'team', 'dm'])
     expect(s.find((x) => x.key === 'project')!.rooms).toEqual([])
   })
   test('no project room anywhere: no Projects header (and none before a project room has its first message)', () => {

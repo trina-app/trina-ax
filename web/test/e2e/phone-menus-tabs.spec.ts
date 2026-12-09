@@ -177,7 +177,8 @@ for (const lang of ['ko', 'en'] as const) {
       const sheet = page.getByRole('menu', { name: t['search.types'] })
       await isSheet(sheet)
       // a phone's 대화 type (rooms, people, messages: TC-256) right after 전체
-      await expect(sheet.getByRole('menuitemradio')).toHaveText(['all', 'rooms', 'chats', 'projects', 'files', 'skills', 'scheduled', 'mcp'].map((x) => t[`search.tab.${x}` as keyof typeof t]))
+      // (no 예약 작업 type: scheduled tasks are in 더보기, docs/decisions/20261209-simple-member-ui.md; 전체 still finds them)
+      await expect(sheet.getByRole('menuitemradio')).toHaveText(['all', 'rooms', 'chats', 'projects', 'files', 'skills', 'mcp'].map((x) => t[`search.tab.${x}` as keyof typeof t]))
       await expect(sheet.getByRole('menuitemradio', { checked: true })).toHaveText(t['search.tab.all'])
       await shot(page, `${lang}-search-types`)
       await sheet.getByTestId('search-type-chats').click()

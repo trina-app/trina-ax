@@ -105,6 +105,29 @@ test('the button is under a finished answer only: not while it streams, not afte
   }
 })
 
+test('the team hides its general rooms and DMs: "Send to room" only for someone in a project room, and it lists project rooms only', async () => {
+  const hidden = { user: { id: ME.id, name: ME.name, role: 'member' }, team: { name: 'Acme', teamChat: 'hidden' } } as unknown as Me
+  const projectRoom = room({ kind: 'group', name: 'Launch', projectRoom: true, activityAt: at(1) } as never)
+  const answer = () => mount(<MemoryRouter><AssistantMessage m={msg({ role: 'assistant', content: 'done answer', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} shareable /></MemoryRouter>)
+  useSession.setState({ status: { kind: 'signed-in', me: hidden } })
+  try {
+    // no project room of mine: nowhere to send it
+    useRooms.setState({ rooms: [team, dm], loaded: true })
+    let m = await answer()
+    try { expect(m.find('share-to-room')).toBeNull() } finally { await m.unmount() }
+    // a project room: the button, and the picker lists it alone
+    useRooms.setState({ rooms: [team, dm, projectRoom], loaded: true })
+    m = await answer()
+    try {
+      await m.click('share-to-room')
+      const option = await m.until(() => m.find('share-room-option'), 'the picker')
+      // the first and only row is the project's room: the general room and the DM are not offered
+      expect(option.getAttribute('data-room-id')).toBe(projectRoom.id)
+      expect(m.get('share-room-list').textContent).not.toContain('Marketing')
+    } finally { await m.unmount() }
+  } finally { signIn() }
+})
+
 test('the picker lists my rooms like the "#" list (a 1:1 chat as "<name> · 1:1"), filters as I type; arrows and Enter pick', async () => {
   serve()
   useRooms.setState({ rooms: [team, dm, group, everyone], loaded: true })
