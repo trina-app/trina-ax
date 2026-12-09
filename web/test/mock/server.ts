@@ -1684,7 +1684,19 @@ export class MockServer {
     const text = JSON.stringify(full)
     this.buffer.push({ seq: full.seq, text })
     if (this.buffer.length > 5000) this.buffer.shift()
-    for (const ws of this.sockets) ws.send(text)
+    for (const ws of this.sockets) {
+      const own = this.withLevel(full, ws.data.user)
+      ws.send(own === full ? text : JSON.stringify(own))
+    }
+  }
+  /** A shared chat in an event, as this person sees it: with their notice level and where it comes from (the server's
+   * per-viewer chat, server/src/chat/shared.ts) */
+  withLevel<E extends { type: string; data?: unknown }>(ev: E, userId: string): E {
+    const d = ev.data as { chat?: Chat } | undefined
+    if (ev.type !== 'chat.updated' || !d?.chat?.shared) return ev
+    const own = this.notifyLevels.get(`${userId}:${d.chat.id}`)
+    const level = own ?? (d.chat.projectId ? 'mentions' : 'all')
+    return { ...ev, data: { ...d, chat: { ...d.chat, notifyLevel: level, notifyLevelSource: own ? 'own' : 'kind_default', muted: level === 'off' ? true : undefined } } }
   }
 
   // ---------------- 팀장 넘기기 ----------------
@@ -3706,7 +3718,7 @@ export class MockServer {
       const level = this.notifyLevels.get(key) ?? (chat.projectId ? 'mentions' : 'all')
       // the chat as this person sees it (its shared layer's view), with the level
       const seen = (await this.handlers.getChat!({ ...c, params: { id: chat.id } })) as Chat
-      return { ...seen, notifyLevel: level, muted: level === 'off' ? (true as const) : undefined }
+      return { ...seen, notifyLevel: level, notifyLevelSource: this.notifyLevels.has(key) ? ('own' as const) : ('kind_default' as const), muted: level === 'off' ? (true as const) : undefined }
     },
     markChatThreadRead: (c) => {
       const { m } = this.threadRoot(c.params.id!, c.params.messageId!)
@@ -7787,7 +7799,7 @@ export class MockServer {
     q.since = Date.now()
     this.queueSending = true
     try {
-      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
+      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}), ...(take.find((i) => i.replyTo)?.replyTo ? { replyTo: take.find((i) => i.replyTo)!.replyTo } : {}), ...(take.some((i) => i.mentions?.length) ? { mentions: [...new Set(take.flatMap((i) => i.mentions ?? []))] } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
       // like the server (runtime.ts): the question and its answer to my windows, which did not send it themselves
       if (out.body.userMessage) this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.userMessage } })
       this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.assistantMessage } })
@@ -7838,7 +7850,7 @@ export class MockServer {
       if (q.items.length >= (b.upload ? 50 : 10)) fail('conflict', 409, 'too many waiting', undefined, { reason: 'queue_full' })
       const attachments = (b.attachmentIds ?? []).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       if (!q.items.length) q.since = Date.now()
-      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}) })
+      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}), ...(b.replyTo ? { replyTo: b.replyTo } : {}), ...(b.mentions?.length ? { mentions: b.mentions } : {}) })
     }
     h.listQueued = (c) => { chatOf(c.params.id!); return this.queueView(c.params.id!, c.user.id) }
     h.addQueued = (c) => {
@@ -8362,6 +8374,27 @@ export class MockServer {
   chatFileHidden = new Map<string, Set<string>>()
   chatFileProject = new Set<string>()
   readonly chatFileVersionsInstalled = this.installChatFileVersions()
+  /** last, over every layer's GET /api/chats/:id: a shared chat with my notice level and where it comes from (mine once
+   * I chose one, else the chat's kind; server/src/chat/message-notices.ts) */
+  readonly notifyLevelsInstalled = (() => {
+    const h = this.handlers
+    // every chat in an answer (one chat, a page, the Trina list's groups): a shared one with my level
+    const walk = (x: unknown, uid: string): unknown => {
+      if (Array.isArray(x)) return x.map((y) => walk(y, uid))
+      if (!x || typeof x !== 'object') return x
+      const o = x as Record<string, unknown>
+      if (typeof o.runState === 'string' && o.shared) return this.withLevel({ type: 'chat.updated', data: { chat: o as unknown as Chat } }, uid).data.chat
+      return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v, uid)]))
+    }
+    for (const name of ['getChat', 'listChats', 'listChatGroups'] as const) {
+      const base = h[name]!
+      h[name] = (c) => {
+        const out = base(c)
+        return out instanceof Promise ? out.then((x) => walk(x, c.user.id)) : walk(out, c.user.id)
+      }
+    }
+    return true
+  })()
   private installChatFileVersions() {
     const h = this.handlers
     const TEXT = /\.(md|markdown|txt|csv|html?|json)$/i
@@ -10028,8 +10061,9 @@ export class MockServer {
   /** One event per window, each made for that window's person (null: none for them); seq goes on as for any event. */
   sharedSend(make: (userId: string) => ServerEventInput | null) {
     for (const ws of this.sockets) {
-      const ev = make(ws.data.user)
-      if (!ev) continue
+      const made = make(ws.data.user)
+      if (!made) continue
+      const ev = this.withLevel(made, ws.data.user)
       const full = { ...ev, seq: ++this.seq, at: Date.now() }
       ServerEvent.parse(full)
       ws.send(JSON.stringify(full))
@@ -10230,10 +10264,7 @@ export class MockServer {
     over('getChat', (c, base) => {
       const x = base(c) as Chat
       if (othersPrivate(x.id, c.user)) fail('not_found', 404)
-      const out = this.sharedChats.has(x.id) ? view(x, c.user) : x
-      // my notice level, once I chose one (setChatNotifyLevel)
-      const level = out && this.notifyLevels.get(`${c.user.id}:${x.id}`)
-      return level ? { ...out, notifyLevel: level, muted: level === 'off' ? (true as const) : undefined } : out
+      return this.sharedChats.has(x.id) ? view(x, c.user) : x
     })
     // a fork is told to my windows only (routes/chats.ts forkChat: publishChat 'created')
     over('forkChat', (c, base) => {

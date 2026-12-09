@@ -10,7 +10,7 @@
 // conversation that went on by itself.
 import type { Provenance } from '../lib/provenance'
 import { create } from 'zustand'
-import { IsoTime, QUEUE_ITEMS_MAX, uuidv7, type AddQueuedBody, type Attachment, type ChatQueue, type QueuedMessage } from '@mycel/shared/api'
+import { IsoTime, QUEUE_ITEMS_MAX, uuidv7, type AddQueuedBody, type Attachment, type ChatQueue, type QueuedMessage, type ReplyTo } from '@mycel/shared/api'
 import { api, API, ApiError, isApiError } from '../lib/api'
 import { parseQueue, QUEUE_KEY_PREFIX, queueKey, type StoredQueued } from '../lib/sendQueue'
 import { t } from '../i18n'
@@ -24,7 +24,9 @@ export class QueueFull extends Error {
   }
 }
 
-export interface NewQueued { content: string; attachments: Attachment[]; author: { id: string; name: string }; lead?: string; provenance: Provenance }
+/** `replyTo` / `mentions`: a group chat's quote (답장) and the people it mentions, kept with the waiting message and sent
+ * with it (AddQueuedBody, Phase 3a) */
+export interface NewQueued { content: string; attachments: Attachment[]; author: { id: string; name: string }; lead?: string; provenance: Provenance; replyTo?: ReplyTo; mentions?: string[] }
 
 interface SendQueueState {
   userId: string | null
@@ -177,7 +179,8 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
 
   function newItem(m: NewQueued, chatId: string): LocalItem {
     const id = uuidv7()
-    const item: QueuedMessage = { id, content: m.content, attachments: m.attachments, createdAt: new Date().toISOString(), ...(m.lead ? { lead: m.lead } : {}), ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}) }
+    const said = { ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.mentions?.length ? { mentions: m.mentions } : {}) }
+    const item: QueuedMessage = { id, content: m.content, attachments: m.attachments, createdAt: new Date().toISOString(), ...(m.lead ? { lead: m.lead } : {}), ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}), ...said }
     const after = seenEnd(chatId)
     const body: AddQueuedBody = {
       id,
@@ -186,6 +189,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       ...(m.lead ? { lead: m.lead } : {}),
       ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}),
       ...(after ? { after } : {}),
+      ...said,
       timeZone: turnTimeZone(),
     }
     return { item, body, state: 'posting' }

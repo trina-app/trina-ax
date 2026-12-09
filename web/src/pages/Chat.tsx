@@ -457,6 +457,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
   const myNewestPeople = groupView ? myLatestPeople(peopleView.items, me.user.id) : null
   const dirById = usePeople((s) => s.byId)
+  /** a waiting reply's quote, from what this page holds (the conversation or the people messages) */
+  const queuedQuote = (r: { kind: 'message' | 'people'; id: string }): ReplyQuote | null => {
+    if (r.kind === 'people') { const p = peopleView.items.find((x) => x.id === r.id); return p ? (p.deleted ? { kind: 'people', id: p.id, author: p.author, text: '', deleted: true } : quoteOfPeople(p)) : null }
+    const m = messages.find((x) => x.id === r.id)
+    return m ? quoteOfMessage(m) : null
+  }
   const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: dirById[id]?.name ?? audience.find((p) => p.id === id)?.name ?? (id === me.user.id ? me.user.name : '') })).filter((x) => x.name)
 
   // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place) for a moment, once it is read; gone (or
@@ -641,25 +647,25 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     stick.current = true
     setBranchNote(false)
     const author = { id: me.user.id, name: me.user.name }
-    // a group chat's quote and mentions for this send (a message that has to wait in the queue goes without them: the
-    // queue keeps text and files only)
+    // a group chat's quote and mentions for this send; a message that has to wait keeps them in the queue (AddQueuedBody)
     const extra = takeExtra()
+    const said = { ...(extra.replyTo ? { replyTo: extra.replyTo } : {}), ...(extra.mentions?.length ? { mentions: extra.mentions } : {}) }
     const queue = useSendQueue.getState()
     const waiting = queue.queues[chatId]
     // an answer is running (or messages already wait): this one waits too and goes when the answer is done. A shared
     // chat: also while someone else's question is answered, or someone else's messages wait (theirs go first)
     if (busy || waiting?.items.length || (shared && (othersTurn || shared.waiting))) {
       // nothing runs, but earlier messages were paused (stopped / failed answer): sending now takes them along, in order
-      if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author, provenance })
+      if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author, provenance, ...said })
       // my answer waits on a card of its own (a check only its buttons answer): typing instead is a "no", as in Claude
       // Code. The send reaches the server, which ends that wait (409, ChatRuntime.askerTyped); the message then waits
       // under the answer like any other and goes as soon as it ended
       if (busy && !othersTurn && !waiting?.items.length && choiceWaiting(useChats.getState().requests, chatId)) {
-        await send({ chatId, content: text, provenance, attachments, author, ...extra, onConflict: () => waitBehind(text, attachments, author, provenance) })
+        await send({ chatId, content: text, provenance, attachments, author, ...extra, onConflict: () => waitBehind(text, attachments, author, provenance, said) })
         return
       }
       try {
-        queue.enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
+        queue.enqueue(me.user.id, chatId, { content: text, attachments, author, provenance, ...said })
       } catch (e) {
         if (e instanceof QueueFull) throw new Error(t('outbox.full'))
         throw e
@@ -671,12 +677,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     // an answer began a moment ago that this window has not heard of yet (a card pressed in another window or on the
     // phone: docs/decisions/20261128-stale-approval-cards.md "The race"): the server turns the message away (409) and it
     // waits under that answer like any message sent during one, never "not sent"
-    await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance) })
+    await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance, said) })
   }
   /** a message the server turned away because an answer runs: it waits and goes when that answer is done */
-  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance) => {
+  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance, said: { replyTo?: ReplyTo; mentions?: string[] } = {}) => {
     try {
-      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
+      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance, ...said })
       announce(t('outbox.waitingOne'))
     } catch {
       // too many waiting already: the text goes back into the box, with the reason
@@ -702,7 +708,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       // (no reason: my own answer began a moment ago in another window, a card pressed there; it waits the same way)
       if (reason === 'shared_chat_busy' || reason === 'shared_chat_next' || !reason) {
         try {
-          useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
+          useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance, ...(extra.replyTo ? { replyTo: extra.replyTo } : {}), ...(extra.mentions?.length ? { mentions: extra.mentions } : {}) })
           announce(t('outbox.waitingOne'))
           void api.call(API.getChat, { params: { id: chatId } }).then((c) => { setChat(c); upsertChat(c) }, () => {})
           return null
@@ -1128,7 +1134,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           </ImageGroup>
           </ChatLinks.Provider>
           </BoxAnswers.Provider>
-          {!chat?.deletedAt && <QueuedMessages chatId={chatId} onFocusComposer={() => composer.current?.focus()} shared={shared && !readOnly ? { audience: shared.audience, kind: shared.kind, othersWaiting: shared.waiting ?? 0, group: groupView } : undefined} />}
+          {!chat?.deletedAt && <QueuedMessages chatId={chatId} onFocusComposer={() => composer.current?.focus()} shared={shared && !readOnly ? { audience: shared.audience, kind: shared.kind, othersWaiting: shared.waiting ?? 0, group: groupView, quoteOf: queuedQuote, mentionedOf, meId: me.user.id } : undefined} />}
         </div>
       </div>
       {/* a group chat: "Trina answered ↑" (her answer ended out of sight), "Back to latest" (after a tap on a quote) */}

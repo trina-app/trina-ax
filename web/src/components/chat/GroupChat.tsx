@@ -296,13 +296,17 @@ export function MoreMenu({ actions, testId }: { actions: readonly MessageAction[
 }
 
 /** My notice level for a shared chat (the 대화방 rooms' rules: all, mentions, off), opened from the chat's title menu
- * (`openRequest`), with no button of its own. The server answers with the chat as it is now. */
+ * (`openRequest`), with no button of its own. As the room's bell (RoomNotifyMenu): 기본값 first, ticked while the level
+ * is not my own choice (Chat.notifyLevelSource), with the level it gives now; then my own choices. An older server
+ * (no source): the three levels, the one in force ticked. The server answers with the chat as it is now. */
 export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat: Chat; openRequest: number; onShown: (c: Chat) => void; focusBack?: () => void }) {
   const t = useT()
   const locale = useLocale()
-  const now = chat.notifyLevel ?? (chat.muted ? 'off' : chat.projectId ? 'mentions' : 'all')
-  const choose = async (level: ChatNotifyLevel) => {
-    if (level === now) return
+  const now = chatLevel(chat)
+  const source = chat.notifyLevelSource
+  const own = source ? (source === 'own' ? now : null) : now
+  const choose = async (level: ChatNotifyLevel | null) => {
+    if (level === own) return
     try {
       const c = await api.call(API.setChatNotifyLevel, { params: { id: chat.id }, body: { level } })
       useChats.getState().upsertChat(c)
@@ -311,6 +315,7 @@ export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     }
   }
+  const word = (l: ChatNotifyLevel) => t(`rooms.notify.${l}`)
   return (
     <MenuButton
       label={t('rooms.menu.notify')}
@@ -321,7 +326,11 @@ export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat
       openRequest={openRequest}
       focusBack={focusBack}
       testId="chat-notify-menu"
-      items={(['all', 'mentions', 'off'] as const).map((l) => ({ label: t(`rooms.notify.${l}`), checked: now === l, onSelect: () => void choose(l), testId: `chat-notify-${l}` }))}
+      items={[
+        // (what the default gives is known only while it is in force: the server tells the level, not the default)
+        ...(source ? [{ label: t('rooms.notify.default'), ...(own === null ? { hint: `· ${word(now)}` } : {}), checked: own === null, onSelect: () => void choose(null), testId: 'chat-notify-default' }] : []),
+        ...(['all', 'mentions', 'off'] as const).map((l) => ({ label: word(l), checked: own === l, onSelect: () => void choose(l), testId: `chat-notify-${l}` })),
+      ]}
     />
   )
 }
