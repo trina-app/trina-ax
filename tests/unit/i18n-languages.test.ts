@@ -267,6 +267,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/artifacts/templates/kit.ts': { why: 'the slide templates\' fixed words (목차, 핵심, 대외비, the status words), ko next to en', also: /^\s*ko: \{ agenda: / },
   'server/src/artifacts/templates/s1.ts': { why: 'the template\'s name in the catalogue (ko next to en/ja/zh/es/id)' },
   'server/src/artifacts/templates/s3.ts': { why: 'the template\'s name in the catalogue (ko next to en/ja/zh/es/id), and the Korean status words in a problem the AI reads (not screen text)', also: /no status in the table: / },
+  'server/src/artifacts/tool.ts': { why: 'the person\'s own Korean words the artifact_doc tool text quotes for the AI ("템플릿 없이", a named template), and the free-form option\'s example label (not screen text)', also: /^\s*'Which template: / },
   'server/src/artifacts/templates/table.ts': { why: 'the Korean status words a status cell may hold (정상, 주의, 지연, 완료) and the Korean units a number cell may end with (patterns the layout matches, not screen text)', also: /^\s*'(on-track|at-risk|late|done)': |^const isNumeric = / },
   'server/src/intro-deck/spec.ts': { why: 'the Korean superlatives a deck may use only when its sources do (a word list the check matches, not screen text), and the notes\' source label', also: /^export const SUPERLATIVES = / },
   'server/src/skills/share.ts': { why: '내 스킬 가져오기: the judge and merge chats\' titles and requests, refusals, the notice and the team rule\'s file name (ko next to en/id/ja/es)' },

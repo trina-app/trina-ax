@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 19:56
 - Branch: `feat/artifacts-template-picker`
-- Status: in progress
+- Status: done
 - Where: server (ask_user, artifact_doc text), shared (AskUserRequest), web (AskCard). Why: artifacts PR 11 (docs/design/artifacts.md §10.2, §11)
 - Version impact: minor, a new card in chat (a feature, no breaking change)
 
@@ -37,7 +37,7 @@ Out: the composer "+" entry (skipped unless trivial), team templates, D1/B1 prev
 
 ## Decisions
 
-`docs/decisions/20261210-artifacts-template-picker.md`: the picker is ask_user with template cards, not a new kind.
+`docs/decisions/20261209-artifacts-template-picker.md`: the picker is ask_user with template cards, not a new kind.
 
 ## Risks
 
@@ -49,4 +49,8 @@ No routes, no migration. The AI could ask with template ids when one template fi
 
 ## Result
 
-(at the end)
+Built as planned: ask_user with template cards (`AskUserRequest.templates`, `artifacts/catalogue.ts templatePicker`),
+the `artifact_doc` rule, `TemplatePicker.tsx` in AskCard, static S1/S3 previews from
+`scripts/artifacts/template-previews.ts`, six locales, unit, web unit and e2e tests, prompt pins re-recorded (only the
+new rule). The composer "+" entry was skipped (not small: the composer cannot raise a card without a turn). The Korean
+words quoted in the tool text are listed in `tests/unit/i18n-languages.test.ts`.

@@ -51,6 +51,7 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
+import { templatePicker } from '../artifacts/catalogue'
 import { askShownAnswer, cardAnswerLine } from './ask-record'
 import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
@@ -1890,10 +1891,13 @@ function bTools(exec: TurnExec): Tool[] {
         // (and an option that points at a thread: by who started it and its first words, QA TC-4054)
         const words = (o: { label: string; value: string }[]) => threadOptionWords(rt.db, optionWords(rt.db, o, L, spec.userId), threadLook(rt.ctx, spec.userId))
         const one = askOne(a.data)
+        // which artifact template (docs/decisions/20261209-artifacts-template-picker.md): options that are template ids
+        // get each template's card and "템플릿 없이" last; the card is still this question and its answer an option value
+        const picker = !one.questions && !one.multiple ? templatePicker(one.options, L, tr('templateFree', L)) : null
         const request: TurnRequest = {
           kind: 'ask_user', requestId: uuidv7(), question: one.question,
-          ...(one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),
-          ...(one.allowText !== undefined ? { allowText: one.allowText } : {}),
+          ...(picker ? { options: picker.options, templates: picker.templates, allowText: false } : one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),
+          ...(one.allowText !== undefined && !picker ? { allowText: one.allowText } : {}),
           // several questions on one card (docs/decisions/20261202-ask-several-questions.md): each with its own options
           ...(one.questions ? { questions: one.questions.map((q) => ({ ...q, ...(q.options ? { options: words(q.options) } : {}) })), ...(one.intro ? { intro: one.intro } : {}) } : {}),
           expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),

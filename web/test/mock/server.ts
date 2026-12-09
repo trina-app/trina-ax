@@ -2839,6 +2839,31 @@ export class MockServer {
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       return
     }
+    if (/^\/tpick\b/.test(prompt)) {
+      // like ask_user with template ids (server/src/chat/tools.ts, artifacts/catalogue.ts templatePicker): the template
+      // picker; a template's pick goes on as "/tdeck" (the deck from that template), "템플릿 없이" as a plain answer
+      const title = prompt.replace(/^\/tpick\s*/, '').trim() || '주간 영업 보고'
+      const requestId = 'tp1', turnId = assistant.turnId!
+      const request: TurnRequest = {
+        kind: 'ask_user', requestId, question: '보고·발표와 주간 보고 둘 다 맞아요. 어떤 템플릿으로 만들까요?', allowText: false,
+        options: [{ label: '보고·발표', value: 'S1' }, { label: '주간 보고', value: 'S3' }, { label: '템플릿 없이 (자유 형식)', value: 'free' }],
+        templates: [
+          { id: 'S1', kind: 'slides', name: '보고·발표', layouts: ['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing'] },
+          { id: 'S3', kind: 'slides', name: '주간 보고', layouts: ['cover', 'update', 'status', 'timeline', 'closing'] },
+        ],
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
+      this.openAsks.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      if (answer === 'S1' || answer === 'S3') prompt = `/tdeck ${title}`
+      else {
+        const said = answer === 'free' ? '템플릿 없이 자유 형식으로 만들게요.' : '알겠어요.'
+        assistant.content += said
+        pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: said } })
+      }
+    }
     if (/^\/tdeck\b/.test(prompt)) {
       // like the artifact_doc tool (server/src/artifacts/tool.ts): a deck from a template saved in My files › Artifacts,
       // three slides; a second "/tdeck" in the same chat saves version 2 of it
