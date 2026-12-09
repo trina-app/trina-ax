@@ -34,6 +34,8 @@ let ud: string
 let browser: ChildProcess | undefined
 let env: Record<string, string>
 let server: ReturnType<typeof Bun.serve>
+/** what the test pages said they received (each page posts its own hashes) */
+const received: string[] = []
 const BYTES = randomBytes(2_500_000)
 const SHA = createHash('sha256').update(BYTES).digest('hex')
 
@@ -114,6 +116,7 @@ async function show(files) {
     out.push('got ' + f.name + ' ' + f.size + ' ' + [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''))
   }
   document.getElementById('out').textContent = out.join(' | ')
+  fetch('/received', { method: 'POST', body: out.join(' | ') })
 }
 </script>`
 const PAGES: Record<string, string> = {
@@ -133,7 +136,7 @@ beforeAll(async () => {
   const r = spawnSync('/bin/sh', [path.join(LOCAL, 'install.sh'), '--dev', '--profiles=none'], { env, encoding: 'utf8', timeout: 120_000 })
   console.log(r.stdout, r.stderr)
   expect(r.status).toBe(0)
-  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => { const body = PAGES[new URL(req.url).pathname]; return body ? new Response(body, { headers: { 'content-type': 'text/html' } }) : new Response('not here', { status: 404 }) } })
+  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async (req) => { if (req.method === 'POST' && new URL(req.url).pathname === '/received') { received.push(await req.text()); return new Response('ok') } const body = PAGES[new URL(req.url).pathname]; return body ? new Response(body, { headers: { 'content-type': 'text/html' } }) : new Response('not here', { status: 404 }) } })
   browser = spawn(CHROME, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--enable-unsafe-extension-debugging', ...(BY_FLAG ? [`--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`] : []), ...(ROOT_USER ? ['--no-sandbox'] : []), '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', (process.env.UPLOAD_E2E_ONSCREEN ? '--window-position=40,40' : '--window-position=-3000,-3000'), '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: { ...process.env, MYCEL_CHROME_DATA_DIRS: env.MYCEL_CHROME_DATA_DIRS!, MYCEL_CHROME_BINARIES: env.MYCEL_CHROME_BINARIES! } })
   await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
   const ver = (await (await fetch(`${devtools()}/json/version`)).json()) as { webSocketDebuggerUrl: string }
@@ -212,3 +215,55 @@ test.skipIf(!ready)('an MCP session attaches ~/Downloads/quote.pdf (2.5 MB, seve
     s.close()
   }
 })
+
+const CLAUDE = [path.join(os.homedir(), '.local', 'bin', 'claude'), '/opt/homebrew/bin/claude'].find((f) => fs.existsSync(f))
+/** a small real PDF */
+function pdf(text: string): Buffer {
+  const body = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${body.length} >>\nstream\n${body}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+  let out = '%PDF-1.4\n'
+  const at: number[] = []
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n` })
+  const xref = out.length
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(out)
+}
+
+// Opt-in (a real AI turn on this Mac's own Claude sign-in): UPLOAD_E2E_CLAUDE=1. The MCP is given with --mcp-config
+// --strict-mcp-config: no setting of the real Claude Code changes.
+test.skipIf(!ready || !CLAUDE || process.env.UPLOAD_E2E_CLAUDE !== '1')('claude -p attaches a PDF of this computer to a page when asked in plain words', async () => {
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tcu-cwd-')))
+  const file = path.join(work, 'invoice-2026-12.pdf')
+  const bytes = pdf('Invoice 2026-12 for ACME Example')
+  fs.writeFileSync(file, bytes)
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const cfg = path.join(work, 'mcp.json')
+  fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { 'trina-chrome': { command: program(), args: ['mcp'], env } } }))
+  const url = `http://localhost:${server.port}/input?from=claude`
+  const prompt = `In my Chrome, open ${url} and attach the PDF ${file} to the quote file field on that page. Don't submit anything. Then tell me what the page says it received.`
+  console.log('PROMPT:', prompt)
+  const stop = { done: false }
+  answerAsks(stop)
+  const p = spawn(CLAUDE!, ['-p', prompt, '--mcp-config', cfg, '--strict-mcp-config', '--dangerously-skip-permissions', '--model', 'sonnet', '--verbose', '--output-format', 'stream-json'], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  p.stdout!.on('data', (c) => (out += c))
+  p.stderr!.on('data', (c) => (out += c))
+  const code = await new Promise((res) => p.on('exit', res))
+  stop.done = true
+  for (const l of out.split('\n')) {
+    try {
+      const m = JSON.parse(l)
+      for (const c of m.message?.content ?? []) {
+        if (c.type === 'tool_use') console.log('TOOL', c.name, JSON.stringify(c.input).slice(0, 300))
+        else if (c.type === 'tool_result') console.log('  ->', JSON.stringify(c.content).slice(0, 300))
+      }
+      if (m.type === 'result') console.log('RESULT:', m.result)
+    } catch { if (l.trim()) console.log(l.slice(0, 300)) }
+  }
+  expect(code).toBe(0)
+  expect(out).toContain('file_upload')
+  // the page itself got the exact file: what the page posted, not the AI's answer (its window closed with the session)
+  console.log('PAGE:', received.at(-1))
+  expect(received).toContain(`got invoice-2026-12.pdf ${bytes.length} ${sha}`)
+  fs.rmSync(work, { recursive: true, force: true })
+}, 600_000)
