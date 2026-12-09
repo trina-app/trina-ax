@@ -70,21 +70,23 @@ export interface PrintOptions {
 }
 
 /** The renderer seam of documents and dashboards (§8): they are not drawn as slides but as pages of their own: a
- * document flows over A4 pages (the HTML is printed by the server's headless browser with Paged.js for page boxes, the
- * running header and footer, page numbers and the contents' page numbers, and written as DOCX), a dashboard is one
- * page laid out by its template (artifacts PR 10: on the engine's display list, so its PDF is typst's). Every string is
- * escaped by the renderer, as the engine's html.ts does. PR 9 (exports) picks the PDF path a template has. */
+ * document flows over A4 pages, a dashboard is one page laid out by its template (on the engine's display list). The
+ * preview is static HTML; the PDF is typst's (no browser, no script). Every string is escaped by the renderer, as the
+ * engine's html.ts and typst.ts do. */
 export interface PrintRenderer<C extends ArtifactContent = ArtifactContent> {
-  /** the preview: static HTML, no script (A4 sheets for a document, the one page for a dashboard) */
+  /** the page as static HTML (no script), A4 for documents, a 12-column grid for dashboards */
   html(content: C, o: PrintOptions): string
   /** what the layout could not place, with exact paths (validate.ts's fit step; empty: all placed) */
-  problems(content: C, o?: { tokens?: BrandTokens; title?: string }): LayoutProblem[]
-  /** the PDF as a page for the headless browser's print (documents: with Paged.js, which needs scripts on) */
-  printHtml?(content: C, o: PrintOptions): string
-  /** the PDF as typst source and its files (a dashboard: its display list, as the slides' PDF) */
+  problems?(content: C, o?: { tokens?: BrandTokens; title?: string }): LayoutProblem[]
+  /** the PDF as typst source and its files, compiled by the caller in its isolation */
   typst?(content: C, o: PrintOptions): TypstDoc
-  /** a Word file (documents); `created` fixes the file's dates so the same content gives the same file */
-  docx?(content: C, o: PrintOptions & { created?: string }): Promise<Uint8Array>
+}
+
+/** A document template's Word writer (docs/design/artifacts.md §8: `docx`, D1 brings the first): the .docx bytes of
+ * checked content. Offered as a download (artifacts/export.ts) only for a template that has one. `created`: the
+ * version's date, written as the file's dates (absent: a fixed date, so the same content gives the same file). */
+export interface DocxWriter<C extends ArtifactContent = ArtifactContent> {
+  docx(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read: (src: string) => Uint8Array | null; created?: string }): Uint8Array | Promise<Uint8Array>
 }
 
 /** A template (§3.3): what the `templates` action lists (name, layouts with their slots and limits, order) and how it
@@ -108,6 +110,8 @@ export interface ArtifactTemplate {
   engine?: EngineTemplate<SlidesContent, Rendered>
   /** documents and dashboards only */
   print?: PrintRenderer
+  /** documents only: the Word download (none: no Word download) */
+  word?: DocxWriter
 }
 
 // ── content ────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,14 +1,14 @@
-// Screenshots of the report (D1) and dashboard (B1) templates for a visual review (artifacts PR 10): the HTML previews,
-// every PDF page (D1: the print page with Paged.js, printed by a headless Chromium as the server's print will; B1:
-// typst) and the Word file through LibreOffice when it is installed. Sample content and brand are made up
-// (tests/lib/artifact-d1b1-fixtures.ts).
+// Screenshots of the report (D1) and dashboard (B1) templates for a visual review (artifacts PR 10): the HTML previews
+// (a headless Chromium), every PDF page (both from typst, as the export compiles them) and the Word file through
+// LibreOffice when it is installed (LO_DOCKER=<container> renders in a container instead, e.g. one with Noto CJK).
+// Sample content and brand are made up (tests/lib/artifact-d1b1-fixtures.ts).
 //   CHROME=<chrome binary> bun tests/demo/artifacts-d1b1-shots.ts [out folder, default /tmp/artifacts-d1b1]
-// Needs typst and pdftoppm on the PATH; soffice is optional. CHROME is optional (Playwright's own Chromium otherwise).
+// Needs typst and pdftoppm on the PATH. CHROME is optional (Playwright's own Chromium otherwise).
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from '@playwright/test'
-import { D1_PRINT } from '../../server/src/artifacts/templates/d1'
+import { D1_PRINT, D1_WORD } from '../../server/src/artifacts/templates/d1'
 import { B1_PRINT } from '../../server/src/artifacts/templates/b1'
 import { b1Board, d1Doc } from '../lib/artifact-d1b1-fixtures'
 import { LOGO_PATH, logoPng, tokensOf } from '../lib/artifact-s1s3-fixtures'
@@ -22,6 +22,26 @@ const logo = logoPng()
 const read = (s: string) => (s === LOGO_PATH ? logo : null)
 const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] })
 const pages = (pdf: string, prefix: string, dpi = 90) => run('pdftoppm', ['-png', '-r', String(dpi), pdf, path.join(OUT, prefix)])
+/** typst source and files into a folder, compiled with the bundled Pretendard */
+function typst(doc: { source: string; files: [string, Uint8Array][] }, dir: string, pdf: string) {
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'main.typ'), doc.source)
+  for (const [n, b] of doc.files) fs.writeFileSync(path.join(dir, n), b)
+  run('typst', ['compile', '--font-path', fonts, path.join(dir, 'main.typ'), pdf])
+}
+/** the Word file as a PDF: LibreOffice here, or in the container LO_DOCKER names */
+function wordPdf(docx: string): string {
+  const outDir = path.join(OUT, 'docx-pdf')
+  fs.mkdirSync(outDir, { recursive: true })
+  const box = process.env.LO_DOCKER
+  if (box) {
+    run('docker', ['exec', box, 'mkdir', '-p', '/w/out'])
+    run('docker', ['cp', docx, `${box}:/w/`])
+    run('docker', ['exec', box, 'soffice', '--headless', '--convert-to', 'pdf', '--outdir', '/w/out', `/w/${path.basename(docx)}`])
+    run('docker', ['cp', `${box}:/w/out/${path.basename(docx, '.docx')}.pdf`, outDir])
+  } else run('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', outDir, docx])
+  return path.join(outDir, `${path.basename(docx, '.docx')}.pdf`)
+}
 
 const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ['--allow-file-access-from-files'] })
 const looks = [
@@ -31,7 +51,7 @@ const looks = [
 ]
 for (const l of looks) {
   const o = { tokens: l.tokens, lang: l.lang, read, fontCss: `file://${fontCss}` }
-  // D1: the preview (static), the print page (Paged.js) as a PDF, the Word file
+  // D1: the preview (static), the typst PDF, the Word file
   const dTitle = l.lang === 'ko' ? '2026년 4분기 영업 보고' : 'Q4 2026 sales report'
   const prev = path.join(OUT, `d1-${l.name}-preview.html`)
   fs.writeFileSync(prev, D1_PRINT.html(d1Doc(l.lang), { ...o, title: dTitle }))
@@ -39,19 +59,14 @@ for (const l of looks) {
   await page.goto(`file://${prev}`)
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: path.join(OUT, `d1-${l.name}-preview.png`), fullPage: true })
-  const print = path.join(OUT, `d1-${l.name}-print.html`)
-  fs.writeFileSync(print, D1_PRINT.printHtml!(d1Doc(l.lang), { ...o, title: dTitle }))
-  await page.goto(`file://${print}`)
-  await page.waitForSelector('html[data-paged="done"]', { timeout: 30_000 })
-  const pdf = path.join(OUT, `d1-${l.name}.pdf`)
-  await page.pdf({ path: pdf, preferCSSPageSize: true, printBackground: true })
   await page.close()
+  const pdf = path.join(OUT, `d1-${l.name}.pdf`)
+  typst(D1_PRINT.typst!(d1Doc(l.lang), { ...o, title: dTitle }), path.join(OUT, `d1-${l.name}-typst`), pdf)
   pages(pdf, `d1-${l.name}-pdf`)
   const docx = path.join(OUT, `d1-${l.name}.docx`)
-  fs.writeFileSync(docx, await D1_PRINT.docx!(d1Doc(l.lang), { ...o, title: dTitle }))
+  fs.writeFileSync(docx, await D1_WORD.docx(d1Doc(l.lang), { ...o, title: dTitle, created: '2026-12-09T09:00:00Z' }))
   try {
-    run('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', path.join(OUT, 'docx-pdf'), docx])
-    pages(path.join(OUT, 'docx-pdf', `d1-${l.name}.pdf`), `d1-${l.name}-docx`)
+    pages(wordPdf(docx), `d1-${l.name}-docx`)
   } catch (e) { console.log(`no LibreOffice render: ${(e as Error).message.slice(0, 120)}`) }
   // B1: the preview (static) and typst's PDF
   const bTitle = l.lang === 'ko' ? '11월 영업 KPI' : 'Sales KPIs · November'
@@ -66,12 +81,7 @@ for (const l of looks) {
   await phone.evaluate(() => document.fonts.ready)
   await phone.screenshot({ path: path.join(OUT, `b1-${l.name}-phone.png`) })
   await bp.close(); await phone.close()
-  const ty = B1_PRINT.typst!(b1Board(l.lang), { ...o, title: bTitle })
-  const dir = path.join(OUT, `b1-${l.name}-typst`)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'main.typ'), ty.source)
-  for (const [n, b] of ty.files) fs.writeFileSync(path.join(dir, n), b)
-  run('typst', ['compile', '--font-path', fonts, path.join(dir, 'main.typ'), path.join(OUT, `b1-${l.name}.pdf`)])
+  typst(B1_PRINT.typst!(b1Board(l.lang), { ...o, title: bTitle }), path.join(OUT, `b1-${l.name}-typst`), path.join(OUT, `b1-${l.name}.pdf`))
   pages(path.join(OUT, `b1-${l.name}.pdf`), `b1-${l.name}-pdf`, 60)
 }
 await browser.close()

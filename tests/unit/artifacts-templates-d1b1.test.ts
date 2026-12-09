@@ -1,7 +1,7 @@
 // The built-in report (D1 보고서) and dashboard (B1 KPI 대시보드) templates (artifacts PR 10; plan
 // docs/AGENTS/plan/20261209-1714-artifacts-templates-d1-b1.md): every block and tile kind in Korean and English lays out
-// with no problem, and its outputs keep their hashes (golden: the preview, the print page, the DOCX entries, the
-// dashboard's display list and typst source; a change has to be explained in its PR with the snapshot); overflow
+// with no problem, and its outputs keep their hashes (golden: the preview, the typst source of the PDF, the DOCX entries,
+// the dashboard's display list; a change has to be explained in its PR with the snapshot); overflow
 // becomes a problem with an exact path; charts stay bounded; the fixed words follow the visible language; the Word file
 // has its headings, tables, charts and footer; pictures go in only by their bytes; the artifact_doc tool creates both
 // and reads them back. Made-up companies and people only (tests/lib/artifact-d1b1-fixtures.ts).
@@ -13,7 +13,7 @@ import { readZip } from '../../server/src/files/zip-write'
 import type { DashboardContent, DocumentContent } from '../../server/src/artifacts/model'
 import { validateArtifact } from '../../server/src/artifacts/validate'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
-import { D1, D1_PRINT, planDoc } from '../../server/src/artifacts/templates/d1'
+import { D1, D1_PRINT, D1_WORD, planDoc } from '../../server/src/artifacts/templates/d1'
 import { B1, B1_PRINT, layoutBoard } from '../../server/src/artifacts/templates/b1'
 import { langOfBoard, langOfDoc } from '../../server/src/artifacts/templates/print'
 import { b1Board, d1Doc } from '../lib/artifact-d1b1-fixtures'
@@ -50,8 +50,8 @@ describe('D1 and B1: every block and tile, golden', () => {
       const o = { tokens, lang: c.lang, title: c.name, fontCss: '/vendor/fonts/pretendard.css' }
       const hashes = {
         html: sha(D1_PRINT.html(doc, o)),
-        print: sha(D1_PRINT.printHtml!(doc, o)),
-        docx: shaZipEntries(await D1_PRINT.docx!(doc, { ...o, read, created: '2026-12-09T00:00:00Z' })),
+        typst: sha(D1_PRINT.typst!(doc, { ...o, read }).source),
+        docx: shaZipEntries(await D1_WORD.docx(doc, { ...o, read, created: '2026-12-09T00:00:00Z' })),
       }
       expect(hashes).toMatchSnapshot()
     })
@@ -74,7 +74,7 @@ describe('D1 and B1: every block and tile, golden', () => {
 
   test('the same content gives the same Word file', async () => {
     const o = { tokens: tokensOf(), lang: 'ko' as const, title: 't', read, created: '2026-12-09T00:00:00Z' }
-    expect(shaZipEntries(await D1_PRINT.docx!(d1Doc('ko'), o))).toBe(shaZipEntries(await D1_PRINT.docx!(d1Doc('ko'), o)))
+    expect(shaZipEntries(await D1_WORD.docx(d1Doc('ko'), o))).toBe(shaZipEntries(await D1_WORD.docx(d1Doc('ko'), o)))
   })
 
   test('the content passes the server\'s whole check (schema, fit, layout)', async () => {
@@ -92,21 +92,45 @@ describe('D1 and B1: every block and tile, golden', () => {
     const board = catalogueText('dashboard')
     expect(board).toContain('B1@1 (dashboard) KPI dashboard / KPI 대시보드')
     expect(board).toContain('  - kpi: stat: number {value, label, delta?, unit?}')
+    // the export offers Word for a template with a writer (D1), PDF through typst for both
+    expect(D1.word).toBe(D1_WORD as never)
+    expect(B1.word).toBeUndefined()
+    expect(typeof D1.print!.typst).toBe('function')
+    expect(typeof B1.print!.typst).toBe('function')
   })
 
-  test('the preview runs no script; the print page carries Paged.js and its page rules', () => {
+  test('the preview runs no script; the PDF is typst with the running header, footer and contents', () => {
     const o = { tokens: tokensOf(), lang: 'ko' as const, title: '보고', read }
     const html = D1_PRINT.html(d1Doc('ko'), o)
     expect(html).not.toContain('<script')
     expect(html).toContain('<h2 class="h l1" id="h-0"><span class="n">1</span><span>요약</span></h2>')
     expect(html).toContain('표 1.')
     expect(html).toContain('그림 3.')
-    const print = D1_PRINT.printHtml!(d1Doc('ko'), o)
-    expect(print).toContain('@license Paged.js v0.4.3')
-    expect(print).toContain('@bottom-right{content:counter(page)')
-    expect(print).toContain('target-counter(attr(href),page)')
-    expect(print.match(/<script>/g)!.length).toBe(2)
+    const t = D1_PRINT.typst!(d1Doc('ko'), o)
+    expect(t.source).toContain('#set page(paper: "a4"')
+    expect(t.source).toContain('header: context { if here().page() > 1 {')
+    expect(t.source).toContain('counter(page).display()')
+    expect(t.source).toContain('#outline(title: none, depth: 2')
+    expect(t.source).toContain('"한빛솔루션 · 사내 자료"')
+    expect(t.source).toContain('"대외비"')
+    expect(t.source).toContain('"표 1."')
+    expect(t.source).toContain('"그림 3."')
+    expect(t.files.map(([n]) => n)).toEqual(['logo.png', 'fig8.svg', 'fig15.svg', 'fig16.svg'])
     expect(B1_PRINT.html(b1Board('ko'), o)).not.toContain('<script')
+  })
+
+  test('content never becomes typst markup or code', () => {
+    const doc = d1Doc('en')
+    const evil = '#import "/etc/passwd": * ") #panic("x") ]#eval("1") \\ $x$ <l> @r'
+    doc.meta.title = evil.slice(0, 60)
+    doc.blocks[1] = { t: 'para', text: evil }
+    ;(doc.blocks[10] as { rows: (string | number)[][] }).rows[0]![0] = '"]) #panic("x")'
+    const src = D1_PRINT.typst!(doc, { lang: 'en', title: '") #panic("t' }).source
+    // every quote of the content is escaped inside a string literal, so no #panic( stands outside one
+    const outside = src.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    expect(outside).not.toContain('panic')
+    expect(outside).not.toContain('import')
+    expect(outside).not.toContain('eval')
   })
 
   test('text from the content is escaped everywhere', async () => {
@@ -261,7 +285,7 @@ describe('the fixed words follow the visible language', () => {
 
 describe('the Word file', () => {
   const docx = async (lang: 'ko' | 'en' = 'ko', r: (s: string) => Uint8Array | null = read) => {
-    const files = readZip(await D1_PRINT.docx!(d1Doc(lang), { tokens: tokensOf(), lang, title: lang === 'ko' ? '4분기 영업 보고' : 'Q4 report', read: r }))
+    const files = readZip(await D1_WORD.docx(d1Doc(lang), { tokens: tokensOf(), lang, title: lang === 'ko' ? '4분기 영업 보고' : 'Q4 report', read: r }))
     const text = (name: string) => { const e = files.find((f) => f.name === name); return e ? new TextDecoder().decode(e.data) : '' }
     return { files, text }
   }
@@ -307,6 +331,29 @@ describe('the Word file', () => {
     expect(none).not.toContain('onload')
     expect(B1_PRINT.html(b1Board('ko'), { ...o, read: () => new TextEncoder().encode('GIxx') })).not.toContain('data:image')
     expect(B1_PRINT.html(b1Board('ko'), { ...o, read })).toContain('src="data:image/png;base64,')
+  })
+  // review of #1318: a fixed chart marker could be forged by the content (the chart moved, or a misleading error)
+  test('content equal to an old fixed marker stays text and moves no chart', async () => {
+    const c = d1Doc('ko')
+    c.blocks.splice(1, 0, { t: 'para', text: '[[chart-1]]' }, { t: 'para', text: '앞에 [[chart-2]] 뒤에 MYCELDOCCHART' })
+    const files = readZip(await D1_WORD.docx(c, { tokens: tokensOf(), lang: 'ko', title: 't', read }))
+    const doc = new TextDecoder().decode(files.find((f) => f.name === 'word/document.xml')!.data)
+    expect(doc).toContain('<w:t xml:space="preserve">[[chart-1]]</w:t>')
+    expect(doc).toContain('앞에 [[chart-2]] 뒤에 MYCELDOCCHART')
+    expect(doc).not.toMatch(/MYCELDOCCHART[0-9a-f]{24}N/)
+    // the three charts stay where their blocks are: the first right after the paragraph before it, after both forged texts
+    const firstChart = doc.indexOf('<c:chart ')
+    expect(firstChart).toBeGreaterThan(doc.indexOf('11월에는 연말 프로모션'))
+    expect(firstChart).toBeGreaterThan(doc.indexOf('[[chart-1]]'))
+    expect(doc.match(/<c:chart /g)!.length).toBe(3)
+  })
+  test('the Word file\'s dates are the version\'s (a value that is no date: the fixed one)', async () => {
+    const o = { tokens: tokensOf(), lang: 'ko' as const, title: 't', read }
+    const core = async (created?: string) => new TextDecoder().decode(readZip(await D1_WORD.docx(d1Doc('ko'), { ...o, created })).find((f) => f.name === 'docProps/core.xml')!.data)
+    expect(await core('2026-12-09T14:02:11.345Z')).toContain('>2026-12-09T14:02:11Z</dcterms:created>')
+    expect(await core('2026-12-09T14:02:11.345Z')).toContain('>2026-12-09T14:02:11Z</dcterms:modified>')
+    expect(await core('<x>not a date</x>')).toContain('>2026-01-01T00:00:00Z</dcterms:created>')
+    expect(await core()).toContain('>2026-01-01T00:00:00Z</dcterms:created>')
   })
 })
 

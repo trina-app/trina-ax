@@ -140,7 +140,7 @@ export async function validateArtifact(t: ArtifactTemplate, raw: unknown, g: Gro
   const fit = checkFit(t, s.content)
   if (!fit.length && t.engine) fit.push(...t.engine.problems(t.engine.layout(s.content as SlidesContent)).map((p) => ({ path: p.path, message: p.reason })))
   // documents and dashboards: their own layout (pages, tables, charts, the dashboard's grid), as the slides' above
-  if (!fit.length && t.print) fit.push(...t.print.problems(s.content).map((p) => ({ path: p.path, message: p.reason })))
+  if (!fit.length && t.print?.problems) fit.push(...t.print.problems(s.content).map((p) => ({ path: p.path, message: p.reason })))
   if (fit.length) return { ok: false, stage: 'fit', problems: fit }
   const ground = await checkGrounding(t, s.content, g)
   if (ground.length) return { ok: false, stage: 'grounding', problems: ground }

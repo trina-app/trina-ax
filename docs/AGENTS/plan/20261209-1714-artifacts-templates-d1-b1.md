@@ -20,8 +20,8 @@ In:
   a signature row, page breaks; a running header with the logo and the title, and a footer with the brand footer
   text, "대외비" and page numbers. A4 portrait.
   - HTML preview: static, no script, a column of A4 sheets for the screen.
-  - PDF: the same HTML for print, with Paged.js inline (page boxes, running header and footer, page numbers, and page
-    numbers in the table of contents through `target-counter`). Our own HTML only: every string escaped.
+  - PDF: typst (changed in review: the server's HTML print runs no script, so Paged.js could not run there): the
+    running header and footer, page numbers, and the contents with page numbers through `outline()`.
   - DOCX: `docx` (dolanmiu, MIT): Word heading styles, a TOC field, real tables with a header row, native charts
     (the existing `tools/office-chart.ts` writer, editable data), the logo in the header and the footer with page
     numbers. Fixed dates and part names, so the same content gives the same entries.
@@ -39,9 +39,9 @@ In:
 - The fixed words follow the visible language (`langOf` over the document's or dashboard's own text, not table
   cells, chart labels or names).
 - Register D1 and B1 in the catalogue; re-record the prompt pins (`PIN_RECORD=1`): only the catalogue text changes.
-- New dependencies: `docx` and `pagedjs` (both MIT), in server/package.json, NOTICE and docs/THIRD-PARTY-NOTICES.md.
+- New dependency: `docx` (MIT; fflate and nanoid at run time), in server/package.json, NOTICE and docs/THIRD-PARTY-NOTICES.md.
 
-Out: export routes, caching and the Download menu (PR 9 wires these renderers); the viewer (#1312 is not on dev); a
+Out: export routes, caching and the Download menu (#1317 wires these renderers); the viewer (#1312 is not on dev); a
 dashboard as PPTX (phase 1b); Noto Serif KR embedded anywhere (named, as in S1/S3).
 
 ## Steps
@@ -51,7 +51,7 @@ dashboard as PPTX (phase 1b); Noto Serif KR embedded anywhere (named, as in S1/S
    calls it after the fit step, as it does `engine.problems` for slides.
 3. `templates/print.ts`: shared print helpers (A4 grid in px, CSS tokens from the palette, chart items to inline SVG,
    pictures inlined by sniffed type), and `langOf` per kind on one `langOfText`.
-4. `templates/d1.ts` (layout check, HTML, print HTML) and `templates/d1-docx.ts` (DOCX).
+4. `templates/d1.ts` (layout check, HTML), `templates/d1-typst.ts` (PDF) and `templates/d1-docx.ts` (DOCX).
 5. `templates/b1.ts` (layout on the display list, HTML, typst PDF source).
 6. Register, catalogue, prompt pins.
 7. Tests: golden hashes per layout in Korean and English (HTML strings, display list, typst source, DOCX entries),
@@ -63,15 +63,15 @@ dashboard as PPTX (phase 1b); Noto Serif KR embedded anywhere (named, as in S1/S
 
 ## Decisions
 
-- `docs/decisions/20261209-artifacts-templates-d1-b1.md`: D1 prints from HTML with Paged.js (scripts on only for our
-  own escaped HTML); B1 is laid out on the display list and printed by typst; D1 is always on paper (it prints), B1
-  follows the kit's look; DOCX charts are native through the make_file chart writer.
+- `docs/decisions/20261209-artifacts-templates-d1-b1.md`: both PDFs are typst (D1 laid out by typst from the plan; the
+  server's HTML print runs no script, so not Paged.js); B1 is laid out on the display list; D1 is always on paper (it
+  prints), B1 follows the kit's look; the Word writer is `ArtifactTemplate.word`; DOCX charts are native through the
+  make_file chart writer.
 
 ## Risks
 
 - No migration. No new tool (the tool lists stay). Server code keeps Korean only in allow-listed word tables.
-- Paged.js runs scripts in the print browser: only on HTML this server made from checked content (all text escaped,
-  no content markup), and only when PR 9 turns the print on; the preview never runs it.
+- No script anywhere: the preview is static and both PDFs are typst, compiled in the export's isolation.
 - The DOCX is checked by reading it back (headings, tables, footer) and by a LibreOffice render for the owner; Word on
   Windows and a Mac is PR 9's manual check.
 
@@ -86,9 +86,9 @@ Built as planned. Differences and findings:
 - B1's table uses a new `compact` form of `layoutTable` (smaller type and rows): the slides' table did not fit a
   one-unit tile. The breakdown is horizontal bars (`drawBars`); the trend line gets an `area`. Both are options, so the
   S1/S3 golden hashes did not move.
-- The print page needs a browser that waits for `html[data-paged="done"]`: Chrome's command-line `--print-to-pdf`
-  prints before Paged.js finishes (blank PDF). PR 9 waits through the DevTools protocol, as the screenshot script
-  (`tests/demo/artifacts-d1b1-shots.ts`, Playwright) does.
+- Review of #1318: Paged.js is gone. D1's PDF is typst (`templates/d1-typst.ts`): the server's HTML print runs no
+  script by design. The Word writer moved to `ArtifactTemplate.word` (`DocxWriter`, as #1317 expects) and takes the
+  version's `created`; the DOCX chart marker has a random nonce per file, so content cannot forge it.
 - Word charts come from make_file's chart writer, in Office's default colours, not the brand's; a stacked bar is
   written as side-by-side columns and a donut as a pie (that writer has no stacked or doughnut type).
 - A page break in a paragraph of its own left an empty page in LibreOffice; the contents and the body start with

@@ -70,8 +70,9 @@ export const fontCssOf = (font: DeckFont) => BRAND_FONT_FACES[font]?.css ?? BRAN
 const r2 = (n: number) => Math.round(n * 100) / 100
 /** A chart's drawing (its items in the display list's px, inside `box`) as one inline SVG that scales to its container's
  * width: the vector items through the engine's vector.ts (numbers and checked colours only), the texts as SVG text with
- * every character escaped. `id` makes its ids unique in the page. */
-export function chartSvg(items: readonly Drawn[], box: { x: number; y: number; w: number; h: number }, id: string, label: string): string {
+ * every character escaped. `id` makes its ids unique in the page; `family`, the texts' font families (typst draws an
+ * SVG's text with its own fonts; the page's CSS gives them in the preview). */
+export function chartSvg(items: readonly Drawn[], box: { x: number; y: number; w: number; h: number }, id: string, label: string, family?: string): string {
   const parts: string[] = []
   let run: Drawn[] = []
   const flush = () => { if (run.length) parts.push(vectorSvg(run, `${id}v${parts.length}`)); run = [] }
@@ -87,5 +88,5 @@ export function chartSvg(items: readonly Drawn[], box: { x: number; y: number; w
     })
   }
   flush()
-  return `<svg class="chart" viewBox="${r2(box.x)} ${r2(box.y)} ${r2(box.w)} ${r2(box.h)}" role="img" aria-label="${esc(label)}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`
+  return `<svg class="chart" viewBox="${r2(box.x)} ${r2(box.y)} ${r2(box.w)} ${r2(box.h)}" role="img" aria-label="${esc(label)}"${family ? ` font-family="${esc(family)}"` : ''} xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`
 }

@@ -7,7 +7,10 @@
 // and on every other page a header with the logo and the title and a footer with the kit's footer text, "대외비" and the
 // page number. Fonts are named (the kit's face, Malgun Gothic for East Asian text when the face is not installed is
 // Word's own substitution), never embedded. The logo goes in only when its bytes are a PNG, JPEG or GIF (extOf); a WebP
-// or anything else is left out. The file's dates are fixed (`created`), so the same content gives the same entries.
+// or anything else is left out. The file's dates are the version's (`created`; absent: a fixed date), so the same
+// version gives the same entries. A chart's place is a marker paragraph with a random nonce, made per file, which content
+// cannot know: text equal to an old marker stays text (make_file's rule, tools/office-chart.ts).
+import crypto from 'node:crypto'
 import {
   AlignmentType, BorderStyle, Document, Footer, Header, HeadingLevel, ImageRun, LevelFormat, Packer, PageBreak, PageNumber,
   Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun, WidthType,
@@ -30,7 +33,6 @@ const tw = (px: number) => Math.round(px * 15)
 /** CSS px → half-points */
 const hp = (px: number) => Math.round(px * 1.5)
 /** CSS px → EMU-free image px of docx (it takes px at 96 dpi) */
-const MARKER = (k: number) => `[[chart-${k}]]`
 
 /** "#rrggbb" mixed with white for a Word fill (Word has no alpha) */
 function onWhite(rgba: string): string {
@@ -40,7 +42,15 @@ function onWhite(rgba: string): string {
   return (ch(16) + ch(8) + ch(0)).toUpperCase()
 }
 
-export async function d1Docx(plan: DocPlan, c: DocumentContent, o: PrintOptions & { created?: string }): Promise<Uint8Array> {
+/** an ISO date as the file's properties keep it (seconds, Z); anything else: the fixed date */
+export function docxDate(created: string | undefined): string {
+  const t = created ? Date.parse(created) : Number.NaN
+  return Number.isFinite(t) ? new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z') : '2026-01-01T00:00:00Z'
+}
+
+export async function d1Docx(plan: DocPlan, c: DocumentContent, o: Pick<PrintOptions, 'tokens' | 'lang' | 'title' | 'read'> & { created?: string }): Promise<Uint8Array> {
+  const nonce = crypto.randomBytes(12).toString('hex')
+  const MARKER = (k: number) => `MYCELDOCCHART${nonce}N${k}`
   const p = plan.pal
   const W = PRINT_WORDS[plan.lang], K = WORDS[plan.lang]
   const face = BRAND_FONT_FACES[p.font]?.office ?? 'Pretendard'
@@ -221,7 +231,7 @@ export async function d1Docx(plan: DocPlan, c: DocumentContent, o: PrintOptions 
   })
   const bytes: Uint8Array = insertDocxCharts(new Uint8Array(await Packer.toBuffer(doc)), charts)
   // fixed dates: the same content gives the same file
-  const when = o.created ?? '2026-01-01T00:00:00Z'
+  const when = docxDate(o.created)
   const entries = readZip(bytes).map((e) => {
     if (e.name !== 'docProps/core.xml') return e
     const xml = new TextDecoder().decode(e.data)

@@ -1,4 +1,3 @@
-/// <reference path="./paged.d.ts" />
 // D1 보고서 (report), the artifacts design's built-in document template (§3.3, §8, §11 PR 10; decision
 // docs/decisions/20261209-artifacts-templates-d1-b1.md). An original design on the brand kit's tokens, always on paper
 // (a report is printed): a cover (the logo, the document number, the title over a short bar in the brand colour, the
@@ -8,22 +7,21 @@
 // header (the logo and the title) and a footer (the kit's footer text, "대외비" when set, the page number). A4.
 //
 // One plan (`planDoc`) serves every output: the preview (static HTML, the pages as A4 sheets on screen, no script), the
-// PDF (the same HTML with Paged.js inline, printed by the server's headless browser: page boxes, the running header and
-// footer, page numbers, the contents' page numbers by target-counter) and the Word file (d1-docx.ts). The plan measures
+// PDF (typst, d1-typst.ts: the running header and footer, page numbers, the contents with their page numbers; no browser
+// and no script) and the Word file (d1-docx.ts). The plan measures
 // every heading, table cell and chart label with the engine's fitter (text.ts, keep-all in Hangul) at the page's sizes,
 // and estimates the pages; what does not fit is a problem with its exact path, so nothing is saved until it fits.
 import type { ChartItem } from '../engine/display'
 import { css, esc } from '../engine/html'
 import type { BrandTokens, LayoutProblem } from '../engine/template'
 import { fitText, marked, perLine, width, type Role } from '../engine/text'
-import { LIMITS, type ArtifactTemplate, type ChartValue, type DocumentContent, type PrintOptions, type PrintRenderer } from '../model'
+import { LIMITS, type ArtifactTemplate, type ChartValue, type DocxWriter, type DocumentContent, type PrintOptions, type PrintRenderer } from '../model'
 import { drawChart, fmt } from './chart'
 import { Deck, WORDS, type Lang } from './kit'
 import { chartSvg, fontCssOf, langOfDoc, picSrc, PRINT_WORDS } from './print'
 import { alpha, paletteOf, type Palette } from './theme'
 import { d1Docx } from './d1-docx'
-// the package's exports name no file of dist/, so the bundle is imported by its path in the server's node_modules
-import PAGED_JS from '../../../node_modules/pagedjs/dist/paged.polyfill.min.js' with { type: 'text' }
+import { d1Typst } from './d1-typst'
 
 // ── the page in CSS px (96 per inch): A4, margins 25 mm top, 22 mm at the sides and the bottom ──────────────────────
 export const PAGE = { w: 794, h: 1123, top: 94, side: 83, bottom: 83 } as const
@@ -209,11 +207,11 @@ function runs(raw: string): string {
 }
 const paras = (text: string) => text.split('\n').filter((s) => s.trim()).map((s) => `<p>${runs(s)}</p>`).join('')
 
-function style(p: Palette, paged: boolean): string {
+function style(p: Palette): string {
   const warn = p.status['at-risk']
   const v = `:root{--paper:${css(p.paper)};--ink:${css(p.ink)};--muted:${css(p.muted)};--line:${css(p.line)};--panel:${css(p.panel)};--accent:${css(p.accent)};--mark:${css(p.mark)};--soft:${css(alpha(p.mark, 0.07))};--warn:${css(warn.dot)};--warn-soft:${css(warn.fill)};--seal:${css(p.status.late.text)};--font:${fontCssOf(p.font)}}`
   const base = `*{box-sizing:border-box}
-html{background:${paged ? 'var(--paper)' : '#e7e6e2'}}
+html{background:#e7e6e2}
 body{margin:0;font-family:var(--font);color:var(--ink);font-size:14px;line-height:1.75;-webkit-font-smoothing:antialiased;font-synthesis:none;word-break:keep-all;overflow-wrap:anywhere;line-break:strict}
 .sheet{position:relative;width:${PAGE.w}px;min-height:${PAGE.h}px;margin:24px auto;padding:${PAGE.top}px ${PAGE.side}px ${PAGE.bottom}px;background:var(--paper);box-shadow:0 1px 2px rgba(0,0,0,.06),0 10px 30px rgba(0,0,0,.08)}
 .cover{display:flex;flex-direction:column}
@@ -270,26 +268,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
   const screen = `.pb{height:0;border-top:1px dashed var(--line);margin:28px -24px}
 @media (max-width:${PAGE.w + 20}px){html{background:var(--paper)}.sheet{width:auto;min-height:0;margin:0;padding:28px 20px;box-shadow:none;border-bottom:8px solid #e7e6e2}.cover .mid{margin-top:72px}.cover dl{margin-top:48px}.rh{margin-top:0}}
 `
-  // print: Paged.js makes the pages from the @page rules; the running header and footer are elements it copies into the
-  // page's margin boxes, the contents' page numbers come from target-counter
-  const ink = css(p.muted), rule = css(p.line)
-  const print = `@page{size:A4;margin:${PAGE.top}px ${PAGE.side}px ${PAGE.bottom}px;
-@top-left{content:element(rhl);vertical-align:bottom;padding-bottom:10px;border-bottom:1px solid ${rule}}
-@top-right{content:string(doctitle);vertical-align:bottom;padding-bottom:10px;border-bottom:1px solid ${rule};font-size:10.5px;color:${ink}}
-@bottom-left{content:element(rf);vertical-align:top;padding-top:10px;border-top:1px solid ${rule}}
-@bottom-right{content:counter(page);vertical-align:top;padding-top:10px;border-top:1px solid ${rule};font-size:10.5px;font-weight:700;color:${ink};font-variant-numeric:tabular-nums}}
-@page:first{@top-left{content:none;border:0}@top-right{content:none;border:0}@bottom-left{content:none;border:0}@bottom-right{content:none;border:0}}
-.sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;background:none}
-.cover{height:${BODY_H - 4}px;break-after:page}
-.toc{break-after:page}
-.run{display:block}
-.rhl{position:running(rhl)}.rhl img{height:20px;width:auto;max-width:140px;display:block}
-.dt{string-set:doctitle content(text);display:none}
-.rf{position:running(rf);border:0;margin:0;padding:0}
-.rh{display:none}
-.toc a::after{content:target-counter(attr(href),page);flex:none;margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
-`
-  return v + base + (paged ? print : screen)
+  return v + base + screen
 }
 
 function blockHtml(b: PlannedBlock, k: number, lang: Lang): string {
@@ -314,9 +293,8 @@ function blockHtml(b: PlannedBlock, k: number, lang: Lang): string {
   }
 }
 
-/** The document as one page of HTML: the preview (`paged` false: A4 sheets on screen, no script) or the page the
- * server's browser prints (`paged`: Paged.js inline; scripts must be on for it, and only for this page). */
-export function docHtml(c: DocumentContent, o: PrintOptions, paged: boolean): string {
+/** The document as one page of HTML for the viewer: A4 sheets on screen, no script. */
+export function docHtml(c: DocumentContent, o: PrintOptions): string {
   const plan = planDoc(c, o.tokens)
   const p = plan.pal
   const W = PRINT_WORDS[plan.lang], K = WORDS[plan.lang]
@@ -327,23 +305,20 @@ export function docHtml(c: DocumentContent, o: PrintOptions, paged: boolean): st
     + `<div class="mid"><div class="bar"></div><h1>${runs(c.meta.title)}</h1></div>`
     + `<dl>${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${p.footer.confidential ? `<div class="conf">${esc(K.confidential)}</div>` : ''}</section>`
   const foot = `<div class="rf"><span>${esc(p.footer.text)}</span>${p.footer.confidential ? `<span class="c">${esc(K.confidential)}</span>` : ''}</div>`
-  // print: the running elements before the first page that shows them (the contents)
-  const running = paged ? `<div class="run"><div class="rhl">${logoImg()}</div><div class="dt">${esc(o.title)}</div>${foot}</div>` : ''
   const toc = plan.toc.length ? `<nav class="sheet toc" aria-label="${esc(W.contents)}"><h2>${esc(W.contents)}</h2><ol>${plan.toc.map((t) => `<li class="l${t.level}"><span class="n">${esc(t.num)}</span><a href="#${esc(t.id)}">${esc(marked(t.text).text)}</a></li>`).join('')}</ol></nav>` : ''
-  const head = paged ? '' : `<div class="rh">${logoImg() || '<span></span>'}<span>${esc(o.title)}</span></div>`
-  const body = `<main class="sheet body">${head}${plan.blocks.map((b, k) => blockHtml(b, k, plan.lang)).join('')}${paged ? '' : (p.footer.text || p.footer.confidential ? foot : '')}</main>`
-  const script = paged
-    ? `<script>window.PagedConfig={auto:true,after:function(){document.documentElement.setAttribute("data-paged","done")}}</script><script>${PAGED_JS.replace(/<\/(script)/gi, '<\\/$1')}</script>`
-    : ''
+  const head = `<div class="rh">${logoImg() || '<span></span>'}<span>${esc(o.title)}</span></div>`
+  const body = `<main class="sheet body">${head}${plan.blocks.map((b, k) => blockHtml(b, k, plan.lang)).join('')}${p.footer.text || p.footer.confidential ? foot : ''}</main>`
   const fontLink = o.fontCss ? `<link rel="stylesheet" href="${esc(o.fontCss)}">` : ''
-  return `<!doctype html><html lang="${esc(o.lang)}"${paged ? ' class="paged"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title>${fontLink}<style>${style(p, paged)}</style>${script}</head>`
-    + `<body><article class="doc">${cover}${running}${toc}${body}</article></body></html>`
+  return `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title>${fontLink}<style>${style(p)}</style></head>`
+    + `<body><article class="doc">${cover}${toc}${body}</article></body></html>`
 }
 
 export const D1_PRINT: PrintRenderer<DocumentContent> = {
-  html: (c, o) => docHtml(c, o, false),
-  printHtml: (c, o) => docHtml(c, o, true),
+  html: docHtml,
   problems: (c, o) => planDoc(c, o?.tokens).issues,
+  typst: (c, o) => d1Typst(planDoc(c, o.tokens), c, o),
+}
+export const D1_WORD: DocxWriter<DocumentContent> = {
   docx: (c, o) => d1Docx(planDoc(c, o.tokens), c, o),
 }
 
@@ -353,4 +328,5 @@ export const D1: ArtifactTemplate = {
   use: 'a report on A4 pages: a cover from meta (title ≤ 3 lines, date, author, docNo), a table of contents made from the level 1 and 2 headings, numbered headings (start with level 1; level 2 under a 1, level 3 under a 2), paragraphs, bullet lists, tables (caption = "표 n." title), charts (title = "그림 n." caption), callouts (tone info or warn), a signature row of approvers and page breaks; at most 40 pages. Put *stars* around a key phrase to set it in the brand colour.',
   layouts: {},
   print: D1_PRINT as unknown as PrintRenderer,
+  word: D1_WORD as unknown as DocxWriter,
 }
