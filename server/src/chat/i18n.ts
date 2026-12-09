@@ -223,6 +223,8 @@ export const TEXT = {
   forgotText: STEP_TEXT.forgotText,
   asked: STEP_TEXT.asked,
   notAnswered: STEP_TEXT.notAnswered,
+  /** the template picker's last option (artifacts/catalogue.ts templatePicker), added when the AI left it out */
+  templateFree: t('템플릿 없이 (자유 형식)', 'Without a template (free-form)', 'Tanpa templat (bebas)', "テンプレートなし（自由形式）", "Sin plantilla (formato libre)", "不用模板（自由格式）"),
   connectConnected: STEP_TEXT.connectConnected,
   connectNotConnected: STEP_TEXT.connectNotConnected,
   connectUnconfirmed: STEP_TEXT.connectUnconfirmed,

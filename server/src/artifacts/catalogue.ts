@@ -2,6 +2,8 @@
 // code: each one registers here once at start (templates/index.ts: S1 and S3 since PR 4, then D1 and B1). While the
 // catalogue is empty the tool is not offered (tool.ts `available`). Tests also register a minimal test-only template
 // (tests/lib/artifact-test-template.ts). Phase 2 adds team templates from a table.
+import type { z } from 'zod'
+import { ASK_TEMPLATE_FREE, type AskUserRequest, type Locale } from '@mycel/shared/api'
 import type { ArtifactKind, ArtifactTemplate, Layout, Slot } from './model'
 
 const templates = new Map<string, ArtifactTemplate>()
@@ -48,3 +50,34 @@ export function catalogueText(kind?: ArtifactKind): string {
     return `${head}${order}\n${Object.entries(t.layouts).map(([n, l]) => layoutLine(n, l)).join('\n')}`
   }).join('\n')
 }
+
+/** The template picker (docs/decisions/20261209-artifacts-template-picker.md; design §10.2): the AI's own ask_user card
+ * whose options are template ids (two or more, each one in this catalogue, once) and at most a free-form option (value
+ * ASK_TEMPLATE_FREE) gets each template's card, in the options' order, and the free-form option last, always with the
+ * server's `freeLabel` (added when the AI left it out; the AI's own label is not kept), so the saved step, Slack's
+ * buttons and the web card read the same. Anything else (a template id the server does not know, another value, several picks, a
+ * card of several questions): null, the card stays as the AI wrote it. */
+export function templatePicker(
+  options: readonly { label: string; value: string }[] | undefined,
+  locale: Locale,
+  freeLabel: string,
+): { options: { label: string; value: string }[]; templates: AskTemplateCard[] } | null {
+  if (!options || options.length < 2 || options.length > 13) return null
+  const seen = new Set<string>()
+  const picked: ArtifactTemplate[] = []
+  for (const o of options) {
+    if (seen.has(o.value)) return null
+    seen.add(o.value)
+    if (o.value === ASK_TEMPLATE_FREE) continue
+    const t = artifactTemplate(o.value)
+    if (!t) return null
+    picked.push(t)
+  }
+  if (picked.length < 2) return null
+  const nameOf = (t: ArtifactTemplate) => t.name[locale] ?? t.name.en
+  return {
+    options: [...picked.map((t) => ({ label: nameOf(t), value: t.id })), { label: freeLabel, value: ASK_TEMPLATE_FREE }],
+    templates: picked.map((t) => ({ id: t.id, kind: t.kind, name: nameOf(t), layouts: t.kind === 'document' ? [] : Object.keys(t.layouts).slice(0, 40) })),
+  }
+}
+export type AskTemplateCard = NonNullable<z.infer<typeof AskUserRequest>['templates']>[number]
