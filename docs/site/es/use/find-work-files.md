@@ -31,7 +31,7 @@ Lo que se queda en su ordenador:
 
 ## Empezar
 
-1. Abra **Archivos › Mis archivos** en la app de escritorio, en una ventana lo bastante ancha para el diseño de ordenador.
+1. Abra **Drive › Mis archivos** en la app de escritorio, en una ventana lo bastante ancha para el diseño de ordenador.
 2. Haga clic en **Buscar archivos de trabajo** en la barra de herramientas, junto a Subir carpeta y Subir.
 
 ![Mis archivos con el botón Buscar archivos de trabajo (Find work files) en la barra de herramientas](../../images/find-work-files/my-files-line.webp "La línea en Mis archivos")
@@ -141,7 +141,7 @@ no pudo ver ninguna de las tres carpetas, lo indica en lugar de mostrar una list
 
 - **Elíjala usted** abre la ventana de carpetas del Mac en esa carpeta. Al elegirla allí, la app puede revisarla.
 - O dé Acceso total al disco (más arriba) y vuelva a buscar.
-- O añada los archivos usted mismo: **Archivos › Subir carpeta** y luego elija la carpeta.
+- O añada los archivos usted mismo: **Drive › Subir carpeta** y luego elija la carpeta.
 
 macOS no vuelve a preguntar después de **No permitir**, y es posible que una app a la que respondió así no aparezca en **Privacidad y
 seguridad › Archivos y carpetas**, así que no siempre se puede activar allí.

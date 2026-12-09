@@ -945,7 +945,7 @@ test.describe('phone', () => {
     await page.keyboard.press('Enter')
     const items = panel.getByRole('menu').getByRole('menuitem')
     // a Markdown file is edited from here on a phone (QA TC-259)
-    await expect(items).toHaveText(['고치기', '파일 화면에서 열기', '공유', '내려받기'])
+    await expect(items).toHaveText(['고치기', '드라이브에서 열기', '공유', '내려받기'])
     await expect(items.first()).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(items.last()).toBeFocused()
@@ -957,9 +957,9 @@ test.describe('phone', () => {
     await expect(panel.getByRole('menu')).toHaveCount(0)
     await expect(more).toBeFocused()
     await expect(panel).toBeVisible()
-    // a tap: the menu as a sheet from the bottom; "파일 화면에서 열기" goes to the file's folder
+    // a tap: the menu as a sheet from the bottom; "드라이브에서 열기" goes to the file's folder
     await more.tap()
-    await panel.getByRole('menuitem', { name: '파일 화면에서 열기' }).tap()
+    await panel.getByRole('menuitem', { name: '드라이브에서 열기' }).tap()
     await expect(page).toHaveURL(/select=plan\.md/)
   })
 })

@@ -270,7 +270,7 @@ describe('delete_files of an empty folder this chat made (TC-ask2-12)', () => {
     expect(fs.existsSync(abs('shared/ai-race/bobs')), JSON.stringify(r.content)).toBe(true)
   })
 
-  test('the card stays: an empty folder made on the Files screen, one made in another chat, one with a file in it', async () => {
+  test('the card stays: an empty folder made in Drive, one made in another chat, one with a file in it', async () => {
     componentC(h.ctx).files.mkdir('alice', 'shared/person-empty')
     const a = execOf(chatOf('alice'))
     await deleteFilesTool(a.exec).call({ paths: ['shared/person-empty'] }, a.main)

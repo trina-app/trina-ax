@@ -218,7 +218,7 @@ export function useScreenName(): (to: string) => string | null {
     }
     if (seg[0] === 'projects' && seg[1] && seg[2] === 'files') {
       const dir = q(search).get('dir') ?? ''
-      return dir.slice(dir.lastIndexOf('/') + 1) || t('files.title')
+      return dir.slice(dir.lastIndexOf('/') + 1) || t('projects.page.files')
     }
     if (seg[0] === 'projects' && seg[1]) return projects[seg[1]]?.name ?? t('projects.title')
     if (seg[0] === 'rooms' && seg[1]) {

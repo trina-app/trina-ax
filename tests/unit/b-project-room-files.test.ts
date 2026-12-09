@@ -151,7 +151,7 @@ test('deleting a message deletes only the message: its room rows go, the team fi
   expect((await fileGet(mia.client, roomId, pick.file.id)).status).toBe(200)
 })
 
-test('trashed in Files: "File deleted", a restore brings it back; moved and renamed: followed; a narrowed subfolder: unavailable to those it leaves out', async () => {
+test('trashed in Drive: "File deleted", a restore brings it back; moved and renamed: followed; a narrowed subfolder: unavailable to those it leaves out', async () => {
   const { mia, nora, roomId, root, chat } = await setup('b-project-room-files-follow')
   const f = await up(mia.id, roomId, 'notes.txt', 'meeting notes')
   const m = await send(mia.client, roomId, [f.id])
@@ -205,7 +205,7 @@ test('unsent: the ✕ and the abandoned sweep trash my own unchanged upload show
   expect(fs.existsSync(at(`${chat}/b.txt`))).toBe(true)
   // changed since it was put there: stays
   const c = await up(mia.id, roomId, 'c.txt', 'short')
-  fs.writeFileSync(at(`${chat}/c.txt`), 'edited in Files, longer now')
+  fs.writeFileSync(at(`${chat}/c.txt`), 'edited in Drive, longer now')
   files.discardUnsent(mia.id, roomId, [c.id])
   expect(fs.existsSync(at(`${chat}/c.txt`))).toBe(true)
   // a team file picked from Files (no upload of this room): stays

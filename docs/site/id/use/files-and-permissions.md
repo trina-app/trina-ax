@@ -27,7 +27,7 @@ Satu fungsi izin di server menentukan setiap akses. Sistem operasi mencegah AI m
 
 ## Membagikan folder
 
-Owner dan admin membagikan folder seperti di Google Drive: **File › ⋯ pada folder › Bagikan**, atau **Admin › Izin folder › Bagikan**. Keduanya membuka dialog yang sama.
+Owner dan admin membagikan folder seperti di Google Drive: **Drive › ⋯ pada folder › Bagikan**, atau **Admin › Izin folder › Bagikan**. Keduanya membuka dialog yang sama.
 
 :::steps
 #### Tambahkan orang dan grup
@@ -49,7 +49,7 @@ Akses bertambah, seperti di Google Drive: apa yang diberikan sebuah folder ditam
 Biasanya sebuah folder mengizinkan masuk semua orang yang diizinkan oleh folder di atasnya. Untuk menyimpan sebuah folder
 bagi lebih sedikit orang (misalnya folder `handbook` di dalam `Seluruh perusahaan`), batasi folder itu:
 
-1. Buka dialog **Bagikan** folder itu (**File**, lalu **⋯** pada folder › **Bagikan**).
+1. Buka dialog **Bagikan** folder itu (**Drive**, lalu **⋯** pada folder › **Bagikan**).
 2. Di bagian bawah, di bawah **Setelan**, nyalakan sakelar **Batasi akses**.
 3. Baca baris di atas **Simpan**. Baris itu menyebut siapa yang tidak akan bisa membuka folder lagi, misalnya "Alex Kim,
    Dana Brooks, Jordan Lee, dan 3 orang lainnya tidak akan bisa membukanya lagi". Belum ada yang berubah.
@@ -71,7 +71,7 @@ Pemilik dan admin juga bisa meminta Trina di chat: "beri grup Sales akses lihat 
 Setelah pembaruan yang membuat akses bertambah, beberapa folder mencantumkan orangnya berdasarkan nama (ditandai **Ditambahkan saat folder berubah**), dan Izin folder menampilkan pemberitahuan satu kali yang menyebut nama mereka. Orang yang ditambahkan berdasarkan nama tetap punya akses jika nanti keluar dari grup. **Admin › Grup** dan halaman orang itu menyebutkannya sebelum menyimpan, dengan **Keluarkan sekarang**.
 :::
 
-**Admin › Izin folder › Folder** hanya mencantumkan folder yang dibagikan secara berbeda dari folder tempatnya berada, dengan nama yang sama seperti di File, dan **Akses dibatasi** pada folder yang menutup akses orang. **Bagikan** membuka dialog Bagikan folder itu. Folder proyek tampil sebagai satu baris: anggotanya diubah di proyek.
+**Admin › Izin folder › Folder** hanya mencantumkan folder yang dibagikan secara berbeda dari folder tempatnya berada, dengan nama yang sama seperti di Drive, dan **Akses dibatasi** pada folder yang menutup akses orang. **Bagikan** membuka dialog Bagikan folder itu. Folder proyek tampil sebagai satu baris: anggotanya diubah di proyek.
 
 ![Admin › Izin folder › Folder: folder yang dibagikan secara berbeda, masing-masing dengan siapa saja dan Share](../../images/files/folder-permissions.webp "Izin folder, folder")
 
@@ -88,13 +88,13 @@ Setelah pembaruan yang membuat akses bertambah, beberapa folder mencantumkan ora
 Anda bisa membagikan file milik Anda kepada orang tertentu tanpa mengubah siapa yang bisa membuka foldernya, seperti
 membagikan satu file dari Google Drive. Mereka bisa melihat dan mengunduh file itu, tetapi tidak melihat isi folder lainnya.
 
-1. Buka **File** dan cari filenya.
+1. Buka **Drive** dan cari filenya.
 2. Arahkan penunjuk ke barisnya dan tekan **⋯** di ujungnya (atau klik kanan barisnya), lalu pilih **Bagikan**.
 3. Ketik nama di **Tambahkan orang atau grup** lalu pilih orang atau grupnya. Anda bisa menambahkan beberapa.
 4. Tekan **Bagikan**. (Sebelum Anda menambahkan siapa pun, tombolnya bertuliskan **Selesai**.)
 
 Orang yang Anda tambahkan sekarang tampil di bawah **Orang yang punya akses** dengan **Bisa melihat**. Masing-masing
-mendapat pemberitahuan di **Aktivitas**, dan file itu tampil di **File › Dibagikan ke saya** mereka.
+mendapat pemberitahuan di **Aktivitas**, dan file itu tampil di **Drive › Dibagikan ke saya** mereka.
 
 ![Dialog Bagikan sebuah file: Add people or groups, People with access dengan pemiliknya, baris bahwa orang yang bisa membuka folder juga bisa membuka file ini, Copy link dan Done](../../images/files/file-share.webp "Membagikan satu file")
 
@@ -115,14 +115,14 @@ Owner dan admin bisa membagikan file tim mana pun. Di **Admin › Pengaturan tim
 ### Membagikan folder di File saya
 
 Anda juga bisa membagikan folder di **File saya** dengan cara yang sama, seperti folder di Drive Saya Google Drive:
-**File › ⋯ folder › Bagikan**. Orang dan grup yang Anda tambahkan bisa melihat semua isinya, termasuk file yang Anda
-tambahkan nanti, dan tidak bisa mengubah apa pun. Mereka menemukannya di **File › Dibagikan ke saya** dan membukanya
+**Drive › ⋯ folder › Bagikan**. Orang dan grup yang Anda tambahkan bisa melihat semua isinya, termasuk file yang Anda
+tambahkan nanti, dan tidak bisa mengubah apa pun. Mereka menemukannya di **Drive › Dibagikan ke saya** dan membukanya
 seperti folder, satu tingkat setiap kali: nama, ukuran, tanggal, dan tiap file untuk dilihat atau diunduh. Mereka tidak
 pernah melihat folder di atasnya.
 
 - Dialog menyebutkan isi folder ("3 file, 1 folder"). **Semua orang di tim** punya barisnya sendiri: semua orang di tim,
   termasuk yang bergabung nanti, akan melihat semua isi folder dan apa pun yang ditambahkan. Tamu tidak pernah bisa.
-- Di **File**, folder yang dibagikan bertanda **Dibagikan**, dan file di dalamnya bertanda **Dibagikan lewat Work** (di
+- Di **Drive**, folder yang dibagikan bertanda **Dibagikan**, dan file di dalamnya bertanda **Dibagikan lewat Work** (di
   dialog Bagikan file itu, orang dari folder tampil "Lewat Work").
 - **Hentikan berbagi** mengeluarkan semua orang sekaligus. Sebelumnya, dialog menyebutkan apa yang tetap dibagikan sendiri
   (file dan folder di dalamnya). Setelahnya, **Urungkan** mengembalikan orang-orangnya selama beberapa menit. Mengeluarkan
@@ -139,7 +139,7 @@ Anda juga bisa meminta Trina: "bagikan folder Work dengan Jun". Trina menampilka
 
 ### File yang dibagikan kepada Anda
 
-**File › Dibagikan ke saya** menampilkan file yang dibagikan orang lain kepada Anda, yang terbaru di atas, lengkap dengan siapa yang membagikan dan kapan. File yang sudah bisa Anda buka di foldernya hanya muncul di sini kalau seseorang menambahkan Anda dengan nama. Buka file dari sini untuk melihat atau mengunduhnya; **‹ Dibagikan ke saya** membawa Anda kembali ke daftar. Saat Anda membuka file, pemberitahuannya di **Aktivitas** ditandai sudah dibaca. File hilang dari daftar kalau akses Anda hilang (pemiliknya mencabutnya, memindahkannya ke sampah, atau sudah tidak bisa mengeditnya).
+**Drive › Dibagikan ke saya** menampilkan file yang dibagikan orang lain kepada Anda, yang terbaru di atas, lengkap dengan siapa yang membagikan dan kapan. File yang sudah bisa Anda buka di foldernya hanya muncul di sini kalau seseorang menambahkan Anda dengan nama. Buka file dari sini untuk melihat atau mengunduhnya; **‹ Dibagikan ke saya** membawa Anda kembali ke daftar. Saat Anda membuka file, pemberitahuannya di **Aktivitas** ditandai sudah dibaca. File hilang dari daftar kalau akses Anda hilang (pemiliknya mencabutnya, memindahkannya ke sampah, atau sudah tidak bisa mengeditnya).
 
 Trina juga bisa memakai file-file ini. Minta "ringkas file yang Mina bagikan ke saya" dan ia mencarinya di antara yang dibagikan kepada Anda, juga saat ada file di folder Anda sendiri dengan nama yang sama. Di halaman file yang dibagikan, **Tanya Trina** membuka chat baru dengan file itu sudah siap di kotak pesan. Trina bisa melihat file yang dibagikan, tidak bisa mengubahnya.
 
@@ -159,7 +159,7 @@ Ketika Anda berkata "ringkas ini" atau "balas di thread itu" tanpa menyebut nama
   Docs. Untuk kembali ke versi sebelumnya: di baris file, pilih **⋯** › **Riwayat versi**, cari versi yang Anda inginkan,
   tekan **Pulihkan**, lalu konfirmasi dengan **Pulihkan**. Muncul pesan "v3 dipulihkan." (nomor versinya). Isi yang Anda
   punya sebelumnya disimpan sebagai versi baru, jadi Anda selalu bisa kembali ke sana.
-- **Sampah**: **File › Sampah** mencantumkan apa yang bisa Anda pulihkan, berdasarkan nama dan tempat asalnya ("price-sheet.xlsx · Seluruh perusahaan › Sales"). File yang dihapus lebih dari sekali tampil sebagai satu baris dengan salinan-salinannya: **Pulihkan** mengembalikan yang terbaru, dan membuka baris itu memulihkan salinan lainnya. Jika daftar berisi hapusan orang lain, **Dihapus oleh saya** hanya menampilkan milik Anda. Item dihapus permanen setelah masa simpan tim (Admin › Pengaturan tim, 30 hari secara bawaan); setiap baris menyebutkan kapan.
+- **Sampah**: **Drive › Sampah** mencantumkan apa yang bisa Anda pulihkan, berdasarkan nama dan tempat asalnya ("price-sheet.xlsx · Seluruh perusahaan › Sales"). File yang dihapus lebih dari sekali tampil sebagai satu baris dengan salinan-salinannya: **Pulihkan** mengembalikan yang terbaru, dan membuka baris itu memulihkan salinan lainnya. Jika daftar berisi hapusan orang lain, **Dihapus oleh saya** hanya menampilkan milik Anda. Item dihapus permanen setelah masa simpan tim (Admin › Pengaturan tim, 30 hari secara bawaan); setiap baris menyebutkan kapan.
 - **Format**: AI membaca teks dari file PDF, Office, dan HWP/HWPX, serta melihat foto dan halaman hasil pindaian sebagai gambar (admin bisa mematikannya). Server Linux tidak menjalankan OCR.
 - **Konfirmasi**: jika AI akan menulis konten terbatas ke tempat yang bisa dilihat lebih banyak orang, server bertanya dulu.
 
