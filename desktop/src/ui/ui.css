@@ -1938,35 +1938,6 @@ body.term {
   align-items: flex-start;
   gap: 10px;
 }
-.rc-claude {
-  width: calc(100% + 12px);
-  margin: 0 -6px;
-  padding: 4px 6px;
-  align-items: baseline;
-  justify-content: space-between;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.rc-claude:hover,
-.rc-claude:focus-visible {
-  background: var(--hover);
-}
-.rc-claude .rc-run-words {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.rc-claude .rc-sub {
-  flex: none;
-}
 .rc-dot {
   flex: none;
   width: 8px;
