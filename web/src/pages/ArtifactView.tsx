@@ -77,13 +77,13 @@ export default function ArtifactView() {
       await api.call(API.restoreArtifactDoc, { params: { id }, body: { version: v } })
       setPicked(null)
       await load()
-      toast({ level: 'success', text: undo ? t('artifactDoc.restoreUndone') : t('artifactDoc.restored', { n: v }), ...(!undo ? { action: { label: t('common.undo'), run: () => void restore(was, true) } } : {}) })
+      toast({ level: 'success', text: undo ? t('artifactDoc.restoreUndone') : t('artifactDoc.restored', { v }), ...(!undo ? { action: { label: t('common.undo'), run: () => void restore(was, true) } } : {}) })
     } catch (e) {
       // checked like an edit as the person restoring: a picture they cannot open does not come back, and the toast says
       // which one and what to do instead
       const p = isApiError(e, 'conflict') ? e.body.params : undefined
       const text = p?.reason === 'not_restorable'
-        ? (typeof p.picture === 'string' ? t('artifactDoc.notRestorablePicture', { n: v, picture: p.picture }) : t('artifactDoc.notRestorable', { n: v }))
+        ? (typeof p.picture === 'string' ? t('artifactDoc.notRestorablePicture', { v, picture: p.picture }) : t('artifactDoc.notRestorable', { v }))
         : p?.reason === 'outside' ? t('artifactDoc.outside') : errorText(e, locale, t('error.network'))
       toast({ level: 'error', text })
     } finally {

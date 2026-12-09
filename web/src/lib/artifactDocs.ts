@@ -22,7 +22,7 @@ type Tr = (k: MessageKey, v?: Record<string, string | number>) => string
 /** A history row's line under the version: "김지민 · '표를 차트로'", "박서준 · v2로 되돌림", or just who. */
 export function historyWhat(v: ArtifactDocVersion, t: Tr): string {
   const who = v.askedBy?.name ?? t('artifactDoc.someone')
-  if (v.restoredFrom) return t('artifactDoc.restoredLine', { who, n: v.restoredFrom })
+  if (v.restoredFrom) return t('artifactDoc.restoredLine', { who, v: v.restoredFrom })
   if (v.request) return t('artifactDoc.askedLine', { who, request: v.request })
   return who
 }
