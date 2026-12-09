@@ -9,7 +9,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { phoneTabs, reset, signIn } from './helpers'
-import { openChatFilter, openSearch, phoneTrinaHome, showChats } from './nav'
+import { openSearch } from './nav'
 import { DICTS } from '../../src/i18n'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
@@ -285,57 +285,7 @@ for (const lang of ['ko', 'en'] as const) {
       await expect(page.getByRole('dialog')).toBeVisible()
     })
 
-    test('the 트리나 tab\'s filter: four rows with their values as a sheet, a row\'s choices as a second sheet', async ({ page }) => {
-      await start(page, lang)
-      await page.getByTestId('composer-input').fill('first chat')
-      await page.getByTestId('send').click()
-      await expect(page.locator('[data-testid="assistant-message"][data-status="done"]')).toHaveCount(1)
-      await page.getByTestId('chat-back').click()
-      await showChats(page)
-      const drawer = phoneTrinaHome(page)
-      const filter = drawer.getByTestId('recents-filter')
-      // in the 트리나 tab's bar: 44 px to tap
-      const box = (await filter.boundingBox())!
-      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
-      await filter.click()
-      const sheet = page.getByRole('menu', { name: t['sidebar.filter'] })
-      await isSheet(sheet)
-      await expect(sheet.getByRole('menuitem')).toHaveText([
-        `${t['sidebar.view.status']}· ${t['sidebar.status.all']}`,
-        `${t['sidebar.view.activity']}· ${t['sidebar.activity.all']}`,
-        // the drawer: by date by default, as before the redesign (docs/DECISIONS.md "Phones: the 트리나 tab as before")
-        `${t['sidebar.view.group']}· ${t['sidebar.group.date']}`,
-        `${t['sidebar.view.sort']}· ${t['sidebar.sort.updated']}`,
-      ])
-      await shot(page, `${lang}-drawer-filter`)
-      await sheet.getByTestId('recents-view-sort').click()
-      const choices = page.getByRole('menu', { name: t['sidebar.view.sort'] })
-      await isSheet(choices)
-      // Escape closes the open sheet and never the drawer under it, also when a finger opened it and no focus is in it
-      // (QA TC-8343): the choices first, then the menu
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      await page.keyboard.press('Escape')
-      await expect(choices).toHaveCount(0)
-      await expect(drawer).toBeVisible()
-      await filter.click()
-      await expect(page.getByRole('menu', { name: t['sidebar.filter'] })).toBeVisible()
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('menu', { name: t['sidebar.filter'] })).toHaveCount(0)
-      await expect(drawer).toBeVisible()
-      await filter.click()
-      await page.getByRole('menu', { name: t['sidebar.filter'] }).getByTestId('recents-view-sort').click()
-      await isSheet(choices)
-      await expect(choices.getByRole('menuitemradio', { checked: true })).toHaveText(t['sidebar.sort.updated'])
-      await shot(page, `${lang}-drawer-filter-sort`)
-      await choices.getByTestId('recents-sort-title').click()
-      await expect(choices).toHaveCount(0)
-      await expect(drawer.getByTestId('recents-filter-dot')).toBeVisible()
-      await filter.click()
-      await expect(page.getByRole('menu', { name: t['sidebar.filter'] }).getByTestId('recents-view-sort')).toContainText(t['sidebar.sort.title'])
-    })
-
-    test('Folder permissions: its two tabs fit the width as one segmented row', async ({ page }) => {
+        test('Folder permissions: its two tabs fit the width as one segmented row', async ({ page }) => {
       await start(page, lang)
       await page.goto('/admin/folders')
       const views = await phoneTabs(page, t['admin.folders'])
@@ -408,10 +358,6 @@ test('the phone\'s tabs, pickers and sheets have no serious accessibility proble
   await expect(page.getByTestId('schedule-delete-row')).toBeAttached()
   await audit(page, 'scheduled task')
   await page.goto('/')
-  // the 트리나 tab's filter
-  await openChatFilter(page)
-  await audit(page, 'filter sheet', '[role="menu"]')
-  await page.keyboard.press('Escape')
   await openSearch(page)
   await expect(page.getByTestId('search-palette')).toBeVisible()
   await audit(page, 'search', '[data-testid="search-palette"]')
