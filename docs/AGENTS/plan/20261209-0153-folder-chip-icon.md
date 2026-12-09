@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 01:53
 - Branch: `fix/folder-chip-icon`
-- Status: in progress
+- Status: done
 - Where: web (chat header chip), desktop (folder panel, its strings). Why: the owner, from a shared project chat: "폴더
   고르기 글은 없애고 내 로컬 폴더를 연결한다는 느낌의 아이콘만 두는게 어때", and "실행중인 프로그램이 없어요는 무슨 말이지"
   on the panel (see docs/REPOSITORY-RULES.md)
@@ -54,4 +54,7 @@ Six languages for every string. Narrow header: the chip is `shrink-0`; icon only
 
 ## Result
 
-(filled in at the end)
+Built as planned. The chip uses lucide `FolderSymlink` (16 px alone, 14 px with the name); `chat.folder.choose` and
+`chat.folder.running` are gone, `chat.folder.link` is new. The panel's no-folder line has two versions (project chat,
+chat of its own). The first-link question has one line under it (`sync.whoSees`). Walked in the desktop dev build
+against a copy of QA-Acme (KO/EN, light/dark, 1440 and 900 px wide).

@@ -46,3 +46,23 @@ describe('folder chip', () => {
     await m.unmount()
   })
 })
+
+describe('folder chip, no folder linked (docs/decisions/20261209-folder-chip-icon.md)', () => {
+  test('one icon, no words; its tooltip and name say what it does; linked: the folder name; the count and dot stay', async () => {
+    const m = await mount(<FolderChip />)
+    await m.until(() => m.find('chat-folder-chip'), 'the chip')
+    await act(async () => push?.({ name: null, dot: false, running: 0, canLink: true, auto: false }))
+    await m.until(() => !m.find('chat-folder-name'), 'icon only')
+    const chip = m.get('chat-folder-chip')
+    expect(chip.textContent).toBe('')
+    expect(chip.getAttribute('aria-label')).toBe('Link a folder on this computer')
+    await act(async () => push?.({ name: null, dot: true, running: 2, canLink: true, auto: false }))
+    await m.until(() => m.find('chat-folder-running')?.textContent === '2', 'the count')
+    expect(m.find('chat-folder-dot')).toBeTruthy()
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe('Link a folder on this computer · 2 programs running · Something needs you')
+    await act(async () => push?.({ name: 'shop', dot: false, running: 0, canLink: true, auto: false }))
+    await m.until(() => m.find('chat-folder-name')?.textContent === 'shop', 'the folder name')
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe("This chat's folder: shop")
+    await m.unmount()
+  })
+})

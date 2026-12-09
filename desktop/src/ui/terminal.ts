@@ -374,6 +374,9 @@ function panel(p: FolderPanelView): HTMLElement {
     else if (p.missing) rows.push(h('div', { class: 'rc-risk fp-note', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
     if (p.linkAsk) rows.push(linkQuestion(p.linkAsk))
     if (p.chosen && p.folder && !p.missing) rows.push(row({ icon: 'open', label: tr(openKey()), testid: 'term-folder-reveal', onclick: () => ui.term.reveal() }))
+    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"); a
+    // project chat's folder syncs with the project's team folder, a chat of its own with the chat's own folder
+    if (p.project !== null && !p.chosen && !p.missing) rows.push(h('div', { class: 'rc-sub fp-what', 'data-testid': 'term-folder-what' }, tr(p.chatFolder ? 'panel.whatChat' : 'panel.whatProject')))
     if (p.project !== null) {
       rows.push(row({ icon: 'pick', label: p.chosen ? tr('panel.change') : tr('panel.choose'), testid: 'term-folder-change', onclick: () => ui.term.chooseFolder() }))
       if (p.chosen) rows.push(row({ icon: 'unlink', label: tr('panel.unlink'), testid: 'term-folder-unlink', title: tr('panel.unlinkNote'), onclick: () => ui.term.unlink() }))
@@ -384,8 +387,10 @@ function panel(p: FolderPanelView): HTMLElement {
   }
   if (p.git && !p.all) out.push(gitBlock(p.git))
   if (p.claude) out.push(claudeBlock(p.claude))
+  // Running shows only when the AI left programs running (the owner, 12-09: an empty "Nothing is running" in a chat with
+  // no folder read as noise); the app menu's view, which is only about them, keeps its empty line
   const running: Node[] = []
-  if (!p.running.length) running.push(h('div', { class: 'rc-empty fp-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
+  if (!p.running.length && p.all) running.push(h('div', { class: 'rc-empty fp-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
   for (const r of p.running) {
     running.push(h('div', { class: 'rc-run fp-run', 'data-testid': 'term-running', 'data-run': r.id },
       h('span', { class: `rc-dot${r.waiting ? ' rc-dot-wait' : ''}`, 'aria-hidden': 'true' }),
@@ -395,7 +400,7 @@ function panel(p: FolderPanelView): HTMLElement {
         r.waiting ? h('div', { class: 'rc-sub rc-wait' }, tr('panel.waiting')) : null),
       h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-running-stop', onclick: () => ui.term.stop(r.id) }, icon('stop', 'rc-btn-icon'), tr('panel.stop'))))
   }
-  out.push(section(tr('panel.running'), 'term-running-section', ...running))
+  if (running.length) out.push(section(tr('panel.running'), 'term-running-section', ...running))
   const card = h('aside', { class: 'fp-card', role: 'complementary', 'aria-labelledby': 'rc-title', 'data-testid': 'term-panel' }, ...out)
   return card
 }
@@ -451,6 +456,8 @@ function linkQuestion(q: NonNullable<FolderPanelView['linkAsk']>): HTMLElement {
   const notes = [q.git ? tr('link.git') : null, q.kind === 'sync-both' ? tr('link.combineNote') : null, q.kind === 'sync-both' ? tr('link.teamNote', { moved: tr('sync.beforeLinking', { name: q.name ?? '' }) }) : null].filter((x): x is string => !!x)
   return h('div', { class: 'fp-notice', 'data-testid': 'term-link-ask', 'data-kind': q.kind, role: 'group', 'aria-label': title },
     h('div', { class: 'fp-notice-text' }, h('span', { class: 'fp-notice-dot', 'aria-hidden': 'true' }), h('span', { class: 'fp-notice-title', title }, title)),
+    // who sees the files once they are sent, in one plain line (the owner, 12-09: shared project chats)
+    h('div', { class: 'rc-sub fp-notice-who', 'data-testid': 'term-link-who' }, tr('sync.whoSees')),
     notes.length ? h('details', { class: 'rc-details fp-notice-more' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...notes.map((n) => h('div', { class: 'rc-sub' }, n))) : null,
     h('div', { class: 'fp-notice-actions' }, ...choices))
 }
