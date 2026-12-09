@@ -247,7 +247,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const readOnly = !!shared && !!me.server.allChatsConfidential
   // a shared chat is a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md): people messages
   // merged with the conversation, my messages on the right, others' on the left, the box's "to Trina / to people"
-  const groupView = !!shared
+  // a group chat: shared with someone else (a project chat nobody else sees yet is still mine alone: no switch)
+  const groupView = !!shared && (!!shared.audienceHidden || shared.audience > 1)
   const peopleView = usePeopleMessages((s) => s.byChat[chatId]) ?? EMPTY_PEOPLE
   useEffect(() => {
     if (!groupView) return
@@ -1012,7 +1013,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               compact={!!sharedBy && phone}
               // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
               onPin={() => void actions.togglePin(chat, setChat)}
-              onNotify={() => setNotifyAsk((n) => n + 1)}
+              // after the title menu has closed and given the keyboard back (a menu opened in the same moment closes with it)
+              onNotify={() => requestAnimationFrame(() => setNotifyAsk((n) => n + 1))}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
               onMove={rights.canMove ? () => setMovingProject(true) : undefined}
               onDelete={rights.canDelete ? () => void actions.remove(chat) : undefined}

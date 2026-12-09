@@ -8713,7 +8713,6 @@ export const ko = {
   "chat.group.replyingTo": "{name}에게 답장",
   "chat.group.replyCancel": "답장 취소",
   "chat.group.quoteDeleted": "삭제된 메시지",
-  "chat.group.quoteWithheld": "볼 수 없는 답변",
   "chat.group.quoteOpen": "원래 메시지 보기",
   "chat.group.quoteGone": "원래 메시지를 찾을 수 없어요.",
   "chat.group.toLatest": "최신으로",

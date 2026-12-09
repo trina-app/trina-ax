@@ -8668,7 +8668,6 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.replyingTo": "{name}に返信",
   "chat.group.replyCancel": "返信をやめる",
   "chat.group.quoteDeleted": "削除されたメッセージ",
-  "chat.group.quoteWithheld": "表示できない回答",
   "chat.group.quoteOpen": "元のメッセージへ",
   "chat.group.quoteGone": "元のメッセージが見つかりません。",
   "chat.group.toLatest": "最新へ",

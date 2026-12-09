@@ -159,6 +159,14 @@ describe('drawing', () => {
     expect(live).toContain('<button')
     expect(live).toContain('견적은 3번')
   })
+  test('a quote of an answer hidden from me (withheld, empty text): the withheld wording, no jump; a fork\'s copy does not jump', async () => {
+    const h = await html(<QuoteBlock q={{ kind: 'message', id: uuidv7(), author: null, ai: true, text: '', withheld: true }} onJump={() => {}} />)
+    expect(h).toContain('볼 수 없는 자료를 참고한 답이라 가려졌어요')
+    expect(h).not.toContain('<button')
+    const copy = await html(<QuoteBlock q={{ kind: 'message', id: uuidv7(), author: BEN, text: '그때 본 말', static: true }} onJump={() => {}} />)
+    expect(copy).toContain('그때 본 말')
+    expect(copy).not.toContain('<button')
+  })
   test('a question to Trina carries the ✦ tag: mine on the right, someone else\'s on the left under their name', async () => {
     const mineQ = await html(<UserMessage m={msg({ role: 'user', content: 'Q', author: ME })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} group={{ mine: true }} onReply={() => {}} />)
     expect(mineQ).toContain('data-testid="to-ai-tag"')

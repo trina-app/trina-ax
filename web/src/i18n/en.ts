@@ -8717,7 +8717,6 @@ export const en: Record<MessageKey, string> = {
   "chat.group.replyingTo": "Replying to {name}",
   "chat.group.replyCancel": "Cancel reply",
   "chat.group.quoteDeleted": "Deleted message",
-  "chat.group.quoteWithheld": "An answer you can't see",
   "chat.group.quoteOpen": "Go to the original message",
   "chat.group.quoteGone": "The original message can't be found.",
   "chat.group.toLatest": "Back to latest",

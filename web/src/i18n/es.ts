@@ -8668,7 +8668,6 @@ export const es: Record<MessageKey, string> = {
   "chat.group.replyingTo": "Respondiendo a {name}",
   "chat.group.replyCancel": "Cancelar respuesta",
   "chat.group.quoteDeleted": "Mensaje eliminado",
-  "chat.group.quoteWithheld": "Una respuesta que usted no puede ver",
   "chat.group.quoteOpen": "Ir al mensaje original",
   "chat.group.quoteGone": "No se encuentra el mensaje original.",
   "chat.group.toLatest": "Ir a lo último",

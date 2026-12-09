@@ -8640,7 +8640,6 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.replyingTo": "回复{name}",
   "chat.group.replyCancel": "取消回复",
   "chat.group.quoteDeleted": "已删除的消息",
-  "chat.group.quoteWithheld": "你无法查看的回答",
   "chat.group.quoteOpen": "查看原消息",
   "chat.group.quoteGone": "找不到原消息。",
   "chat.group.toLatest": "回到最新",

@@ -8712,7 +8712,6 @@ export const id: Record<MessageKey, string> = {
   "chat.group.replyingTo": "Membalas {name}",
   "chat.group.replyCancel": "Batalkan balasan",
   "chat.group.quoteDeleted": "Pesan dihapus",
-  "chat.group.quoteWithheld": "Jawaban yang tidak bisa Anda lihat",
   "chat.group.quoteOpen": "Buka pesan aslinya",
   "chat.group.quoteGone": "Pesan aslinya tidak ditemukan.",
   "chat.group.toLatest": "Ke terbaru",

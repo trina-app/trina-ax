@@ -87,8 +87,13 @@ export const usePeopleMessages = create<State>((set, get) => {
       patch(chatId, (v) => ({ ...v, loading: true }))
       try {
         const page = await api.call(API.listPeopleMessages, { params: { id: chatId }, query: {} })
-        // mine still on their way stay at the end
-        patch(chatId, (v) => ({ items: [...page.items, ...v.items.filter((x) => x.local)].sort(byTime), nextCursor: page.nextCursor, loaded: true, loading: false, error: null }))
+        // the page wins; what came meanwhile stays (mine on their way, a send answered or an event that landed while the
+        // page was on its way: newer than the page's oldest, or any when the page is the whole history)
+        const oldest = page.items[0]?.createdAt
+        patch(chatId, (v) => ({
+          items: [...page.items, ...v.items.filter((x) => !page.items.some((p) => p.id === x.id) && (x.local || !page.nextCursor || !oldest || x.createdAt >= oldest))].sort(byTime),
+          nextCursor: page.nextCursor, loaded: true, loading: false, error: null,
+        }))
       } catch (e) {
         patch(chatId, (v) => ({ ...v, loaded: true, loading: false, error: e }))
       }

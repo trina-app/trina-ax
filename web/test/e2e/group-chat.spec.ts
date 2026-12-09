@@ -1,0 +1,367 @@
+// A shared chat as a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md; plan 3b), against
+// the mock (test/mock/server.ts "people messages"): two people and Trina in one chat, a message to people while Trina
+// works, a reply to Trina's answer, a guest whose AI is off, the notice level, and a phone's long press.
+// SHOTS_DIR=<folder>: screenshots of each step.
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
+import { reset, signIn } from './helpers'
+
+const H = { [CSRF_HEADER]: '1' }
+const BOB = { username: 'bob', password: 'bob password 1' }
+const shot = async (page: Page, name: string) => { if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/${name}.png` }) }
+
+async function audit(page: Page, where: string) {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze()
+  const serious = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+  expect(serious.map((v) => `${where}: ${v.id} — ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`)).toEqual([])
+}
+
+/** a chat of Olga's with one finished answer, shared by name with `people` (Bob by default; the mock's chats shared
+ * with people and groups) */
+async function sharedChat(page: Page, o: { people?: string[]; question?: string } = {}) {
+  const chat = (await (await page.request.post('/api/chats', { headers: H, data: {} })).json()) as { id: string }
+  expect((await page.request.post(`/api/chats/${chat.id}/messages`, { headers: H, data: { content: o.question ?? '견적서에 어떤 도장을 찍어요?', clientMessageId: uuidv7() } })).status()).toBe(202)
+  await expect.poll(async () => ((await (await page.request.get(`/api/chats/${chat.id}`)).json()) as { runState: string }).runState).toBe('idle')
+  expect((await page.request.patch(`/api/chats/${chat.id}`, { headers: H, data: { title: '한빛 견적' } })).ok()).toBeTruthy()
+  const subjects = (o.people ?? ['bob']).map((id) => ({ subjectType: 'user', subjectId: id }))
+  const p = (await (await page.request.post(`/api/chats/${chat.id}/audience/preview`, { headers: H, data: { subjects } })).json()) as { previewKey?: string }
+  expect((await page.request.put(`/api/chats/${chat.id}/audience`, { headers: H, data: { subjects, ...(p.previewKey ? { confirmKey: p.previewKey } : {}) } })).ok()).toBeTruthy()
+  const msgs = (await (await page.request.get(`/api/chats/${chat.id}/messages`)).json()) as { items: { id: string; role: string }[] }
+  return { chatId: chat.id, answerId: msgs.items.find((m) => m.role === 'assistant')!.id }
+}
+
+async function second(browser: Browser, who: { username: string; password: string }, size: { width: number; height: number }) {
+  const ctx = await browser.newContext({ viewport: size, locale: 'ko-KR' })
+  const page = await ctx.newPage()
+  await signIn(page, who)
+  return { ctx, page }
+}
+
+const box = (page: Page) => page.getByTestId('composer-input')
+async function write(page: Page, text: string) {
+  await box(page).click()
+  await page.keyboard.type(text)
+}
+const lastPeople = (page: Page) => page.getByTestId('people-message').last()
+/** my newest people message once the server has it (its own id, no longer the stand-in), by that id */
+async function sentPeople(page: Page) {
+  await expect(lastPeople(page)).not.toHaveAttribute('data-message-id', /^local:/)
+  return page.locator(`[data-message-id="${await lastPeople(page).getAttribute('data-message-id')}"]`)
+}
+
+test.beforeEach(async ({ page }) => {
+  await reset(page)
+})
+
+test('1440: two people and Trina: the switch (Tab), messages to people on each side, 답장 with its quote, Ask Trina, "@트리나"', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto(`/c/${chatId}`)
+  const bob = await second(browser, BOB, { width: 1440, height: 900 })
+  await bob.page.goto(`/c/${chatId}`)
+  // the switch starts on Trina; Tab in the box turns it to people, and the box says so
+  const sw = page.getByTestId('address-switch')
+  await expect(sw).toContainText('트리나에게')
+  await box(page).click()
+  await page.keyboard.press('Tab')
+  await expect(sw).toContainText('사람들에게')
+  await expect(box(page)).toBeFocused()
+  await expect(box(page)).toHaveAttribute('placeholder', /트리나에게 묻지 않아요/)
+  await page.keyboard.type('점심 먹고 같이 봐요')
+  await page.keyboard.press('Enter')
+  // mine: on the right, no name; Bob's window: on the left under my name, without a reload
+  await expect(lastPeople(page)).toHaveAttribute('data-mine', '')
+  await expect(lastPeople(page)).not.toHaveAttribute('data-message-id', /^local:/)
+  const mine = page.locator(`[data-message-id="${await lastPeople(page).getAttribute('data-message-id')}"]`)
+  await expect(mine).toHaveAttribute('data-mine', '')
+  await expect(mine.getByTestId('people-text')).toHaveText('점심 먹고 같이 봐요')
+  await expect(mine.getByTestId('message-author')).toHaveCount(0)
+  const atBob = lastPeople(bob.page)
+  await expect(atBob.getByTestId('people-text')).toHaveText('점심 먹고 같이 봐요')
+  await expect(atBob.getByTestId('message-author')).toHaveText('Olga')
+  await expect(atBob).not.toHaveAttribute('data-mine', '')
+  // "Ask Trina" under my fresh message, not under Bob's copy
+  await expect(page.getByTestId('ask-ai-chip')).toBeVisible()
+  await expect(bob.page.getByTestId('ask-ai-chip')).toHaveCount(0)
+  // the switch stays as I left it in this chat (a reload)
+  await page.reload()
+  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+  await shot(page, 'group-1440-people')
+  // Bob answers with 답장: the quote above his box, then on his message; my window shows it with the quote
+  await atBob.hover()
+  await atBob.getByTestId('people-reply').click()
+  await expect(bob.page.getByTestId('composer-reply')).toContainText('Olga에게 답장')
+  await expect(bob.page.getByTestId('address-switch')).toContainText('사람들에게')
+  await write(bob.page, '좋아요, 1시에요')
+  await bob.page.keyboard.press('Enter')
+  await expect(bob.page.getByTestId('composer-reply')).toHaveCount(0)
+  const reply = lastPeople(page)
+  await expect(reply.getByTestId('people-text')).toContainText('좋아요, 1시에요')
+  await expect(reply.getByTestId('message-quote')).toContainText('점심 먹고 같이 봐요')
+  // someone else wrote: the Ask chip goes
+  await expect(page.getByTestId('ask-ai-chip')).toHaveCount(0)
+  // a tap on the quote: the original, lit
+  await reply.getByTestId('message-quote').click()
+  await expect(mine).toHaveAttribute('data-focused', '')
+  await shot(page, 'group-1440-reply')
+  // "@트리나" at the start asks her whatever the switch says; the question carries the ✦ tag, on the right
+  await write(page, '@트리나 1시 회의 안건 정리해 줘')
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
+  await page.keyboard.press('Enter')
+  expect((await sent).postDataJSON()).toMatchObject({ content: '1시 회의 안건 정리해 줘' })
+  const q = page.getByTestId('user-message').last()
+  await expect(q.getByTestId('to-ai-tag')).toBeVisible()
+  await expect(q).toHaveAttribute('data-mine', '')
+  // Bob sees it on the left under my name, with the tag; the answer says whom it answers
+  const qAtBob = bob.page.getByTestId('user-message').last()
+  await expect(qAtBob.getByTestId('message-author')).toHaveText('Olga')
+  await expect(qAtBob.getByTestId('to-ai-tag')).toBeVisible()
+  await expect(bob.page.getByTestId('answer-for').last()).toContainText('Olga에게')
+  await audit(page, 'group chat 1440')
+  await bob.ctx.close()
+})
+
+test('1440: the mention list offers Trina and the people who see the chat; "@someone" outside it is a hint to me alone', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  // a teammate the chat's people list does not have (the mock's "outsider")
+  expect((await page.request.post('/__test/guest', { data: { id: 'outsider', name: '하나', place: { kind: 'room', id: 'r-none' } } })).ok()).toBeTruthy()
+  const { chatId } = await sharedChat(page)
+  await page.goto(`/c/${chatId}`)
+  await page.getByTestId('address-switch').click()
+  await page.getByTestId('address-people').click()
+  await box(page).click()
+  await page.keyboard.type('@')
+  const menu = page.getByTestId('mention-menu')
+  await expect(menu).toBeVisible()
+  const opts = menu.getByTestId('mention-option')
+  await expect(opts.first()).toHaveAttribute('data-ai', '')
+  await expect(opts.filter({ hasText: 'Bob' })).toHaveCount(1)
+  await expect(opts.filter({ hasText: '하나' })).toHaveCount(0)
+  await page.keyboard.type('Bo')
+  await page.keyboard.press('Enter')
+  await expect(box(page)).toHaveValue('@Bob ')
+  await page.keyboard.type('봐 주세요 @하나 도')
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/people-messages'))
+  await page.keyboard.press('Enter')
+  expect((await sent).postDataJSON()).toMatchObject({ mentions: ['bob'] })
+  await expect(page.getByTestId('mention-outside-hint')).toContainText('하나님은 이 채팅을 볼 수 없어서')
+  await shot(page, 'group-1440-mention-hint')
+})
+
+test('1440: while Trina works a message to people goes at once; one to Trina waits ("대기 중 · 1", cancel); Trina answered ↑', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto(`/c/${chatId}`)
+  // ("hold": the mock's answer waits half written until /__test/shared-release)
+  await write(page, 'hold 이번 주 일정 정리해 줘')
+  await page.keyboard.press('Enter')
+  const running = page.getByTestId('assistant-message').last()
+  await expect(page.getByTestId('stop')).toBeVisible()
+  // to people: Send (not "later"), saved at once while she works
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+  await page.keyboard.type('저는 목요일 오후 안 돼요')
+  await expect(page.getByTestId('send')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(lastPeople(page).getByTestId('people-text')).toHaveText('저는 목요일 오후 안 돼요')
+  await expect(page.getByTestId('outbox')).toHaveCount(0)
+  // to Trina while she works: it waits in my line with its place, and can be taken back
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
+  await page.keyboard.type('금요일도 같이 봐 줘')
+  await page.keyboard.press('Enter')
+  const tag = page.getByTestId('outbox-group-tag')
+  await expect(tag).toContainText('대기 중 · 1')
+  await expect(tag.getByTestId('to-ai-tag')).toBeVisible()
+  await shot(page, 'group-1440-waiting')
+  await page.getByTestId('outbox-remove').click()
+  await expect(page.getByTestId('outbox')).toHaveCount(0)
+  // her answer stays where it started: above my people message
+  const order = await page.locator('[data-testid="assistant-message"], [data-testid="people-message"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+  expect(order.slice(-2)).toEqual(['assistant-message', 'people-message'])
+  // scrolled away from it when it lands: "트리나가 답했어요 ↑", which goes to it
+  await page.getByTestId('messages').evaluate((el) => { el.scrollTop = 0 })
+  for (let i = 0; i < 6; i++) await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: `줄 ${i}\n`.repeat(6) } })
+  expect((await page.request.post('/__test/shared-release', { data: { chatId } })).ok()).toBeTruthy()
+  await expect(page.getByTestId('stop')).toHaveCount(0, { timeout: 30_000 })
+  const chip = page.getByTestId('ai-answered-chip')
+  if (await chip.count()) {
+    await chip.click()
+    await expect(running).toBeInViewport()
+  }
+})
+
+test('1440: 답장 on Trina\'s answer asks her ("트리나에게 · 답장"), the question shows the quote; ⋯ has 싫어요 and 새 채팅으로', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // a server that takes problem reports (싫어요 is the 👎 report: docs/decisions/20261126-problem-reports.md)
+  await page.route('**/api/me', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const r = await route.fetch()
+    const me = await r.json()
+    await route.fulfill({ response: r, json: { ...me, team: { ...me.team, problemReports: true }, server: { ...me.server, problemReports: 'hosted' } } })
+  })
+  await signIn(page)
+  const { chatId, answerId } = await sharedChat(page)
+  await page.goto(`/c/${chatId}`)
+  // the switch on people: a reply to her answer still asks her
+  await box(page).click()
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+  const answer = page.locator(`[data-message-id="${answerId}"]`)
+  await answer.hover()
+  await expect(answer.getByTestId('reply-in-thread')).toHaveCount(0)
+  await answer.getByTestId('answer-more').click()
+  await expect(page.getByTestId('side-answer-report')).toContainText('싫어요')
+  await expect(page.getByTestId('answer-sheet-new-chat')).toContainText('새 채팅으로')
+  await page.keyboard.press('Escape')
+  await answer.hover()
+  await answer.getByTestId('answer-reply').click()
+  await expect(page.getByTestId('composer-reply')).toContainText('트리나에게 답장')
+  await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
+  await expect(page.getByTestId('address-switch')).toContainText('답장')
+  await shot(page, 'group-1440-reply-to-trina')
+  await page.keyboard.type('법인 인감이면 사본도 필요해요?')
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
+  await page.keyboard.press('Enter')
+  expect((await sent).postDataJSON()).toMatchObject({ replyTo: { kind: 'message', id: answerId } })
+  const q = page.getByTestId('user-message').last()
+  await expect(q.getByTestId('message-quote')).toBeVisible()
+  await expect(q.getByTestId('to-ai-tag')).toBeVisible()
+  // the switch is back as it was
+  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+})
+
+test('1440: edit shows (수정됨), delete leaves 삭제된 메시지, and a quote of it says so; 읽음 N on my newest', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto(`/c/${chatId}`)
+  await page.getByTestId('address-switch').click()
+  await page.getByTestId('address-people').click()
+  await write(page, '견적 금액 120만 원')
+  await page.keyboard.press('Enter')
+  const m = await sentPeople(page)
+  await expect(m.getByTestId('people-text')).toHaveText('견적 금액 120만 원')
+  const id = (await m.getAttribute('data-message-id'))!
+  // read by one other person
+  expect((await page.request.post('/__test/people-read', { data: { messageId: id, n: 1 } })).ok()).toBeTruthy()
+  await expect(m.getByTestId('people-read-by')).toHaveText('읽음 1')
+  await m.hover()
+  await m.getByTestId('people-more').click()
+  await page.getByTestId('people-sheet-edit').click()
+  await page.getByTestId('people-edit-input').fill('견적 금액 130만 원')
+  await page.getByTestId('people-edit-save').click()
+  await expect(m.getByTestId('people-text')).toHaveText('견적 금액 130만 원')
+  await expect(m.getByTestId('people-edited')).toHaveText('(수정됨)')
+  // Bob quotes it, then I delete it: a stub, and his quote reads "삭제된 메시지"
+  expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '확인했어요', replyTo: { kind: 'people', id } } })).ok()).toBeTruthy()
+  await expect(lastPeople(page).getByTestId('message-quote')).toContainText('130만')
+  await m.hover()
+  await m.getByTestId('people-more').click()
+  await page.getByTestId('people-sheet-delete').click()
+  await page.getByTestId('dialog-confirm').click()
+  await expect(page.locator(`[data-message-id="${id}"]`).getByTestId('people-deleted')).toContainText('삭제된 메시지')
+  await page.reload()
+  await expect(lastPeople(page).getByTestId('message-quote')).toContainText('삭제된 메시지')
+  await shot(page, 'group-1440-deleted')
+})
+
+test('1440: the title menu\'s 알림 opens the level menu (모든 메시지 / 멘션만 / 끄기) in place of Mute', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto(`/c/${chatId}`)
+  await page.getByTestId('chat-menu').click()
+  await expect(page.getByTestId('chat-mute')).toHaveCount(0)
+  await page.getByTestId('chat-notify').click()
+  const all = page.getByTestId('chat-notify-all')
+  await expect(all).toHaveAttribute('aria-checked', 'true')
+  await shot(page, 'group-1440-notify')
+  const req = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
+  await page.getByTestId('chat-notify-mentions').click()
+  expect((await req).postDataJSON()).toEqual({ level: 'mentions' })
+  await page.getByTestId('chat-menu').click()
+  await page.getByTestId('chat-notify').click()
+  await expect(page.getByTestId('chat-notify-mentions')).toHaveAttribute('aria-checked', 'true')
+})
+
+test('a guest whose AI is off writes to people in their own project chat: no switch, no Ask Trina; the team sees their name', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const project = (await (await page.request.post('/api/projects', { headers: H, data: { name: '한빛 프로젝트', scope: 'team' } })).json()) as { id: string }
+  expect((await page.request.post('/__test/guest', { data: { id: 'gina', name: 'Gina', place: { kind: 'project', id: project.id }, ai: { mode: 'none' } } })).ok()).toBeTruthy()
+  // (a guest without AI lands on no chat box: signed in by hand)
+  const gctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', serviceWorkers: 'block' })
+  const guest = { ctx: gctx, page: await gctx.newPage() }
+  await guest.page.goto('/login')
+  await guest.page.getByTestId('login-username').fill('gina')
+  await guest.page.getByTestId('login-password').fill('gina password 1')
+  await guest.page.getByTestId('login-submit').click()
+  await expect(guest.page.getByTestId('login-submit')).toHaveCount(0)
+  // a guest sees no shared chat but their own (server/src/chat/shared.ts ofChat): Gina's chat in her project, which the
+  // project's members see
+  const chat = (await (await guest.page.request.post('/api/chats', { headers: H, data: { projectId: project.id, title: 'Gina 자료' } })).json()) as { id: string }
+  await guest.page.goto(`/c/${chat.id}`)
+  await expect(box(guest.page)).toBeVisible()
+  await expect(guest.page.getByTestId('address-switch')).toHaveCount(0)
+  await write(guest.page, '자료는 내일 보내 드릴게요')
+  await guest.page.keyboard.press('Enter')
+  await expect(lastPeople(guest.page).getByTestId('people-text')).toHaveText('자료는 내일 보내 드릴게요')
+  await expect(guest.page.getByTestId('ask-ai-chip')).toHaveCount(0)
+  await shot(guest.page, 'group-390-guest')
+  await page.goto(`/c/${chat.id}`)
+  const atOlga = lastPeople(page)
+  await expect(atOlga.getByTestId('message-author')).toHaveText('Gina')
+  await expect(atOlga.getByTestId('people-text')).toHaveText('자료는 내일 보내 드릴게요')
+  await guest.ctx.close()
+})
+
+test.describe('390, touch', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' })
+
+  async function longPress(page: Page, el: Locator) {
+    const b = (await el.boundingBox())!
+    const at = { pointerType: 'touch', isPrimary: true, clientX: b.x + 12, clientY: b.y + Math.min(10, b.height / 2), bubbles: true }
+    await el.dispatchEvent('pointerdown', at)
+    await page.waitForTimeout(650)
+    await el.dispatchEvent('pointerup', at)
+    await page.waitForTimeout(450)
+  }
+
+  test('390: the switch in the box, a long press on a people message: 답장 · 복사 · 수정 · 삭제; on an answer: 답장 first', async ({ page }) => {
+    await signIn(page)
+    const { chatId, answerId } = await sharedChat(page)
+    await page.goto(`/c/${chatId}`)
+    const sw = page.getByTestId('address-switch')
+    await expect(sw).toBeVisible()
+    expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await sw.click()
+    await page.getByTestId('address-people').click()
+    await write(page, '도장 사진 올려 둘게요')
+    await page.getByTestId('send').click()
+    const m = await sentPeople(page)
+    await expect(m.getByTestId('people-text')).toHaveText('도장 사진 올려 둘게요')
+    // no hover row on a phone: the long press has them
+    await longPress(page, m.getByTestId('people-text'))
+    await expect(page.getByTestId('people-sheet-reply')).toBeVisible()
+    await expect(page.getByTestId('people-sheet-copy')).toBeVisible()
+    await expect(page.getByTestId('people-sheet-edit')).toBeVisible()
+    await expect(page.getByTestId('people-sheet-delete')).toBeVisible()
+    await shot(page, 'group-390-sheet')
+    await page.getByTestId('people-sheet-reply').click()
+    await expect(page.getByTestId('composer-reply')).toBeVisible()
+    await page.getByTestId('composer-reply-cancel').click()
+    const answer = page.locator(`[data-message-id="${answerId}"]`)
+    await longPress(page, answer.locator('p').first())
+    const first = page.getByRole('menu').getByRole('menuitem').first()
+    await expect(first).toHaveAttribute('data-testid', 'answer-sheet-reply')
+    await page.keyboard.press('Escape')
+    // nothing wider than the screen
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await audit(page, 'group chat 390')
+  })
+})

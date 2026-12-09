@@ -69,14 +69,14 @@ export function GroupHead({ author, at, mine, toAi }: { author: UserRef | null; 
 }
 
 /** A quote above a message's words (the message a reply quotes), as the server rendered it for me: someone's words
- * (Trina's mark for one of her answers), "Deleted message", or "An answer you can't see". `onJump`: a tap goes to the
+ * (Trina's mark for one of her answers), "Deleted message", or the withheld-answer wording (rooms.withheldAnswer). `onJump`: a tap goes to the
  * original (not a fork's static copy, nor one with nothing to show). */
 export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (q: ReplyQuote) => void; className?: string }) {
   const t = useT()
   const nameOf = useNameOf()
   const look = quoteLook(q)
   const who = q.ai ? aiName(t) : q.author ? nameOf(q.author) ?? q.author.name : t('rooms.goneUser')
-  const words = look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'chat.group.quoteWithheld')
+  const words = look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')
   const body = (
     <>
       <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
@@ -89,7 +89,7 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
   const cls = clsx('flex min-w-0 flex-col gap-0.5 border-l-2 border-line-strong py-0.5 pl-2 text-left', className)
   if (onJump && quoteJumps(q))
     return (
-      <button type="button" onClick={() => onJump(q)} aria-label={`${t('chat.group.quoteOpen')}: ${who}`} className={clsx(cls, 'w-full rounded-r-md hover:bg-hover/60')} data-testid="message-quote" data-quote-id={q.id} data-quote-kind={q.kind}>
+      <button type="button" onClick={() => onJump(q)} title={t('chat.group.quoteOpen')} className={clsx(cls, 'w-full rounded-r-md hover:bg-hover/60')} data-testid="message-quote" data-quote-id={q.id} data-quote-kind={q.kind}>
         {body}
       </button>
     )
@@ -109,7 +109,7 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
           {q.ai && <AiMark place="menu" />}
           <span className="truncate">{t('chat.group.replyingTo', { name: who })}</span>
         </span>
-        <span className="truncate text-xs text-muted">{look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'chat.group.quoteWithheld')}</span>
+        <span className="truncate text-xs text-muted">{look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
       </span>
       <button type="button" onClick={onCancel} aria-label={t('chat.group.replyCancel')} className="touch-hit inline-flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-ink" data-testid="composer-reply-cancel">
         <span aria-hidden className="text-base leading-none">×</span>
@@ -129,8 +129,10 @@ export function AddressSwitch({ side, onSide, reply }: { side: Side; onSide: (s:
   const icon = (
     <span className="inline-flex items-center gap-1">
       {shown === 'trina' ? <AiMark place="menu" /> : <Users size={14} aria-hidden className="shrink-0" />}
-      <span className="whitespace-nowrap">{where}</span>
-      {reply && <span className="whitespace-nowrap text-faint">· {t('chat.group.replyMark')}</span>}
+      {/* a phone's box row has no room for the words next to the model and the mic: the mark says it (✦ or 👥), the
+          box's placeholder and the button's name say the rest */}
+      <span className="whitespace-nowrap max-sm:sr-only">{where}</span>
+      {reply && <span className="whitespace-nowrap text-faint max-sm:sr-only">· {t('chat.group.replyMark')}</span>}
       <ChevronDown size={13} aria-hidden className="shrink-0 text-faint" />
     </span>
   )
@@ -140,6 +142,7 @@ export function AddressSwitch({ side, onSide, reply }: { side: Side; onSide: (s:
       tip={t('chat.group.switchName', { where })}
       bare
       startAligned
+      className="relative shrink-0"
       icon={icon}
       buttonClassName={clsx('touch-hit inline-flex h-8 items-center rounded-full border px-2.5 text-sm font-medium transition max-md:min-h-11', shown === 'trina' ? 'border-accent/40 bg-accent-soft text-accent-text hover:bg-accent-soft/80' : 'border-line bg-surface text-ink hover:bg-hover')}
       testId="address-switch"

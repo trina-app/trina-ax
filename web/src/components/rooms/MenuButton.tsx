@@ -340,7 +340,8 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
       // at a right-click's point: what was under it moved away
       if (openAt.current || closeOnScroll) return setOpen(false)
       const a = box.current?.getBoundingClientRect(), s = list.getBoundingClientRect?.()
-      if (a && s && (a.bottom < s.top || a.top > s.bottom)) return setOpen(false)
+      // (a menu with no button on screen, opened from another menu's item: no button to scroll out of sight)
+      if (a && s && !hiddenButton() && (a.bottom < s.top || a.top > s.bottom)) return setOpen(false)
       fit()
     }
     window.addEventListener('resize', fit)
