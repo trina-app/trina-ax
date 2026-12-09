@@ -7,6 +7,7 @@
 // and reads them back. Made-up companies and people only (tests/lib/artifact-d1b1-fixtures.ts).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { makeHandler } from '../../server/src/mcp/protocol'
+import { artifactDocPages } from '../../server/src/artifacts/http'
 import { artifactTemplate, catalogueText } from '../../server/src/artifacts/catalogue'
 import { flat } from '../../server/src/artifacts/engine/display'
 import { readZip } from '../../server/src/files/zip-write'
@@ -386,6 +387,15 @@ describe('artifact_doc creates D1 and B1 and reads them back', () => {
     const b2 = await call({ action: 'read', id: boardId })
     expect(b2.text).toContain('template B1@1')
     expect(b2.text).toContain('"layout": "breakdown"')
+    // the viewer (#1312) draws both from their print renderer: one scrolling page, static (no script), with the font
+    for (const [id, want] of [[docId, '표 1.'], [boardId, '11월 영업 KPI']] as const) {
+      const pages = artifactDocPages(A.ctx, 'alice', id, undefined, 'ko')
+      expect(pages.layout).toBe('scroll')
+      expect(pages.pages.length).toBe(1)
+      expect(pages.pages[0]!.html).toContain(want)
+      expect(pages.pages[0]!.html).not.toContain('<script')
+      expect(pages.pages[0]!.html).toContain('<link rel="stylesheet" href="/vendor/fonts/')
+    }
   })
   test('content that does not fit comes back as problems and saves nothing', async () => {
     const c = b1Board('ko')

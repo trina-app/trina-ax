@@ -106,7 +106,7 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
     const out = t.engine.layout(o.file.content as SlidesContent)
     return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
   }
-  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(o.file.content, { lang, title: o.file.title }) }] }
+  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(o.file.content, { lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }] }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
 }
 
