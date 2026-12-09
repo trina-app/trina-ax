@@ -60,7 +60,7 @@ test('no Terminal in the View menu and no Ctrl+`; the menu\'s folder panel opens
     await clickItem(app, 'run-panel')
     const side = await panelView(app)
     await expect(side.getByTestId('term-panel')).toBeVisible()
-    await expect(side.getByTestId('term-panel')).toContainText('폴더와 실행 중인 프로그램')
+    await expect(side.getByTestId('term-panel')).toHaveAttribute('aria-label', '폴더와 실행 중인 프로그램')
     await expect(side.getByTestId('term-running-none')).toBeVisible()
     expect(await sideShown(app)).toBe(true)
     // a panel is not a question: the run card's view stays away
@@ -111,7 +111,7 @@ test('an older terminal.json with the pane\'s keys keeps its project links; a pr
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
     const side = await panelView(app)
     await expect(side.getByTestId('term-folder')).toHaveAttribute('title', folder)
-    await expect(side.getByTestId('term-folder-change')).toBeVisible()
+    await expect(side.getByTestId('term-folder-menu')).toBeVisible()
   } finally {
     await close(app)
     if (folder.startsWith(realpathSync(tmpdir()))) rmSync(folder, { recursive: true, force: true })
@@ -175,6 +175,8 @@ test('a new chat with no title: the folder the picker gives links at once, and C
     await term.waitForTimeout(1100)
     await side.getByTestId('term-folder-change').click()
     await expect(side.getByTestId('term-folder')).toHaveAttribute('title', folder)
+    // Change and Unlink are under the folder's chevron (T3's split row)
+    await side.getByTestId('term-folder-menu').click()
     await expect(side.getByTestId('term-folder-change')).toHaveText('바꾸기')
     await expect(side.getByTestId('term-folder-unlink')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(folder.split('/').pop())
@@ -221,12 +223,12 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
       await expect(side.getByTestId('term-panel')).toBeVisible()
       await term.waitForTimeout(300)
-      await side.getByTestId('term-panel-close').click()
+      await side.getByTestId('term-panel-close').press('Enter')
       await expect(side.getByTestId('term-panel')).toHaveCount(0)
       await goChat(page, chat)
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
       await expect(side.getByTestId('term-link-ask')).toBeVisible()
-      await expect(side.getByTestId('term-folder-change')).toBeVisible()
+      await expect(side.getByTestId('term-folder-menu')).toBeVisible()
       await expect(side.getByTestId('term-running')).toHaveCount(1)
       /** the Stop button against the panel and the view; whether the panel scrolls; the running row at its own height */
       const fit = () => side.evaluate(() => {
@@ -246,7 +248,7 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       // little room (the smallest window, the chip low on the page): the panel fills the room under the chip and scrolls;
       // the row keeps its height and Stop is reached
       await size(1280, 600)
-      await side.getByTestId('term-panel-close').click()
+      await side.getByTestId('term-panel-close').press('Enter')
       await expect(side.getByTestId('term-panel')).toHaveCount(0)
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 330, width: 140, height: 30 }))
       // (the floating panel is capped by the window: more content than the smallest window holds)

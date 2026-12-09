@@ -151,6 +151,8 @@ export interface MycelUi {
     onState(cb: (s: TermState) => void): () => void
     /** the card was placed or moved with this question: a press counts only a moment later */
     onMoment(cb: (id: string) => void): () => void
+    /** the folder panel's page: the tallest its card can be where it is now (main/app-window.ts placeSide) */
+    onPanelRoom(cb: (room: number) => void): () => void
     /** the app's folder dialog: the folder linked to this chat's project on this computer */
     chooseFolder(): void
     copy(text: string): void

@@ -95,7 +95,7 @@ const FLOAT_PANEL_TOP = 56
  * view (window pixels) (the page may lie: only its bottom within the column's top band is taken), or null; composer: the composer's
  * box in the page's view, or null (its top only within the band above the bottom, as the run card's); want: the height
  * the panel's page asked for (0: not yet). */
-export function floatPanelRect(column: Box, chip: Box | null, composer: Box | null, want: number): { rect: Box; inline: boolean } {
+export function floatPanelRect(column: Box, chip: Box | null, composer: Box | null, want: number): { rect: Box; inline: boolean; room: number } {
   const gap = FLOAT_PANEL_GAP
   const width = Math.max(0, Math.min(FLOAT_PANEL_WIDTH, column.width - gap * 2))
   const x = column.width - gap - width
@@ -119,5 +119,6 @@ export function floatPanelRect(column: Box, chip: Box | null, composer: Box | nu
   const room = Math.max(0, bottom - y)
   const maxH = Math.max(Math.min(FLOAT_PANEL_MIN_HEIGHT, column.height - y - gap), room)
   const height = clamp(want || 240, Math.min(FLOAT_PANEL_MIN_HEIGHT, maxH), maxH)
-  return { rect: whole({ x: column.x + x, y: column.y + y, width, height: Math.max(0, height) }), inline: column.width >= FLOAT_PANEL_INLINE_MIN }
+  // room: the tallest the card can be here (its page shows fewer rows when its whole content is taller: T3's density)
+  return { rect: whole({ x: column.x + x, y: column.y + y, width, height: Math.max(0, height) }), inline: column.width >= FLOAT_PANEL_INLINE_MIN, room: Math.floor(Math.max(0, maxH)) }
 }

@@ -178,6 +178,8 @@ describe('the card\'s place (B2)', () => {
     // taller content: capped (it scrolls); with no composer box known, the composer's usual band stays clear
     const tall = floatPanelRect(wide, chip, null, 5000).rect
     expect(tall.y + tall.height).toBe(28 + 900 - CARD_LIFT.none - FLOAT_PANEL_GAP)
+    // its room (the tallest it can be: its page shows fewer rows when its whole content is taller) is that height
+    expect(floatPanelRect(wide, chip, null, 300).room).toBe(tall.height)
     // no chip (the app menu): under a 56 px header
     expect(floatPanelRect(wide, null, null, 300).rect.y).toBe(28 + 56 + FLOAT_PANEL_GAP)
     // a chip that lies about its place is kept in the top band

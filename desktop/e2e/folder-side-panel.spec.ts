@@ -1,7 +1,8 @@
 // The folder panel floats at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md), as T3 Code's
 // thread details card: the chip opens it in its own view, 280 px wide, 12 px from the right edge and under the chat's
-// header, as tall as its content; the team page keeps the whole window. This computer, Git (the linked folder's branch,
-// Changes +N −N, the changed files), Running. A narrow column: the same card, above the composer; it closes when the
+// header, as tall as its content; the team page keeps the whole window. Laid out as T3's card
+// (docs/decisions/20261209-folder-panel-t3-content.md): no title row; the computer and the folder (a split row with
+// Change and Unlink), Git (the branch, Changes +N −N, the changed files behind "Show N more"); empty sections not drawn. A narrow column: the same card, above the composer; it closes when the
 // keyboard leaves it (T3's popover). Pictures (dark, wide and narrow) go to MYCEL_E2E_SHOTS_DIR (default
 // .work/shots/folder-side-panel).
 import { execFileSync } from 'node:child_process'
@@ -102,21 +103,49 @@ test('the chip floats the folder panel at the top right; the page keeps its widt
     // no scrim
     await expect(side.getByTestId('term-panel-scrim')).toHaveCount(0)
 
-    // This computer: the computer, the folder, its path as a title, Open in Finder, Change, Unlink
+    // T3's card: no title row and no visible ✕; the first block has no heading
+    await expect(side.locator('.fp-heading')).toHaveCount(0)
+    await expect(side.getByTestId('term-panel-close')).toHaveCSS('opacity', '0')
+    // the computer with Open in Finder as its icon action; the folder (its path as the tooltip) as a split row whose
+    // chevron holds Change and Unlink
     await expect(side.getByTestId('term-computer')).toBeVisible()
+    await expect(side.getByTestId('term-computer').getByTestId('term-folder-reveal')).toBeVisible()
     await expect(side.getByTestId('term-folder')).toHaveAttribute('title', folder)
-    await expect(side.getByTestId('term-folder-reveal')).toBeVisible()
+    await expect(side.getByTestId('term-folder')).toHaveText('trina-local-claude-test')
+    await expect(side.getByTestId('term-folder-change')).toHaveCount(0)
+    await side.getByTestId('term-folder-menu').click()
+    await expect(side.getByTestId('term-folder-menu')).toHaveAttribute('aria-expanded', 'true')
     await expect(side.getByTestId('term-folder-change')).toHaveText('Change')
     await expect(side.getByTestId('term-folder-unlink')).toBeVisible()
-    // Git: the branch, Changes +N −N against HEAD, the changed files with their kind
+    // Escape closes the menu first, then the panel
+    await side.keyboard.press('Escape')
+    await expect(side.getByTestId('term-folder-change')).toHaveCount(0)
+    expect((await boxes(app)).panel).not.toBeNull()
+    // Git, no heading: the branch, Changes +N −N against HEAD, the changed files behind "Show 3 more"
     await expect(side.getByTestId('term-git-branch')).toContainText('hero-copy')
     await expect(side.getByTestId('term-git-changes')).toContainText('Changes')
     await expect(side.getByTestId('term-git-changes')).toContainText('+2')
     await expect(side.getByTestId('term-git-changes')).toContainText('−2')
+    await expect(side.getByTestId('term-git-file')).toHaveCount(0)
+    await expect(side.getByTestId('term-git-more')).toHaveText('Show 3 more')
+    await side.getByTestId('term-git-more').click()
     await expect(side.getByTestId('term-git-file')).toHaveCount(3)
     await expect(side.locator('[data-testid="term-git-file"][data-kind="D"]')).toContainText('old-banner.txt')
     await expect(side.locator('[data-testid="term-git-file"][data-kind="??"]')).toContainText('styles.css')
-    await expect(side.getByTestId('term-running-none')).toBeVisible()
+    await expect(side.getByTestId('term-git-more')).toHaveText('Show less')
+    await expect(side.getByTestId('term-git-more')).toBeFocused()
+    // the card follows its content: its view grew with the files
+    await expect.poll(async () => {
+      const card = await side.getByTestId('term-panel').boundingBox()
+      return card && Math.abs(card.height - (await boxes(app)).panel!.height) <= 1
+    }).toBe(true)
+    await side.getByTestId('term-git-more').click()
+    await expect(side.getByTestId('term-git-file')).toHaveCount(0)
+    // empty sections are not drawn: no Claude Code sessions, nothing running
+    await expect(side.getByTestId('term-running-section')).toHaveCount(0)
+    await expect(side.getByTestId('term-claude-sessions')).toHaveCount(0)
+    await expect(side.getByTestId('term-running-none')).toHaveCount(0)
+    await expect(side.locator('section.fp-section')).toHaveCount(2)
 
     // pictures: dark, wide and narrow
     mkdirSync(OUT, { recursive: true })
@@ -126,6 +155,7 @@ test('the chip floats the folder panel at the top right; the page keeps its widt
     // (the panel's buttons are drawn off for their first moment after a move: the picture waits it out)
     await page.waitForTimeout(1300)
     await windowShot(app, join(OUT, 'after-dark-wide.png'))
+    await side.getByTestId('term-panel').screenshot({ path: join(OUT, 'panel-dark.png') })
 
     // a narrow column: the same card at the top right; the page keeps its width
     await setSize(app, 900, 760)
@@ -150,8 +180,10 @@ test('the chip floats the folder panel at the top right; the page keeps its widt
     await expect.poll(async () => (await boxes(app)).panel).toBeNull()
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
     await expect.poll(async () => (await boxes(app)).panel?.x).toBe(1440 - 12 - 280)
-    // ✕ closes it
-    await side.getByTestId('term-panel-close').click()
+    // its close button shows only to the keyboard, and closes it
+    await side.getByTestId('term-panel-close').focus()
+    await expect(side.getByTestId('term-panel-close')).toBeFocused()
+    await side.getByTestId('term-panel-close').press('Enter')
     await expect.poll(async () => (await boxes(app)).panel).toBeNull()
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
     await expect.poll(async () => (await boxes(app)).panel?.x).toBe(1440 - 12 - 280)

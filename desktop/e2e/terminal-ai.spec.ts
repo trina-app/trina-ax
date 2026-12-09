@@ -165,12 +165,12 @@ test('read, folder question, run with approval; the guard; decline; Running list
     await expect(side.getByTestId('term-running')).toHaveCount(1)
     await expect(side.getByTestId('term-running')).toHaveAttribute('data-run', aiTab)
     await side.getByTestId('term-running-stop').click()
-    await expect(side.getByTestId('term-running-none')).toBeVisible({ timeout: 20_000 })
+    await expect(side.getByTestId('term-running')).toHaveCount(0, { timeout: 20_000 })
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { running: number }) => c.running))).toBe(0)
     const after = await run(ACME, 'terminal_read', { tab: aiTab }, { chatId: chat })
     expect(text(after)).toContain('ai-42')
     expect(text(after)).not.toContain('still running')
-    await side.getByTestId('term-panel-close').click()
+    await side.getByTestId('term-panel-close').press('Enter')
     await expect.poll(() => cardShown(app)).toBe(false)
 
     // terminal_stop: 'close' ends a run; 'interrupt' on a run that ignores Ctrl-C ends it 2 s later (a trap is refused by
@@ -713,11 +713,12 @@ test('the linked folder\'s Claude Code sessions and a summary through the bridge
     await press(side, 'term-claude-session')
     await expect.poll(() => page.evaluate(() => (window as any).opened)).toEqual([id])
     await expect(side.getByTestId('term-panel')).toHaveCount(0)
-    // a linked folder with none: the hint
+    // a linked folder with none: no section (T3's card leaves an empty section out)
     await goChat(page, empty)
     await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(emptyFolder)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
-    await expect(side.getByTestId('term-claude-none')).toBeVisible()
+    await expect(side.getByTestId('term-panel')).toBeVisible()
+    await expect(side.getByTestId('term-claude-sessions')).toHaveCount(0)
     await expect(side.getByTestId('term-claude-session')).toHaveCount(0)
   } finally {
     await close(app)

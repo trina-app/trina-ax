@@ -2103,46 +2103,35 @@ body.term.side {
 .fp-card > * {
   flex-shrink: 0;
 }
-/* the head: the folder's name, small, and ✕ as T3's 24px icon action; no rule under it (T3 draws one only between
-   sections) */
-.fp-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 6px 6px 0 18px;
-}
-.fp-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: color-mix(in srgb, var(--text) 80%, transparent);
-  font-size: 12px;
-  font-weight: 500;
-}
-.fp-head .rc-icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-}
-.fp-head .rc-icon-btn:hover {
-  background: var(--row-hover);
-}
-.fp-head .rc-icon-btn svg {
-  width: 14px;
-  height: 14px;
-}
 .fp-section {
   display: flex;
   flex-direction: column;
   padding: 8px 8px 10px;
+}
+/* T3: a hairline only after a section that is drawn (empty sections are not drawn at all) */
+.fp-section + .fp-section {
   border-top: 1px solid var(--hairline);
 }
-.fp-head + .fp-section {
-  border-top: 0;
-  padding-top: 0;
+/* the close button shows only to the keyboard (Escape and the chip close the panel; T3's card has no ✕) */
+.fp-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+}
+.fp-close:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 .fp-heading {
   display: flex;
@@ -2205,39 +2194,130 @@ button.fp-row:disabled {
 .fp-row-meta {
   display: inline-flex;
   flex: none;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   max-width: 60%;
   padding-left: 8px;
   color: var(--muted);
-  font: 500 12px/1 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.fp-folder {
-  align-items: flex-start;
-  height: auto;
-  padding-top: 7px;
-  padding-bottom: 7px;
+/* +N −N and ahead / behind: mono, as T3's Changes row */
+[data-testid='term-git-changes'] .fp-row-meta,
+[data-testid='term-git-branch'] .fp-row-meta {
+  align-items: baseline;
+  font: 500 12px/1 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
 }
-.fp-folder .fp-row-icon {
-  margin-top: 1px;
+/* a row with a 24 px icon action on its right (T3's computer row): the action sits in the row's padding */
+.fp-has-action {
+  padding-right: 4px;
 }
-.fp-folder-text {
+.fp-icon-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.fp-icon-action:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.fp-icon-action:hover:not(:disabled) .fp-row-icon {
+  stroke: var(--text);
+}
+.fp-icon-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.fp-stop-icon {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+/* T3's split row: the main part and a 32 px chevron; the hairline between them shows only on hover or while its menu
+   is open, so at rest it reads as one plain row */
+.fp-split {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+.fp-split:hover,
+.fp-split-open {
+  background: var(--row-hover);
+}
+.fp-split .fp-split-main {
+  flex: 1;
+  border-radius: 8px 0 0 8px;
+}
+.fp-split button.fp-split-main:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.fp-split-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: transparent;
+}
+.fp-split:hover .fp-split-sep,
+.fp-split-open .fp-split-sep {
+  background: var(--hairline);
+}
+.fp-split-chev {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 8px 8px 0;
+  background: transparent;
+  cursor: pointer;
+}
+.fp-split-chev:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.fp-split-chev:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+/* the folder's menu (Change, Unlink): rows under the folder, indented to its label */
+.fp-menu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  margin: 2px 0 2px 26px;
+  padding-left: 0;
 }
-.fp-folder-name,
-.fp-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fp-path {
+/* T3's "Show N more": a muted row */
+.fp-more {
   color: var(--muted);
-  font: 400 11.5px/1.4 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  user-select: text;
+}
+.fp-dot-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.fp-dot-box .rc-dot {
+  margin: 0;
+}
+.fp-run-cmd {
+  color: var(--muted);
+  font: 400 12px ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+}
+.fp-tag {
+  color: var(--muted);
+}
+.fp-sub {
+  padding: 0 10px 4px 36px;
+  font-size: 12px;
 }
 .fp-add {
   color: var(--diff-add);
@@ -2282,20 +2362,23 @@ button.fp-row:disabled {
 .fp-kind-R {
   color: var(--warn);
 }
-.fp-more {
+.fp-file-rest {
   font-family: inherit;
 }
 .fp-empty,
 .fp-note {
   padding: 4px 10px 2px;
 }
+/* the folder sync's and GitHub mode's lines: muted meta under the folder, aligned to the rows' labels */
 .fp-line {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  margin: 4px 0 0;
-  padding: 6px 10px;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 10px 4px 36px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .fp-line .rc-sync-head {
   width: 100%;
@@ -2341,16 +2424,4 @@ button.fp-row:disabled {
   gap: 6px;
   padding-left: 14px;
 }
-.fp-run {
-  padding: 4px 10px;
-}
-.fp-card .rc-claude {
-  width: 100%;
-  margin: 0;
-  padding: 6px 10px;
-  border-radius: 8px;
-}
-.fp-card .rc-claude:hover,
-.fp-card .rc-claude:focus-visible {
-  background: var(--row-hover);
-}
+

@@ -65,7 +65,7 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect(side.getByTestId('term-link-ask')).toHaveCount(0)
     await expect(side.getByTestId('term-sync')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(false)
-    await side.getByTestId('term-panel-close').click()
+    await side.getByTestId('term-panel-close').press('Enter')
     await expect(side.getByTestId('term-panel')).toHaveCount(0)
 
     // the read-only set runs with no question while nothing came from the team

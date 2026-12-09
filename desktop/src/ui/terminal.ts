@@ -38,6 +38,10 @@ const ICONS: Record<string, string> = {
   open: 'M14 4h6v6M20 4l-9 9M18 14v5H5V6h5',
   unlink: 'M9 15l6-6M10 6l1-1a4 4 0 0 1 6 6l-1 1M14 18l-1 1a4 4 0 0 1-6-6l1-1',
   file: 'M7 3h7l4 4v14H7zM14 3v4h4',
+  chevronDown: 'M6 9l6 6 6-6',
+  chevronUp: 'M6 15l6-6 6 6',
+  openFolder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h6M15 15h6v6M21 15l-7 7',
+  session: 'M4 5h16v11H9l-5 4z',
 }
 function icon(name: keyof typeof ICONS, cls = 'rc-icon'): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -341,91 +345,151 @@ function githubCard(q: RunQuestion): HTMLElement {
 
 // ------------------------------------------------------------------ the folder panel
 
-/** A row in the panel's sections (T3 Code's thread details anatomy): icon, label, muted meta on the right. A button
- * when it does something. */
-function row(o: { icon: keyof typeof ICONS; label: string | Node; meta?: (Node | string | null)[]; testid?: string; title?: string; onclick?: () => void; cls?: string }): HTMLElement {
+/** A row in the panel (T3 Code's thread details anatomy, threadDetailsPanelStyles.ts): a 16 px icon, a 13 px label cut
+ * with an ellipsis, muted meta on the right, 32 px tall. A button when it does something. */
+function row(o: { icon: keyof typeof ICONS; label: string | Node; meta?: (Node | string | null)[]; testid?: string; title?: string; onclick?: () => void; cls?: string; attrs?: Record<string, string> }): HTMLElement {
   const kids = [icon(o.icon, 'fp-row-icon'), h('span', { class: 'fp-row-label' }, o.label), ...(o.meta?.length ? [h('span', { class: 'fp-row-meta' }, ...o.meta)] : [])]
-  const attrs = { class: `fp-row${o.cls ? ` ${o.cls}` : ''}`, ...(o.testid ? { 'data-testid': o.testid } : {}), ...(o.title ? { title: o.title } : {}) }
+  const attrs = { class: `fp-row${o.cls ? ` ${o.cls}` : ''}`, ...(o.testid ? { 'data-testid': o.testid } : {}), ...(o.title ? { title: o.title } : {}), ...o.attrs }
   return o.onclick ? h('button', { type: 'button', ...attrs, onclick: o.onclick }, ...kids) : h('div', attrs, ...kids)
 }
 
-/** a section: a small muted heading, then its rows; a hairline above every section but the first */
-function section(title: string, testid: string, ...rows: (Node | null)[]): HTMLElement {
-  return h('section', { class: 'fp-section', 'data-testid': testid, 'aria-label': title }, h('h3', { class: 'fp-heading' }, title), ...rows)
+/** T3's 24 px icon action on the right of a row */
+function iconAction(name: keyof typeof ICONS, label: string, testid: string, onclick: () => void): HTMLElement {
+  return h('button', { type: 'button', class: 'fp-icon-action', 'data-testid': testid, 'aria-label': label, title: label, onclick }, icon(name, 'fp-row-icon'))
 }
+
+/** A section (T3's ThreadDetailsSection): its rows, and a small muted heading only when it has something to say (a
+ * count, a status). A section with no rows is not drawn at all (the card never shows an empty section or a sentence that
+ * says it is empty); a hairline goes only between sections that are drawn (ui.css). */
+function section(testid: string, label: string, heading: string | null, rows: (Node | null)[]): HTMLElement | null {
+  const kids = rows.filter((x): x is Node => !!x)
+  if (!kids.length) return null
+  return h('section', { class: 'fp-section', 'data-testid': testid, 'aria-label': label },
+    heading ? h('h3', { class: 'fp-heading' }, heading) : null, ...kids)
+}
+
+/** "Running · 2" (T3's "Lineage · 2 running") */
+const counted = (title: string, n: number) => tr('panel.counted', { title, n: String(n) })
 
 /** "Open in Finder", "Open in File Explorer", "Open in Files" */
 const openKey = (): UiKey => /Mac/i.test(navigator.platform) ? 'panel.openFinder' : /Win/i.test(navigator.platform) ? 'panel.openExplorer' : 'panel.openFiles'
 
-/** The folder panel (docs/decisions/20261209-folder-panel-floating.md): a card floating at the top right of the chat,
- * as tall as its content. This computer (its folder, Change, Unlink, Open in Finder, the folder sync and
- * the first link's question as a compact notice), Git, Claude Code sessions, Running. */
-function panel(p: FolderPanelView): HTMLElement {
-  buttons.length = 0
-  const close = h('button', { type: 'button', class: 'rc-icon-btn', 'data-testid': 'term-panel-close', 'aria-label': tr('panel.close'), title: tr('panel.close'), onclick: () => ui.term.panelClose() }, icon('close'))
-  const head = h('div', { class: 'fp-head' }, h('div', { class: 'fp-title', id: 'rc-title' }, p.all ? tr('panel.title') : p.name ?? tr('panel.noFolder')), close)
-  const out: (Node | null)[] = [head]
-  if (!p.all || p.project !== null) {
-    const rows: (Node | null)[] = []
-    if (p.computer) rows.push(row({ icon: 'computer', label: p.computer, testid: 'term-computer' }))
-    // the folder: its name, and under it its path in one mono line cut in the middle (its start and end are what a person
-    // checks; the whole path is the title)
-    if (p.chosen && p.folder) rows.push(row({ icon: 'folder', label: h('span', { class: 'fp-folder-text' }, h('span', { class: 'fp-folder-name' }, p.name ?? p.folder), h('code', { class: 'fp-path', 'data-testid': 'term-folder', title: p.folder }, middle(p.folder, 36))), cls: 'fp-folder' }))
-    else if (p.missing) rows.push(h('div', { class: 'rc-risk fp-note', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
-    if (p.linkAsk) rows.push(linkQuestion(p.linkAsk))
-    if (p.chosen && p.folder && !p.missing) rows.push(row({ icon: 'open', label: tr(openKey()), testid: 'term-folder-reveal', onclick: () => ui.term.reveal() }))
-    if (p.project !== null) {
-      rows.push(row({ icon: 'pick', label: p.chosen ? tr('panel.change') : tr('panel.choose'), testid: 'term-folder-change', onclick: () => ui.term.chooseFolder() }))
-      if (p.chosen) rows.push(row({ icon: 'unlink', label: tr('panel.unlink'), testid: 'term-folder-unlink', title: tr('panel.unlinkNote'), onclick: () => ui.term.unlink() }))
-    }
-    if (p.sync) rows.push(syncBlock(p))
-    if (p.github) rows.push(githubBlock(p))
-    out.push(section(tr('panel.thisComputer'), 'term-computer-section', ...rows))
-  }
-  if (p.git && !p.all) out.push(gitBlock(p.git))
-  if (p.claude) out.push(claudeBlock(p.claude))
-  const running: Node[] = []
-  if (!p.running.length) running.push(h('div', { class: 'rc-empty fp-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
-  for (const r of p.running) {
-    running.push(h('div', { class: 'rc-run fp-run', 'data-testid': 'term-running', 'data-run': r.id },
-      h('span', { class: `rc-dot${r.waiting ? ' rc-dot-wait' : ''}`, 'aria-hidden': 'true' }),
-      h('div', { class: 'rc-run-text' },
-        h('div', { class: 'rc-run-words' }, tr(WORDS_KEY[r.words]), r.otherChat ? h('span', { class: 'rc-tag' }, tr('panel.otherChat')) : null),
-        h('code', { class: 'rc-run-cmd', title: r.command }, middle(r.command, 40)),
-        r.waiting ? h('div', { class: 'rc-sub rc-wait' }, tr('panel.waiting')) : null),
-      h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-running-stop', onclick: () => ui.term.stop(r.id) }, icon('stop', 'rc-btn-icon'), tr('panel.stop'))))
-  }
-  out.push(section(tr('panel.running'), 'term-running-section', ...running))
-  const card = h('aside', { class: 'fp-card', role: 'complementary', 'aria-labelledby': 'rc-title', 'data-testid': 'term-panel' }, ...out)
-  return card
+/** What the person opened in the card (the folder's menu, a list's "Show N more"): kept while the panel is open, so a
+ * new state drawn under it keeps it; forgotten when it closes. */
+const opened = new Set<'menu' | 'files' | 'claude' | 'running'>()
+/** T3's density: `compact` when the whole card is taller than the room it has (main/app-window.ts placeSide sends the
+ * room): the session and running lists show their first rows and "Show N more". */
+type Density = 'full' | 'compact'
+const COMPACT_ROWS = 2
+let panelRoom = 0
+
+/** T3's "Show N more" / "Show less" (ThreadDetailsMoreButton): a muted row with a chevron */
+function moreToggle(key: 'files' | 'claude' | 'running', hidden: number, testid: string): HTMLElement {
+  const open = opened.has(key)
+  return h('button', { type: 'button', class: 'fp-row fp-more', 'data-testid': testid, 'aria-expanded': String(open), onclick: () => { if (open) opened.delete(key); else opened.add(key); renderSide() } },
+    icon(open ? 'chevronUp' : 'chevronDown', 'fp-row-icon'), h('span', { class: 'fp-row-label' }, open ? tr('panel.showLess') : tr('panel.showMore', { n: String(hidden) })))
 }
 
-/** the Git section: the branch (ahead / behind its upstream), Changes (+N −N against HEAD), the first changed files */
-function gitBlock(g: NonNullable<FolderPanelView['git']>): HTMLElement {
+/** a list that shows its first rows in compact density, the rest behind "Show N more" */
+function capped(key: 'claude' | 'running', rows: HTMLElement[], density: Density, testid: string): HTMLElement[] {
+  if (density === 'full' || rows.length <= COMPACT_ROWS + 1) return rows
+  if (opened.has(key)) return [...rows, moreToggle(key, 0, testid)]
+  return [...rows.slice(0, COMPACT_ROWS), moreToggle(key, rows.length - COMPACT_ROWS, testid)]
+}
+
+/** The blocks of the card, in their order (T3's ThreadDetailsPanel / threadDetailsItems): each returns its section, or
+ * null when it has nothing to show. The card only puts them in order. */
+const BLOCKS: ((p: FolderPanelView, d: Density) => HTMLElement | null)[] = [workspaceBlock, (p) => (p.git && !p.all ? gitBlock(p.git) : null), claudeBlock, runningBlock]
+
+/** The folder panel (docs/decisions/20261209-folder-panel-t3-content.md): a card floating at the top right of the chat,
+ * as tall as its content, laid out as T3 Code's thread details card: no title row, its blocks with no headings but a
+ * count, empty ones left out. Escape and the chip close it; its close button shows only to the keyboard. */
+function panel(p: FolderPanelView, density: Density): HTMLElement {
+  buttons.length = 0
+  const out: Node[] = []
+  for (const block of BLOCKS) {
+    const s = block(p, density)
+    if (s) out.push(s)
+  }
+  const close = h('button', { type: 'button', class: 'fp-close', 'data-testid': 'term-panel-close', 'aria-label': tr('panel.close'), title: tr('panel.close'), onclick: () => ui.term.panelClose() }, icon('close', 'fp-row-icon'))
+  const label = p.all ? tr('panel.title') : p.name ?? tr('panel.noFolder')
+  return h('aside', { class: 'fp-card', role: 'complementary', 'aria-label': label, 'data-testid': 'term-panel', 'data-density': density }, ...out, close)
+}
+
+/** The first block, no heading (T3's workspace rows): this computer (its plain name, never its hostname) with Open in
+ * Finder / Explorer / Files as an icon action; the folder as a split row (its name, the path as its tooltip; a chevron
+ * for Change and Unlink); the first link's question; the folder sync's and GitHub mode's lines, muted. */
+function workspaceBlock(p: FolderPanelView): HTMLElement | null {
+  if (p.all && p.project === null) return null
+  const rows: (Node | null)[] = []
+  const canOpen = p.chosen && !!p.folder && !p.missing
+  if (p.computer) rows.push(row({ icon: 'computer', label: p.computer, testid: 'term-computer', meta: canOpen ? [iconAction('openFolder', tr(openKey()), 'term-folder-reveal', () => ui.term.reveal())] : [], cls: 'fp-has-action' }))
+  if (p.missing) rows.push(h('div', { class: 'rc-risk fp-note', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
+  if (p.chosen && p.folder) {
+    const name = row({ icon: 'folder', label: p.name ?? p.folder, testid: 'term-folder', title: p.folder, cls: 'fp-split-main', ...(canOpen ? { onclick: () => ui.term.reveal() } : {}) })
+    if (p.project !== null) {
+      const open = opened.has('menu')
+      const chev = h('button', { type: 'button', class: 'fp-split-chev', 'data-testid': 'term-folder-menu', 'aria-label': tr('panel.folderActions'), title: tr('panel.folderActions'), 'aria-haspopup': 'menu', 'aria-expanded': String(open), onclick: () => { if (open) opened.delete('menu'); else opened.add('menu'); renderSide() } }, icon('chevronDown', 'fp-row-icon'))
+      rows.push(h('div', { class: `fp-split${open ? ' fp-split-open' : ''}` }, name, h('span', { class: 'fp-split-sep', 'aria-hidden': 'true' }), chev))
+      if (open) rows.push(h('div', { class: 'fp-menu', role: 'menu', 'aria-label': tr('panel.folderActions') },
+        row({ icon: 'pick', label: tr('panel.change'), testid: 'term-folder-change', attrs: { role: 'menuitem' }, onclick: () => ui.term.chooseFolder() }),
+        row({ icon: 'unlink', label: tr('panel.unlink'), testid: 'term-folder-unlink', title: tr('panel.unlinkNote'), attrs: { role: 'menuitem' }, onclick: () => ui.term.unlink() })))
+    } else rows.push(name)
+  } else if (p.project !== null) rows.push(row({ icon: 'pick', label: tr('panel.choose'), testid: 'term-folder-change', onclick: () => ui.term.chooseFolder() }))
+  if (p.linkAsk) rows.push(linkQuestion(p.linkAsk))
+  if (p.sync) rows.push(syncBlock(p))
+  if (p.github) rows.push(githubBlock(p))
+  return section('term-computer-section', tr('panel.thisComputer'), null, rows)
+}
+
+/** the Git block, no heading: the branch (ahead / behind its upstream), Changes (+N −N against HEAD), the changed
+ * files behind T3's "Show N more" */
+function gitBlock(g: NonNullable<FolderPanelView['git']>): HTMLElement | null {
   const ab: Node[] = []
   if (g.upstream && g.ahead) ab.push(h('span', { title: tr('panel.ahead', { n: String(g.ahead) }) }, `↑${g.ahead}`))
   if (g.upstream && g.behind) ab.push(h('span', { title: tr('panel.behind', { n: String(g.behind) }) }, `↓${g.behind}`))
   const branch = row({ icon: 'branch', label: g.branch ?? tr('panel.detached'), meta: ab, testid: 'term-git-branch', title: g.branch ?? '' })
   const stat: (Node | string)[] = []
-  if (g.changed) {
-    if (g.insertions !== undefined) stat.push(h('span', { class: 'fp-add' }, `+${g.insertions}`), h('span', { class: 'fp-del' }, `\u2212${g.deletions ?? 0}`))
+  if (g.changed && g.insertions !== undefined) {
+    stat.push(h('span', { class: g.insertions ? 'fp-add' : '' }, `+${g.insertions}`), h('span', { class: g.deletions ? 'fp-del' : '' }, `−${g.deletions ?? 0}`))
   }
   const changes = row({ icon: 'diff', label: g.changed ? tr('panel.changes') : tr('panel.noChanges'), meta: stat, testid: 'term-git-changes', title: g.changed ? tr('panel.changedFiles', { n: String(g.changed) }) : '' })
-  const files = g.files.map((f) => h('div', { class: 'fp-file', 'data-testid': 'term-git-file', 'data-kind': f.kind },
-    h('span', { class: 'fp-file-path', title: f.path }, middle(f.path, 34)), h('span', { class: `fp-kind fp-kind-${f.kind === '??' ? 'new' : f.kind}` }, f.kind)))
-  const more = g.changed > g.files.length ? h('div', { class: 'fp-file fp-more' }, tr('panel.moreFiles', { n: String(g.changed - g.files.length) })) : null
-  return section(tr('panel.git'), 'term-git', branch, changes, files.length ? h('div', { class: 'fp-files', 'data-testid': 'term-git-files' }, ...files, more) : null)
+  const rows: (Node | null)[] = [branch, changes]
+  if (g.files.length) {
+    rows.push(moreToggle('files', g.files.length, 'term-git-more'))
+    if (opened.has('files')) {
+      const files = g.files.map((f) => h('div', { class: 'fp-file', 'data-testid': 'term-git-file', 'data-kind': f.kind },
+        h('span', { class: 'fp-file-path', title: f.path }, middle(f.path, 34)), h('span', { class: `fp-kind fp-kind-${f.kind === '??' ? 'new' : f.kind}` }, f.kind)))
+      const more = g.changed > g.files.length ? h('div', { class: 'fp-file fp-file-rest' }, tr('panel.moreFiles', { n: String(g.changed - g.files.length) })) : null
+      rows.push(h('div', { class: 'fp-files', 'data-testid': 'term-git-files' }, ...files, more))
+    }
+  }
+  return section('term-git', tr('panel.git'), null, rows)
 }
 
 /** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md): a click asks the team page
- * to open that session's review; none: how to get one */
-function claudeBlock(list: NonNullable<FolderPanelView['claude']>): HTMLElement {
-  const rows = list.length
-    ? list.map((x) => h('button', { type: 'button', class: 'rc-run rc-claude', 'data-testid': 'term-claude-session', 'data-session': x.id, title: x.title ?? '', onclick: () => ui.term.claudeOpen(x.id) },
-      h('span', { class: 'rc-run-words' }, serverText(x.title ?? tr('panel.claudeUntitled'), 60)),
-      h('span', { class: 'rc-sub' }, ago(x.updatedAt))))
-    : [h('div', { class: 'rc-empty fp-empty', 'data-testid': 'term-claude-none' }, tr('panel.claudeNone'))]
-  return section(tr('panel.claude'), 'term-claude-sessions', ...rows)
+ * to open that session's review. None: no section. */
+function claudeBlock(p: FolderPanelView, density: Density): HTMLElement | null {
+  const list = p.claude
+  if (!list?.length) return null
+  const rows = list.map((x) => row({ icon: 'session', label: serverText(x.title ?? tr('panel.claudeUntitled'), 60), meta: [ago(x.updatedAt)], testid: 'term-claude-session', title: x.title ?? '', attrs: { 'data-session': x.id }, onclick: () => ui.term.claudeOpen(x.id) }))
+  return section('term-claude-sessions', tr('panel.claude'), counted(tr('panel.claude'), list.length), capped('claude', rows, density, 'term-claude-more'))
+}
+
+/** the programs the AI left running, each with Stop (a 24 px icon action, always shown: a person looks for it). None:
+ * no section. */
+function runningBlock(p: FolderPanelView, density: Density): HTMLElement | null {
+  // empty: no section; but the app menu's panel ("Folder and running programs") is there to say what runs, so it says
+  // that nothing does (and the card is never empty)
+  if (!p.running.length) return p.all ? section('term-running-section', tr('panel.running'), null, [h('div', { class: 'fp-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning'))]) : null
+  const rows = p.running.map((r) => h('div', { class: 'fp-run-row', 'data-testid': 'term-running', 'data-run': r.id },
+    h('div', { class: 'fp-row fp-has-action', title: r.command },
+      h('span', { class: 'fp-dot-box', 'aria-hidden': 'true' }, h('span', { class: `rc-dot${r.waiting ? ' rc-dot-wait' : ''}` })),
+      h('span', { class: 'fp-row-label' }, tr(WORDS_KEY[r.words]), ' ', h('code', { class: 'fp-run-cmd' }, middle(r.command, 40))),
+      h('span', { class: 'fp-row-meta' }, r.otherChat ? h('span', { class: 'fp-tag' }, tr('panel.otherChat')) : null,
+        h('button', { type: 'button', class: 'fp-icon-action', 'data-testid': 'term-running-stop', 'aria-label': `${tr('panel.stop')}: ${r.command}`, title: tr('panel.stop'), onclick: () => ui.term.stop(r.id) }, icon('stop', 'fp-row-icon fp-stop-icon')))),
+    r.waiting ? h('div', { class: 'fp-sub rc-wait' }, tr('panel.waiting')) : null))
+  return section('term-running-section', tr('panel.running'), counted(tr('panel.running'), p.running.length), capped('running', rows, density, 'term-running-more'))
 }
 
 /** "5 min ago", "3 h ago", "2 d ago" */
@@ -598,18 +662,37 @@ function render() {
 /** the folder panel's view: the floating card, or nothing. Its view is as tall as the card (reportSize). */
 function renderSide() {
   const p = state?.panel
-  if (!p) { root.replaceChildren(); return }
-  // a panel drawn again for a change keeps where it was scrolled to (a short window: Stop is further down)
+  if (!p) { opened.clear(); root.replaceChildren(); return }
+  // a panel drawn again for a change keeps where it was scrolled to (a short window: Stop is further down) and the
+  // control that had the keyboard (a "Show N more" or the folder's chevron draws it again)
   const before = root.querySelector<HTMLElement>('[data-testid="term-panel"]')
   const was = before?.scrollTop ?? 0
-  const next = panel(p)
+  const focus = focusKey(document.activeElement)
+  let next = panel(p, 'full')
+  root.replaceChildren(next)
+  // T3's density: the whole card taller than its room shows fewer rows (measured in full each time, so it never flips)
+  if (panelRoom > 0 && next.scrollHeight + next.offsetHeight - next.clientHeight > panelRoom) {
+    next = panel(p, 'compact')
+    root.replaceChildren(next)
+  }
   // opened now (not drawn again for a change): T3 Code's popup comes in from 98 % and transparent
   if (!before) next.classList.add('fp-enter')
-  root.replaceChildren(next)
   if (was) next.scrollTop = was
   if (panelLocked) panelButtons(false)
+  if (focus) for (const el of root.querySelectorAll<HTMLElement>('button')) if (focusKey(el) === focus) { el.focus(); break }
   reportSize()
 }
+/** which control this is, across a new drawing of the card */
+function focusKey(el: Element | null): string {
+  if (!(el instanceof HTMLElement) || !root.contains(el)) return ''
+  const own = el.closest<HTMLElement>('[data-session], [data-run]')
+  return [el.dataset.testid ?? '', own?.dataset.session ?? own?.dataset.run ?? ''].join('|')
+}
+ui.term.onPanelRoom((room) => {
+  if (!SIDE || typeof room !== 'number' || room === panelRoom) return
+  panelRoom = room
+  renderSide()
+})
 
 // Escape: Don't run on the card (the main process takes it as a no once the question has been on the screen a moment;
 // a move of the card, which turns the buttons off again, does not hold it back), or close the panel; Cmd/Ctrl+Shift+Enter
@@ -617,7 +700,8 @@ function renderSide() {
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   e.preventDefault()
-  if (SIDE) { if (state?.panel) ui.term.panelClose(); return }
+  // the folder's open menu closes first, as T3's menus do; then the panel
+  if (SIDE) { if (opened.has('menu')) { opened.delete('menu'); renderSide(); root.querySelector<HTMLElement>('[data-testid="term-folder-menu"]')?.focus() } else if (state?.panel) ui.term.panelClose(); return }
   if (state?.ask) { if (askId && root.querySelector('[data-testid="term-ask-deny"]')) ui.term.escape(askId, askShown) }
   else if (state?.panel) ui.term.panelClose()
 })

@@ -85,6 +85,8 @@ contextBridge.exposeInMainWorld('mycelUi', {
     state: () => ipcRenderer.invoke('ui:term-state'),
     onState: on('term:state'),
     onMoment: on('term:moment'),
+    /** the folder panel's page: the tallest its card can be where it is now */
+    onPanelRoom: on('term:panel-room'),
     chooseFolder: () => ipcRenderer.send('ui:term-folder'),
     copy: (text: string) => ipcRenderer.send('ui:term-copy', String(text)),
     /** `shown`: the exact line the card showed (main takes the answer only for that line); `always`: the rules the card

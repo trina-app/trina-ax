@@ -131,7 +131,9 @@ Chen, with its examples rewritten; its MIT notice is kept at the end of that SKI
 Korean version was written by the company.
 
 The desktop folder panel's layout and place (desktop/src/ui/ui.css, the .fp-* rules;
-desktop/src/common/run-card-place.ts, floatPanelRect) adapt sizes, spacing and the
+desktop/src/ui/terminal.ts, the folder panel's blocks; desktop/src/common/run-card-place.ts,
+floatPanelRect) adapt sizes, spacing, the block structure (sections without headings,
+empty sections left out, split rows, "Show N more", count headings, density) and the
 floating card's placement from the thread details card of T3 Code (commit 29426f3f,
 then 6fdafcb2), MIT License, Copyright (c) 2026 T3 Tools Inc. No T3 Code names, logos
 or icons are used.

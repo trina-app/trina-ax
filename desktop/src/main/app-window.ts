@@ -435,7 +435,11 @@ export class AppWindow {
     this.side.webContents.on('render-process-gone', () => {
       setTimeout(() => { if (!this.side.webContents.isDestroyed()) void this.side.webContents.loadURL(`${UI_ORIGIN}/folder-panel.html`) }, 500)
     })
-    this.side.webContents.on('did-finish-load', () => { if (this.sideShown) this.o.terminal?.markPanelShown() })
+    this.side.webContents.on('did-finish-load', () => {
+      // a fresh page knows no room yet: the next layout sends it again
+      this.sideRoom = -1
+      if (this.sideShown) { this.o.terminal?.markPanelShown(); this.layout() }
+    })
     // the sheet (a narrow window) closes when the person clicks elsewhere; the docked panel stays, as T3 Code's (Escape,
     // its ✕ and the chip close both)
     // only for a click on the team page: never while the window lost the keys (Change's folder dialog, another app) or
@@ -1968,6 +1972,8 @@ export class AppWindow {
   private chip: Box | null = null
   /** the height the panel's page asked for (its content) */
   private sideWant = 0
+  /** the tallest the panel can be where it is now (sent to its page) */
+  private sideRoom = -1
 
   /** The panel's page asks for this height (its content changed): only its height follows. */
   panelSize(height: number) {
@@ -2005,6 +2011,11 @@ export class AppWindow {
     show(this.side, l.rect)
     this.sideShown = true
     this.sideInline = l.inline
+    // the tallest it can be, to its page: a card whose whole content is taller shows fewer rows (T3's density)
+    if (l.room !== this.sideRoom) {
+      this.sideRoom = l.room
+      if (!this.side.webContents.isDestroyed()) this.side.webContents.send('term:panel-room', l.room)
+    }
     if (moved) term.markPanelShown()
     return column
   }

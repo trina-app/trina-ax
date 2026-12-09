@@ -125,7 +125,7 @@ for (const locale of ['ko', 'en'] as const) {
       await expect(term.getByTestId('term-running')).toHaveCount(1)
       await shots(app, page, 'panel-running', locale)
       await term.getByTestId('term-running-stop').click()
-      await term.getByTestId('term-panel-close').click()
+      await term.getByTestId('term-panel-close').press('Enter')
       await expect(term.getByTestId('term-panel')).toHaveCount(0)
 
       // the first link's question of a project folder, in the panel
