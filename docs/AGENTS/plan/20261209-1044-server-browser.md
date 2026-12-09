@@ -103,12 +103,27 @@ this row on purpose:
   the person** runs the full delete (row, archive, key) through `onLinksEnded`.
 - The extension's `unlink` frame (`chrome/links.ts`): ignored for a server link (the server-mode extension has no
   popup to send it; a frame that still arrives is logged and refused).
-- Tokens: the supervisor mints a fresh link token at every start (sha256 only on the server, as today) and hands it to
-  the extension over the extension's own startup handshake into `chrome.storage.session` (memory only, never written
-  into the profile, so it is never in an archive). A token has a `kind`:
+- Tokens: the supervisor mints a fresh link token at every start (sha256 only on the server, as today), bound to that
+  one instance (`trina-browser@<16>`) and its run. How it first reaches the extension, with no handshake anyone can
+  join:
+  - The link port **never issues tokens**; it only checks them.
+  - The unit's `ExecStartPre` copies the bundled extension into the instance's own 0700 folder (owned by the
+    instance's account) and writes the token there as `server-link.json` (0600), from the key material handed to the
+    unit by `LoadCredential`. Another browser account cannot read the folder; the file is not in the extension's
+    `web_accessible_resources`, so no page can fetch it.
+  - The extension in server mode reads it once at start (`fetch(chrome.runtime.getURL('server-link.json'))`) and moves
+    the token into `chrome.storage.session` (memory only, never written into the profile, so never in an archive). An
+    extension cannot delete files of its own folder, so the unit's start wrapper (running as the instance account)
+    deletes `server-link.json` as soon as the link port reports the instance linked, and at most 60 s after start.
+    The token is accepted from one connection at a time and only for its own instance; a token whose file outlived
+    that window was already bound.
+  A token has a `kind`:
   - a server token is accepted **only** on the loopback link port, never on the public `/api/chrome/ws` and never on
     the side panel endpoints (`chrome_panel_sessions`, migration 467);
-  - a chrome-kind token is refused on the loopback link port.
+  - a chrome-kind token is refused on the loopback link port;
+  - a server token presented by a connection of another instance is refused (the port knows which instance's account
+    connected: `SO_PEERCRED` is not available over TCP, so each instance gets its own link port number, and nftables
+    lets each browser account reach only its own port).
   Each rule has a test.
 - The MCP apps do not see it in P1: `linksOf` in `connectors/remote-mcp/browser.ts` and `list_browser_profiles` /
   `connect_browser_profile` and `reach()` in `chrome/computer.ts` filter `kind = 'server'` (else `reach` would call it
@@ -156,7 +171,8 @@ frame (reCAPTCHA, hCaptcha, Turnstile) or a known challenge page. A scheduled ru
 person one notice with "Open" / "열어 보기"; the person's hand-back then starts a new turn in that run's chat. Tool
 lists in the tests (`c-tools`, `i-wiring`, `b-browser`) gain the tool.
 
-Not touched: the local-run and folder area (being simplified now), the desktop pane, the MCP apps' browser tools.
+Not touched: the local-run and folder area (being simplified now), the desktop pane. The MCP apps' browser tools change
+only by the `kind = 'server'` filter above.
 
 ## Technical choices
 
@@ -231,7 +247,7 @@ Passkeys and security keys cannot work (no authenticator on the server); the car
     non-public addresses, the server's own public exit addresses (`tools/egress.ts`) and the team's own host names.
     The one loopback exception is the browser link port, which serves only the server-kind WebSocket.
   - Kernel: an nftables rule for the browser accounts allows only `127.0.0.1:<egress proxy port>` and
-    `127.0.0.1:<link port>`, like the engine accounts' rule (INSTALL-LINUX.md). A Chrome bug that skips the proxy
+    its own instance's `127.0.0.1:<link port>` (one port per instance), like the engine accounts' rule (INSTALL-LINUX.md). A Chrome bug that skips the proxy
     still reaches nothing.
 - The office card never applies on the server ("this computer" is the server).
 
@@ -313,7 +329,9 @@ driving it, a restricted chat, another member, an admin, or an MCP app (P1). Tes
 7. A sealed archive moved to another person, or any archive after "지우기": does not decrypt.
 8. Person A's browser account cannot read person B's running profile (different accounts, 0700).
 9. Tokens: a server token on `/api/chrome/ws` or a panel endpoint is refused; a chrome token on the loopback port is
-   refused; a server token is not in the archive.
+   refused; a server token is not in the archive. A connection to the link port from another browser account, or from
+   a page in the same browser, gets no token (the port issues none) and cannot use another instance's token; a page
+   cannot fetch `chrome-extension://<id>/server-link.json`; the file is gone after the link comes up.
 10. Lifecycle: the 30-day sweep, a password change, sign out everywhere and the extension's `unlink` frame keep the row,
     the site list and the archive; account deletion removes all three and the key.
 11. A page draws a fake "Trina login" inside the view: the address line and frame are Trina's and show the real host.
