@@ -1,6 +1,6 @@
 // 트리나's list in the rail's panel (docs/DECISIONS.md "The Trina list: pinned, recent", "Projects: a place of their
-// own…", "Trina history: Group by defaults to None", "Panels: three levels…"). A fixed top (트리나에게 묻기 · 검색 · 예약
-// 작업 · 팀 스킬), then 고정 · 트리나 기록 (one flat list: a project's chat carries its project's name, small, at the row's
+// own…", "Trina history: Group by defaults to None", "Panels: three levels…"). A fixed top (트리나에게 묻기 · 검색; 예약
+// 작업 and 스킬 moved to 더보기, docs/decisions/20261209-simple-member-ui.md), then 고정 · 트리나 기록 (one flat list: a project's chat carries its project's name, small, at the row's
 // end), as the filter's default "Group by: None" says; no folders; 삭제한 기록 is in 트리나 기록's "⋯"; a section folded by
 // hand stays folded; the filter in the panel's header shows the filtered history and comes back; "Group by: Project"
 // chosen by hand groups it (five projects, three rows each, "N more", "Show all", the other chats last).
@@ -49,8 +49,9 @@ test('order 고정 · 트리나 기록, by date with each project chat\'s projec
   await page.reload()
   await expect(labels(page)).toHaveText([t['chat.pinned'], HISTORY])
   const p = panel(page)
-  // the fixed top: ask, search, scheduled, team skills
-  for (const id of ['new-chat', 'nav-search', 'nav-scheduled', 'nav-skills']) await expect(p.getByTestId(id)).toBeVisible()
+  // the fixed top: ask, search (예약 작업 and 스킬 are 더보기's: docs/decisions/20261209-simple-member-ui.md)
+  for (const id of ['new-chat', 'nav-search']) await expect(p.getByTestId(id)).toBeVisible()
+  for (const id of ['nav-scheduled', 'nav-skills']) await expect(p.getByTestId(id)).toHaveCount(0)
   await expect(rowTitles(p.getByTestId('trina-pinned'))).toHaveText(['Pinned plan'])
   await expect(rowTitles(p.getByTestId('trina-other'))).toHaveText(['Weekly notes', 'Launch plan', 'QA notes'])
   // the project's chat says which project it is in; the others carry no tag; no project headers
@@ -217,7 +218,7 @@ test('opened on 대화 or 파일 first, 트리나 already shows its mark for uns
 })
 
 // UX review S2: the waiting chat sat under six project groups, out of sight
-test('a waiting chat: the rail\'s "?" opens it, no extra row on top of the list; 예약 작업 · 팀 스킬 stay in sight on top', async ({ page }) => {
+test('a waiting chat: the rail\'s "?" opens it, no extra row on top of the list; 트리나에게 묻기 · 검색 stay in sight on top', async ({ page }) => {
   await start(page)
   for (const n of [1, 2, 3, 4, 5, 6]) await chat(page, `Plan ${n}`, await project(page, `Acme ${n}`))
   const waits = await chat(page, 'Which template?')
@@ -238,8 +239,8 @@ test('a waiting chat: the rail\'s "?" opens it, no extra row on top of the list;
   await page.goto('/')
   await expect(panel(page).getByTestId('trina-waiting')).toHaveCount(0)
   await expect(panel(page).locator(`li[data-chat-id="${waits}"]`)).toHaveCount(1)
-  // 예약 작업 · 팀 스킬 in the fixed top, without a scroll
-  for (const id of ['nav-scheduled', 'nav-skills']) await expect(panel(page).getByTestId(id)).toBeInViewport()
+  // the fixed top in sight, without a scroll (예약 작업 · 스킬 left it for 더보기: docs/decisions/20261209-simple-member-ui.md)
+  for (const id of ['new-chat', 'nav-search']) await expect(panel(page).getByTestId(id)).toBeInViewport()
 })
 
 test('트리나에게 묻기 while Home is already on show puts the focus in its box, as from another page; ⇧⌘O too', async ({ page }) => {
@@ -251,9 +252,10 @@ test('트리나에게 묻기 while Home is already on show puts the focus in its
   await page.getByTestId('nav-search').focus()
   await panel(page).getByTestId('new-chat').click()
   await expect(box).toBeFocused()
-  // from another page, as before
-  await page.getByTestId('nav-scheduled').click()
-  await expect(page).toHaveURL(/\/scheduled$/)
+  // from another page of 트리나's, as before (삭제한 기록: 예약 작업 is 더보기's now, docs/decisions/20261209-simple-member-ui.md)
+  await panel(page).getByTestId('trina-recent-menu').click()
+  await page.getByTestId('nav-trash').click()
+  await expect(page).toHaveURL(/\/trash$/)
   await panel(page).getByTestId('new-chat').click()
   await expect(box).toBeFocused()
   // the shortcut on Home itself

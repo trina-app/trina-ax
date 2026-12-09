@@ -1,10 +1,11 @@
-// Team skills › 검토 대기 shows only what waits, and the navigation's 팀 스킬 row counts it
+// Team skills › 검토 대기 shows only what waits, and the navigation's 스킬 row (더보기's since
+// docs/decisions/20261209-simple-member-ui.md) counts it
 // (docs/decisions/20261116-skills-review-tab.md): a decided suggestion leaves the list and folds under "검토한 제안";
 // the row's count (the rooms' unread pill: components/CountPill.tsx) shows when a suggestion comes, without a reload,
-// on the computer's panel and in the phone's drawer, and goes when it is reviewed.
+// on the computer's 더보기 panel and on the phone's 더보기 page, and goes when it is reviewed.
 import { expect, test, type Page } from '@playwright/test'
 import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
-import { openPhoneDrawer, openTrinaRow } from './nav'
+import { openMore, openTrinaRow } from './nav'
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const lastAnswer = (page: Page) => page.getByTestId('assistant-message').last()
@@ -30,7 +31,8 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   const errors = watchConsole(owner)
   await signIn(owner, OWNER)
   await owner.goto('/scheduled')
-  const row = owner.getByTestId('trina-panel').getByTestId('nav-skills')
+  // 스킬 is 더보기's row (docs/decisions/20261209-simple-member-ui.md): its panel shows beside /scheduled
+  const row = owner.getByTestId('more-panel').getByTestId('nav-skills')
   await expect(row).toBeVisible()
   // nothing waits: no count
   await expect(owner.getByTestId('nav-skills-count')).toHaveCount(0)
@@ -62,13 +64,13 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   await expect(owner.getByTestId('review-list').getByTestId('suggestion-meta').first()).toContainText('팀 스킬에 제안 · ')
   await expect(owner.getByTestId('review-list')).not.toContainText('skills/')
 
-  // the phone's drawer shows the same count
+  // the phone's 더보기 (the photo's page) shows the same count
   await owner.setViewportSize({ width: 390, height: 844 })
   await owner.goto('/')
-  const drawer = await openPhoneDrawer(owner)
-  await expect(drawer.getByTestId('nav-skills').getByTestId('nav-skills-count')).toHaveText(/^2/)
-  // the row opens Team skills from the drawer (the drawer closes itself: no step back left to race the next page)
-  await drawer.getByTestId('nav-skills').click()
+  const more = await openMore(owner)
+  await expect(more.getByTestId('nav-skills').getByTestId('nav-skills-count')).toHaveText(/^2/)
+  // the row opens Team skills
+  await more.getByTestId('nav-skills').click()
   await expect(owner).toHaveURL(/\/skills/)
   await expect(owner.getByTestId('review-list')).toBeVisible()
   await owner.setViewportSize({ width: 1360, height: 860 })

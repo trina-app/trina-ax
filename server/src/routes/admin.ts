@@ -32,7 +32,7 @@ import { createGroup, deleteGroup, listGroups, updateGroup } from '../admin/grou
 import { explainEdit, explainFolder, explainNewPerson, explainPerson, explainTree } from '../admin/access-explain'
 import { oftenAskedSwitched } from '../chat/often-asked'
 import { isGuestUser } from '../credentials/guest-ai'
-import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getSetting, getTeamSettings, setSetting, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
+import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getSetting, getTeamSettings, setSetting, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, TEAM_CHAT_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
 import { teamPolicyOff } from '../tools/web-allow-all'
 import { devEnvFullPolicyOff } from '../devenv/sites'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
@@ -508,6 +508,8 @@ export const adminRoutes: RouteModule = {
       // the team's "Always allow" switch turns auto mode off too
       if ('autoMode' in changed) audit(ctx.db, { actor: auth.user.id, action: 'admin.auto_mode', target: null, detail: { from: cur.autoMode ?? 'off', to: next.autoMode ?? 'off' } })
       if ('autoMode' in changed || 'roomAlwaysAllow' in changed) ctx.services.realtime.publishEach(() => AUTO_MODE_CHANGED)
+      // the rail, the tabs and every room entry point follow (Me.team.teamChat, admin/team-chat.ts)
+      if ('teamChat' in changed) ctx.services.realtime.publishEach(() => TEAM_CHAT_CHANGED)
       // composers show or hide the mic (Me.team.voiceInput)
       if ('speechProvider' in changed) ctx.services.realtime.publishEach(() => SPEECH_CHANGED)
       // guests' room boxes read their file limit again (Me.team.uploadMaxBytes); nobody else is told

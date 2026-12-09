@@ -101,8 +101,8 @@ describe('the table', () => {
     expect(screenOf('/admin').tab).toBeNull()
     expect(chainOf('/admin/members')).toEqual(['/settings', '/admin', '/admin/members'])
     expect(screenOf('/trash').tab).toBe('ai')
-    // "Files you sent": a page of the conversations' tab, under its list
-    expect(screenOf('/sent-files')).toMatchObject({ tab: 'chats', parent: '/rooms' })
+    // "Files you sent": the person's own files, under 파일's places
+    expect(screenOf('/sent-files')).toMatchObject({ tab: 'files', parent: '/files' })
     expect(screenOf('/activity').tab).toBe('activity')
     expect(screenOf('/welcome').tab).toBeNull()
     // 프로젝트: its list, a project, its new chat and files; 파일: the team folder, its Trash and a file

@@ -3847,7 +3847,6 @@ export const ko = {
   'system.jobFailed': '작업이 실패했어요.',
 
   // team skills (docs/DECISIONS.md "팀 스킬 관리")
-  'sidebar.skills': '팀 스킬',
   'skills.title': '팀 스킬',
   'skills.issues.title': '아래 스킬 파일은 동작하지 않아요. AI가 스킬로도, 팀 규칙으로도 쓰지 않아요.',
   'skills.issues.header': '--- 사이의 머리말이 깨졌어요. 각 줄을 "이름: 값"으로 쓰고 따옴표를 닫아 주세요.',
@@ -5803,7 +5802,7 @@ export const ko = {
   "marker.open": "열기",
   "marker.chats": "확인할 채팅 {n}개",
   "rooms.newMessage": "새 메시지가 왔어요",
-  "tabs.chats": "대화",
+  "tabs.chats": "대화방",
   "tabs.me": "나",
   "notifications.roomMessages": "다이렉트 메시지·비공개 채널 메시지와 나를 멘션한 메시지",
   "notifications.event.room.dm": "다이렉트 메시지나 비공개 채널에 새 메시지가 왔어요.",
@@ -8711,6 +8710,17 @@ export const ko = {
   "audit.act.artifact.share": "아티팩트 공유",
   "audit.act.artifact.unshare": "공유된 아티팩트에서 사람 제거",
   "audit.act.artifact.copy": "아티팩트 사본 만들기",
+  "more.title": "더보기",
+  "more.rooms": "대화방·DM",
+  "more.skills": "스킬",
+  "more.roomsHint": "대화방과 DM은 여기 있어요.",
+  "more.pick": "목록에서 골라 주세요.",
+  "memberWelcome.allSetHintAi": "{ai}는 언제든 여기 있어요.",
+  "chromeGuide.copy": "Chrome에 {product} 설치를 부탁하는 메시지 복사하기",
+  "chromeGuide.copied": "복사했어요. 팀이 메시지를 보는 곳에 붙여 넣어 주세요.",
+  "chromeGuide.copyFailed": "복사하지 못했어요. 다시 해 주세요.",
+  "teamSettings.teamChat": "팀 대화방",
+  "teamSettings.row.teamChatDesc": "대화방과 DM을 메뉴에 보여 줘요. 끄면 더보기에만 있고, 아무것도 지워지지 않아요.",
 } as const
 
 export type MessageKey = keyof typeof ko

@@ -12,6 +12,7 @@
 //   ways), so the button is never one that fails. Anyone else (an account that is gone, the AI, an app) has no card:
 //   `PersonButton` draws its children as they were.
 // - Yourself: no Message; "Edit profile" (Settings › Profile) in its place.
+import { useRoomsHidden } from '../lib/teamChat'
 import clsx from 'clsx'
 import { useRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -107,13 +108,16 @@ export function PersonButton({ user, look, className, boxClassName, onGo, childr
   )
 }
 
-/** The card itself, inside the menu: who it is, then the one thing to do. */
-function PersonCard({ person, close, onGo }: { person: Person; close: () => void; onGo?: () => void }) {
+/** The card itself, inside the menu (or ⌘K's dialog while the team hides its rooms): who it is, then the one thing to
+ * do. */
+export function PersonCard({ person, close, onGo }: { person: Person; close: () => void; onGo?: () => void }) {
   const t = useT()
   const locale = useLocale()
   const navigate = useNavigate()
   const me = useMe()
   const self = me?.user.id === person.id
+  // no Message while the team hides its chat rooms (lib/teamChat.ts): a DM that exists still opens from 더보기
+  const roomsHidden = useRoomsHidden()
   const status = useStatusOf(person.id)
   const words = useStatusWords()
   const message = async () => {
@@ -151,7 +155,7 @@ function PersonCard({ person, close, onGo }: { person: Person; close: () => void
         <Button role="menuitem" className="w-full" onClick={profile} data-testid="person-card-profile">
           {t('person.editProfile')}
         </Button>
-      ) : (
+      ) : roomsHidden ? null : (
         <Button role="menuitem" variant="primary" className="w-full" onClick={() => void message()} data-testid="person-card-message">
           {t('person.message')}
         </Button>

@@ -22,6 +22,8 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, AskUserRequest, uuidv7, type StepShared, type StepFix } from '@mycel/shared/api'
+import { setSetting } from '../../server/src/admin/settings'
+import { roomsOf } from '../../server/src/rooms/service'
 import { FILE_TOOLS } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { FOLDER_ACCESS_TOOL, FOLDER_TEXT, folderAccessOff, folderAccessToolFor } from '../../server/src/chat/folder-access-tool'
@@ -464,6 +466,29 @@ describe('a member: "Ask an admin", and a hidden folder reads like a missing one
     const run = await h.api('alice').call(API.runShareFix, { params: { id: fix.id } })
     expect(run.state).toBe('done')
     expect(run.doneCount).toBeGreaterThan(0)
+  })
+
+  test('the team hides its general rooms and DMs: "Ask an admin" goes only through a 1:1 chat that exists; none is opened', async () => {
+    const db = h.ctx.db
+    const dm = (a: string, b: string) => db.query("SELECT id FROM rooms WHERE kind = 'dm' AND dm_key = ?").get([a, b].sort().join('|')) as { id: string } | null
+    const drop = (a: string, b: string) => db.query("DELETE FROM rooms WHERE kind = 'dm' AND dm_key = ?").run([a, b].sort().join('|'))
+    setSetting(db, 'teamChat', 'hidden')
+    try {
+      for (const a of ['carol', 'dana']) drop('alice', a)
+      // no 1:1 chat with any admin: no offer, and nothing opened
+      const none = await turn('alice', `give the finance group view access to Reports\n${call({ folder: 'Reports', action: 'add', who: { name: 'Bob Lee' } })}`, { answer: 'change' })
+      expect((none.step!.fixes ?? []).some((f) => f.kind === 'ask_admin')).toBe(false)
+      expect(dm('alice', 'carol')).toBeNull()
+      expect(dm('alice', 'dana')).toBeNull()
+      // one with the owner: the offer, and its tap writes there only
+      const room = roomsOf(h.ctx).openDm('alice', 'dana')
+      const r = await turn('alice', `give the finance group view access to Reports\n${call({ folder: 'Reports', action: 'add', who: { name: 'Bob Lee' } })}`, { answer: 'change' })
+      const fix = r.step!.fixes!.find((f) => f.kind === 'ask_admin')!
+      const run = await h.api('alice').call(API.runShareFix, { params: { id: fix.id } })
+      expect(run.doneCount).toBe(1)
+      expect(dm('alice', 'carol')).toBeNull()
+      expect((db.query("SELECT COUNT(*) n FROM room_messages WHERE room_id = ? AND author_id = 'alice'").get(room.id) as { n: number }).n).toBe(1)
+    } finally { db.query("DELETE FROM settings WHERE key = 'teamChat'").run() }
   })
 
   test('a folder hidden from the member answers exactly like a missing one: same words, no button, same audit reason', async () => {

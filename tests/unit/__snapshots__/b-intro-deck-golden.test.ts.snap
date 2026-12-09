@@ -24,7 +24,7 @@ exports[`the intro deck draws the same bytes (golden) v1 en paper 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 ko paper 1`] = `
 {
-  "display": "40d3c13f0949062f3ad841a184dc32aa45d599a34530fba98ec8c5f893bedaa6",
+  "display": "abf40e7ee408b7624bc38d89766ca156eb908899b9d15f9a35102ea7f7ff22c0",
   "html": "e7be6dcc8b0ed76090dee20c747975068d58e5ccefc0d61a68980d27332c0f06",
   "pages": "49cfd8537f897b3c81904e4a1c0aa5fdf0048b5042b2e16ef9fc73386aca820e",
   "pptx": "4efd739f54571eb7d6669c09f7da5cb298a991f91b98013a88fa96d414e25efb",
@@ -36,7 +36,7 @@ exports[`the intro deck draws the same bytes (golden) v2 ko paper 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 en paper 1`] = `
 {
-  "display": "3cad9537fada22c37d2f1ce30120159fbfd06a06e209b577c4d8ed78a99a86f5",
+  "display": "5a844f77594ae4636d123228c605869e882c4f8b86c4a429f1c6c20319d11a16",
   "html": "d00d4f321cb65ff7818debc8982e6eb19a3d3f72dd4f33dfbf06b05a629eaf16",
   "pages": "2cd6e973834db684351411fbaf13f7ac7f910ef8e0418b7894c63c149ee772ce",
   "pptx": "651c821698796181e007d943af55dd2fad087bd57329a250418009c56831ae6d",
@@ -69,7 +69,7 @@ exports[`the intro deck draws the same bytes (golden) v1 en ink 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 ko ink 1`] = `
 {
-  "display": "6d840f876886494446af04ec01ce85c6c960b3d89d4b9b8447082767335396be",
+  "display": "7b61cbade0fae13978140ac88ffaeba7c3e56f0d70de631e8adca8f8280da0e5",
   "html": "d0b8cf2e240d0ccbb23100e63663ea9ea4273ec286d12724e82b85cd971baa28",
   "pages": "418e14a2a9261c344d0c79237c50acdcbb6110c2f272662ce74ca98600cb71d3",
   "pptx": "f7e56f59cd6c0d4bf47fba49b41fc202c76927a66a2e0db7eb1b1a19850afe94",
@@ -80,7 +80,7 @@ exports[`the intro deck draws the same bytes (golden) v2 ko ink 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 en ink 1`] = `
 {
-  "display": "0047c575ac8f9cc7362375587c5da5c39536b75b3e3e53b5b0dcf0b09ba76697",
+  "display": "157041c7a9d690a25e7218406a21dd1f4d103d228fe07e778acc35f3d405b6b3",
   "html": "fabe4b02dd427a94ad831bd9fb929f0e3ea95563ed24bdfeca4e08b79d305729",
   "pages": "91a6b8797e45201586b24e7898462fc2c825177f833b1139872d300c75c58e40",
   "pptx": "4b48f3f59874d41a1934852b4e0e296cc9c9235a304bf56890f607eb615b4274",
@@ -113,7 +113,7 @@ exports[`the intro deck draws the same bytes (golden) v1 en brand 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 ko brand 1`] = `
 {
-  "display": "b14df69f84d07160dec1da33072e686231e0167ed699a3bc9d435c9831fbd2dd",
+  "display": "a17d81780c3cb9b37fbc676944b1375abf7f4d6b9a161085295474b42ae14357",
   "html": "631faf8cba214e0dfb903376a92d3897e4bc541c96c004da9ab28c078e2115a5",
   "pages": "0e41bfc342dba07506bf5b58de7c33d04ddc80e9211306ed7fab40013565c7c9",
   "pptx": "945cd3abb525d561e72436735da60a6b06468af586974cd3d7749aa6d67b1a26",
@@ -124,7 +124,7 @@ exports[`the intro deck draws the same bytes (golden) v2 ko brand 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 en brand 1`] = `
 {
-  "display": "632009228a72fc7c69298db0fa9cb5de63b7fef9fb12b470fd09512a715329ee",
+  "display": "7c2a6168ae105202a622e8e1862df91dffe6ec4c0ecbf83d0f5fc47774a7734c",
   "html": "672ce88020fe93761eac39189edc9d16c1a76b5008542f34a3ccc75608be7214",
   "pages": "c6853f563b15a3359f5dc9bb328bd15557ed556b3ba706304da7c286b053d154",
   "pptx": "8474631fddc8a64bbf34ff1849ed717ea5214ae475a286e9ec1c72e447ca0c13",
@@ -135,7 +135,7 @@ exports[`the intro deck draws the same bytes (golden) v2 en brand 1`] = `
 
 exports[`the intro deck draws the same bytes (golden) v2 ko paper grey sampled 1`] = `
 {
-  "display": "84c22c3d379a661fc70b4f896c3c9d5a5d046761cd9a5434c7463ecb6853ca37",
+  "display": "627def50a89d1c9f654da4322d5cb9631ae1eea0c3335b214e17b1cbdd4a4a34",
   "html": "bc0ed1699013bc5a4ac4c958af59222adb33f5f89a107db210a9393072563732",
   "pages": "1cf33b4a99db52c51c1360298a2ee8a8dd7dd2a556941806c5b8766d86130902",
   "pptx": "06fab7572176db84f05c28aa9f7381b9598c8b20ab58c90abb1c55e39d7f10f4",

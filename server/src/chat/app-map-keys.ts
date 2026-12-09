@@ -2,7 +2,7 @@
 // (scripts/app-map-labels.ts) reads the list without importing the file it writes (app-map-labels.ts).
 /** The web app's i18n keys this map names (web/src/i18n/en.ts). The generator writes their words to app-map-labels.ts. */
 export const APP_MAP_KEYS = [
-  'settings.title', 'admin.title', 'sidebar.files', 'sidebar.skills', 'rooms.aiName', 'inbox.title', 'projects.title', 'projects.new',
+  'settings.title', 'admin.title', 'sidebar.files', 'more.title', 'more.skills', 'rooms.aiName', 'inbox.title', 'projects.title', 'projects.new',
   // chats
   'chat.rename', 'chat.pin', 'sidebarSections.new', 'sidebarSections.moveTo', 'chat.regenerate', 'chat.edit', 'projects.share',
   // account: Settings › Profile and Security & devices, the status from the account menu

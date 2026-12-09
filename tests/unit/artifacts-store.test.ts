@@ -19,7 +19,7 @@ describe('migration 370', () => {
   test('is the only migration with its number, and adds the two tables with their columns', () => {
     expect(fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.startsWith('370_'))).toEqual(['370_c_artifact_docs.sql'])
     const cols = (t: string) => (A.ctx.db.query(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
-    expect(cols('artifact_docs')).toEqual(['id', 'path', 'ino', 'dev', 'kind', 'template_id', 'template_version', 'created_by', 'source_chat_id', 'confidential', 'share_id', 'thumb_version', 'state', 'trash_id', 'created_at', 'updated_at'])
+    expect(cols('artifact_docs')).toEqual(['id', 'path', 'ino', 'dev', 'birth_ms', 'kind', 'template_id', 'template_version', 'created_by', 'source_chat_id', 'confidential', 'share_id', 'thumb_version', 'state', 'trash_id', 'created_at', 'updated_at'])
     // request_scope: migration 371 (the viewer's history rule, artifacts PR 5)
     expect(cols('artifact_doc_versions')).toEqual(['doc_id', 'version', 'sha256', 'size', 'asked_by', 'request', 'restored_from', 'turn_id', 'created_at', 'request_scope'])
     expect(() => A.ctx.db.query("INSERT INTO artifact_docs (id, path, kind, template_id, template_version, created_by, created_at, updated_at) VALUES ('x', 'p', 'poster', 'T0', 1, 'alice', '', '')").run()).toThrow()
@@ -97,12 +97,29 @@ describe('the Drive file', () => {
     const abs = path.join(A.team, doc.path)
     const other = JSON.parse(fs.readFileSync(abs, 'utf8'))
     other.title = 'Someone else'
-    fs.unlinkSync(abs)
-    fs.writeFileSync(abs, JSON.stringify(other))
-    expect(() => openDoc(A.ctx, c, doc.id)).toThrow(`no artifact ${doc.id} you can open`)
+    // the old file stays open while the new one is written, so the file system cannot hand its inode number to the new
+    // one (Linux reuses a freed inode at once: a CI run did)
+    const held = fs.openSync(abs, 'r')
+    try {
+      fs.unlinkSync(abs)
+      fs.writeFileSync(abs, JSON.stringify(other))
+      expect(() => openDoc(A.ctx, c, doc.id)).toThrow(`no artifact ${doc.id} you can open`)
+    } finally { fs.closeSync(held) }
     // the tool never makes a new artifact on a path a live row still holds
     const again = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Report', content: deck('en'), chatId: null })
     expect(again.doc.path).toBe('users/alice/Artifacts/Report (2).tslides')
+  })
+
+  test('the pin also compares the birth time: an inode number reused by a new file does not pass', async () => {
+    const c = A.toolCtx('alice')
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Reused inode', content: deck('en'), chatId: null })
+    const row = docRow(A.ctx.db, doc.id)!
+    if (row.birth_ms === null) return // a file system without birth times: inode and device only
+    // as if the file system had given a new file this row's inode: same inode and device, another birth
+    A.ctx.db.query('UPDATE artifact_docs SET birth_ms = ? WHERE id = ?').run(row.birth_ms - 5000, doc.id)
+    const abs = path.join(A.team, doc.path)
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('Thank you', 'Someone else\'s'))
+    expect(() => openDoc(A.ctx, c, doc.id)).toThrow(`no artifact ${doc.id} you can open`)
   })
 
   test('the trash: the row waits with its file, holds its name, and comes back on restore; a purge drops it', async () => {
