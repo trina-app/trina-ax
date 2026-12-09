@@ -9,13 +9,31 @@
 // history.search one way, browser.ack / browser.result / history.result / run.stopped back. What is only local is here.
 // Pure: no Node, no DOM (imported by the extension and the local program).
 import { z } from 'zod'
+import { BROWSER_UPLOAD_MAX_FILES, BrowserUploadTicket } from './api/browser'
 
 /** Chrome's name for the helper; its manifest is `<name>.json` in each browser's NativeMessagingHosts folder. Not the
  * desktop app's helper (CHROME_NATIVE_HOST): both can be installed at once. */
 export const CHROME_LOCAL_HOST = 'com.mycel.chrome_local'
-/** what the two sides speak; each accepts the other one step older (the store often lags the setup command) */
-export const CHROME_LOCAL_PROTOCOL = 1
+/** what the two sides speak; each accepts the other one step older (the store often lags the setup command).
+ * 2: `local.file` (file_upload of the person's own files, docs/decisions/20261209-chrome-local-file-upload.md); the
+ * rest is protocol 1's, so a side of 1 still meets a side of 2 and only file_upload needs both at 2 or later */
+export const CHROME_LOCAL_PROTOCOL = 2
 export const CHROME_LOCAL_MIN_PROTOCOL = 1
+/** the protocol both sides need for file_upload of local files */
+export const CHROME_LOCAL_FILES_PROTOCOL = 2
+
+/** at most this many bytes of files in one file_upload in Chrome (they cross into the page as base64): the team's tickets
+ * and the person's own files alike */
+export const CHROME_UPLOAD_MAX_BYTES = 25 * 1024 * 1024
+/** at most this many files in one local file_upload (the team tool's own cap) */
+export const CHROME_LOCAL_UPLOAD_MAX_FILES = BROWSER_UPLOAD_MAX_FILES
+/** the bytes of one `local.file` frame before base64: Chrome takes at most 1 MB per message from a helper; 576 KiB is
+ * 768 KiB of base64 (a multiple of 3: no padding inside a file) with room for the rest of the frame */
+export const CHROME_LOCAL_FILE_CHUNK = 576 * 1024
+/** the base64 of one chunk at most */
+export const CHROME_LOCAL_FILE_CHUNK_B64 = (CHROME_LOCAL_FILE_CHUNK / 3) * 4
+/** how many bytes a base64 text holds */
+export const base64Bytes = (b64: string) => Math.floor((b64.length * 3) / 4) - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0)
 /** a standalone run's id: `mcp:local:<random>`; the extension refuses any other id from the native port, so the local
  * AI never reaches a team chat's window */
 export const LOCAL_RUN_PREFIX = 'mcp:local:'
@@ -144,6 +162,10 @@ export const LocalHostFrame = z.discriminatedUnion('type', [
   /** the answer to local.profiles: browser profiles on this computer (with or without the extension) and the
    * connected ones */
   z.object({ type: z.literal('local.profiles'), total: z.number().int().min(0), live: z.number().int().min(0) }),
+  /** one piece of a file of this computer for a file_upload call that follows (protocol 2): the AI app's MCP read it
+   * (the person's own file, read as that app may), the call names it by `ticket` (random, once), the pieces come in
+   * order from `offset` 0 and the extension checks the whole by its size and sha256 before the page sees it */
+  z.object({ type: z.literal('local.file'), ticket: BrowserUploadTicket, size: z.number().int().min(0).max(CHROME_UPLOAD_MAX_BYTES), offset: z.number().int().min(0).max(CHROME_UPLOAD_MAX_BYTES), data: z.string().max(CHROME_LOCAL_FILE_CHUNK_B64) }),
 ])
 export type LocalHostFrame = z.infer<typeof LocalHostFrame>
 

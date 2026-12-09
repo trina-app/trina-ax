@@ -8,6 +8,8 @@ import { BROWSER_TOOLS, parseBrowserToolInput, type BrowserToolInput, type Parse
 import { MOD_BITS, parseKeyCombo, redactUrl, ToolError } from '../../desktop/src/common/input'
 import type { PaneContent, PaneResult } from '../../desktop/src/common/browser-result'
 import { cleanUploadName, uploadOrder, type UploadHow } from './upload-names'
+import { CHROME_UPLOAD_MAX_BYTES } from '../../shared/src/chrome-local'
+import { takeLocalFile } from './local-files'
 import { cdp } from './cdp'
 import { clickAt, movePointer, typeText, wheel, type Point } from './input-events'
 import { aiTabId, sha256Hex } from './ids'
@@ -49,7 +51,7 @@ export interface CallCtx {
 }
 
 /** at most this many bytes of files in one file_upload in Chrome (they cross into the page as base64) */
-export const CHROME_UPLOAD_MAX_BYTES = 25 * 1024 * 1024
+export { CHROME_UPLOAD_MAX_BYTES }
 const MAX_KEY_PRESSES = 1000
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 const PRESETS: Record<string, { width: number; height: number; mobile: boolean } | null> = {
@@ -951,11 +953,13 @@ function toB64(bytes: Uint8Array): string {
  * file_upload (docs/decisions/20261126-browser-file-upload.md): fetch each ticket from the team server with the link
  * token, check its size and sha256, and put the files into the page (main frame only): the file field behind the ref,
  * else the picker its click opens (taken over: no window opens), else a drop there. The page must still be the site
- * the person allowed for this call.
+ * the person allowed for this call. A call of the person's own AI app on this computer (standalone) names files its
+ * helper sent just before, under the same kind of ticket (local-files.ts, docs/decisions/
+ * 20261209-chrome-local-file-upload.md): taken from there instead of a team server, checked the same way.
  */
 async function upload(ctx: CallCtx, st: TabState, input: BrowserToolInput['file_upload'], pageUrl: string): Promise<ToolOut> {
   const link = live.link
-  if (!link) throw new ToolError('This Chrome is not connected to the team; nothing was attached.')
+  if (!ctx.local && !link) throw new ToolError('This Chrome is not connected to the team; nothing was attached.')
   if (!input.ref && !input.coordinate) throw new ToolError('file_upload needs ref (or coordinate) of the file field, or of the button or area that opens the file picker. Find it with read_page or find.')
   if (input.ref && !(await page(st, `describe(${JSON.stringify(input.ref)})`))) throw new ToolError(`No element ${input.ref} on the page (it may have changed). Call read_page or find again.`)
   const total = input.files.reduce((n, f) => n + f.size, 0)
@@ -970,16 +974,24 @@ async function upload(ctx: CallCtx, st: TabState, input: BrowserToolInput['file_
   const files: { name: string; b64: string; type: string }[] = []
   for (const f of input.files) {
     if (ctx.cancelled) throw new ToolError('Stopped.')
-    const gone = new ToolError(`"${f.name}" could not be fetched from the team server (the user can no longer send it, or the call took too long); nothing was attached. Call file_upload again.`)
-    let res: Response
-    try {
-      res = await fetch(`${link.origin}/api/chrome/uploads/${encodeURIComponent(f.ticket)}`, { headers: { Authorization: `Bearer ${link.token}` }, signal: ctx.abort.signal, credentials: 'omit', cache: 'no-store' })
-    } catch {
-      throw gone
+    let bytes: Uint8Array
+    if (ctx.local) {
+      // the person's own file, sent by the helper right before this call; never a team server's (a standalone call has no link)
+      const got = takeLocalFile(f.ticket)
+      if (!got) throw new ToolError(`"${f.name}" did not reach the browser from this computer (it was cut off or took too long); nothing was attached. Call file_upload again.`)
+      bytes = got
+    } else {
+      const gone = new ToolError(`"${f.name}" could not be fetched from the team server (the user can no longer send it, or the call took too long); nothing was attached. Call file_upload again.`)
+      let res: Response
+      try {
+        res = await fetch(`${link!.origin}/api/chrome/uploads/${encodeURIComponent(f.ticket)}`, { headers: { Authorization: `Bearer ${link!.token}` }, signal: ctx.abort.signal, credentials: 'omit', cache: 'no-store' })
+      } catch {
+        throw gone
+      }
+      if (!res.ok) throw gone
+      bytes = new Uint8Array(await res.arrayBuffer())
     }
-    if (!res.ok) throw gone
-    const bytes = new Uint8Array(await res.arrayBuffer())
-    if (bytes.length !== f.size || (await sha256Hex(bytes)) !== f.sha256) throw new ToolError(`"${f.name}" did not arrive as the server sent it (its size or checksum differs); nothing was attached. Call file_upload again.`)
+    if (bytes.length !== f.size || (await sha256Hex(bytes)) !== f.sha256) throw new ToolError(`"${f.name}" did not arrive as ${ctx.local ? 'it was read on this computer' : 'the server sent it'} (its size or checksum differs); nothing was attached. Call file_upload again.`)
     const name = cleanUploadName(f.name)
     files.push({ name, b64: toB64(bytes), type: mimeOf(name) })
   }

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 08:36
 - Branch: `feat/chrome-local-file-upload`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/` (extension and `local/` helper), `shared/src/chrome-local.ts`. Why: the local MCP helper
   leaves out `file_upload`, so "attach ~/Downloads/quote.pdf to this email" cannot be done from Claude Code or Codex.
 - Version impact: minor (extension and helper, `chrome-v` release): a new tool and a new local frame; nothing removed.
@@ -60,4 +60,6 @@ Out: the team engine and the server (unchanged), folders, more than 25 MB per ca
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: pieces are 576 KiB (a multiple of 3, so no base64 padding inside a file) and the
+extension keeps up to 40 tickets / 50 MB (a call may have 20 files). The safety line now also names "attach a file".
+Real Chrome e2e: a 2.5 MB file (5 pieces) into a file field and through a button's picker, the page's sha256 matches.

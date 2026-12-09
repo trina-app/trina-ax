@@ -4,14 +4,15 @@
 // (`mcp:local:<random>`): its own background window and tab group in each profile it uses, titled after the app. It
 // decides nothing about sites: the extension asks the person and the call waits.
 import { uuidv7 } from '../../../shared/src/ids'
-import { CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
+import { CHROME_LOCAL_FILES_PROTOCOL, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
 import { browserDataDirs, browserRunning, chromeStoreUrl, listProfiles, type BrowserId, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { historyRange, historyText } from '../../../server/src/chrome/history'
 import type { BrowserResult, ChromeHistoryResult } from '../../../shared/src/api'
 import { checklistText, ConnectAll, opener, profileKey } from './connect-all'
 import { connectPeer, endpoints, liveProfiles, type Peer } from './peers'
 import { randomHex, type Paths } from './paths'
-import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
+import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, FILE_UPLOAD, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
+import { fileFrames, readUploadFiles } from './upload'
 import { OFF_TEXT, VERSION } from './host'
 
 type Json = Record<string, unknown>
@@ -75,6 +76,13 @@ export function matchProfile<T extends { key: string; name: string; email?: stri
 const described = (p: { name: string; email?: string; chromeName?: string }) =>
   `"${p.name}"${p.email && p.email !== p.name ? ` (${p.email})` : ''}${p.chromeName && p.chromeName !== p.name ? ` [browser name "${p.chromeName}"]` : ''}`
 
+/** Why this profile cannot take files of this computer now (null: it can). Pure (tests). */
+export function uploadBlocked(h: { protocol: number; extProtocol?: number; extVersion?: string }): string | null {
+  if (!(h.protocol >= CHROME_LOCAL_FILES_PROTOCOL)) return `The ${EXT} helper serving this browser profile is an older copy that cannot attach files (it was started before ${EXT} was updated on this computer). Nothing was attached. Ask the user to quit and reopen that browser, then try again.`
+  if (!((h.extProtocol ?? 0) >= CHROME_LOCAL_FILES_PROTOCOL)) return `The ${EXT} extension in this browser profile${h.extVersion ? ` (version ${h.extVersion})` : ''} is too old to attach files from this computer. Nothing was attached. Ask the user to update it (the browser updates it by itself within a few hours; to do it now: open chrome://extensions, turn on Developer mode and press Update), then try again.`
+  return null
+}
+
 export class LocalMcp {
   private peers = new Map<string, Peer>()
   private name = 'AI app'
@@ -136,7 +144,21 @@ export class LocalMcp {
     const { profile: want, ...rest } = args
     const peer = await this.pick(typeof want === 'string' ? want : '')
     if ('error' in peer) return text(peer.error, true)
+    if (name === FILE_UPLOAD) return this.upload(peer.peer, rest)
     return this.browser(peer.peer, name, rest)
+  }
+
+  /** file_upload of files of this computer (docs/decisions/20261209-chrome-local-file-upload.md): read here (as the AI
+   * app may), sent to the profile's extension in pieces, then the call names them by ticket. Both the helper serving
+   * the profile and its extension must speak CHROME_LOCAL_FILES_PROTOCOL: an older one is named, nothing is sent. */
+  async upload(peer: Peer, args: Json): Promise<ToolOut> {
+    const why = uploadBlocked(peer.hello)
+    if (why) return text(why, true)
+    const { paths, ...rest } = args
+    const r = await readUploadFiles(paths)
+    if ('error' in r) return text(r.error, true)
+    for (const f of r.files) for (const piece of fileFrames(f)) peer.send(piece)
+    return this.browser(peer, FILE_UPLOAD, { ...rest, files: r.files.map((f) => ({ ticket: f.ticket, name: f.name, size: f.size, sha256: f.sha256 })) })
   }
 
   // ---------------------------------------------------------------- profiles

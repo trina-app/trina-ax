@@ -12,6 +12,7 @@ import { helperCanSetUp } from './setup-guide'
 import { allRuns, endRun, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
+import { dropLocalFiles, putLocalFile } from './local-files'
 import { live } from './state'
 import { chromeProfileLabel } from '../../shared/src/chrome-native'
 import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
@@ -145,6 +146,7 @@ async function openPort(force: boolean): Promise<void> {
   p.onDisconnect.addListener(() => {
     const why = String(chrome.runtime.lastError?.message ?? '')
     if (port === p) port = null
+    dropLocalFiles()
     st.clients = []
     st.readyAt = 0
     if (/not found/i.test(why)) { st.state = 'missing'; st.tries++; return }
@@ -232,6 +234,10 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         return
       case 'local.profile':
         st.profile = f.profile
+        return
+      case 'local.file':
+        // a piece of a file of this computer for the file_upload call that follows (local-files.ts)
+        if (st.state === 'ready') putLocalFile(f)
         return
     }
     return
