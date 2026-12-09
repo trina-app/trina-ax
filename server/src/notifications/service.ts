@@ -23,7 +23,7 @@ import { roomAppLeaverOut, roomAppNoticeOut } from '../rooms/apps/notice'
 import { roomNoticeOut, roomRowOf, roomRowOut, roomRows, type RoomRow } from '../rooms/inbox'
 import { getUser } from '../auth/users'
 import { teamDefaultLocale } from '../admin/settings'
-import { activityTabHas, AI_NOT_READY_WINDOW_MS, GOAL_PEOPLE, MEMBER_WELCOME_DAYS, plainLabel } from '@mycel/shared/api'
+import { activityTabHas, AI_NOT_READY_WINDOW_MS, ANSWER_CODES, GOAL_PEOPLE, MEMBER_WELCOME_DAYS, plainLabel } from '@mycel/shared/api'
 import { handoverNoticeOut, isHandoverEvent, type HandoverEvent } from '../admin/handover-notices'
 import { serviceRequestOut } from '../integrations/service-request-notices'
 import { inPeopleAudience, isPeopleRow } from '../chat/chat-audience'
@@ -98,13 +98,13 @@ const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_a
  * that could not start on this server (migration 127), the team's disk filling up (migration 702), and an
  * app in a room that paused for the day (migration 299) and someone who left who still knows an app's address (migration 352)
  * have their own tables, because notification_inbox has a fixed event_type CHECK list and tables are never rebuilt. */
-const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices'] as const
+export const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices'] as const
 const union = (tables: readonly string[]) => `(${tables.map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed FROM ${t}`).join(' UNION ALL ')})`
 /** A person's message in a chat shared with people (chat_message_notices, migration 436; chat/message-notices.ts; a
  * project's shared chat has none, docs/decisions/20261126-project-chat-mention-only.md): read by id (what a push opens) like every notice, never listed, counted or marked read in
  * Activity: the chat row's number shows it and reading the chat reads it. The main box of an AI chat mentions nobody
  * (docs/decisions/20261122-ai-session-no-main-mention.md): a person is mentioned in a thread under an AI answer. */
-const PUSH_ONLY_TABLES = ['chat_message_notices', 'chat_people_notices'] as const
+export const PUSH_ONLY_TABLES = ['chat_message_notices', 'chat_people_notices'] as const
 const INBOX = union([...NOTICE_TABLES, ...PUSH_ONLY_TABLES])
 /** What the Inbox lists and counts besides the rooms' notices, newest first: every other notice. The rooms' notices
  * make rows of their own (rooms/inbox.ts roomRows: mentions and replies in threads I follow, one row per place; from
@@ -119,7 +119,11 @@ const CHAT_THREAD_ROW = "event_type='chat.thread_reply'"
  * rings like a room mention, with its Activity row): listed from both chat notice tables (chat_notices_all); every other
  * chat.message notice stays push-only (the chat row's number shows it). */
 const CHAT_MENTIONS = "SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM chat_notices_all WHERE mention=1 AND kind='message'"
-const LISTED = `(${[...NOTICE_TABLES.filter((t) => t !== 'room_notices' && t !== 'chat_answer_notices').map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM ${t}`), CHAT_MENTIONS].join(' UNION ALL ')})`
+/** The tables 알림 lists (tests/unit/b-notice-sources.test.ts pins them: dropping one fails): every notice table but
+ * the AI chat answers' (pushed only); room_notices make their own rows (rooms/inbox.ts roomRows). The shared chats'
+ * mentions come on top (CHAT_MENTIONS). */
+export const LISTED_TABLES: readonly string[] = NOTICE_TABLES.filter((t) => t !== 'chat_answer_notices')
+const LISTED = `(${[...LISTED_TABLES.filter((t) => t !== 'room_notices').map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM ${t}`), CHAT_MENTIONS].join(' UNION ALL ')})`
 /** A notice (alias `n`) whose phone push was cancelled (notifications/away.ts: the person was at Trina; or it was read
  * or no longer wanted) does not hold the next one of its run back: the next message makes a new notice, decided afresh,
  * so one cancelled push never silences the phone for the rest of an unread run (docs/DECISIONS.md "Phone notifications
@@ -1148,7 +1152,7 @@ export class Notifications {
   list(userId: string, o: { cursor?: string; limit?: number; only?: 'rooms' | 'notices' }) {
     const cur = decodeCursor(o.cursor, ['t', 'id'])
     if (o.cursor && (!cur || !Number.isFinite(Date.parse(cur.t!)))) throw new HttpError('validation')
-    if (!this.active(userId)) return { items: [], nextCursor: null, unreadCount: 0, roomUnreadCount: 0, noticeUnreadCount: 0 }
+    if (!this.active(userId)) return { items: [], nextCursor: null, unreadCount: 0, callsUnreadCount: 0, roomUnreadCount: 0, noticeUnreadCount: 0 }
     const limit = Math.min(100, Math.max(1, o.limit ?? 30)), db = this.ctx.db, cutoff = this.cutoff()
     // newest first by sort_at: a notice's own time, a room row's its newest message's
     // a reply in a thread under a shared chat's answer is a conversation row (CHAT_THREAD_ROW): with the rooms' rows
@@ -1184,11 +1188,18 @@ export class Notifications {
     // the unread chat-thread rows are conversation rows too
     const { t } = db.query(`SELECT COUNT(*) t FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).get(userId, cutoff) as { t: number }
     const roomUnreadCount = counted.filter((r) => !r.muted).length + t
+    // 나를 부른 것 (calls): the unread rows the list's filter shows (activityTabHas, the same rule), 알림's number
+    // (docs/decisions/20261209-simple-member-ui-2.md): Trina's answers to my asks, and the mentions of me and the DMs' rows among the
+    // conversation rows (a room's, or a thread's under a shared chat's answer)
+    const { a } = db.query(`SELECT COUNT(*) a FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND event_type IN (${ANSWER_CODES.map(() => '?').join(',')})`).get(userId, cutoff, ...ANSWER_CODES) as { a: number }
+    const threadCalls = (db.query('SELECT * FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND mention_id IS NOT NULL').all(userId, cutoff) as Row[])
+      .filter((r) => activityTabHas(this.out(r), 'calls')).length
+    const callsUnreadCount = a + threadCalls + counted.filter((r) => activityTabHas(this.out(r), 'calls')).length
     // a "shared with you" notice whose file no longer opens drops out once it is read (docs/decisions/20261120-file-share-gone-notice.md):
     // an unread one stays to say so once; the cursor is the rows', so the next page starts after it either way
     const dropped = new Set([...deleted, ...threadGone].map((x) => x.id))
     const items = outs.filter((x) => !dropped.has(x.id) && !(x.eventType === 'file.shared' && x.fileShare?.gone && x.readAt))
-    return { items, nextCursor: merged.length > limit && last ? encodeCursor({ t: last.sort_at, id: last.id }) : null, unreadCount: n + counted.length, roomUnreadCount, noticeUnreadCount: n - t }
+    return { items, nextCursor: merged.length > limit && last ? encodeCursor({ t: last.sort_at, id: last.id }) : null, unreadCount: n + counted.length, callsUnreadCount, roomUnreadCount, noticeUnreadCount: n - t }
   }
   get(userId: string, id: string): InboxNotification {
     if (!this.active(userId)) throw new HttpError('not_found')
@@ -1236,6 +1247,14 @@ export class Notifications {
         }
         // the shared chats' mentions listed there (CHAT_MENTIONS)
         for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1`).run(now, userId, cutoff).changes
+      }
+      // 나를 부른 것 (calls): Trina's answers to my asks too (activityTabHas), wherever they are kept
+      if (o.tab === 'calls' && o.only !== 'rooms') {
+        const answers = ANSWER_CODES.map(() => '?').join(',')
+        for (const table of NOTICE_TABLES) {
+          if (table === 'room_notices' || table === 'chat_thread_notices') continue
+          n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND event_type IN (${answers})`).run(now, userId, cutoff, ...ANSWER_CODES).changes
+        }
       }
       // a thread under a shared chat's answer: read as the thread's own read does (chat/threads.ts markRead), my read
       // mark moved up to the notice's reply (never back)
