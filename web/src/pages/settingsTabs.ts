@@ -4,7 +4,7 @@
 // AI providers: your own AI accounts, while the team lets members add their own or one is still there; what the AI
 // remembers about you, your own usage, the apps to install, about) and a folded **고급** (advanced) group: a ZIP of your
 // own chats (export), what you allowed the AI in advance (트리나에게 허용한 것, components/settings/AiAllowances.tsx, with
-// the Auto switch), the browser, AI apps (outside AI apps such as Claude using this server: Trina AX MCP) and "Dev
+// the Auto switch), the browser, AI apps (outside AI apps such as Claude using this server: <app> MCP) and "Dev
 // environment sites" (the sites the person allowed for her own dev-environment commands, and her Full internet switch;
 // there while the dev environment on srt is on for her). Every section is just for you (Admin is the team's).
 // "Browser" is there inside a desktop app that offers it (the AI has the browser only there, server/src/chat/turn.ts);
