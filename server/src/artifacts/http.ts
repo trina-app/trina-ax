@@ -7,7 +7,9 @@
 //   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml)
 //   restore   store.ts restoreDoc, the tool's own restore (write needed: 403 for a reader); 30 a minute per person
 //   chat      the artifacts a chat's turns saved, for its answer cards (the chat check first, then openDoc each)
-import type { ArtifactDocCard, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersions, Locale } from '@mycel/shared/api'
+//   export    one version as PowerPoint, PDF or Word (export.ts: built from the content with the requester's pictures,
+//             kept per version), opened like the pages; the formats this server can build are meta's `exports`
+import { ArtifactDocExport, type ArtifactDocCard, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
 import { HttpError } from '../http/errors'
@@ -17,6 +19,7 @@ import { DECK_FONT_CSS } from '../intro-deck/theme'
 import { componentC } from '../team-files/component'
 import { artifactTemplate } from './catalogue'
 import { pageHtml } from './engine/html'
+import { exportArtifactDoc, exportFormats } from './export'
 import type { SlidesContent } from './model'
 import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
 import { restoreChecked } from './tool'
@@ -72,8 +75,7 @@ export function artifactDocMeta(ctx: AppContext, userId: string, id: string, loc
     outside: o.outside,
     // §6.4: the chat behind it is its creator's only
     sourceChatId: o.doc.created_by === userId ? o.doc.source_chat_id : null,
-    // exports come with PR 9
-    exports: [],
+    exports: exportFormats(t, o.doc.kind),
     createdAt: o.doc.created_at, updatedAt: o.doc.updated_at,
   }
 }
@@ -108,6 +110,15 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
   }
   if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(o.file.content, { lang, title: o.file.title }) }] }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
+}
+
+/** One version (default the newest) as a download file (export.ts): opened as the caller like the pages, a format
+ * this server cannot build for it is 404 no_export. */
+export async function artifactDocExportFile(ctx: AppContext, userId: string, id: string, format: string, version: number | undefined, o: { lang: Locale; signal?: AbortSignal }): Promise<{ abs: string; name: string; cached: boolean }> {
+  const { c, o: opened } = open(ctx, userId, id, version)
+  const f = ArtifactDocExport.safeParse(format)
+  if (!f.success) throw new HttpError('not_found', undefined, { params: { reason: 'no_export' } })
+  return exportArtifactDoc(ctx, c.user, opened, f.data, { lang: o.lang, signal: o.signal, reopen: () => open(ctx, userId, id, opened.version).o })
 }
 
 const restores = new Map<string, number[]>()

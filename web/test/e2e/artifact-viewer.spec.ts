@@ -45,8 +45,8 @@ test('a deck from a template: the chat card opens /a/<id>, pages turn, versions 
   expect(await frame.getAttribute('src')).toMatch(/^\/sandbox\/frame\?v=/)
   await expect(frameText(page)).toHaveText('주간 영업 보고')
   await expect(page.getByTestId('artifact-page')).toHaveText('1 / 3')
-  // Share comes with sharing; Download waits for exports
-  await expect(page.getByTestId('artifact-download')).toBeDisabled()
+  // Share comes with sharing; Download offers what the server can build (artifact-export below)
+  await expect(page.getByTestId('artifact-download')).toBeEnabled()
 
   // paging: the buttons and the keys
   await page.getByTestId('artifact-page-next').click()
@@ -124,4 +124,59 @@ test('an unknown id gets the plain "not found" card', async ({ page }) => {
   await signIn(page)
   await page.goto('/a/AAAAAAAAAAAAAAAAAAAAAA')
   await expect(page.getByTestId('artifact-view-missing')).toBeVisible()
+})
+
+// Download ▾ (docs/decisions/20261209-artifacts-export.md): the formats the server offers, one menu line each; a line
+// downloads the shown version under the server's name; a failure is a toast; the arrow keys move in the menu. The menu in
+// dark and light goes to $ARTIFACT_SHOTS for the owner's review.
+test('Download ▾: PowerPoint and PDF of the shown version, and a toast when the server cannot make it', async ({ page }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  await signIn(page)
+  await ask(page, '/tdeck 주간 영업 보고')
+  await expect(page.getByTestId('artifact-doc-card')).toContainText('v1')
+  await ask(page, '/tdeck 주간 영업 보고')
+  await expect(page.getByTestId('artifact-doc-card').last()).toContainText('v2')
+  await page.getByTestId('artifact-doc-card').last().click()
+  await expect(page.getByTestId('artifact-version')).toHaveText('v2 / 2')
+
+  const button = page.getByTestId('artifact-download')
+  await button.click()
+  const menu = page.getByTestId('artifact-download-menu')
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole('menuitem')).toHaveCount(2)
+  await expect(page.getByTestId('artifact-download-pptx')).toBeFocused()
+  await expect(page.getByTestId('artifact-download-pptx')).toContainText('PowerPoint')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByTestId('artifact-download-pdf')).toBeFocused()
+  for (const scheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    // the menu's pop-in and the theme's colour change finish first
+    if (SHOTS) await page.waitForTimeout(600)
+    await shot(page, `download-menu-${scheme}`)
+  }
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(button).toBeFocused()
+
+  // PowerPoint of the newest
+  await button.click()
+  let got = page.waitForEvent('download')
+  await page.getByTestId('artifact-download-pptx').click()
+  expect((await got).suggestedFilename()).toBe('주간 영업 보고 v2.pptx')
+  // PDF of the older version shown
+  await page.getByTestId('artifact-version-prev').click()
+  await expect(page.getByTestId('artifact-version')).toHaveText('v1 / 2')
+  await button.click()
+  got = page.waitForEvent('download')
+  await page.getByTestId('artifact-download-pdf').click()
+  expect((await got).suggestedFilename()).toBe('주간 영업 보고 v1.pdf')
+
+  // the server is busy: a toast says so, and the button is back
+  await page.route('**/api/artifact-docs/*/export/*', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'busy', params: { reason: 'busy' } } }) }))
+  await button.click()
+  await page.getByTestId('artifact-download-pdf').click()
+  await expect(page.getByText('서버가 다른 파일을 만드는 중이에요')).toBeVisible()
+  await expect(button).toBeEnabled()
+  expect(realErrors(errors).filter((e) => !/503/.test(e))).toEqual([])
 })

@@ -1,7 +1,9 @@
 // /a/:id — an artifact made from a template, full screen (docs/design/artifacts.md §10.5; decision
 // docs/decisions/20261209-artifacts-viewer.md). No side bar and no source chat beside it.
-// - Header: ← back, the title and kind, ‹ v3 / 5 › (the version shown), Download ▾ (the formats the server offers:
-//   none until exports arrive, so it is disabled with a hint), History (a side column on a computer, open by default;
+// - Header: ← back, the title and kind, ‹ v3 / 5 › (the version shown), Download ▾ (the formats the server offers for
+//   it, meta.exports: PowerPoint, PDF, Word for documents with a writer; the version shown is downloaded. The server
+//   builds the file, so the button says "Preparing…" until it arrives; a failure is a toast. None offered: disabled
+//   with a hint), History (a side column on a computer, open by default;
 //   a bottom sheet on a phone). Share is not shown until sharing arrives: a control that never works reads as broken.
 // - Body: the version's pages (GET /api/artifact-docs/:id/pages), drawn by the server from the checked content as
 //   static HTML, shown one at a time in the sandbox frame (the receiver /sandbox/frame; a confidential artifact outside
@@ -14,17 +16,17 @@
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more); one in
 // the trash says so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, LayoutDashboard, Presentation, RotateCcw, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, History, LayoutDashboard, Presentation, RotateCcw, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import type { ArtifactDocKind, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersion } from '@mycel/shared/api'
-import { api, API, errorText, isApiError } from '../lib/api'
+import type { ArtifactDocExport, ArtifactDocKind, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersion } from '@mycel/shared/api'
+import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
 import { isDesktop } from '../lib/desktop'
 import { useFrameFiles } from '../lib/useFrameFiles'
 import { formatRelative } from '../lib/format'
 import { useGoBack } from '../lib/back'
-import { historyWhat, KIND_LABEL, pageForKey } from '../lib/artifactDocs'
+import { EXPORT_LABEL, exportErrorKey, exportFileName, exportItems, historyWhat, KIND_LABEL, pageForKey } from '../lib/artifactDocs'
 import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
@@ -141,13 +143,7 @@ export default function ArtifactView() {
             <IconButton label={t('artifactDoc.newerVersion')} disabled={shown >= meta.latest} onClick={() => setPicked(shown + 1 >= meta.latest ? null : shown + 1)} data-testid="artifact-version-next"><ChevronRight size={16} aria-hidden /></IconButton>
           </div>
         )}
-        {meta && (
-          <Tooltip label={meta.exports.length ? t('artifactDoc.download') : t('artifactDoc.downloadSoon')} description>
-            <span className="max-sm:hidden">
-              <Button size="sm" disabled={!meta.exports.length} aria-label={t('artifactDoc.download')} data-testid="artifact-download"><Download size={15} aria-hidden />{t('artifactDoc.download')}</Button>
-            </span>
-          </Tooltip>
-        )}
+        {meta && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
         <Tooltip label={t('artifactDoc.history')}>
           <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
             <History size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70 max-sm:hidden">{nVersions}</span>}
@@ -168,6 +164,99 @@ export default function ArtifactView() {
         )}
       </div>
       {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
+    </div>
+  )
+}
+
+const EXPORT_ICON: Record<ArtifactDocExport, typeof Presentation> = { pptx: Presentation, pdf: FileText, docx: FileText }
+
+/** Download ▾: the formats the server offers for this artifact, one line each (a menu with the arrow keys, Home, End,
+ * Escape back to the button). A line fetches the shown version's file (built on the server, then kept), saves it under
+ * the server's name, and the button says "Preparing PowerPoint…" meanwhile; leaving the page stops the request (the
+ * server stops the build). A failure is a toast. None offered: the button is off, with the reason as its hint. */
+function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta; version: number }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState<ArtifactDocExport | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const abort = useRef<AbortController | null>(null)
+  useEffect(() => () => abort.current?.abort(), [])
+  const formats = exportItems(meta.exports)
+  const items = () => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+  const close = () => { setOpen(false); box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus() }
+  useEffect(() => {
+    if (!open) return
+    items()[0]?.focus()
+    // not on losing focus: Safari moves focus off a button when it is pressed, and the click would find the menu gone
+    const outside = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', outside)
+    return () => document.removeEventListener('mousedown', outside)
+  }, [open])
+  const get = async (format: ArtifactDocExport) => {
+    close()
+    if (busy) return
+    const ac = new AbortController()
+    abort.current = ac
+    setBusy(format)
+    try {
+      const res = await api.call(API.exportArtifactDoc, { params: { id, format }, query: { version }, signal: ac.signal })
+      const blob = await res.blob()
+      saveBlob(blob, exportFileName(res.headers.get('content-disposition'), `${meta.title} v${version}.${format}`))
+    } catch (e) {
+      if (ac.signal.aborted) return
+      const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
+      toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
+    } finally {
+      if (abort.current === ac) { abort.current = null; setBusy(null) }
+    }
+  }
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (!open) return
+    if (e.key === 'Escape') { e.stopPropagation(); close() }
+    else if (e.key === 'Tab') setOpen(false)
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      const all = items()
+      const at = all.indexOf(document.activeElement as HTMLElement)
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length
+      all[next]?.focus()
+    }
+  }
+  if (!formats.length) {
+    return (
+      <Tooltip label={t('artifactDoc.downloadNone')} description>
+        <span>
+          {/* no-tooltip: the <span> around it carries the Tooltip (a disabled button gets no pointer events) */}
+          <Button size="sm" disabled aria-label={t('artifactDoc.download')} data-testid="artifact-download"><Download size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.download')}</span></Button>
+        </span>
+      </Tooltip>
+    )
+  }
+  return (
+    <div ref={box} className="relative" onKeyDown={onKeyDown}>
+      <Tooltip label={busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}>
+        <Button size="sm" aria-haspopup="menu" aria-expanded={open} aria-busy={busy !== null} disabled={busy !== null} aria-label={busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')} onClick={() => setOpen((v) => !v)} data-testid="artifact-download">
+          {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden data-testid="artifact-download-busy" /> : <Download size={15} aria-hidden />}
+          <span className="max-sm:sr-only" aria-live="polite">{busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}</span>
+          {!busy && <ChevronDown size={14} className="text-faint max-sm:hidden" aria-hidden />}
+        </Button>
+      </Tooltip>
+      {open && (
+        <div role="menu" aria-label={t('artifactDoc.downloadMenu')} className="absolute top-full right-0 z-30 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" data-testid="artifact-download-menu">
+          {formats.map((f) => {
+            const I = EXPORT_ICON[f]
+            return (
+              <button key={f} role="menuitem" type="button" className="flex w-full items-center gap-2.5 rounded px-2 py-2 text-left text-sm -outline-offset-2 hover:bg-hover focus:bg-hover max-md:min-h-11" onClick={() => void get(f)} data-testid={`artifact-download-${f}`}>
+                <I size={15} className="shrink-0 text-muted" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block">{t(EXPORT_LABEL[f])}</span>
+                  <span className="block text-xs text-muted">v{version}{f === 'pptx' ? ` · ${t('artifactDoc.export.editable')}` : ''}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

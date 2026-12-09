@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 17:13
 - Branch: `feat/artifacts-export` (stacked on #1312, `feat/artifacts-viewer`)
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts, shared/src/api/artifact-docs.ts, web/src/pages/ArtifactView.tsx. Why: the design's
   phase 1 PR 9 (docs/design/artifacts.md §8, §9, §11).
 - Version impact: minor, a new feature (downloads of artifacts) with a new route.
@@ -67,4 +67,6 @@ tests/unit/artifacts-export*.test.ts, web unit and e2e for the viewer, tests/sec
 
 ## Result
 
-(filled in at the end)
+Done as planned. One route (`GET /api/artifact-docs/:id/export/:format`) instead of one per format; the formats are
+a path parameter checked against the template's exporters. No Paged.js and no Word writer yet (no document template
+ships). The PowerPoint file opened in LibreOffice shows the native chart and table; the PDF has one page per slide.

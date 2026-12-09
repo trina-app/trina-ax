@@ -64,6 +64,12 @@ export interface PrintRenderer<C extends ArtifactContent = ArtifactContent> {
   html(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string }): string
 }
 
+/** A document template's Word writer (docs/design/artifacts.md §8: `docx`, D1 brings the first): the .docx bytes of
+ * checked content. Offered as a download (artifacts/export.ts) only for a template that has one. */
+export interface DocxWriter<C extends ArtifactContent = ArtifactContent> {
+  docx(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read: (src: string) => Uint8Array | null }): Uint8Array | Promise<Uint8Array>
+}
+
 /** A template (§3.3): what the `templates` action lists (name, layouts with their slots and limits, order) and how it
  * is drawn. Slides: `engine` lays checked content out into the engine's display list (the preview, the PowerPoint file
  * and the PDF). Documents and dashboards: `print` (a later PR). Absent: no renderer yet; the content is still checked
@@ -85,6 +91,8 @@ export interface ArtifactTemplate {
   engine?: EngineTemplate<SlidesContent, Rendered>
   /** documents and dashboards only */
   print?: PrintRenderer
+  /** documents only: the Word download (none: no Word download) */
+  word?: DocxWriter
 }
 
 // ── content ────────────────────────────────────────────────────────────────────────────────────────────────────

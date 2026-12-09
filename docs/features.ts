@@ -69,7 +69,7 @@ export const FEATURES: Feature[] = [
   { id: 'chat.message-notices', name: 'New messages in a chat shared with people tell the others (unread number, push, desktop), Mute this chat (@mentions only in threads on AI answers)', area: 'AI chat', endpoints: ['muteChat', 'unmuteChat'], screens: ['/c/:chatId/m/:target'] },
   { id: 'chat.engine', name: 'Pick the AI engine and model', area: 'AI chat', endpoints: ['chatEngines'] },
   { id: 'chat.artifacts', name: 'Artifacts made in a chat (pages, documents)', area: 'AI chat', endpoints: ['listChatArtifacts', 'getArtifact', 'restoreArtifact'] },
-  { id: 'chat.artifact-docs', name: 'Artifacts from templates (slides, documents, dashboards) full screen: pages, versions, history, restore; the chat card', area: 'AI chat', endpoints: ['getArtifactDoc', 'listArtifactDocVersions', 'getArtifactDocPages', 'restoreArtifactDoc', 'listChatArtifactDocs'], screens: ['/a/:id'] },
+  { id: 'chat.artifact-docs', name: 'Artifacts from templates (slides, documents, dashboards) full screen: pages, versions, history, restore, download as PowerPoint and PDF; the chat card', area: 'AI chat', endpoints: ['getArtifactDoc', 'listArtifactDocVersions', 'getArtifactDocPages', 'exportArtifactDoc', 'restoreArtifactDoc', 'listChatArtifactDocs'], screens: ['/a/:id'] },
   { id: 'chat.decks', name: 'Intro decks (slides, PPTX, PDF)', area: 'AI chat', endpoints: ['*IntroDeck*', 'listDeckBuilds', 'deckBuildSlide'] },
   { id: 'chat.promo-video', name: 'Promo videos (MP4)', area: 'AI chat', endpoints: ['*PromoVideo'] },
   { id: 'chat.voice', name: 'Voice input and recordings to text', area: 'AI chat', endpoints: ['transcribe', 'transcribePiece', 'getJob', 'cancelJob'] },
