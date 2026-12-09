@@ -110,6 +110,7 @@ test('the viewer in dark mode and on a phone', async ({ page }) => {
   await shot(page, 'phone-390')
   await page.getByTestId('artifact-history-toggle').click()
   await expect(page.getByTestId('artifact-history-sheet')).toBeVisible()
+  await page.waitForTimeout(400)
   await shot(page, 'phone-390-history')
   // a dialog: the focus is inside it, Escape closes it, and the focus goes back to the History button
   await expect(page.getByTestId('artifact-history-sheet').locator(':focus')).toHaveCount(1)
