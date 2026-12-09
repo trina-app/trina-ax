@@ -17,6 +17,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import MyUsage from '../../src/components/settings/MyUsage'
 import { RefusalLinks } from '../../src/components/rooms/storageRefusal'
+import { splitProjects } from '../../src/components/panels/FilesPanel'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const meOf = (o: { role?: string; teamAuto?: boolean; auto?: boolean } = {}) => ({
@@ -164,5 +165,21 @@ describe('Files you sent: off the nav and menus, still a page with three ways in
     const html = renderToStaticMarkup(<MemoryRouter><RefusalLinks full={false} mine /></MemoryRouter>)
     expect(html).toContain('href="/sent-files"')
     expect(html).toContain('data-testid="room-storage-full-mine"')
+  })
+})
+
+describe('Drive panel: which projects go inside 팀 폴더', () => {
+  const personal = (p: string) => p === 'users' || p.startsWith('users/')
+  const rows = [{ path: 'projects/launch' }, { path: 'users/mia/projects/notes' }, { path: 'projects/q4' }]
+  test('with team folders: team projects inside, a personal project (users/…) apart as before', () => {
+    const r = splitProjects(rows, true, personal)
+    expect(r.inTeam.map((x) => x.path)).toEqual(['projects/launch', 'projects/q4'])
+    expect(r.apart.map((x) => x.path)).toEqual(['users/mia/projects/notes'])
+  })
+  test('no team folders (a guest): every project apart, under a plain 프로젝트 heading', () => {
+    const r = splitProjects(rows, false, personal)
+    expect(r.inTeam).toEqual([])
+    expect(r.apart).toHaveLength(3)
+    expect(translate('ko', 'sidebar.projects')).toBe('프로젝트')
   })
 })

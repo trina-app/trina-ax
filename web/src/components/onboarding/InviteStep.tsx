@@ -25,6 +25,7 @@ import { TeamLinkPanel } from './TeamLinkPanel'
 import { quietLink } from './SkillShareReview'
 import { useTeamPrepared } from './TeamPrepared'
 import { GuestInviteFlow } from '../GuestInviteChoice'
+import { mayInviteGuests } from '../../lib/guests'
 
 /** The skills the owner shared from 내 스킬 가져오기 (docs/DECISIONS.md "SK"): the one the link opens, which "바꾸기"
  * changes among them. The message names that one only (docs/DECISIONS.md "W5"). */
@@ -81,6 +82,8 @@ export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare,
   const phone = useMediaQuery(SHARE_PHONE_QUERY)
   // a phone with a share sheet sends the message from there (TeamLinkPanel's primary), so the line says send, not paste
   const sharing = phone && canShareText()
+  // guest invites are the owner's and admins' (Phase 1b; the server answers a member 403)
+  const me = useMe()
   return (
     <div className="space-y-4" data-testid="invite-step">
       <div>
@@ -90,7 +93,7 @@ export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare,
       {/* folded: the message and "메시지 복사"; the link and its settings wait under "링크 관리" (no "링크 끄기" here) */}
       <EmptyTeamLine steps={steps} />
       <TeamLinkPanel skillPicker={false} skillPath={skillPath} made={made} retarget={retarget} prepare={prepare} shared={shared} folded onSent={() => setSent(true)} />
-      {guestLine && (
+      {guestLine && mayInviteGuests(me) && (
         <p className="text-label text-muted" data-testid="invite-step-guest">
           {t('teamLink.guestLine')}{' '}
           <button type="button" className={clsx(quietLink, 'touch-hit')} onClick={() => setGuest(true)} data-testid="invite-step-guest-open">{t('guest.invite.row')}</button>

@@ -84,6 +84,13 @@ export function PhoneFilesHome() {
 }
 
 /** 파일's places (see the top of this file); `phone`: rows a thumb can hit (44 px). */
+/** Phase 1b (docs/decisions/20261209-simple-member-ui.md): with team folders, the team projects go inside 팀 폴더 and
+ * the personal ones (users/…) stay apart; with none (a guest), every project is apart, under a plain 프로젝트 heading. */
+export function splitProjects<T extends { path?: string }>(rows: T[], teamFolders: boolean, personal: (path: string) => boolean): { inTeam: T[]; apart: T[] } {
+  if (!teamFolders) return { inTeam: [], apart: rows }
+  return { inTeam: rows.filter((r) => !personal(r.path ?? '')), apart: rows.filter((r) => personal(r.path ?? '')) }
+}
+
 function FilesPlaces({ phone = false }: { phone?: boolean }) {
   const t = useT()
   const locale = useLocale()
@@ -125,6 +132,10 @@ function FilesPlaces({ phone = false }: { phone?: boolean }) {
   const own = me ? `users/${me}` : null
   const team: Place[] = (top ?? []).map((e) => ({ key: e.path, to: `/files?path=${encodeURIComponent(e.path)}`, label: words.name(e.path, e.name), icon: Folder, path: e.path, testId: 'files-panel-team' }))
   const projectRows: Place[] = projects.map((p) => ({ key: p.id, to: `/files?path=${encodeURIComponent(p.folderPath)}`, label: p.name, icon: SquareKanban, path: p.folderPath, testId: 'files-panel-project' }))
+  // team projects sit inside 팀 폴더 (Phase 1b); a personal project (its folder in users/…) keeps its own 프로젝트 section,
+  // and so does every project of someone who sees no team folder (a guest): a plain 프로젝트 heading
+  const personal = (path: string) => path === 'users' || path.startsWith('users/')
+  const { inTeam, apart } = splitProjects(projectRows, team.length > 0, personal)
   const mine: Place | null = own ? { key: VIEW_KEY.mine, to: `/files?path=${encodeURIComponent(own)}`, label: words.name(own, own), icon: User, path: own, testId: 'files-panel-mine' } : null
 
   // which row is the place on screen: 최근 파일, 휴지통, or the deepest folder row the open folder (or file) is in
@@ -146,14 +157,14 @@ function FilesPlaces({ phone = false }: { phone?: boolean }) {
         {row({ key: VIEW_KEY.recent, to: '/files?view=recent', label: t('filesPanel.recent'), icon: Clock, testId: 'files-panel-recent' })}
         {row({ key: VIEW_KEY.shared, to: '/files?view=shared', label: t('filesPanel.shared'), icon: Users, testId: 'files-panel-shared' })}
       </ul>
-      {(top !== null || projectRows.length > 0) && (
+      {top !== null && (team.length > 0 || inTeam.length > 0 || apart.length === 0) && (
         // the label opens the team folder's top (files kept loose there, every top folder); a phone has no hover to show
         // it, so there it is a whole-width row with a ›, and the places are the computer's, no extra row
         <PanelSection
           id="files-panel-team"
           foldKey="files:team"
           label={t('filesPanel.team')}
-          count={team.length + projectRows.length}
+          count={team.length + inTeam.length}
           labelTestId="files-panel-label"
           link={
             <Link to={phone ? TEAM_ROOT_ON_PHONE : '/files'} className={clsx('rounded hover:text-ink', phone ? 'flex min-h-11 w-full items-center gap-0.5' : 'hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center')} data-testid="files-panel-root">
@@ -162,7 +173,12 @@ function FilesPlaces({ phone = false }: { phone?: boolean }) {
             </Link>
           }
         >
-          <ul>{team.map(row)}{projectRows.map(row)}</ul>
+          <ul>{team.map(row)}{inTeam.map(row)}</ul>
+        </PanelSection>
+      )}
+      {apart.length > 0 && (
+        <PanelSection id="files-panel-projects" foldKey="files:projects" label={t(team.length > 0 ? 'filesPanel.projects' : 'sidebar.projects')} count={apart.length} labelTestId="files-panel-label">
+          <ul>{apart.map(row)}</ul>
         </PanelSection>
       )}
       <ul className="mt-3 border-t border-line pt-2">

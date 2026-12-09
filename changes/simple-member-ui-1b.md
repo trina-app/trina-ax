@@ -10,6 +10,6 @@
   pinned chats, then by date), the "Get this automatically every week?" line under answers and the MCP tab of search.
   **Files you sent** is no longer in search: it opens from Settings › Usage › Storage ("Clean up files you sent"), from
   an admin's clean-up notice and from the "storage full" message. Nothing stored is deleted.
-- **Drive:** project folders are listed inside Team folders.
-- **Guest invites** from a group chat's people list and a project's members are for owners and admins; members ask an
-  admin (Admin › Guests).
+- **Drive:** team project folders are listed inside Team folders; personal projects keep their own section.
+- **Guest invites** are for owners and admins (members ask an admin: Admin › Guests); the server refuses a member's
+  new guest link too. Guest links a member made earlier keep working.

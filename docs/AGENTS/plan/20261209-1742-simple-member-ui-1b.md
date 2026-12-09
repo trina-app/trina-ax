@@ -62,8 +62,13 @@ Built as scoped. Differences from the plan, each to keep something people use or
   without the AI picker can turn Auto on from a phone.
 - The weekly suggestion's `kind: 'schedule'` stays in the contract; the web app ignores it from an older server.
 - History: the stored sections and view choices stay on the server and in the account's prefs; nothing reads them.
-- Guest invites: owners and admins keep "Invite a guest" in a group chat's people list and a project's members; members
-  no longer see it (the server is unchanged).
+- Guest invites: owners and admins keep "Invite a guest" in a group chat's people list, a project's members and the
+  invite step's guest line; members no longer see it. After review the server enforces it too: `POST /api/guest-invites`
+  answers a member 403 `staff_only` (tests/security/guest-invite-staff-only.test.ts); an accept still checks only
+  `inviteMakerOk`, so a member's earlier link keeps working (and can still be renewed or cancelled).
+- Drive panel (after review): only team projects go inside 팀 폴더; personal projects (users/…) keep their 프로젝트 폴더
+  section, and someone with no team folder (a guest) gets a plain 프로젝트 heading.
+- ASKS.md revoke paths name Settings › 고급 › … for Allowances, AI browser, AI apps and AI command internet.
 - Room apps: already handled in 1a (#1303), nothing more here.
 - Sent files (coordinator, after review of the first push): removing the page broke the admin's "Ask people to clean
   up" flow and the storage-full message, so the page stays at `/sent-files` (no redirect) and only leaves the nav and
