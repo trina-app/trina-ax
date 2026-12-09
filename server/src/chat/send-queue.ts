@@ -11,7 +11,7 @@
 // - An answer of theirs that stopped or failed pauses their messages ("Send now"), unless they pressed Stop with
 //   queued/stop-sends first (Claude Code's Esc: what waits goes at once). Someone else's answer never pauses them.
 import type { Database } from 'bun:sqlite'
-import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, QUEUE_ITEMS_MAX, QUEUE_UPLOAD_MAX, type Attachment, type Locale, type ChatQueue, type MessageStatus, type QueuedMessage, type QueuedProvenance, type QueuePause } from '@mycel/shared/api'
+import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, QUEUE_ITEMS_MAX, ROOM_MENTIONS_MAX, QUEUE_UPLOAD_MAX, type Attachment, type Locale, type ChatQueue, type MessageStatus, type QueuedMessage, type QueuedProvenance, type QueuePause } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
 import { tr } from './i18n'
 
@@ -91,7 +91,8 @@ export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[
 const replyKey = (it: QueuedMessage | undefined) => (it?.replyTo ? `${it.replyTo.kind}:${it.replyTo.id}` : '')
 /** What a combined send quotes and mentions: the first message's quote (they share it: combine), everyone mentioned. */
 export function combinedReply(take: readonly QueuedMessage[]): { replyTo?: { kind: 'message' | 'people'; id: string }; mentions?: string[] } {
-  const mentions = [...new Set(take.flatMap((i) => i.mentions ?? []))]
+  // (at most a send's own limit: several messages' mentions together may pass it, and the send would be refused)
+  const mentions = [...new Set(take.flatMap((i) => i.mentions ?? []))].slice(0, ROOM_MENTIONS_MAX)
   return { ...(take[0]?.replyTo ? { replyTo: take[0].replyTo } : {}), ...(mentions.length ? { mentions } : {}) }
 }
 

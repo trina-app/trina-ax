@@ -369,3 +369,18 @@ test('combine: a message that quotes another goes in a send of its own; the send
   expect(combine(items.slice(3)).take.map((i) => i.content)).toEqual(['four'])
   expect(combinedReply(items.slice(3))).toEqual({})
 })
+
+test('combinedReply: mentions of several messages together stay within a send\'s limit, and that send goes', async () => {
+  const { SendMessageBody, ROOM_MENTIONS_MAX } = await import('@mycel/shared/api')
+  const at = '2026-12-10T00:00:00.000Z'
+  const people = (from: number) => Array.from({ length: 30 }, (_, i) => `user-${from + i}`)
+  // three messages of 30 mentions each, 90 different people: more than one send may carry
+  const take = [0, 30, 60].map((n) => ({ id: id(), content: `m${n}`, attachments: [], createdAt: at, mentions: people(n) }))
+  const r = combinedReply(take)
+  expect(r.mentions).toHaveLength(ROOM_MENTIONS_MAX)
+  expect(r.mentions!.slice(0, 3)).toEqual(['user-0', 'user-1', 'user-2'])
+  // the send body the queue makes from them passes the send route's check
+  const body = { content: 'all of them', attachmentIds: [], clientMessageId: combinedClientId(take), ...r }
+  expect(SendMessageBody.safeParse(body).success).toBe(true)
+  expect(SendMessageBody.safeParse({ ...body, mentions: [...people(0), ...people(30)] }).success).toBe(false)
+})
