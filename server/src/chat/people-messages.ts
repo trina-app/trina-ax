@@ -31,7 +31,7 @@ import { getChatRuntime, type ChatRuntime } from './runtime'
 import { Audiences, chatFor, isProjectSharedRow, labelName, messageView, type ChatAccess } from './shared'
 import { isSharedRow } from './chat-audience'
 import { decodeCursor, encodeCursor, type ChatRow, type MessageView } from './store'
-import { mayQuote, quoteFor, quotePromptLine, type ReplyCols } from './reply-quote'
+import { mayQuote, quoteFor, quotePromptLine, staticFor, type ReplyCols } from './reply-quote'
 import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
@@ -355,14 +355,17 @@ export function othersWrotePeople(db: Database, chatId: string, userId: string):
  * as `userId` sees them: their words and authors, quotes made static as the person sees them now (a hidden answer as
  * withheld), mentions kept but never ringing (no notice is made), deleted ones left out. In the fork's transaction.
  */
-export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, userId: string, until: string, locale: Locale): number {
+export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, userId: string, until: string, locale: Locale, ids?: Map<string, string>): number {
   const rows = rt.db.query(`SELECT ${PEOPLE_COLS} FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL AND created_at <= ? ORDER BY created_at, id`).all(src.id, until) as PeopleRow[]
   if (!rows.length) return 0
   const withheld = lazyWithheld(rt, src, userId, locale)
   const ins = rt.db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,NULL,NULL,?,NULL,1,?,?,NULL)`)
+  // (each copy's id first, so a quote of an earlier people message names its copy here)
+  const all = new Map(ids)
+  for (const r of rows) all.set(r.id, newId())
   for (const r of rows) {
     const q = quoteFor(rt.db, rt.store, src.id, r, userId, withheld)
-    ins.run(newId(), forkId, r.author_id, r.content, r.mentions, q ? JSON.stringify({ ...q, static: true }) : null, r.created_at, r.edited_at)
+    ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at)
   }
   return rows.length
 }

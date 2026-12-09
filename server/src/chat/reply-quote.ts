@@ -40,7 +40,14 @@ function staticQuote(raw: string): ReplyQuote | undefined {
  * gone, of another chat, or deleted: `deleted`. A people message never hides (everyone who sees the chat sees it).
  */
 export function quoteFor(db: Database, store: QuoteStore, chatId: string, r: ReplyCols, viewer: string, withheld: (answerId: string) => boolean): ReplyQuote | undefined {
-  if (r.reply_quote) return staticQuote(r.reply_quote)
+  if (r.reply_quote) {
+    const q = staticQuote(r.reply_quote)
+    // a fork's frozen quote of an answer holds the text as the fork's creator saw it: anyone else the fork is shared with
+    // gets it only while the fork's copy of that answer is shown to them (its copied record, their withheld check); one
+    // not copied into this fork (another branch): hidden from them (fails closed)
+    if (q?.ai && !q.withheld && !q.deleted && !staticAnswerShown(db, store, chatId, q.id, viewer, withheld)) return { kind: q.kind, id: q.id, author: null, ai: true, text: '', withheld: true, static: true }
+    return q
+  }
   if (!r.reply_kind || !r.reply_id) return undefined
   const kind = r.reply_kind === 'people' ? 'people' : 'message'
   const id = r.reply_id
@@ -61,6 +68,22 @@ export function quoteFor(db: Database, store: QuoteStore, chatId: string, r: Rep
   // a person's answer on the AI's cards is not their words (Message.cardAnswer): who, never the cards' text
   const card = cardAnswerOf(db, m.id, () => 'en')
   return { kind, id, author: store.userRef(m.author_id), text: card ? '' : clip(m.content) }
+}
+
+/** Is the answer a fork's frozen quote names (`id`: the fork's copy of it) shown to `viewer`: the fork's creator (the
+ * quote was made as they saw it), or the copy is in this chat, not a hidden one, and theirs or not withheld from them. */
+function staticAnswerShown(db: Database, store: QuoteStore, chatId: string, id: string, viewer: string, withheld: (answerId: string) => boolean): boolean {
+  const owner = (db.query('SELECT user_id FROM chats WHERE id = ?').get(chatId) as { user_id: string } | null)?.user_id
+  if (owner === viewer) return true
+  const m = store.messageRow(id)
+  if (!m || m.chat_id !== chatId || m.role !== 'assistant' || m.withheld_copy) return false
+  return (!!m.turn_id && store.turnUser(m.turn_id) === viewer) || !withheld(m.id)
+}
+
+/** A quote made static for a fork: the quoted message's id becomes the fork's copy of it (`ids`: source id to copy id),
+ * so the read-time check above finds the copy; one not copied keeps its source id (hidden from anyone but the creator). */
+export function staticFor(q: ReplyQuote, ids?: ReadonlyMap<string, string>): string {
+  return JSON.stringify({ ...q, id: ids?.get(q.id) ?? q.id, static: true })
 }
 
 /** May `viewer` quote this message (a send's replyTo): it is of this chat, there, and they see it (an answer hidden from
