@@ -68,3 +68,11 @@ Out: PDF route (PR 9 / #1317), AI edit session UI (PR 8), thumbnails for pages, 
 - web unit: the viewer builds the sandbox document with brand variables; the panel's Drive에 저장 button.
 - web e2e on the mock: the AI makes a page, it opens at `/a/<id>` in the sandbox frame, share with view.
 - tests/security one suite at a time; typecheck, check:prepush, check:docs, check:i18n.
+
+## Review of #1327 (2026-12-10)
+
+- Medium: a grant reader got the page source unmasked. Now `maskPageSource` rewrites every team path the reader cannot
+  open in `/pages` (and so the viewer's Download) and in a copy. The rule is in the decision.
+- Low: the HTML download is an `application/octet-stream` blob.
+- Low: Save to Drive saves a newer chat version as the Drive artifact's next version (never an older snapshot); one
+  press at a time per page and person.

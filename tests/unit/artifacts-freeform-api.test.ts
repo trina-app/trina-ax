@@ -181,6 +181,42 @@ describe('who opens a free-form artifact', () => {
   })
 })
 
+describe('a grant reader never gets a team path they cannot open (review of #1327)', () => {
+  test('the viewer\'s source, its Download and a copy: unreadable team paths masked; the owner still sees them', async () => {
+    fs.mkdirSync(path.join(A.team, 'users/alice/HR'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, 'users/alice/HR/2027-salaries.png'), 'png')
+    const src = [
+      '<img src="users/alice/HR/2027-salaries.png">',
+      "<a href='/users/alice/HR/plan 2027.xlsx'>plan</a>",
+      '<div style="background:url(users/alice/HR/bg.png)"></div>',
+      '![chart](users/alice/HR/chart%20q4.png) [notes](./users/alice/HR/notes.md)',
+      'see users/alice/HR/memo.txt for the numbers',
+      '<img src="shared/glossary.md"> <img src="https://example.com/x.png">',
+      'const w = width/2; import x from "react-dom/client"',
+    ].join('\n')
+    const r = await tool('alice', { action: 'create', template: 'page', title: 'Masked', content: { type: 'html', source: src } })
+    const id = (r.structured as { id: string }).id
+    const p = docRow(A.ctx.db, id)!.path
+    expect((await share('alice', p, { add: [{ subjectType: 'user', subjectId: 'erin' }] })).status).toBe(200)
+    const seen = (await get(`/api/artifact-docs/${id}/pages`, 'erin')).body.free.source as string
+    expect(seen).not.toContain('users/alice')
+    expect(seen).not.toContain('salaries')
+    expect(seen).not.toContain('plan 2027')
+    expect(seen).toContain('.artifact-hidden/picture.png')
+    // what the reader can open, web addresses and code stay as written
+    expect(seen).toContain('<img src="shared/glossary.md">')
+    expect(seen).toContain('https://example.com/x.png')
+    expect(seen).toContain('const w = width/2; import x from "react-dom/client"')
+    // the owner's view is untouched
+    expect((await get(`/api/artifact-docs/${id}/pages`, 'alice')).body.free.source).toBe(src)
+    // a copy by the reader carries the masked source
+    const c = await A.json(`/api/artifact-docs/${id}/copy`, { as: 'erin', ...jsonBody({}) })
+    expect(c.status).toBe(200)
+    const copied = JSON.parse(fs.readFileSync(path.join(A.team, docRow(A.ctx.db, c.body.id)!.path), 'utf8')).content.source as string
+    expect(copied).toBe(seen)
+  })
+})
+
 describe('Drive에 저장: an old chat page becomes a Drive artifact with v1', () => {
   const page = (chat: string, key: string, content: string, type = 'react', version = 1) => {
     const id = crypto.randomUUID()
@@ -204,8 +240,25 @@ describe('Drive에 저장: an old chat page becomes a Drive artifact with v1', (
     // the chat's page is untouched
     expect((A.ctx.db.query('SELECT COUNT(*) n FROM artifacts WHERE chat_id = ?').get(chat) as { n: number }).n).toBe(2)
     const again = await save(v2, 'alice')
-    expect(again.body).toEqual({ id: d.id, created: false })
+    expect(again.body).toEqual({ id: d.id, created: false, updated: false, version: 1 })
     expect((A.ctx.db.query('SELECT COUNT(*) n FROM audit_log WHERE action = ?').get('artifact.save') as { n: number }).n).toBe(1)
+    // a newer chat version of the same page: the Drive artifact's next version, never the old snapshot (review of #1327)
+    const v3 = page(chat, 'counter', 'export default () => <b>v3</b>', 'react', 3)
+    const next = await save(v3, 'alice')
+    expect(next.body).toEqual({ id: d.id, created: false, updated: true, version: 2 })
+    expect((await get(`/api/artifact-docs/${d.id}/pages`, 'alice')).body.free.source).toBe('export default () => <b>v3</b>')
+    expect(versionsOf(A.ctx.db, d.id).map((v) => v.asked_by)).toEqual(['alice', 'alice'])
+  })
+
+  test('a double click makes one artifact', async () => {
+    resetChatPageSaves()
+    const chat = A.chat('alice')
+    const id = page(chat, 'twice', '<p>twice</p>', 'html')
+    const [a, b] = await Promise.all([save(id, 'alice'), save(id, 'alice')])
+    expect([a.status, b.status]).toEqual([200, 200])
+    expect(a.body.id).toBe(b.body.id)
+    expect([a.body.created, b.body.created].sort()).toEqual([false, true])
+    expect((A.ctx.db.query('SELECT COUNT(*) n FROM artifact_docs WHERE source_artifact = ?').get(`${chat}/twice`) as { n: number }).n).toBe(1)
   })
 
   test('someone else\'s chat page: the 404 of a missing one; a guest 403; the deck 409; too large 409', async () => {

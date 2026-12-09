@@ -8666,6 +8666,7 @@ export const en: Record<MessageKey, string> = {
   "artifact.drive.offer": "Save it to Drive to share it by link and keep its versions.",
   "artifact.drive.save": "Save to Drive",
   "artifact.drive.saved": "Saved to Drive as an artifact.",
+  "artifact.drive.newVersion": "Saved to the Drive artifact as a new version (v{v}).",
   "artifact.drive.already": "This page is already saved to Drive.",
   "artifact.drive.done": "Saved to Drive. You can now open and share it by link.",
   "artifact.drive.open": "Open",

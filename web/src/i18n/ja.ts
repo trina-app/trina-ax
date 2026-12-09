@@ -8617,6 +8617,7 @@ export const ja: Record<MessageKey, string> = {
   "artifact.drive.offer": "ドライブに保存すると、リンクで共有してバージョンを管理できます。",
   "artifact.drive.save": "ドライブに保存",
   "artifact.drive.saved": "ドライブにアーティファクトとして保存しました。",
+  "artifact.drive.newVersion": "ドライブのアーティファクトに新しいバージョン(v{v})として保存しました。",
   "artifact.drive.already": "このページはすでにドライブに保存されています。",
   "artifact.drive.done": "ドライブに保存しました。リンクで開いて共有できます。",
   "artifact.drive.open": "開く",

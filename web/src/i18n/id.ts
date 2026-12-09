@@ -8661,6 +8661,7 @@ export const id: Record<MessageKey, string> = {
   "artifact.drive.offer": "Simpan ke Drive agar dapat dibagikan dengan tautan dan versinya tersimpan.",
   "artifact.drive.save": "Simpan ke Drive",
   "artifact.drive.saved": "Disimpan ke Drive sebagai artefak.",
+  "artifact.drive.newVersion": "Disimpan ke artefak di Drive sebagai versi baru (v{v}).",
   "artifact.drive.already": "Halaman ini sudah disimpan ke Drive.",
   "artifact.drive.done": "Disimpan ke Drive. Sekarang Anda dapat membuka dan membagikannya dengan tautan.",
   "artifact.drive.open": "Buka",

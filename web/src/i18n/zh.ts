@@ -8589,6 +8589,7 @@ export const zh: Record<MessageKey, string> = {
   "artifact.drive.offer": "保存到云盘后,可以通过链接分享并保留各个版本。",
   "artifact.drive.save": "保存到云盘",
   "artifact.drive.saved": "已作为工件保存到云盘。",
+  "artifact.drive.newVersion": "已作为新版本(v{v})保存到云盘中的工件。",
   "artifact.drive.already": "此页面已保存到云盘。",
   "artifact.drive.done": "已保存到云盘。现在可以通过链接打开和分享。",
   "artifact.drive.open": "打开",

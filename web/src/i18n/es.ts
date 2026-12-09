@@ -8617,6 +8617,7 @@ export const es: Record<MessageKey, string> = {
   "artifact.drive.offer": "Guárdelo en Drive para compartirlo con un enlace y conservar sus versiones.",
   "artifact.drive.save": "Guardar en Drive",
   "artifact.drive.saved": "Guardado en Drive como artefacto.",
+  "artifact.drive.newVersion": "Guardado en el artefacto de Drive como una versión nueva (v{v}).",
   "artifact.drive.already": "Esta página ya está guardada en Drive.",
   "artifact.drive.done": "Guardado en Drive. Ya puede abrirlo y compartirlo con un enlace.",
   "artifact.drive.open": "Abrir",

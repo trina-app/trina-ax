@@ -24,7 +24,7 @@ import { componentC } from '../team-files/component'
 import { artifactTemplate } from './catalogue'
 import { pageHtml } from './engine/html'
 import type { PageContent, SlidesContent } from './model'
-import { brandVars } from './page'
+import { brandVars, pageForReader } from './page'
 import { brandState } from '../admin/brand'
 import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
@@ -128,7 +128,9 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
   // a free-form page: its source for the sandbox frame (the web builds the frame's document, as the chat panel does);
   // through a grant too, since this route is the viewer (raw download through the share stays refused)
   if (o.file.kind === 'page') {
-    const c = o.file.content as PageContent
+    // through a grant: every team path in the source the reader cannot open is masked (page.ts maskPageSource), so the
+    // viewer, its Download and the frame never carry a name from the owner's folders (review of #1327)
+    const c = o.via === 'grant' ? pageForReader(ctx, ctx.files.principal(userId), o.file.content as PageContent) : (o.file.content as PageContent)
     return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(ctx) } }
   }
   if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title }) }] }

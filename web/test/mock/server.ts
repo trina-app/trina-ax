@@ -4674,7 +4674,14 @@ export class MockServer {
       if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
       const source = `${a.chatId}/${a.key}`
       const before = this.artifactDocs.find((d) => d.sourceArtifact === source && d.userId === c.user.id)
-      if (before) return { id: before.id, created: false }
+      if (before) {
+        // the same content answers it; newer content is its next version (server/src/artifacts/chat-page.ts)
+        const last = before.versions.at(-1)!
+        if (last.free?.source === a.content && last.free?.type === a.type) return { id: before.id, created: false, updated: false, version: last.version }
+        const me = this.users.find((u) => u.id === c.user.id)!
+        before.versions.push({ version: last.version + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } })
+        return { id: before.id, created: false, updated: true, version: last.version + 1 }
+      }
       const me = this.users.find((u) => u.id === c.user.id)!
       const title = a.title || a.key
       const docPath = `users/${me.id}/Artifacts/${title}.tpage`
@@ -4682,7 +4689,7 @@ export class MockServer {
       this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
       this.artifactDocs.push({ id, chatId: a.chatId, userId: me.id, title, path: docPath, createdAt: now(), kind: 'page', sourceArtifact: source, versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } }] })
-      return { id, created: true }
+      return { id, created: true, updated: false, version: 1 }
     },
     // artifacts from templates (server/src/routes/artifact-docs.ts): the person who made one opens it, nobody else
     getArtifactDoc: (c) => {

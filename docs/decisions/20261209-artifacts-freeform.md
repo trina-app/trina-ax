@@ -48,12 +48,28 @@
   - **Grant readers** get the source only from the viewer's `/pages`. Raw download through the file share stays
     refused (`artifact_use_viewer`), because the share code finds the `artifact_docs` row by path for any kind. The AI's
     reads through a grant refuse as before.
+  - **A grant reader never gets a team path they cannot open** (review of #1327; the rule of `maskPictures` for
+    template artifacts). Through a grant, `/pages` and a copy (사본 만들기) give the source with every team path that
+    the reader cannot open rewritten to `.artifact-hidden/picture.png` (`maskPageSource`, page.ts). A team path is text
+    that starts with one of the team root's top-level folders (optionally after `/` or `./`). It is found in quotes
+    (HTML `src`/`href`, JS strings), in markdown `](…)` targets and CSS `url(…)`, with spaces allowed, and as a plain
+    token anywhere else. The check is the reader's own read on the path, with query and hash cut and %-escapes decoded.
+    Anything it refuses (a file or folder they cannot read, or a path that does not exist) is masked, so it fails
+    closed. The viewer's Download is built from that same masked source. The owner, and anyone the folder rules let read
+    the file, see the source as saved.
+  - **The HTML download** is saved as an `application/octet-stream` blob, never a `text/html` blob of the app's origin
+    that a client ignoring `download` could open as a document there.
   - **드라이브에 저장** (`POST /api/artifacts/:id/drive`) runs on a press only, never on open and never in bulk. It needs a
     version the caller sees in the panel, from their own chat that is not shared. A guest gets 403, and the deck and the
     promo video get 409. The new artifact goes in My files › Artifacts (or the project's folder) with the chat as its
-    source and the chat's confidentiality. A second press answers the artifact made before (`created: false`). Pages
-    over 2 MiB are refused (`too_large`), because a Drive artifact file is at most 2 MiB (§3.3). Audited as
-    `artifact.save`.
+    source and the chat's confidentiality. Pages over 2 MiB are refused (`too_large`), because a Drive artifact file is
+    at most 2 MiB (§3.3). Audited as `artifact.save`.
+  - **The same chat page saved again** goes to the artifact made before, while the person can still open and write
+    it (review of #1327). The same content answers it as it is (`updated: false`). Other content, such as a newer chat
+    version, is saved as its next version (`updated: true`). It never answers an older snapshot. If that artifact
+    cannot take the change (it was moved where they cannot write, or changed outside the app), a new artifact is made.
+    Presses for one page and person run one after another (a lock per page in the server process), so a double click
+    makes one artifact.
 - **Why:** one system is what the owner decided. Reusing the template path gives sharing, grants, history, restore,
   copy and the coming edit session to free-form pages without a second code path. The sandbox frame is the only place
   page scripts have ever run.

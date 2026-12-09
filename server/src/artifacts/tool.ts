@@ -27,6 +27,7 @@ import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalogue'
 import { registerBuiltInTemplates } from './templates'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent } from './model'
+import { pageForReader } from './page'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow } from './store'
 import { picturesOf, problemsText, validateArtifact, type Grounding, type Problem, type Stage } from './validate'
@@ -211,10 +212,13 @@ export type CopyOutcome =
 export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, version?: number): Promise<CopyOutcome> {
   const src = openDoc(ctx, c, id, version, { grants: true })
   const t = templateOf(src.doc)
-  const checked = await validateArtifact(t, src.file.content, groundingFor(ctx, c))
+  // a free-form page copied through a grant: the copy carries no team path the copier cannot open (page.ts
+  // maskPageSource, review of #1327), as the viewer shows it to them
+  const content = src.via === 'grant' && src.file.kind === 'page' ? pageForReader(ctx, c.user, src.file.content as PageContent) : src.file.content
+  const checked = await validateArtifact(t, content, groundingFor(ctx, c))
   if (!checked.ok) {
     const at = new Set(checked.problems.map((p) => p.path))
-    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, src.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
+    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, content).filter((p) => at.has(p.at)).map((p) => p.path) }
   }
   const made = await createDoc(ctx, c, { template: t, title: src.file.title, content: checked.content, chatId: null, confidential: !!src.doc.confidential })
   return { kind: 'copied', id: made.doc.id, title: src.file.title }

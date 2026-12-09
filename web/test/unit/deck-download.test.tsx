@@ -69,7 +69,7 @@ beforeEach(() => {
     }
     // Drive에 저장 (artifacts PR 13): the first press makes the artifact, a later one answers the same
     const drive = /^POST \/api\/artifacts\/([^/]+)\/drive$/.exec(call)
-    if (drive) return json({ id: 'D'.repeat(22), created: calls.filter((c) => c === call).length === 1 })
+    if (drive) { const first = calls.filter((c) => c === call).length === 1; return json({ id: 'D'.repeat(22), created: first, updated: false, version: 1 }) }
     const one = /^GET \/api\/artifacts\/([^/]+)$/.exec(call)
     if (one && artifacts.has(one[1]!)) return json(artifacts.get(one[1]!))
     // the chat itself (is it confidential?): left unanswered, so the panel's body waits and only its header is tested

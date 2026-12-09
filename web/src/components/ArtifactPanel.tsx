@@ -9,7 +9,8 @@
 // the server can make it) and no "save to the team folder": the deck never becomes team material by accident.
 // Drive에 저장 (artifacts PR 13, docs/decisions/20261209-artifacts-freeform.md): a page of the person's own chat (not
 // shared, not a guest's, not the deck or the video) offers to become a free-form Drive artifact with this version as v1
-// (POST /api/artifacts/:id/drive); then Open goes to its viewer /a/<id>. On a press only, never on open.
+// (POST /api/artifacts/:id/drive); then Open goes to its viewer /a/<id>. On a press only, never on open. The same page
+// pressed again with newer content becomes the Drive artifact's next version (the toast says which).
 import { APP } from '../lib/provenance'
 import clsx from 'clsx'
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FolderInput, HardDriveUpload, History, Info, Loader2, Presentation, RotateCcw, Shapes, X } from 'lucide-react'
@@ -159,7 +160,7 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
     try {
       const r = await api.call(API.saveArtifactToDrive, { params: { id: artifact.id }, body: {} })
       setDrive({ key: artifactKey, id: r.id })
-      toast({ level: 'success', text: r.created ? t('artifact.drive.saved') : t('artifact.drive.already'), ms: 10_000, action: { label: t('artifact.drive.open'), run: () => navigateTo(artifactDocUrl(r.id)) } })
+      toast({ level: 'success', text: r.created ? t('artifact.drive.saved') : r.updated ? t('artifact.drive.newVersion', { v: r.version }) : t('artifact.drive.already'), ms: 10_000, action: { label: t('artifact.drive.open'), run: () => navigateTo(artifactDocUrl(r.id)) } })
     } catch (e) {
       const reason = (e as { body?: { params?: { reason?: unknown } } }).body?.params?.reason
       toast({ level: 'error', text: reason === 'too_large' ? t('artifact.drive.tooLarge') : errorText(e, locale, t('error.network')) })

@@ -8662,6 +8662,7 @@ export const ko = {
   "artifact.drive.offer": "드라이브에 저장하면 링크로 공유하고 버전을 관리할 수 있어요.",
   "artifact.drive.save": "드라이브에 저장",
   "artifact.drive.saved": "드라이브에 아티팩트로 저장했어요.",
+  "artifact.drive.newVersion": "드라이브의 아티팩트에 새 버전(v{v})으로 저장했어요.",
   "artifact.drive.already": "이미 드라이브에 저장한 페이지예요.",
   "artifact.drive.done": "드라이브에 저장했어요. 이제 링크로 열고 공유할 수 있어요.",
   "artifact.drive.open": "열기",

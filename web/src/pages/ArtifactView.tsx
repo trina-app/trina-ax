@@ -114,7 +114,9 @@ export default function ArtifactView() {
   }
 
   /** A free-form artifact's Download (PR 13): the version shown as one HTML file, built here from what the viewer runs
-   * (the PDF of script-free types comes with the export route, artifacts PR 9) */
+   * (through a grant: the server's masked source, http.ts). Saved as octet-stream, never a text/html blob of the app's
+   * origin that a client ignoring `download` could open as a document here (the chat panel's way). The PDF of
+   * script-free types comes with the export route, artifacts PR 9 */
   const [downloading, setDownloading] = useState(false)
   const downloadHtml = async () => {
     if (!meta || shown === null || downloading) return
@@ -122,7 +124,7 @@ export default function ArtifactView() {
     try {
       const p = await api.call(API.getArtifactDocPages, { params: { id }, query: { version: shown } })
       if (!p.free) return
-      saveBlob(new Blob([freeFormDownload(p.free, meta.title)], { type: 'text/html;charset=utf-8' }), `${meta.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'artifact'} v${shown}.html`)
+      saveBlob(new Blob([freeFormDownload(p.free, meta.title)], { type: 'application/octet-stream' }), `${meta.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'artifact'} v${shown}.html`)
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally {
