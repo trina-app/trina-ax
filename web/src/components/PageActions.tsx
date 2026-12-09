@@ -104,7 +104,7 @@ function ActionDropdown({ items, label, testId }: { items: AddMenuItem[]; label:
         </button>
       </Tooltip>
       {open && (
-        <div role="menu" aria-label={label} className="absolute top-full right-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" aria-label={label} className="absolute top-full right-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in">
           {items.map((it) => (
             <button
               key={it.testId}

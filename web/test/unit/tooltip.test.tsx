@@ -1,4 +1,4 @@
-// The shared tooltip (components/Tooltip.tsx): after 300 ms of a mouse resting on the element, at once on keyboard focus
+// The shared tooltip (components/Tooltip.tsx): after 500 ms of a mouse resting on the element, at once on keyboard focus
 // (not the focus a click gives); gone on leave, a click, blur and Esc; never for a finger or on a device without a fine
 // pointer, nor while the element's own menu is open, nor while the element shows the same words; described by it only
 // when it says more than the element's name; placed above, below when there is no room, inside the window. IconButton
@@ -259,7 +259,7 @@ test('unmounted while it waits or shows: no timer, tip or listener left behind',
   doc.addEventListener = (type: unknown, fn: unknown, ...rest: unknown[]) => { if (type === 'keydown') added.add(fn); add(type, fn, ...rest) }
   doc.removeEventListener = (type: unknown, fn: unknown, ...rest: unknown[]) => { if (type === 'keydown') added.delete(fn); remove(type, fn, ...rest) }
   try {
-    // the 300 ms wait running
+    // the 500 ms wait running
     let m = await mount(<Tooltip label="닫기"><button aria-label="닫기" data-testid="b">x</button></Tooltip>)
     fire(m.get('b'), 'pointerover', { pointerType: 'mouse', relatedTarget: null })
     await m.unmount()

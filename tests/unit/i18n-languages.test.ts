@@ -263,7 +263,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/intro-deck/layout2.ts': { why: 'the deck\'s own labels: "회사 소개서" on the cover and the contact ledger\'s labels (ko next to en/id/ja/es), and the legal forms read off a company name ("(주)", "주식회사") before its letter is drawn (not screen text)', also: /^\s*const LEGAL = \// },
   'server/src/intro-deck/spec2.ts': { why: 'the notes\' source label (ko next to en/id/ja/es)' },
   'server/src/intro-deck/web.ts': { why: 'Korean words that mark a company site\'s about, product, case and news pages (a pattern the server matches, not screen text)', also: /^const WANT = / },
-  'server/src/intro-deck/html.ts': { why: 'the deck pager\'s words (ko next to en/id/ja/es)', also: /^\s*ko: \{ slide: / },
+  'server/src/artifacts/engine/html.ts': { why: 'the deck pager\'s words (ko next to en/id/ja/es)', also: /^\s*ko: \{ slide: / },
   'server/src/intro-deck/spec.ts': { why: 'the Korean superlatives a deck may use only when its sources do (a word list the check matches, not screen text), and the notes\' source label', also: /^export const SUPERLATIVES = / },
   'server/src/skills/share.ts': { why: '내 스킬 가져오기: the judge and merge chats\' titles and requests, refusals, the notice and the team rule\'s file name (ko next to en/id/ja/es)' },
   'server/src/skills/share-merge.ts': { why: '내 스킬 가져오기 v5: the merge chat\'s title and its fixed request (ko next to en/id/ja/es), and the Inbox words its comments quote' },

@@ -2547,7 +2547,7 @@ export class FileService {
     // inside a folder its owner shared after it went to the trash: refused here (no confirm on this path; the Files
     // screen's restore asks, team-files/service.ts restoreTrash)
     const now = shareReaders(this.db, r.segs), then = shareReaders(this.db, r.segs, { upTo: t.deleted_at })
-    if ([...now].some((id) => !then.has(id))) throw new ToolError('the folder it goes back to is shared with more people now; restore it on the Files screen, which asks first', 'conflict')
+    if ([...now].some((id) => !then.has(id))) throw new ToolError('the folder it goes back to is shared with more people now; restore it in Drive, which asks first', 'conflict')
     // read whole into memory: never past readRegular's limit (a trash item may be a file of any size)
     const bytes = readRegular(path.join(this.fx.root, ...t.storage_path.split('/'))).bytes
     atomicWrite(this.fx.root, r.segs, bytes, { createDirs: true })

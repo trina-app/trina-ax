@@ -5,7 +5,7 @@ import type { Locale } from '@mycel/shared/api'
 export const APP_MAP_LABELS: Readonly<Record<string, Readonly<Record<Locale, string>>>> = {
   "settings.title": { ko: "설정", en: "Settings", id: "Pengaturan", ja: "設定", es: "Configuración", zh: "设置" },
   "admin.title": { ko: "관리자", en: "Admin", id: "Admin", ja: "管理", es: "Administración", zh: "管理" },
-  "sidebar.files": { ko: "파일", en: "Files", id: "File", ja: "ファイル", es: "Archivos", zh: "文件" },
+  "sidebar.files": { ko: "드라이브", en: "Drive", id: "Drive", ja: "ドライブ", es: "Drive", zh: "云盘" },
   "sidebar.skills": { ko: "팀 스킬", en: "Team skills", id: "Skill tim", ja: "チームスキル", es: "Habilidades del equipo", zh: "团队技能" },
   "rooms.aiName": { ko: "트리나", en: "Trina", id: "Trina", ja: "トリナ", es: "Trina", zh: "Trina" },
   "inbox.title": { ko: "활동", en: "Activity", id: "Aktivitas", ja: "アクティビティ", es: "Actividad", zh: "动态" },

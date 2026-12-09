@@ -106,7 +106,7 @@ function TapTip({ label, emoji, className }: { label: string; emoji: string; cla
       </Tooltip>
       {open && typeof document !== 'undefined' &&
         createPortal(
-          <div ref={tip} role="status" className={clsx('pointer-events-none fixed z-[200] max-w-64 rounded-md bg-ink px-2 py-1 text-xs leading-snug font-medium break-words break-keep text-surface shadow-md', !pos && 'opacity-0')} style={pos ?? { top: 0, left: 0 }} data-testid="status-tip">
+          <div ref={tip} role="status" className={clsx('pointer-events-none fixed z-[200] max-w-64 rounded-md border border-line-soft bg-surface px-2 py-1 text-nano leading-snug font-medium break-words break-keep text-ink shadow-pop', !pos && 'opacity-0')} style={pos ?? { top: 0, left: 0 }} data-testid="status-tip">
             {label}
           </div>,
           document.body,

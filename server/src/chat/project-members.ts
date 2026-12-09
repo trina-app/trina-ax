@@ -599,7 +599,7 @@ export function projectMembersTool(exec: MembersExec): Tool {
       r = mine
     }
     if (isPersonalFolder(r.folder_path)) return { reason: 'personal_project', text: refusal({ done: NONE, why: { kind: 'mode', mode: 'a personal project', why: 'only its owner sees it, so it has no members' }, next: `the user can make it a team project with "${tr('membersShareProject', L)}" in the project's name menu, then add people there` }) }
-    if (r.trashed_with !== null) return { reason: 'project_in_trash', text: refusal({ done: NONE, why: { kind: 'failed', what: `the folder of '${ai(r.name)}' is in the trash` }, next: `an admin can restore the folder on ${SCREEN.trash(L)} first` }) }
+    if (r.trashed_with !== null) return { reason: 'project_in_trash', text: refusal({ done: NONE, why: { kind: 'failed', what: `the folder of '${ai(r.name)}' is in the trash` }, next: `an admin can restore the folder in ${SCREEN.trash(L)} first` }) }
     return { r, own: !!mine && mine.id === r.id }
   }
 

@@ -258,7 +258,7 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
       const s = appMapSection({ ...base, view }, L)
       const d = DICTS[L] as Record<string, string>
       const want = [
-        `${d['sidebar.files']} › ${d['filesPanel.shared']}`, // Files › Shared with me
+        `${d['sidebar.files']} › ${d['filesPanel.shared']}`, // Drive › Shared with me
         d['rooms.replyInThread'], // threads under an answer
         d['openApp.lineLink'], d['openApp.download'], // the desktop app hand-off
         d['folderAccess.menu'], d['fileShare.stop'], d['common.undo'], // folder sharing

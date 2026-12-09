@@ -72,7 +72,7 @@ async function blockedHeader(page: Page) {
   const header = panel(page).locator('header')
   await expect(header.getByRole('button')).toHaveCount(1)
   await expect(header.getByRole('button', { name: '닫기' })).toBeVisible()
-  for (const name of ['파일 화면에서 열기', '내려받기', '크게 보기']) await expect(header.getByRole('button', { name })).toHaveCount(0)
+  for (const name of ['드라이브에서 열기', '내려받기', '크게 보기']) await expect(header.getByRole('button', { name })).toHaveCount(0)
   for (const id of ['file-ask-ai', 'file-ask-trina', 'file-add-to-chat', 'file-panel-more', 'panel-expand']) await expect(header.getByTestId(id)).toHaveCount(0)
   const title = panel(page).getByTestId('file-panel-title')
   await expect(title).toHaveAttribute('title', PDF)

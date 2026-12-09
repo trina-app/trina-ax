@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // The intro deck's preview (docs/DECISIONS.md "D2"): the display list as absolutely placed elements on a 1920 × 1080
 // stage scaled to the panel (container units), every line its own `white-space: pre` element so the browser never
 // re-wraps it, every text escaped. Pictures by team path (the panel inlines them as data: addresses,
@@ -12,7 +14,7 @@
 // of them (vector.ts: only numbers and checked colours reach it, ids unique per page); the AI's accent is an <img> of
 // its SVG as a data: address, never markup in the page.
 import type { Locale } from '@mycel/shared/api'
-import { SLIDE_H, SLIDE_W, type DeckOut, type Fill, type Item, type SlideOut } from './layout'
+import { SLIDE_H, SLIDE_W, type Fill, type Item, type Page, type Rendered } from './display'
 import { svgInHtml, vectorSvg, withXmlns } from './vector'
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -67,7 +69,7 @@ function item(it: Item): string {
 
 /** One slide's markup; `prefix` makes the ids of its SVG layers unique in the page. Consecutive vector items share
  * one layer, so the order of everything on the slide stays the display list's. */
-export function slideMarkup(s: SlideOut, prefix = 's'): string {
+export function slideMarkup(s: Page, prefix = 's'): string {
   const parts: string[] = []
   let run: Item[] = [], n = 0
   const flush = () => {
@@ -164,10 +166,10 @@ try{document.fonts.ready.then(ready)}catch(e){ready()}setTimeout(ready,1500);
 const CHEVRON = (d: string) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
 /** The artifact page: every slide, the pager, the font. */
-export function deckHtml(out: DeckOut, o: { fontCss: string; lang: Locale; title: string }): string {
+export function deckHtml(out: Rendered, o: { fontCss: string; lang: Locale; title: string }): string {
   const t = PAGER[o.lang]
   const N = out.slides.length
-  const label = (s: SlideOut, k: number) => esc(`${s.label} (${k + 1} / ${N})`)
+  const label = (s: Page, k: number) => esc(`${s.label} (${k + 1} / ${N})`)
   const slides = out.slides.map((s, k) => `<section class="s${k === 0 ? ' on' : ''}" role="group" aria-roledescription="${esc(t.slide)}" aria-label="${label(s, k)}">${slideMarkup(s, `s${k + 1}`)}</section>`).join('')
   // the strip: one button a slide (the script copies the slide into it when the strip has room)
   const strip = N > 1 ? `<div class="tb" role="group" aria-label="${esc(t.all)}">${out.slides.map((s, k) => `<button type="button" class="th" aria-label="${label(s, k)}" aria-current="${k === 0}"></button>`).join('')}</div>` : ''
@@ -179,7 +181,7 @@ export function deckHtml(out: DeckOut, o: { fontCss: string; lang: Locale; title
 }
 
 /** One slide alone at its full size (the quality gate's screenshots; never served). */
-export function slidePage(s: SlideOut, fontCss: string, picBase = ''): string {
+export function slidePage(s: Page, fontCss: string, picBase = ''): string {
   const markup = slideMarkup(s, 'p').replace(/(src="|url\(&quot;)\/(?!\/)/g, `$1${picBase}/`)
   return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${esc(fontCss)}"><style>${STYLE}html,body{width:${SLIDE_W}px;height:${SLIDE_H}px;overflow:hidden}.one{position:relative;width:${SLIDE_W}px;height:${SLIDE_H}px;container-type:inline-size}</style></head><body><div class="one">${markup}</div></body></html>`
 }

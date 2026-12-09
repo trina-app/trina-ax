@@ -44,7 +44,7 @@ describe('the person block', () => {
 
   test('SYS-04: where an earlier version comes back; connected folders as this install has them', () => {
     const on = say({ connectedFolders: true }, 'ko')
-    expect(on).toContain('earlier versions are in the file\'s ⋯ › Version history on the Files screen ("파일", "버전 기록")')
+    expect(on).toContain('earlier versions are in the file\'s ⋯ › Version history in Drive ("드라이브", "버전 기록")')
     expect(on).toContain('Connected folders: the owner can mirror a folder of the computer the team\'s app runs on (a NAS or Google Drive there too) read-only; only folders of that computer, not of anyone\'s other computers.')
     // a member is not sent to an Admin page; the owner hears where
     expect(on).not.toContain('Admin › System › Connected folders')
@@ -117,10 +117,10 @@ describe('file tool notes', () => {
   test('each note once a turn, in the person\'s app words', () => {
     const turn = {}
     expect(fileNoteOnce(turn, 'version', 'ko')).toBe(versionKeptNote('ko'))
-    expect(versionKeptNote('ko')).toContain('"파일", "버전 기록"')
+    expect(versionKeptNote('ko')).toContain('"드라이브", "버전 기록"')
     expect(fileNoteOnce(turn, 'version', 'ko')).toBeNull()
     expect(fileNoteOnce(turn, 'hangul', 'ko')).toBe(hangulReadNote())
-    expect(fileNoteOnce({}, 'version', 'en')).toContain('Version history on the Files screen')
+    expect(fileNoteOnce({}, 'version', 'en')).toContain('Version history in Drive')
     expect(fileNoteOnce(turn, null, 'en')).toBeNull()
     expect(hangulReadNote()).toContain('do not ask first: make a Word copy with the change now (make_file, format docx')
   })
