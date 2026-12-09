@@ -1,7 +1,9 @@
 // The artifacts (made from templates, saved in Drive) an answer made or changed, for its cards in the chat
 // (components/chat/Messages.tsx ArtifactCards; GET /api/chats/:id/artifact-docs; decision
 // docs/decisions/20261209-artifacts-viewer.md). The list is asked for only when the answer has a finished artifact_doc
-// step, once per chat for every answer that opens together (an answer whose steps change asks again).
+// step. The answers a chat shows at once (opening it) share one request; an answer that finishes a step later asks
+// again, since a request made before that step could not have its artifact (an e2e caught a fast second answer
+// showing the first one's list).
 import { useEffect, useState } from 'react'
 import type { ArtifactDocCard, Step } from '@mycel/shared/api'
 import { api, API } from './api'
@@ -10,8 +12,8 @@ const isDocStep = (s: Step) => s.status === 'ok' && !!s.tool && (s.tool === 'art
 /** finished artifact_doc steps of an answer (0: it has no artifact card) */
 export const artifactDocSteps = (steps: readonly Step[] | undefined) => (steps ?? []).filter(isDocStep).length
 
-/** answers opened within this long share one request */
-const SHARE_MS = 1500
+/** answers that appear together (one render) share one request */
+const SHARE_MS = 100
 const lists = new Map<string, { keys: Set<string>; at: number; items: Promise<ArtifactDocCard[]> }>()
 
 export function useChatArtifactDocs(chatId: string, messageId: string, steps: number): ArtifactDocCard[] {

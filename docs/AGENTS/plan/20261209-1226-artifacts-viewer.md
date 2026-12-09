@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 12:26
 - Branch: `feat/artifacts-viewer` (stacked on `feat/artifacts-content-model`, PR #1310)
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts/ (store: the history rule and restore, a new `http.ts` behind the routes, the engine's
   static page), server/src/routes/artifact-docs.ts, shared/src/api/artifact-docs.ts, web/src/pages/ArtifactView.tsx,
   the chat card in web/src/components/chat/Messages.tsx, the mock team server, i18n. Why: the artifacts design (PR

@@ -143,9 +143,11 @@ export default function ArtifactView() {
             </span>
           </Tooltip>
         )}
-        <Button size="sm" variant={showHistory ? 'primary' : 'secondary'} aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} data-testid="artifact-history-toggle">
-          <History size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70 max-sm:hidden">{nVersions}</span>}
-        </Button>
+        <Tooltip label={t('artifactDoc.history')}>
+          <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
+            <History size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70 max-sm:hidden">{nVersions}</span>}
+          </Button>
+        </Tooltip>
       </header>
       {meta?.outside && <p className="border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" data-testid="artifact-outside">{t('artifactDoc.outside')}</p>}
       {failed && <p className="px-4 py-3 text-sm text-danger" role="alert">{failed}</p>}
@@ -192,8 +194,8 @@ function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; versi
   }, [id, version, locale, t])
   const pages = data && data.for === version && 'pages' in data ? data.pages : null
   const count = pages?.pages.length ?? 0
-  // a version with fewer pages keeps the place within it
-  useEffect(() => { setAt((a) => Math.min(a, Math.max(0, count - 1))) }, [count])
+  // another version keeps the place (within its pages once they are here; never reset while it loads)
+  useEffect(() => { if (count > 0) setAt((a) => Math.min(a, count - 1)) }, [count])
   const go = useCallback((n: number) => setAt(Math.max(0, Math.min(count - 1, n))), [count])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -239,8 +241,18 @@ function PageFrame({ html, title, confidential, fit }: { html: string; title: st
   const files = useFrameFiles(html, { folder: '', scripts: false })
   const doc = useMemo(() => (files ? wrapHtml(files.html, location.origin) : null), [files])
   if (!files || !doc) return <PreviewLoading label={t('artifactDoc.loading')} />
-  const cls = clsx('h-full w-full border-0', fit ? 'bg-transparent' : 'bg-white')
-  return <div className="h-full w-full" data-testid="artifact-page-frame">{scripts ? <SandboxFrame html={doc} title={title} className={cls} /> : <StaticFrame html={files.html} title={title} className={cls} />}</div>
+  const cls = 'block h-full w-full border-0 bg-white'
+  const frame = scripts ? <SandboxFrame html={doc} title={title} className={cls} /> : <StaticFrame html={files.html} title={title} className={cls} />
+  // a slide: the frame itself is the 16:9 box, as large as fits (no letterbox inside it: a browser paints an opaque
+  // backdrop behind a frame whose colour scheme differs from the app's, which showed as white bands in dark mode)
+  if (fit) {
+    return (
+      <div className="grid h-full w-full place-items-center [container-type:size]" data-testid="artifact-page-frame">
+        <div className="overflow-hidden rounded-lg bg-white shadow-pop" style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }}>{frame}</div>
+      </div>
+    )
+  }
+  return <div className="h-full w-full" data-testid="artifact-page-frame">{frame}</div>
 }
 
 /** Over a slide: a swipe of 40px or more, or a click on the left or right third, turns the page. */
