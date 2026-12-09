@@ -157,3 +157,24 @@ describe("a scheduled run's answer in a project chat", () => {
     expect(updates('bob').slice(before).some((f) => (f.data as { notice?: { messageId: string } }).notice?.messageId === a)).toBe(false)
   })
 })
+
+// the history list (chat/history-list.ts): a project chat I only wrote people messages in is "a chat I wrote in", as
+// one I asked Trina in is (the list's SQL and the per-row form a section reads)
+describe('the history list', () => {
+  test('a project chat where I only wrote a people message is in my history; before it, it is not', async () => {
+    const c = (await h.api('alice').call(API.createChat, { body: { projectId } })).id
+    // (a socket of its own: the run above may have closed alice's)
+    const a = await h.ws('alice'); await a.next('hello')
+    const st = await h.api('alice').call(API.sendMessage, { params: { id: c }, body: { content: fake({ say: 'history kickoff' }), clientMessageId: cm(), attachmentIds: [] } })
+    await a.next('message.done', (f) => f.data.messageId === st.assistantMessage.id, 30_000)
+    a.close()
+    const listed = async () => (await h.api('erin').call(API.listChats, { query: {} })).items.some((x) => x.id === c)
+    expect(await listed()).toBe(false)
+    await h.api('erin').call(API.sendPeopleMessage, { params: { id: c }, body: { content: 'I will check the numbers', clientId: cm() } })
+    expect(await listed()).toBe(true)
+    // the per-row form (on: a section's rows, one chat) agrees
+    const { historyWhere } = await import('../../server/src/chat/history-list')
+    const w = historyWhere(db(), 'erin', { on: 'chats' })
+    expect(db().query(`SELECT 1 FROM chats WHERE id = ? AND ${w.sql}`).get(c, ...w.args)).toBeTruthy()
+  })
+})

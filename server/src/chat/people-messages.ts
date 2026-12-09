@@ -58,11 +58,17 @@ export const peopleRow = (db: Database, id: string): PeopleRow | null => db.quer
 /** May `userId` delete other people's messages in this chat (the thread rule): its creator; in a project chat an
  * editor of its project too. */
 export function moderates(rt: ChatRuntime, row: ChatRow, userId: string): boolean {
-  if (row.user_id === userId) return true
-  if (!isProjectSharedRow(row)) return false
-  const p = rt.store.projectRow(row.project_id!)
-  const me = loadPrincipal(rt.db, userId)
-  return !!p && !!me && mayEditProject(rt.files, me, p)
+  return moderatorCheck(rt, row)(userId)
+}
+/** moderates() for many people of one chat: the project read once. */
+function moderatorCheck(rt: ChatRuntime, row: ChatRow): (userId: string) => boolean {
+  const p = isProjectSharedRow(row) ? rt.store.projectRow(row.project_id!) : null
+  return (userId) => {
+    if (row.user_id === userId) return true
+    if (!p) return false
+    const me = loadPrincipal(rt.db, userId)
+    return !!me && mayEditProject(rt.files, me, p)
+  }
 }
 
 /** The gate for a write: chatFor 'continue' (not in the trash, not while safe operations are on or for a confidential
@@ -180,12 +186,14 @@ function fanOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, change: 'created' |
   const aud = new Audiences(rt.db, rt.files)
   let ids = aud.ofChat(row)
   if (!ids.length) ids = [row.user_id]
-  const writableFor = new Map<string, boolean>()
+  // per person: whether they may still change it (chatFor), moderate it, and their hidden-answer check for a quote (only
+  // when it quotes an answer); the project read once. (chatFor per person stays: the plan's follow-up "fanOut at
+  // project size", security review of #1321)
+  const moderator = moderatorCheck(rt, row)
   for (const uid of ids) {
     let msg: PeopleMessage
     try {
-      if (!writableFor.has(uid)) writableFor.set(uid, writableNow(rt, uid, row))
-      msg = peopleOut(rt, row, r, uid, { moderator: moderates(rt, row, uid), locale: rt.userLocale(uid), writable: writableFor.get(uid)! })
+      msg = peopleOut(rt, row, r, uid, { moderator: moderator(uid), locale: rt.userLocale(uid), writable: writableNow(rt, uid, row) })
     } catch (e) { rt.log.warn('people message event skipped', { err: e }); continue }
     const notice = notices?.get(uid)
     rt.hub.publish(uid, { type: 'chat.people', data: { chatId: row.id, change, message: msg, ...(notice ? { notice } : {}) } })

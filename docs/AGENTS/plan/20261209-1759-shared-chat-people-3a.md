@@ -108,3 +108,28 @@ Built as planned (server and contract only; the web app is 3b). Where the code d
 - Queued Trina-addressed messages (`chat_queued_messages`) carry no `replyTo` / `mentions` yet (3b adds them to the queue
   body if the web needs it).
 - The Chrome extension bundles `shared/src/api/entities.ts`, so its version is bumped (0.16.5, no change in its behavior).
+
+### Security review of #1321 (fixed in this PR)
+
+- **A teammate's people message or quote taints the turn** (`taint()` next to `markOthersWords()`), as another
+  person's question on the branch does: what that turn writes (a file, a personal skill) carries the outside mark
+  (QA TC-326 path). Test: `tests/security/shared-chat-people-messages.test.ts` "provenance".
+- **A fork's frozen quote of an answer** passes the viewer's hidden-answer check: its id is the fork's copy of the
+  answer, and anyone but the fork's creator gets it only while that copy is shown to them (one not copied into the
+  fork: hidden). Test: `tests/security/shared-chat-reply-withheld.test.ts`.
+- **More readers of people messages**: the admin team export (`system/team-export-zip.ts`), the history list (a
+  project chat I only wrote people messages in), `person-aliases.ts` (someone else's people message means "not a chat
+  only I write in"). The widening list (`chat/widening.ts`) is left as it is on purpose: it lists answers whose places
+  some new person cannot open, and a people message has no places and is never hidden from anyone who sees the chat
+  (a quote in it is rendered per viewer), so it never widens anything.
+- **`guest_ai_off`** is checked before anything is stored on regenerate, edit and a card answer that starts the next
+  turn too (before, a regenerate by such a guest failed with 500 inside the turn).
+- **Every block the prompt builder writes is in `BLOCK_TAGS`** (the card notes, chat files, chat copy, Slack, web
+  data, file list, `<material>`); `tests/unit/prompt-block-tags.test.ts` reads the closing tags from the code and
+  fails on a new one that is not listed.
+- **A mute made by an older build after a rollback** counts: this build keeps `chat_mutes` in step with 'off', so
+  where they differ the older build changed it (mute row: 'off'; 'off' with no mute row: back to the default).
+- **Follow-up, not done: `fanOut` at project size.** Each people message checks, for every person who sees the chat,
+  `chatFor` (can they still change it), the moderator rule and, only for a quote of an answer, their hidden-answer
+  view. The project row is now read once; `chatFor` per person stays. If a project of hundreds of people shows it,
+  batch the write check (one audience read, safe-operations and confidential flags once per chat).

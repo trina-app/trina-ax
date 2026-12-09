@@ -127,6 +127,30 @@ describe('a chat shared with people: 모든 메시지 by default', () => {
     expect(db().query('SELECT 1 FROM chat_mutes WHERE chat_id = ? AND user_id = ?').get(peopleChat, 'bob')).toBeNull()
   })
 
+  test('a mute or unmute made by an older build (a rollback) counts after the upgrade: the levels table and chat_mutes are read together', async () => {
+    const at = new Date().toISOString()
+    const forget = () => { db().query('DELETE FROM chat_notify_levels WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob'); db().query('DELETE FROM chat_mutes WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob') }
+    forget()
+    // muted in the older build: only its row in chat_mutes; this build reads it as 끄기, and the push follows
+    db().query('INSERT INTO chat_mutes (chat_id, user_id, created_at) VALUES (?, ?, ?)').run(peopleChat, 'bob', at)
+    expect((await view('bob', peopleChat)).notifyLevel).toBe('off')
+    const m = await post('alice', peopleChat, 'muted in the old build')
+    expect(notice('bob', m.id)).toMatchObject({ quiet: 1 })
+    // a level of 모든 메시지 from this build, then muted in the older one: 끄기
+    forget()
+    await h.api('bob').call(API.setChatNotifyLevel, { params: { id: peopleChat }, body: { level: 'mentions' } })
+    db().query('INSERT INTO chat_mutes (chat_id, user_id, created_at) VALUES (?, ?, ?)').run(peopleChat, 'bob', at)
+    expect((await view('bob', peopleChat)).notifyLevel).toBe('off')
+    // 끄기 from this build, then unmuted in the older one (its chat_mutes row gone): back to the default
+    forget()
+    await h.api('bob').call(API.setChatNotifyLevel, { params: { id: peopleChat }, body: { level: 'off' } })
+    db().query('DELETE FROM chat_mutes WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob')
+    expect((await view('bob', peopleChat)).notifyLevel).toBe('all')
+    const n = await post('alice', peopleChat, 'unmuted in the old build')
+    expect(notice('bob', n.id)).toMatchObject({ quiet: 0 })
+    forget()
+  })
+
   test('Trina\'s answer to someone else never rings anyone: an unread mark only', async () => {
     const s = await h.api('bob').call(API.sendMessage, { params: { id: peopleChat }, body: { content: 'q\n' + fake({ say: 'answer for bob' }), clientMessageId: cm(), attachmentIds: [] } })
     await ws.bob!.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 30_000)

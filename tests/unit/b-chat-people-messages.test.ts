@@ -18,6 +18,7 @@ import { ownChats } from '../../server/src/system/export'
 import { runAccountCleanups } from '../../server/src/auth/account-removal'
 import { roomsOf } from '../../server/src/rooms/service'
 import { typedRowOf, typedText } from '../../server/src/chat/typed-text'
+import { aliasOf, learnAlias } from '../../server/src/chat/person-aliases'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -274,6 +275,23 @@ describe('old threads, export, search, past chats, fork, accounts', () => {
     expect((db().query('SELECT others_words AS o FROM chats WHERE id = ?').get(fork.id) as { o: number }).o).toBe(1)
     const listed = await people('alice', fork.id)
     expect(listed.find((x) => x.content === '@alice FORK-REPLY')!.replyTo).toMatchObject({ static: true, text: 'FORK-QUOTED words' })
+  })
+
+  test('a title is learned as an alias only in a chat nobody else wrote in: someone else\'s people message counts', async () => {
+    // (two typed messages of alice's own, straight in the table: a title, then the person's full name as her answer)
+    const c = (await h.api('alice').call(API.createChat, { body: {} })).id
+    const carol = (db().query("SELECT name FROM users WHERE id = 'carol'").get() as { name: string }).name
+    const ins = db().query("INSERT INTO messages (id, chat_id, parent_id, role, author_id, content, created_at) VALUES (?, ?, ?, 'user', 'alice', ?, ?)")
+    const t0 = Date.now()
+    ins.run(crypto.randomUUID(), c, null, '팀장님 누구였지', new Date(t0 - 60_000).toISOString())
+    ins.run(crypto.randomUUID(), c, null, carol, new Date(t0 - 30_000).toISOString())
+    const learn = () => learnAlias(db(), 'alice', { id: 'carol', name: carol }, { chatId: c, unique: () => false })
+    db().query('INSERT INTO chat_people_messages (id, chat_id, author_id, content, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(crypto.randomUUID(), c, 'bob', '팀장님은 carol이야', cm(), new Date(t0 - 45_000).toISOString())
+    expect(learn()).toBeNull()
+    db().query('DELETE FROM chat_people_messages WHERE chat_id = ?').run(c)
+    expect(learn()).not.toBeNull()
+    expect(aliasOf(db(), 'alice', '팀장님')).toBe('carol')
+    db().query("DELETE FROM person_aliases WHERE user_id = 'alice'").run()
   })
 
   test('a removed account leaves every mention list; their notices and levels go, their words stay', async () => {
