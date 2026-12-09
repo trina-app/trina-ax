@@ -28,7 +28,8 @@
   group: Export, Allowances, Browser, AI apps (Trina AX MCP).
 - **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
   Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 대화방 rail item and phone tab
-  cover both rooms and DMs, and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
+  cover rooms and DMs in this order: a "프로젝트" section of the person's project rooms (each opens the same
+  프로젝트 대화 view as the project page: one place), then general 대화방, then DMs; side 동료 대화 never appear there; and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
   there.
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
@@ -52,7 +53,8 @@
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different active members (not guests) posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
   group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
-  itself. Project rooms are left out of the count because they stay visible from their project either way.
+  itself. Project rooms are left out of the count because they stay visible from their project either way. A team with Slack connected
+  defaults to `hidden` whatever its rooms show (Slack-first, [20261209-simple-member-ui-slack](20261209-simple-member-ui-slack.md)).
 - **Why:** in our app the talk about one project lived in four places (project room, AI chat, threads under answers,
   DMs), and the AI saw people's talk only when asked. ChatGPT retired group chats (July 2026) for Spaces + Pages with
   comments and @ChatGPT; Docs, Notion, Linear and Copilot Pages attach talk to the object; YC teams that built a new
