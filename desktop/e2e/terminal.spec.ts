@@ -16,16 +16,11 @@ const TEAM = 'a1b2c3d4e5f60718'
 const PROJECT = '0193c0de-0000-7000-8000-00000000d3e0'
 
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-/** the folder panel's own view, floating at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md) */
-const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 const menuItem = (app: ElectronApplication, id: string) => app.evaluate(({ Menu }, x) => { const i = Menu.getApplicationMenu()?.getMenuItemById(x); return i ? { label: i.label } : null }, id)
 const clickItem = (app: ElectronApplication, id: string) => app.evaluate(({ Menu }, x) => { Menu.getApplicationMenu()?.getMenuItemById(x)?.click() }, id)
 /** the run card's view is in the window (drawn over the team page) */
 const cardShown = (app: ElectronApplication) =>
   app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().some((w) => w.contentView.children.some((v) => (v as Electron.WebContentsView).webContents?.getURL().endsWith('/terminal.html'))))
-/** the folder panel's view is in the window */
-const sideShown = (app: ElectronApplication) =>
-  app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().some((w) => w.contentView.children.some((v) => (v as Electron.WebContentsView).webContents?.getURL().endsWith('/folder-panel.html'))))
 const goChat = (page: Page, id: string) => page.evaluate((path) => history.pushState(null, '', path), `/c/${id}`)
 
 /** a user data folder that opens the team at start (as after a restart), with the terminal's saved settings */
@@ -58,15 +53,13 @@ test('no Terminal in the View menu and no Ctrl+`; the menu\'s folder panel opens
 
     // the menu item opens the folder panel (every chat's running programs): nothing runs; Escape closes it
     await clickItem(app, 'run-panel')
-    const side = await panelView(app)
-    await expect(side.getByTestId('term-panel')).toBeVisible()
-    await expect(side.getByTestId('term-panel')).toContainText('폴더와 실행 중인 프로그램')
-    await expect(side.getByTestId('term-running-none')).toBeVisible()
-    expect(await sideShown(app)).toBe(true)
-    // a panel is not a question: the run card's view stays away
-    expect(await cardShown(app)).toBe(false)
-    await side.keyboard.press('Escape')
-    await expect.poll(() => sideShown(app)).toBe(false)
+    const term = await card(app)
+    await expect(term.getByTestId('term-panel')).toBeVisible()
+    await expect(term.getByTestId('term-panel')).toContainText('폴더와 실행 중인 프로그램')
+    await expect(term.getByTestId('term-running-none')).toBeVisible()
+    expect(await cardShown(app)).toBe(true)
+    await term.keyboard.press('Escape')
+    await expect.poll(() => cardShown(app)).toBe(false)
   } finally {
     await close(app)
   }
@@ -79,7 +72,6 @@ test('a page that is not a team shows no card and no panel', async () => {
     await clickItem(app, 'run-panel')
     await new Promise((r) => setTimeout(r, 500))
     expect(await cardShown(app)).toBe(false)
-    expect(await sideShown(app)).toBe(false)
   } finally {
     await close(app)
   }
@@ -109,9 +101,9 @@ test('an older terminal.json with the pane\'s keys keeps its project links; a pr
     expect(text(r)).toContain(folder)
     // the folder panel under the chip shows the folder
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
-    const side = await panelView(app)
-    await expect(side.getByTestId('term-folder')).toHaveAttribute('title', folder)
-    await expect(side.getByTestId('term-folder-change')).toBeVisible()
+    const term = await card(app)
+    await expect(term.getByTestId('term-folder')).toHaveText(folder)
+    await expect(term.getByTestId('term-folder-change')).toBeVisible()
   } finally {
     await close(app)
     if (folder.startsWith(realpathSync(tmpdir()))) rmSync(folder, { recursive: true, force: true })
@@ -127,13 +119,12 @@ test('the folder panel\'s Change opens one picker at a time; pressing it again w
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { canLink: boolean }) => c.canLink))).toBe(true)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
     const term = await card(app)
-    const side = await panelView(app)
-    await expect(side.getByTestId('term-panel')).toBeVisible()
+    await expect(term.getByTestId('term-panel')).toBeVisible()
     // no folder linked yet: Link a folder on this computer, and one line on what linking does
-    await expect(side.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
-    await expect(side.getByTestId('term-folder-what')).toContainText('프로젝트 멤버도 볼 수 있어요')
+    await expect(term.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
+    await expect(term.getByTestId('term-folder-what')).toContainText('프로젝트 멤버도 볼 수 있어요')
     // nothing runs in this chat: no Running section
-    await expect(side.getByTestId('term-running-section')).toHaveCount(0)
+    await expect(term.getByTestId('term-running-none')).toHaveCount(0)
     // the system's folder picker, held open until the test lets it go (it answers Cancel)
     await app.evaluate(({ dialog }) => {
       const g = globalThis as any
@@ -146,14 +137,14 @@ test('the folder panel\'s Change opens one picker at a time; pressing it again w
     const picks = () => app.evaluate(() => (globalThis as any).__picks as number)
     const closePick = () => app.evaluate(() => (globalThis as any).__closePick())
     // Windows QA 2026-12-06 N9: each press stacked another picker
-    for (let i = 0; i < 3; i++) await side.getByTestId('term-folder-change').click()
+    for (let i = 0; i < 3; i++) await term.getByTestId('term-folder-change').click()
     await expect.poll(picks).toBe(1)
     await term.waitForTimeout(500)
     expect(await picks()).toBe(1)
     // closed: the next press opens it again
     await closePick()
     await term.waitForTimeout(200)
-    await side.getByTestId('term-folder-change').click()
+    await term.getByTestId('term-folder-change').click()
     await expect.poll(picks).toBe(2)
     await closePick()
   } finally {
@@ -172,14 +163,13 @@ test('a new chat with no title: the folder the picker gives links at once, and C
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { canLink: boolean }) => c.canLink))).toBe(true)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
     const term = await card(app)
-    const side = await panelView(app)
-    await expect(side.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
+    await expect(term.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
     await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [d] })) as any }, folder)
     await term.waitForTimeout(1100)
-    await side.getByTestId('term-folder-change').click()
-    await expect(side.getByTestId('term-folder')).toHaveAttribute('title', folder)
-    await expect(side.getByTestId('term-folder-change')).toHaveText('바꾸기')
-    await expect(side.getByTestId('term-folder-unlink')).toBeVisible()
+    await term.getByTestId('term-folder-change').click()
+    await expect(term.getByTestId('term-folder')).toContainText(folder.split('/').pop()!)
+    await expect(term.getByTestId('term-folder-change')).toHaveText('바꾸기')
+    await expect(term.getByTestId('term-folder-unlink')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(folder.split('/').pop())
   } finally {
     await close(app)
@@ -204,14 +194,12 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
     try {
       const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
       await size(1280, 860)
-      // (a composer clear of the floating panel's lane on the right: the panel may go down to the window's bottom)
-      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.composerBox({ x: 280, y: 700, width: 680, height: 96 }))
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.composerBox({ x: 280, y: 700, width: 720, height: 96 }))
       await fake('/test/sync-on', {})
       const chat = uuid7()
       await fake('/test/project-chat', { id: chat })
       await goChat(page, chat)
       const term = await card(app)
-      const side = await panelView(app)
       // a program left running (asked on the card, as wide as the composer), then the panel under the chip (narrower)
       const c = await call(ACME, 'terminal_run', { command: 'sleep 900' }, { chatId: chat })
       await expect(term.getByTestId('term-ask')).toBeVisible()
@@ -222,17 +210,17 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       // (Mac re-check 12-07: measured squeezed there, it stayed short)
       await goChat(page, uuid7())
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
-      await expect(side.getByTestId('term-panel')).toBeVisible()
+      await expect(term.getByTestId('term-panel')).toBeVisible()
       await term.waitForTimeout(300)
-      await side.getByTestId('term-panel-close').click()
-      await expect(side.getByTestId('term-panel')).toHaveCount(0)
+      await term.getByTestId('term-panel-close').click()
+      await expect(term.getByTestId('term-panel')).toHaveCount(0)
       await goChat(page, chat)
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
-      await expect(side.getByTestId('term-link-ask')).toBeVisible()
-      await expect(side.getByTestId('term-folder-change')).toBeVisible()
-      await expect(side.getByTestId('term-running')).toHaveCount(1)
+      await expect(term.getByTestId('term-link-ask')).toBeVisible()
+      await expect(term.getByTestId('term-folder-change')).toBeVisible()
+      await expect(term.getByTestId('term-running')).toHaveCount(1)
       /** the Stop button against the panel and the view; whether the panel scrolls; the running row at its own height */
-      const fit = () => side.evaluate(() => {
+      const fit = () => term.evaluate(() => {
         const panel = document.querySelector('[data-testid="term-panel"]') as HTMLElement
         const stop = document.querySelector('[data-testid="term-running-stop"]') as HTMLElement
         const row = document.querySelector('[data-testid="term-running"]') as HTMLElement
@@ -244,28 +232,25 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       await expect.poll(fit).toEqual({ inside: true, scrolls: false, rowWhole: true })
       // the content grows after it was measured with no new state (a font that loads late, the view's width changing
       // under it): the view follows, the running row and Stop stay whole (Mac QA 12-06: they were cut off)
-      await side.evaluate(() => { (document.querySelector('[data-testid="term-folder"]') as HTMLElement).style.paddingBottom = '80px' })
+      await term.evaluate(() => { (document.querySelector('[data-testid="term-folder"]') as HTMLElement).style.paddingBottom = '80px' })
       await expect.poll(fit).toEqual({ inside: true, scrolls: false, rowWhole: true })
       // little room (the smallest window, the chip low on the page): the panel fills the room under the chip and scrolls;
       // the row keeps its height and Stop is reached
       await size(1280, 600)
-      await side.getByTestId('term-panel-close').click()
-      await expect(side.getByTestId('term-panel')).toHaveCount(0)
+      await term.getByTestId('term-panel-close').click()
+      await expect(term.getByTestId('term-panel')).toHaveCount(0)
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 330, width: 140, height: 30 }))
-      // (the floating panel is capped by the window: more content than the smallest window holds)
-      await expect(side.getByTestId('term-panel')).toBeVisible()
-      await side.evaluate(() => { (document.querySelector('[data-testid="term-computer-section"]') as HTMLElement).style.paddingBottom = '400px' })
       await expect.poll(async () => (await fit()).scrolls).toBe(true)
       expect((await fit()).rowWhole).toBe(true)
       // the main process sends the same state again after the panel opened (CI 12-07: it was rebuilt then, and Stop was
       // detached under the press): the panel the person scrolls in stays the same one
-      await side.evaluate(() => { (window as any).__stop = document.querySelector('[data-testid="term-running-stop"]') })
-      await side.waitForTimeout(1500)
-      expect(await side.evaluate(() => (window as any).__stop === document.querySelector('[data-testid="term-running-stop"]'))).toBe(true)
-      await side.getByTestId('term-running-stop').scrollIntoViewIfNeeded()
+      await term.evaluate(() => { (window as any).__stop = document.querySelector('[data-testid="term-running-stop"]') })
+      await term.waitForTimeout(1500)
+      expect(await term.evaluate(() => (window as any).__stop === document.querySelector('[data-testid="term-running-stop"]'))).toBe(true)
+      await term.getByTestId('term-running-stop').scrollIntoViewIfNeeded()
       expect((await fit()).inside).toBe(true)
-      await side.getByTestId('term-running-stop').click()
-      await expect(side.getByTestId('term-running')).toHaveCount(0)
+      await term.getByTestId('term-running-stop').click()
+      await expect(term.getByTestId('term-running')).toHaveCount(0)
     } finally {
       await close(app)
       await fake('/test/sync-off', {})

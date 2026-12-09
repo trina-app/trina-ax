@@ -149,18 +149,7 @@ export type PictureAllowance = z.infer<typeof PictureAllowance>
 /** The stored key of one approved picture. */
 export type PictureAlwaysKey = `picture:${'t' | 'c'}:${string}`
 
-/** "Always allow" on a Local Claude Code card (server/src/chat/dev-agent.ts; docs/decisions/20261208-dev-mode-local-claude.md):
- * one rule of the person's, in all their Local Claude Code chats, as Claude Code writes it (`Bash(bun test:*)`, a tool's
- * name). Kept in card_always_allow under `devagent:<rule>`; id `devagent:<hash>`. */
-export const DevAgentAllowance = z.object({
-  kind: z.literal('devagent'),
-  id: z.string(),
-  rule: z.string(),
-  createdAt: z.string(),
-})
-export type DevAgentAllowance = z.infer<typeof DevAgentAllowance>
-
-export const AiAllowance = z.discriminatedUnion('kind', [RoomFilesAllowance, CardAllowance, ConnectorToolAllowance, SiteAllowance, ConnectorSendAllowance, PersonAliasAllowance, PictureAllowance, DevAgentAllowance])
+export const AiAllowance = z.discriminatedUnion('kind', [RoomFilesAllowance, CardAllowance, ConnectorToolAllowance, SiteAllowance, ConnectorSendAllowance, PersonAliasAllowance, PictureAllowance])
 export type AiAllowance = z.infer<typeof AiAllowance>
 
 export const AI_ALLOWANCES = {

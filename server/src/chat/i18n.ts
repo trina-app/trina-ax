@@ -180,10 +180,6 @@ export const TEXT = {
   errCredentialUnusable: CHAT_ERROR_MESSAGES.credential_unusable,
   errCredentialLimit: t('이 AI 연결의 이번 달 한도를 다 썼어요. 더 필요하면 관리자에게 말해 주세요.', 'This month\'s limit of the AI connection is used up. Ask an admin if you need more.', 'Batas bulan ini untuk koneksi AI sudah habis. Minta admin jika perlu lebih.', "AI接続の今月の上限を使い切りました。追加が必要な場合は管理者にご相談ください。", "Se agotó el límite mensual de la conexión de IA. Consulte a un administrador si necesita más.", "这个AI连接本月的上限已用完。如需更多，请联系管理员。"),
 
-  // Local Claude Code (chat/dev-agent.ts): refused by its gate, an app without it, or the CLI did not start / failed
-  localClaudeOff: t('Local Claude Code는 데스크톱 앱에서 보낸 내 개인 채팅에서만 실행돼요. 이 채팅에서는 다른 엔진을 골라 주세요.', 'Local Claude Code runs only in your own private chat sent from the desktop app. Pick another engine for this chat.', 'Local Claude Code hanya berjalan di chat pribadi Anda yang dikirim dari aplikasi desktop. Pilih mesin lain untuk chat ini.', "Local Claude Codeは、デスクトップアプリから送った自分だけのチャットでのみ動きます。このチャットでは別のエンジンを選んでください。", "Local Claude Code solo funciona en su propio chat privado enviado desde la aplicación de escritorio. Elija otro motor para este chat.", "Local Claude Code只能在从桌面应用发送的个人聊天中运行。请为这个聊天选择其他引擎。"),
-  localClaudeOldApp: t('이 데스크톱 앱에는 Local Claude Code가 없어요. 앱을 최신 버전으로 업데이트한 뒤 다시 보내 주세요.', "This desktop app doesn't have Local Claude Code yet. Update the app, then send again.", 'Aplikasi desktop ini belum punya Local Claude Code. Perbarui aplikasinya, lalu kirim lagi.', "このデスクトップアプリにはまだLocal Claude Codeがありません。アプリを更新してからもう一度送ってください。", "Esta aplicación de escritorio aún no tiene Local Claude Code. Actualice la aplicación y vuelva a enviar.", "这个桌面应用还没有Local Claude Code。请更新应用后再发送。"),
-  localClaudeNotStarted: t('내 컴퓨터에서 Claude Code를 실행하지 못했어요: {why}', "Claude Code couldn't run on your computer: {why}", 'Claude Code tidak bisa berjalan di komputer Anda: {why}', "お使いのコンピューターでClaude Codeを実行できませんでした：{why}", "Claude Code no pudo ejecutarse en su ordenador: {why}", "无法在你的电脑上运行Claude Code：{why}"),
   // steps
   refusedRetry: STEP_TEXT.refusedRetry,
   demoReplay: STEP_TEXT.demoReplay,

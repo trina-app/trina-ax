@@ -14,8 +14,6 @@ stopLeftoverApps()
 test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
 
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-/** the folder panel's own view, floating at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md) */
-const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 const settled = (p: Page) => p.waitForTimeout(1100)
 const fake = (path: string, body?: unknown) => fetch(`http://127.0.0.1:19151${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())
 
@@ -32,12 +30,11 @@ test('first send asked in the folder panel; team changes received; pulled code a
   try {
     const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
     // the app keeps folders in step (pane version 4)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(8)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(6)
     const chat = uuid7()
     await fake('/test/project-chat', { id: chat })
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
     const term = await card(app)
-    const side = await panelView(app)
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(folder.split('/').pop())
 
     // the turn-start call before anything is linked: no question, not synced
@@ -56,19 +53,17 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(true)
     // the panel under the chip: the question in words (the team folder in words, never its path)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
-    await expect(side.getByTestId('term-link-ask')).toHaveAttribute('data-kind', 'sync-first')
-    await expect(side.getByTestId('term-link-ask')).toContainText('1')
-    await expect(side.getByTestId('term-link-ask')).not.toContainText('projects/')
-    // and who sees the files once sent, in one plain line
-    await expect(side.getByTestId('term-link-who')).toBeVisible()
-    await expect(side.getByTestId('term-link-team')).toHaveCount(0)
-    await side.getByTestId('term-link-yes').click()
+    await expect(term.getByTestId('term-link-ask')).toHaveAttribute('data-kind', 'sync-first')
+    await expect(term.getByTestId('term-link-ask')).toContainText('1')
+    await expect(term.getByTestId('term-link-ask')).not.toContainText('projects/')
+    await expect(term.getByTestId('term-link-team')).toHaveCount(0)
+    await term.getByTestId('term-link-yes').click()
     await expect.poll(async () => (await fake('/test/sync-state')).files['index.html']).toBe('<h1>Demo</h1>\n')
-    await expect(side.getByTestId('term-link-ask')).toHaveCount(0)
-    await expect(side.getByTestId('term-sync')).toBeVisible()
+    await expect(term.getByTestId('term-link-ask')).toHaveCount(0)
+    await expect(term.getByTestId('term-sync')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(false)
-    await side.getByTestId('term-panel-close').click()
-    await expect(side.getByTestId('term-panel')).toHaveCount(0)
+    await term.getByTestId('term-panel-close').click()
+    await expect(term.getByTestId('term-panel')).toHaveCount(0)
 
     // the read-only set runs with no question while nothing came from the team
     const ls = await run(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })

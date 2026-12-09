@@ -751,21 +751,6 @@ export const SPECS: Record<string, Spec> = {
   // Auto mode's verdict check: nobody's here (a made-up call id is the same 404 for every signed-in caller; another
   // person's real verdict too: tests/unit/b-terminal-auto-mode.test.ts "gate 1")
   terminalVerdict: { build: (c) => c.get('/api/terminal/verdicts/no-such-call'), scope: 'nobody' },
-  // ---- Local Claude Code (routes/dev-agent.ts): a turn or chat of nobody here, the same 404 (401 without a dev token on
-  // the proxy) for every signed-in caller; the owner's own and another person's real ones: tests/security/dev-proxy-route.test.ts
-  devAgentEvents: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/events', { seq: 0, lines: [] }), scope: 'nobody' },
-  devAgentAsk: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/ask', { askId: 'a1', tool: 'Bash', input: {} }), scope: 'nobody' },
-  devAgentAnswer: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/asks/a1/answer', { allow: true }), scope: 'nobody' },
-  devAgentToken: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/token', {}), scope: 'nobody' },
-  // (the team tools' route: 401 without the turn's dev token; real turns: tests/security/dev-agent-team-mcp.test.ts)
-  devAgentTeamMcp: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), scope: 'nobody' },
-  getDevAgentChat: { build: (c) => c.get('/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent'), scope: 'nobody' },
-  setDevAgentMode: { build: (c) => c.req('PUT', '/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent', { mode: 'ask' }), scope: 'nobody' },
-  // Local Claude Code checkpoints (routes/dev-checkpoints.ts): a turn or answer of nobody here, the same 404
-  devAgentChanges: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/changes', { before: 0, after: 1, files: [], count: 0, add: 0, del: 0 }), scope: 'nobody' },
-  devChangesUndone: { build: (c) => c.post('/api/chats/00000000-0000-7000-8000-00000000dead/messages/00000000-0000-7000-8000-00000000beef/changes-undone', {}), scope: 'nobody' },
-  devProxyMessages: { build: (c) => c.post('/api/dev-proxy/v1/messages', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
-  devProxyCountTokens: { build: (c) => c.post('/api/dev-proxy/v1/messages/count-tokens', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',
     check: (r) => { /* unknown call -> 404; never another window's */ } },
   // ---- local relay: apps on the person's computer (own session/window) ----

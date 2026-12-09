@@ -17,7 +17,6 @@ test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
 const TEAM = 'a1b2c3d4e5f6071a'
 const TITLE = '트리숲 10초 소개영상 제작'
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 const fake = (path: string, body?: unknown) => fetch(`http://127.0.0.1:19151${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())
 
 test('New folder in a private chat takes the AI title; Send in the folder panel answers at once', async () => {
@@ -33,7 +32,8 @@ test('New folder in a private chat takes the AI title; Send in the folder panel 
     const chat = uuid7()
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
     const term = await card(app)
-    const side = await panelView(app)
+    // the folder panel opens in the same view as the run card, under the chip
+    const side = term
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { canLink: boolean }) => c.canLink))).toBe(true)
     // then the AI names it (title_source 'ai', sent as Chat.titleNamed) while the chat stays open
     await fake('/test/chat-title', { id: chat, title: TITLE, titleNamed: true })
