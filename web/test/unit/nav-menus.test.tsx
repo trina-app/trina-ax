@@ -16,7 +16,7 @@ import { type Chat, type Me, type WelcomeProgress } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { TeamInviteDialog, TeamMenu } from '../../src/components/TeamMenu'
 import { DialogHost } from '../../src/components/ui'
-import { HistoryList, useRecentsView } from '../../src/components/nav/HistoryList'
+import { HistoryList } from '../../src/components/nav/HistoryList'
 import { useChatPeek } from '../../src/components/nav/ChatItem'
 import { INVITE_STEP_STATE } from '../../src/components/onboarding/GoalCard'
 import { useUi } from '../../src/store/ui'
@@ -100,11 +100,10 @@ afterEach(() => {
 })
 
 
-/** the rail's team menu and the Trina panel's history (its filter at the default) */
+/** the rail's team menu and the Trina panel's history (no filter since Phase 1b) */
 function History() {
-  const view = useRecentsView()
   const peek = useChatPeek()
-  return <HistoryList onNavigate={() => {}} peek={peek} viewState={view} />
+  return <HistoryList onNavigate={() => {}} peek={peek} />
 }
 const Nav = () => (
   <>
@@ -411,21 +410,21 @@ describe('a chat row\'s "…"', () => {
     const pin = ['chat-row-pin', ko('chat.pin')]
     const link = ['chat-row-copy-link', ko('rooms.menu.copyLink')]
     try {
-      // the one list's order (docs/decisions/20261126-shared-menus.md): pin, section, mute, link, rename, move, share, delete
+      // the one list's order (docs/decisions/20261126-shared-menus.md): pin, mute, link, rename, move, share, delete; no
+      // Move to section since Phase 1b (docs/decisions/20261209-simple-member-ui.md)
       // a chat of mine outside projects: Share (docs/DECISIONS.md "Chats shared with people and groups")
-      const section = ['row-section-move', ko('sidebarSections.moveTo')]
       // "새 채팅에서 이어 하기" on my own chat, "나만 보는 새 채팅에서 이어 하기" on a shared one (components/chat/forkItems.tsx),
       // with people and tools in the one list's order
       const fork = ['chat-row-fork', ko('chat.fork')]
       const privately = ['chat-row-continue-privately', ko('chat.continuePrivately')]
-      expect(await items(m, '채팅 1')).toEqual([pin, section, link, ['chat-row-rename', ko('chat.rename')], ['chat-row-move', ko('chat.project.add')], ['chat-row-share', ko('chat.share.menu')], fork, ['chat-row-delete', ko('common.delete')]])
-      expect(await items(m, '채팅 2')).toEqual([pin, section, link, ['chat-row-rename', ko('chat.rename')], ['chat-row-move', ko('chat.project.change')], fork, ['chat-row-delete', ko('common.delete')]])
+      expect(await items(m, '채팅 1')).toEqual([pin, link, ['chat-row-rename', ko('chat.rename')], ['chat-row-move', ko('chat.project.add')], ['chat-row-share', ko('chat.share.menu')], fork, ['chat-row-delete', ko('common.delete')]])
+      expect(await items(m, '채팅 2')).toEqual([pin, link, ['chat-row-rename', ko('chat.rename')], ['chat-row-move', ko('chat.project.change')], fork, ['chat-row-delete', ko('common.delete')]])
       // shared project chats stay in their project: mine to rename and delete, an editor's to delete; a pin for anyone
       // and no "Mute this chat": a project's shared chat tells nothing but a mention (docs/decisions/
       // 20261126-project-chat-mention-only.md)
-      expect(await items(m, '채팅 3')).toEqual([pin, section, link, ['chat-row-rename', ko('chat.rename')], privately, ['chat-row-delete', ko('common.delete')]])
-      expect(await items(m, '채팅 4')).toEqual([pin, section, link, privately, ['chat-row-delete', ko('common.delete')]])
-      expect(await items(m, '채팅 5')).toEqual([['chat-row-unpin', ko('chat.unpin')], section, link, privately])
+      expect(await items(m, '채팅 3')).toEqual([pin, link, ['chat-row-rename', ko('chat.rename')], privately, ['chat-row-delete', ko('common.delete')]])
+      expect(await items(m, '채팅 4')).toEqual([pin, link, privately, ['chat-row-delete', ko('common.delete')]])
+      expect(await items(m, '채팅 5')).toEqual([['chat-row-unpin', ko('chat.unpin')], link, privately])
     } finally {
       await m.unmount()
     }
@@ -495,7 +494,7 @@ describe('a chat row\'s "…"', () => {
       await m.settle(0)
       const e = new FakeEvent('contextmenu', { bubbles: true, cancelable: true })
       link.dispatchEvent(e)
-      await m.until(() => shown() === 8, 'the menu')
+      await m.until(() => shown() === 7, 'the menu')
       expect(e.defaultPrevented).toBe(true)
       await m.click(row.querySelector(`button[aria-label="${ko('chat.menu')}"]`)!)
       expect(shown()).toBe(0)
@@ -503,7 +502,7 @@ describe('a chat row\'s "…"', () => {
       press('pointerdown')
       await m.settle(600)
       press('pointerup')
-      await m.until(() => shown() === 8, 'the sheet')
+      await m.until(() => shown() === 7, 'the sheet')
       expect(m.get('menu-sheet-title').textContent).toBe('채팅 1')
       // the click that follows the finger lifting is no tap on the row
       await m.click(link)
@@ -520,9 +519,9 @@ describe('a chat row\'s "…"', () => {
       hold('pointerdown')
       await m.settle(600)
       hold('pointerup')
-      await m.until(() => shown() === 8, 'the sheet again')
+      await m.until(() => shown() === 7, 'the sheet again')
       await m.click(more)
-      expect(shown()).toBe(8)
+      expect(shown()).toBe(7)
     } finally {
       await m.unmount()
     }
@@ -616,8 +615,9 @@ describe("the phone's ☰ drawer", () => {
       await act(async () => useTrinaDrawer.getState().setOpen(true))
       await m.until(() => m.find('trina-drawer'), 'the drawer', 2000)
       expect(m.html()).toContain(translate('ko', 'sidebar.today'))
-      // nothing is filtered: no chip, the default is the drawer's own
-      expect(m.find('recents-filter-label')).toBeNull()
+      // no filter, no sections (Phase 1b): the flat list by date
+      expect(m.find('recents-filter')).toBeNull()
+      expect(m.find('trina-recent-menu')).toBeNull()
       expect(m.html()).toContain('오늘 채팅')
     } finally {
       await act(async () => useTrinaDrawer.getState().setOpen(false))
@@ -626,41 +626,15 @@ describe("the phone's ☰ drawer", () => {
   })
 })
 
-describe('the history filter\'s kept "Confidential" (QA TC-1031)', () => {
-  const keep = () => localStorage.setItem('mycel.sidebar.historyView', JSON.stringify({ status: 'confidential' }))
-
-  test('without Safe operations 1A and no confidential chat: the whole list, as "Active"', async () => {
-    keep()
-    const m = await render()
-    try {
-      await m.until(() => m.html().includes('채팅 8'), 'the list', 2000)
-      expect(m.find('recents-no-match')).toBeNull()
-      expect(m.get('recents-list').querySelectorAll('li').length).toBe(8)
-    } finally {
-      await m.unmount()
-    }
-  })
-
-  test('with one confidential chat in the list: only that chat, the choice kept', async () => {
-    keep()
+describe('a filter kept from before Phase 1b (docs/decisions/20261209-simple-member-ui.md) is no longer read', () => {
+  test('a kept "Confidential" view: the whole list all the same', async () => {
+    localStorage.setItem('mycel.sidebar.historyView', JSON.stringify({ status: 'confidential' }))
     useChats.setState({ chats: [chat(1), chat(2, { confidential: true, title: '기밀 채팅' }), chat(3)], chatsLoaded: true, chatsCursor: null })
     const m = await render()
     try {
       await m.until(() => m.html().includes('기밀 채팅'), 'the list', 2000)
-      expect(m.get('recents-list').querySelectorAll('li').length).toBe(1)
-      expect(m.html()).not.toContain('채팅 3')
-    } finally {
-      await m.unmount()
-    }
-  })
-
-  test('while 1A is on (Me.server.allChatsConfidential): the choice is kept', async () => {
-    keep()
-    const on = me('member')
-    useSession.setState({ status: { kind: 'signed-in', me: { ...on, server: { ...on.server, allChatsConfidential: true } } } } as never)
-    const m = await render()
-    try {
-      await m.until(() => m.find('recents-no-match'), 'the empty filter', 2000)
+      expect(m.get('recents-list').querySelectorAll('li').length).toBe(3)
+      expect(m.find('recents-no-match')).toBeNull()
     } finally {
       await m.unmount()
     }

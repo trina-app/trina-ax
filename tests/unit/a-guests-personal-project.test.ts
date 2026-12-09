@@ -5,7 +5,7 @@
 // its first other person. Their files are the guest's to open; my chats are not.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { addMember, harness, withOwner, type Harness } from './a-lib'
-import { addGuest } from './guest-lib'
+import { addGuest, guestInviteCall, guestInviteTry } from './guest-lib'
 
 setDefaultTimeout(120_000)
 let h: Harness
@@ -23,8 +23,8 @@ test('a personal project: refused as a guest place until shared; shared with nob
 
   // a personal project is no guest place: not for its creator, not for the owner (403, the same answer as a place one
   // may not open a guest into)
-  expect((await mia.client.try('POST', '/api/guest-invites', { place })).status).toBe(403)
-  expect((await owner.try('POST', '/api/guest-invites', { place })).status).toBe(403)
+  expect((await guestInviteTry(h, mia.client, { place })).status).toBe(403)
+  expect((await guestInviteTry(h, owner, { place })).status).toBe(403)
 
   // shared with nobody else yet (the picker's step before Create link): a team project in projects/ that only I see
   const shared = await mia.client.call('POST', `/api/projects/${p.id}/share`, { participants: [] })
@@ -61,7 +61,7 @@ test('an invite made for a project that was personal stays refused at accept if 
   const owner = await withOwner(h)
   const mia = await addMember(h, owner, { username: 'mia' })
   const team = await mia.client.call('POST', '/api/projects', { name: 'Team one', scope: 'team' })
-  const inv = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'project', id: team.id } })
+  const inv = await guestInviteCall(h, mia.client, { place: { kind: 'project', id: team.id } })
   const personal = await mia.client.call('POST', '/api/projects', { name: 'Private one', scope: 'personal' })
   h.ctx.db.query('UPDATE invites SET guest_place_id = ? WHERE id = ?').run(personal.id, inv.invite.id)
   const token = String(inv.url).split('/invite/')[1]!

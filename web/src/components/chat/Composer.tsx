@@ -445,14 +445,16 @@ export default function Composer({
   // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
-  const autoPillNode = me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
+  const autoOn = !!me?.team?.autoMode && confidential !== true
+  const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads} /> : null
   // with the picker, the permission mode (the server engine's Auto) is in its footer and the button carries a small
-  // read-only mark of it, as in T3 Code; without one it stays a pill in the row
+  // read-only mark of it, as in T3 Code; without one, only a small "자동" tag in the row while Auto is on (the same
+  // switch; docs/decisions/20261209-simple-member-ui.md)
   const pickerFooter = !pick ? undefined : autoPillNode ?? undefined
   const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
-  const autoPill = pick ? null : autoPillNode
-  const stacked = !phone || !!card || !!pick || !!tools || !!autoPill
+  const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads} tag /> : null
+  const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true)
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
   // phone); team files go on by reference
