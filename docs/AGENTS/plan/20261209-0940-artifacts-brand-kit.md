@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 09:40
 - Branch: `feat/artifacts-brand-kit`
-- Status: in progress
+- Status: done
 - Where: server/ (table, routes, tokens), shared/ (API contract, the tokens function), web/ (Admin › Brand). Why: core
   team settings that every artifact will use (docs/REPOSITORY-RULES.md, team settings live in the core)
 - Version impact: minor. A new admin page and new API endpoints, nothing removed or changed (docs/RELEASE-CI.md
@@ -74,4 +74,19 @@ validation, permissions and tokens, web unit tests, a web e2e for Admin › Bran
 
 ## Result
 
-(filled in at the end)
+Built as planned, with these differences:
+
+- Migration `144_a_brand_kits.sql`, not 709: Admin is component A (100–199); 143 was the highest A number on dev.
+- The tokens live in `shared/src/brand-tokens.ts` (the design says "one function, server"): the server owns the kit and
+  answers the tokens, and the same function runs in the Admin › Brand preview, so the two cannot drift. Its colour maths
+  repeats `server/src/promo-video/colors.ts`, because shared code cannot import the server's.
+- Contrast warnings never block a save: a colour that misses 4.5:1 is moved for text, and the warning names the colour
+  used. "Two colours too close" is an RGB distance under 48, not a contrast ratio: a dark blue and a dark green of the
+  same lightness are two colours.
+- Endpoints: `GET/PUT /api/admin/brand`, `PUT/DELETE /api/admin/brand/logo` (owner/admin), `GET /api/brand` and
+  `GET /api/brand/logo` (members). Guests are not on the guest list yet (deny by default).
+- On a phone the logo upload opens the device sheet (components/DevicePick.tsx), like the team logo's.
+- The preview is a picture at fixed pixel sizes (`components/brand/BrandPreview.tsx`, added to the type-scale test's
+  PICTURES), aria-hidden with one line that says what it shows.
+- Screenshots (1440 × 900, light and dark, before and after a save) come from `web/test/e2e/admin-brand.spec.ts` with
+  `BRAND_SHOTS=<dir>`.
