@@ -64,34 +64,56 @@ const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /**
  * A page's source for a reader through a grant (review of #1327; the rule of validate.ts maskPictures for template
  * artifacts): every team path in it that the reader cannot open themselves becomes HIDDEN_PATH, so no name from the
- * owner's folders reaches them through the viewer, its Download or a copy. A team path is text that starts with one of
- * the team root's top-level folders (`tops`: users, projects, …), optionally after "/" or "./". It is found
+ * owner's folders reaches them through the viewer, its Download or a copy. It works by pattern (its limits are in the
+ * decision, docs/decisions/20261209-artifacts-freeform.md). A team path is text that starts with one of the team root's
+ * top-level folders (`tops`: users, projects, …), optionally after "/" or "./". It is found
  *   - in quotes ("…", '…', `…`: HTML attributes such as src and href, JS strings), spaces allowed;
  *   - in markdown image and link targets `](…)` and CSS `url(…)`, spaces allowed;
- *   - anywhere else as a plain token (no spaces).
- * `keep(path)` is the reader's own read check on the path (query and hash cut, %-escapes decoded). Anything it refuses
- * (a file they cannot read, one that does not exist, a folder) is masked: it fails closed.
+ *   - anywhere else as a plain token with at least two segments after the top folder (users/<name>/<file>: a bare
+ *     "users/x" or "projects/count" is a person's name or code such as a division), never inside <script> and never
+ *     in a react or code page (code: only the quoted and url() passes run there).
+ * `keep(path)` is the reader's own read check on the path (%-escapes decoded). A token's query or hash part that holds
+ * a team path is checked too. Anything refused (a file they cannot read, one that does not exist, a folder) is masked:
+ * it fails closed.
  */
-export function maskPageSource(source: string, tops: readonly string[], keep: (path: string) => boolean): string {
+export function maskPageSource(source: string, tops: readonly string[], keep: (path: string) => boolean, type?: PageType): string {
   const names = tops.filter((t) => t && !t.startsWith('.')).map(reEsc)
   if (!names.length) return source
   const head = `(?:\\.?\\/)?(?:${names.join('|')})\\/`
-  const check = (raw: string) => {
-    let p = raw.replace(/^\.?\//, '').replace(/[?#].*$/, '')
+  const inner = new RegExp(`${head}[^?#&=\\s"'\`()<>]*`, 'gu')
+  const one = (raw: string) => {
+    let p = raw.replace(/^\.?\//, '')
     try { p = decodeURIComponent(p) } catch { /* as written */ }
-    p = p.replace(/\/+$/, '')
-    return keep(p)
+    return keep(p.replace(/\/+$/, ''))
+  }
+  const check = (raw: string) => {
+    const at = raw.search(/[?#]/)
+    if (at < 0) return one(raw)
+    if (!one(raw.slice(0, at))) return false
+    // a team path hidden after ? or # (users/erin/a.png#users/alice/HR/x.png): each one checked as well
+    let rest = raw.slice(at + 1)
+    try { rest = decodeURIComponent(rest) } catch { /* as written */ }
+    for (const m of rest.matchAll(inner)) if (!one(m[0])) return false
+    return true
   }
   const swap = (raw: string) => (check(raw) ? raw : HIDDEN_PATH)
   let out = source
   // quoted values, spaces allowed (one line)
-  out = out.replace(new RegExp(`(["'\`])(${head}[^"'\`\\n]*?)\\1`, 'gu'), (_m, q: string, p: string) => `${q}${swap(p)}${q}`)
+  out = out.replace(new RegExp(`(["'\`])(${head}[^"'\`\\n]+?)\\1`, 'gu'), (_m, q: string, p: string) => `${q}${swap(p)}${q}`)
   // markdown targets and CSS url(), spaces allowed (one line)
   out = out.replace(new RegExp(`(\\]\\(\\s*<?)(${head}[^)>\\n]*)`, 'gu'), (_m, a: string, p: string) => `${a}${swap(p.trimEnd())}${p.slice(p.trimEnd().length)}`)
   out = out.replace(new RegExp(`(url\\(\\s*)(${head}[^)\\n]*)`, 'giu'), (_m, a: string, p: string) => `${a}${swap(p.trimEnd())}${p.slice(p.trimEnd().length)}`)
-  // plain tokens
-  out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}_./%-])(${head}[^\\s"'\`()<>\\[\\]{},;\\\\]*)`, 'gu'), (_m, b: string, p: string) => `${b}${swap(p)}`)
-  return out
+  if (type === 'react' || type === 'code') return out
+  // plain tokens (two segments after the top folder), outside <script>; trailing punctuation (a sentence's ".", a
+  // comment's "-->") stays outside the token
+  const seg = `[^/\\s"'\`()<>\\[\\]{},;\\\\]`
+  const plain = new RegExp(`(^|[^\\p{L}\\p{N}_./%])(${head}${seg}+\\/${seg}[^\\s"'\`()<>\\[\\]{},;\\\\]*)`, 'gu')
+  const prose = (t: string) => t.replace(plain, (_m, b: string, p: string) => {
+    const tail = /[-.,:;!?]+$/.exec(p)?.[0] ?? ''
+    const core = p.slice(0, p.length - tail.length)
+    return `${b}${swap(core)}${tail}`
+  })
+  return out.split(/(<script\b[^>]*>[\s\S]*?<\/script\s*>)/i).map((part, i) => (i % 2 ? part : prose(part))).join('')
 }
 
 /** The team root's top-level folders (where every team path starts). */
@@ -106,5 +128,5 @@ export function pageForReader(ctx: AppContext, reader: Principal, c: PageContent
     if (!p) return false
     try { const r = authorize(ctx.files.fx, ctx.files.rules(), reader, p, 'read'); return !!r.exists } catch { return false }
   }
-  return { ...c, source: maskPageSource(c.source, teamTops(ctx), keep) }
+  return { ...c, source: maskPageSource(c.source, teamTops(ctx), keep, c.type) }
 }

@@ -10,9 +10,9 @@ import path from 'node:path'
 import { docRow, versionsOf } from '../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
-import { PAGE_TEMPLATE, brandVars, pageExportFormats } from '../../server/src/artifacts/page'
+import { HIDDEN_PATH, PAGE_TEMPLATE, brandVars, maskPageSource, pageExportFormats } from '../../server/src/artifacts/page'
 import { kindOfPath } from '../../server/src/artifacts/model'
-import { resetChatPageSaves } from '../../server/src/artifacts/chat-page'
+import { chatPageSavesUsed, resetChatPageSaves } from '../../server/src/artifacts/chat-page'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 
 let A: CApp
@@ -217,6 +217,32 @@ describe('a grant reader never gets a team path they cannot open (review of #132
   })
 })
 
+describe('maskPageSource: by pattern, without breaking code (re-check of #1327)', () => {
+  const tops = ['users', 'projects', 'shared']
+  const keep = (p: string) => p.startsWith('shared/') || p.startsWith('users/erin/')
+  test('a dashboard\'s code is untouched; a team path in a JS string is still masked', () => {
+    const js = 'const avg = projects/count\nconst pct = users/total*100\nconst img = "users/alice/HR/x.png"'
+    for (const type of ['react', 'html'] as const) {
+      const src = type === 'html' ? `<script>${js}</script>` : js
+      const out = maskPageSource(src, tops, keep, type)
+      expect(out).toContain('const avg = projects/count')
+      expect(out).toContain('const pct = users/total*100')
+      expect(out).toContain(`const img = "${HIDDEN_PATH}"`)
+      expect(out).not.toContain('users/alice')
+    }
+    // a bare users/<name> in prose names a person and stays; a react page's prose-like code is never touched
+    expect(maskPageSource('<p>by users/alice</p>', tops, keep, 'html')).toBe('<p>by users/alice</p>')
+    expect(maskPageSource('<p>users/alice/HR/memo.txt</p>', tops, keep, 'html')).toBe(`<p>${HIDDEN_PATH}</p>`)
+  })
+  test('a comment with no space, and a path hidden after # or ?, are masked', () => {
+    expect(maskPageSource('<!--users/alice/HR/old.png-->', tops, keep, 'html')).toBe(`<!--${HIDDEN_PATH}-->`)
+    expect(maskPageSource('<img src="users/erin/a.png#users/alice/HR/x.png">', tops, keep, 'html')).toBe(`<img src="${HIDDEN_PATH}">`)
+    expect(maskPageSource('<img src="users/erin/a.png?p=users%2Falice%2FHR%2Fx.png">', tops, keep, 'html')).toBe(`<img src="${HIDDEN_PATH}">`)
+    expect(maskPageSource('<img src="users/erin/a.png#top">', tops, keep, 'html')).toBe('<img src="users/erin/a.png#top">')
+    expect(maskPageSource('see users/alice/HR/memo.txt.', tops, keep, 'markdown')).toBe(`see ${HIDDEN_PATH}.`)
+  })
+})
+
 describe('Drive에 저장: an old chat page becomes a Drive artifact with v1', () => {
   const page = (chat: string, key: string, content: string, type = 'react', version = 1) => {
     const id = crypto.randomUUID()
@@ -248,6 +274,31 @@ describe('Drive에 저장: an old chat page becomes a Drive artifact with v1', (
     expect(next.body).toEqual({ id: d.id, created: false, updated: true, version: 2 })
     expect((await get(`/api/artifact-docs/${d.id}/pages`, 'alice')).body.free.source).toBe('export default () => <b>v3</b>')
     expect(versionsOf(A.ctx.db, d.id).map((v) => v.asked_by)).toEqual(['alice', 'alice'])
+  })
+
+  test('the next version falls back to a new artifact (moved where they cannot write; changed outside the app), spending the budget once', async () => {
+    resetChatPageSaves()
+    const chat = A.chat('alice')
+    page(chat, 'fb', '<p>1</p>', 'html')
+    const first = await save(page(chat, 'fb', '<p>1b</p>', 'html', 2), 'alice')
+    expect(first.body.created).toBe(true)
+    // changed outside the app: a new artifact, not a version of the broken one
+    const d1 = docRow(A.ctx.db, first.body.id)!
+    fs.appendFileSync(path.join(A.team, d1.path), ' ')
+    const used = chatPageSavesUsed('alice')
+    const r2 = await save(page(chat, 'fb', '<p>3</p>', 'html', 3), 'alice')
+    expect(r2.body).toMatchObject({ created: true, updated: false, version: 1 })
+    expect(r2.body.id).not.toBe(first.body.id)
+    expect(chatPageSavesUsed('alice')).toBe(used + 1)
+    // moved where alice only reads (skills/: everyone reads, admins write): a new artifact again
+    const d2 = docRow(A.ctx.db, r2.body.id)!
+    const to = `skills/${path.basename(d2.path)}`
+    fs.renameSync(path.join(A.team, d2.path), path.join(A.team, to))
+    A.ctx.db.query('UPDATE artifact_docs SET path = ? WHERE id = ?').run(to, d2.id)
+    const r3 = await save(page(chat, 'fb', '<p>4</p>', 'html', 4), 'alice')
+    expect(r3.body).toMatchObject({ created: true, updated: false })
+    expect(r3.body.id).not.toBe(d2.id)
+    expect(chatPageSavesUsed('alice')).toBe(used + 2)
   })
 
   test('a double click makes one artifact', async () => {

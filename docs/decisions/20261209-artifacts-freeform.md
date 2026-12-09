@@ -48,15 +48,34 @@
   - **Grant readers** get the source only from the viewer's `/pages`. Raw download through the file share stays
     refused (`artifact_use_viewer`), because the share code finds the `artifact_docs` row by path for any kind. The AI's
     reads through a grant refuse as before.
-  - **A grant reader never gets a team path they cannot open** (review of #1327; the rule of `maskPictures` for
-    template artifacts). Through a grant, `/pages` and a copy (사본 만들기) give the source with every team path that
-    the reader cannot open rewritten to `.artifact-hidden/picture.png` (`maskPageSource`, page.ts). A team path is text
-    that starts with one of the team root's top-level folders (optionally after `/` or `./`). It is found in quotes
-    (HTML `src`/`href`, JS strings), in markdown `](…)` targets and CSS `url(…)`, with spaces allowed, and as a plain
-    token anywhere else. The check is the reader's own read on the path, with query and hash cut and %-escapes decoded.
-    Anything it refuses (a file or folder they cannot read, or a path that does not exist) is masked, so it fails
-    closed. The viewer's Download is built from that same masked source. The owner, and anyone the folder rules let read
-    the file, see the source as saved.
+  - **A grant reader never gets a team path they cannot open, by pattern** (review and re-check of #1327; the rule of
+    `maskPictures` for template artifacts).
+    - Through a grant, `/pages` and a copy (사본 만들기) give the source with every team path that the reader cannot
+      open rewritten to `.artifact-hidden/picture.png` (`maskPageSource`, page.ts). The viewer's Download is built from
+      that same masked source. The owner, and anyone the folder rules let read the file, see the source as saved.
+    - A team path is text that starts with one of the team root's top-level folders, optionally after `/` or `./`. It is
+      found in three places:
+      - in quotes (HTML `src` and `href`, JS strings), with spaces allowed;
+      - in markdown `](…)` targets and CSS `url(…)`, with spaces allowed;
+      - as a plain token elsewhere, only with at least two segments after the top folder (`users/x/y`). Plain tokens
+        are never searched inside `<script>` or in react and code pages. So code such as `projects/count` or
+        `users/total*100` is never rewritten, and a bare `users/<name>` names a person.
+    - The check is the reader's own read on the path, with %-escapes decoded. A team path after `?` or `#` in the same
+      token is checked too. Anything refused (a file or folder they cannot read, or a path that does not exist) is
+      masked, so it fails closed.
+    - **Known limits**, because it works by pattern:
+      - encodings: % beyond the decoded token, HTML entities, JS or CSS escapes, base64;
+      - strings built at runtime: concatenation, `fromCharCode`, `join`, template literals with parts;
+      - top folders written in another case;
+      - Unicode lookalike characters;
+      - prose paths with spaces outside quotes or brackets;
+      - `//` or `\` as separators.
+    - **Why this is accepted:**
+      - The frame has no network (CSP `connect-src 'none'`, vendor modules only), and the page's own pictures are read
+        with the reader's rights. So a reader can at most see the names that slip through, never the files.
+      - A source that deliberately encodes its paths is the owner's own disclosure to people they shared it with.
+      - The alternatives break what sharing is for: giving grant readers no source means the page does not run, and
+        giving them no Download or copy takes away what a viewer may do with a template artifact.
   - **The HTML download** is saved as an `application/octet-stream` blob, never a `text/html` blob of the app's origin
     that a client ignoring `download` could open as a document there.
   - **드라이브에 저장** (`POST /api/artifacts/:id/drive`) runs on a press only, never on open and never in bulk. It needs a

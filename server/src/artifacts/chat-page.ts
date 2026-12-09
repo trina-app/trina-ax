@@ -32,6 +32,8 @@ export const CHAT_PAGE_SAVES_PER_MINUTE = 20
 const saves = new Map<string, number[]>()
 /** Tests only. */
 export const resetChatPageSaves = () => saves.clear()
+/** Tests only: how much of the minute budget a person spent. */
+export const chatPageSavesUsed = (userId: string) => (saves.get(userId) ?? []).length
 
 /** one press at a time per chat page (source) and person: a double click waits for the first */
 const running = new Map<string, Promise<unknown>>()
@@ -62,12 +64,14 @@ async function saveLocked(ctx: AppContext, c: ToolCtx, userId: string, art: Chat
   if (!checked.ok) throw new HttpError('conflict', undefined, { params: { reason: checked.problems.some((p) => /bytes of JSON/.test(p.message)) ? 'too_large' : 'not_savable' } })
   // saved before (by this person): the same content answers it; newer content is its next version
   const prev = ctx.db.query("SELECT id FROM artifact_docs WHERE source_artifact = ? AND created_by = ? AND state = 'live' ORDER BY created_at DESC LIMIT 1").get(source, userId) as { id: string } | null
+  let spent = false
   if (prev) {
     try {
       const o = openDoc(ctx, c, prev.id)
       const cur = o.file.content as PageContent
       if (!o.outside && cur.type === content.type && cur.source === content.source && (cur.language ?? null) === (content.language ?? null)) return { id: prev.id, created: false, updated: false, version: o.latest }
       if (rateLimited(userId)) throw new HttpError('rate_limited', undefined, { retryAfter: 60 })
+      spent = true
       const v = saveVersion(ctx, c, prev.id, { base: o.latest, content: checked.content })
       audit(ctx.db, { actor: userId, action: 'artifact.save', target: `artifact:${prev.id}`, detail: { from: 'chat', version: art.version, saved: v.version } })
       return { id: prev.id, created: false, updated: true, version: v.version }
@@ -76,7 +80,8 @@ async function saveLocked(ctx: AppContext, c: ToolCtx, userId: string, art: Chat
       /* moved where they cannot read or write it, or changed outside the app: a new artifact below */
     }
   }
-  if (rateLimited(userId)) throw new HttpError('rate_limited', undefined, { retryAfter: 60 })
+  // one write is one unit of the budget: a fallback after a failed next version does not spend it again
+  if (!spent && rateLimited(userId)) throw new HttpError('rate_limited', undefined, { retryAfter: 60 })
   let made
   try {
     made = await createDoc(ctx, c, { template: PAGE_TEMPLATE, title: art.title?.trim() || art.key, content: checked.content, chatId: art.chatId, sourceArtifact: source })

@@ -76,3 +76,7 @@ Out: PDF route (PR 9 / #1317), AI edit session UI (PR 8), thumbnails for pages, 
 - Low: the HTML download is an `application/octet-stream` blob.
 - Low: Save to Drive saves a newer chat version as the Drive artifact's next version (never an older snapshot); one
   press at a time per page and person.
+- Re-check: plain tokens need two segments after the top folder and are not searched in `<script>` or react/code
+  pages (code no longer breaks for grant readers); a comment's `-->` and a path after `?`/`#` are handled; a fallback
+  after a failed next version spends the save budget once; the pattern's limits and why they are accepted are in the
+  decision.
