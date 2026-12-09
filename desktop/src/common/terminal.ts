@@ -201,29 +201,6 @@ export interface FolderPanelView {
   claude?: { id: string; title: string | null; updatedAt: string }[]
   /** opened from the app menu: every chat's programs */
   all: boolean
-  /** this computer's plain name ("MacBook Pro"; never its hostname: main/device-info.ts) */
-  computer?: string
-  /** the linked folder's git repository (main/git-summary.ts); absent: not a repository, not read yet, or no git */
-  git?: GitSummary
-}
-
-export type GitFileKind = 'M' | 'A' | 'D' | 'R' | 'U' | '??'
-/** The folder panel's Git section (docs/decisions/20261208-folder-side-panel.md) */
-export interface GitSummary {
-  /** null with `detached`: no branch checked out */
-  branch: string | null
-  detached?: boolean
-  /** the branch has an upstream (ahead and behind count only then) */
-  upstream: boolean
-  ahead: number
-  behind: number
-  /** how many files changed (staged, unstaged, untracked) */
-  changed: number
-  /** lines added and removed in tracked files against HEAD (`git diff HEAD --shortstat`); absent: no commit yet */
-  insertions?: number
-  deletions?: number
-  /** the first few of them (GIT_FILES_MAX) */
-  files: { path: string; kind: GitFileKind }[]
 }
 
 /** What the page's folder chip shows (bridge terminalChat.onChip): the folder's name only, never its path */
@@ -237,8 +214,6 @@ export interface FolderChip {
   canLink: boolean
   /** this computer's Auto mode for the person signed in is 자동 (the composer's pill shows it) */
   auto: boolean
-  /** the app's folder panel is open (the chip shows it pressed) */
-  open?: boolean
 }
 
 /** what the run card and the folder panel draw */
