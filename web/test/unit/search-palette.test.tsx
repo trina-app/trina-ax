@@ -477,7 +477,7 @@ describe('the tabs (docs/decisions/20261209-simple-member-ui.md)', () => {
     expect(v.find('search-tab-rooms')).not.toBeNull()
     await v.unmount()
   })
-  test('the team hides its general rooms and DMs: the rooms type stays; a project room is found, a general room, its messages and people are not', async () => {
+  test('the team hides its general rooms and DMs: the rooms type stays; a project room is found, a general room and its messages are not; a person opens their card', async () => {
     const PROJ = room({ kind: 'group', name: '견적 프로젝트방', projectRoom: true, activityAt: at(-1) } as never)
     useRooms.setState({ rooms: [TEAM, DM, PROJ], loaded: true })
     useSession.setState({ status: { kind: 'signed-in', me: { ...me, team: { ...me.team, teamChat: 'hidden' } } } } as never)
@@ -493,11 +493,15 @@ describe('the tabs (docs/decisions/20261209-simple-member-ui.md)', () => {
       await v.settle(300)
       expect(v.find('search-section-messages')).toBeNull()
       await v.unmount()
-      // a person's name: no person rows (they open a DM or the new-DM picker)
+      // a person (their DM is not listed): the row opens their card, with no Message, never the new-DM picker
       const again = await openPalette()
       await again.v.type(again.input, 'ben')
-      await again.v.settle(300)
-      expect(again.v.find('search-section-people')).toBeNull()
+      const people = await again.v.until(() => again.v.find('search-section-people'), 'Ben')
+      await again.v.click(rowsIn(people)[0]!)
+      await again.v.until(() => again.v.find('person-card'), 'the card')
+      expect(again.v.get('person-card-name').textContent).toBe(BEN.name)
+      expect(again.v.find('person-card-message')).toBeNull()
+      expect(again.v.find('picker-count')).toBeNull()
       await again.v.unmount()
     } finally {
       useSession.setState({ status: { kind: 'signed-in', me } } as never)

@@ -8,19 +8,23 @@
 - Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). #1291 (Local Claude Code removed) merged 2026-12-09.
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
-  Team chat rooms are hidden. Team talk about work moves to comments on AI answers, with @트리나 in the
-  thread ([20261209-simple-member-ui-comments](20261209-simple-member-ui-comments.md)).
+  General team chat rooms and DMs are hidden; each project keeps its room as 프로젝트 대화. People talk about a shared
+  chat's work in that chat's own 동료 대화
+  ([20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
   avatar menu, with Settings). 대화방 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 대화방 only when
-  rooms are shown. Activity becomes a **bell** in the top bar with every notice it has today, filters 전체 · 나를 부른 것
-  and an 안 읽음 switch.
+  rooms are shown. Activity becomes **알림** in the same rail slot (its list in the panel beside the rail; on a phone a
+  bell at the top right of each tab's top bar, no new top bar), with every notice it has today, filters 전체 · 나를 부른
+  것 (no 안 읽음 switch). Badges: number = unread @mentions of me (on 알림, chat rows, the 동료 대화 button), dot = new
+  things without a mention (and always a dot on the 트리나 and 프로젝트 rail items); on a phone the number on the
+  button and a dot on the bell.
 - **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
   AI engines "팀원이 엔진 고르기 허용" lets pick (effort follows the same rule); the Auto switch in the picker's footer and only when the team's `autoMode` is `allowed` (each
   person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there; without the picker a small
   **자동** tag in the box shows while Auto is on and opens the same switch. The folder chip stays as it is on the desktop app; there is no
   "developer mode".
 - **Rule, Settings:** Profile, Security, Notifications, Connectors (Google first, the rest behind "More services"),
-  Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded "More"
+  Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded **고급**
   group: Export, Allowances, Browser, AI apps (Trina AX MCP).
 - **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
   Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 대화방 rail item and phone tab
@@ -30,27 +34,25 @@
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
   and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page (its
   address opens My files), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
-- **Rule, rooms:** hidden in the UI only. The server keeps rooms, because a project is a room
+- **Rule, rooms:** general rooms and DMs are hidden in the UI only. **Project rooms are not hidden**: each shows on its
+  project page as 프로젝트 대화 (people only) whatever `teamChat` says. The server keeps rooms, because a project is a room
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
-  allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
+  allowances ride on rooms. With rooms hidden (general rooms and DMs only; project rooms keep every entry point, as `post_to_room` does): send to
+  room and the share sheet offer only project rooms, no ✦ side chat for a general room, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
-  the Everyone room, the AI's `rooms` list shows project rooms only and its `post_to_room` refuses general rooms and DMs (it may still read a room the
-  person is in and names), a person's card has no Message action, and ⌘K has no rooms type and no people or room
-  messages (it has no place to open a person's card from). Every `/rooms/…`, `/activity` and `/f/:id` address keeps
-  opening; a general room's `/rooms/…` page lights More, and its phone back-parent is More (a project's room: see
-  below). A guest always sees their own place.
+  the Everyone room, the AI's `rooms` lists only project rooms and `post_to_room` refuses a general room or DM (it may still read a room
+  the person is in and names), a person's card has no Message action, and ⌘K searches only project rooms and their messages (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a general room's page lights More and its phone back-parent is More; a project room's lights Projects and its
+  back-parent is the project. A guest always sees their own place.
 - **Rule, project rooms (owner, 2026-12-09, with Phase 1a):** a project's own room (`room_project_links.mode = 'room'`)
   is never hidden. It opens from its project's page as before, its address lights 프로젝트, it keeps its ✦ side chat, and
-  the AI reads it and posts to it as it does today. `hidden` covers only general rooms (channels, groups, the everyone
-  room) and DMs; the AI's `rooms` list leaves those out and its `post_to_room` refuses them while hidden (a project
-  room's post goes behind its card as today). So, while hidden, "send to room" (under an answer,
-  a side chat's send), the share sheet and ⌘K (its rooms type, messages and room files) offer a project's rooms only,
-  and ⌘K shows no people (a person row opens a DM or the new-DM picker).
+  the AI reads it, lists it and posts to it (behind its card) as today. `hidden` covers only general rooms (channels,
+  groups, the everyone room) and DMs. While hidden, "send to room" (under an answer, a side chat's send), the share
+  sheet and ⌘K (its rooms type, messages and room files) offer project rooms only; a person in ⌘K opens their card.
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
   group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
-  itself.
+  itself. Project rooms are left out of the count because they stay visible from their project either way.
 - **Why:** in our app the talk about one project lived in four places (project room, AI chat, threads under answers,
   DMs), and the AI saw people's talk only when asked. ChatGPT retired group chats (July 2026) for Spaces + Pages with
   comments and @ChatGPT; Docs, Notion, Linear and Copilot Pages attach talk to the object; YC teams that built a new

@@ -72,7 +72,7 @@ import { openTeamFile } from '../lib/sidePanel'
 import { openImageViewer, roomFileItem } from '../lib/imageViewer'
 import { isGuestMe, meGuest } from '../lib/guests'
 import { useUi } from '../store/ui'
-import { useEdgeFade, useFocusTrap, useMediaQuery } from './ui'
+import { Modal, useEdgeFade, useFocusTrap, useMediaQuery } from './ui'
 import { contentQueryReady } from './FileContentSearch'
 import { skillFileLink } from './AvailableSkills'
 import { useChatActions } from './chat/chatActions'
@@ -83,8 +83,9 @@ import { Avatar } from './Avatar'
 import { MenuButton, useLongPress } from './rooms/MenuButton'
 import { AiFace, AiMark } from './rooms/AiFace'
 import { PeoplePicker } from './rooms/PeoplePicker'
+import { PersonCard } from './PersonCard'
 import { RoomIcon, useRoomTitle } from './rooms/RoomIcon'
-import { useAvatarOf, usePeopleList } from '../store/people'
+import { useAvatarOf, usePeople, usePeopleList } from '../store/people'
 import { useRooms } from '../store/rooms'
 import { useChats } from '../store/chats'
 import { useInboxUnread } from '../store/inbox'
@@ -105,12 +106,19 @@ export default function SearchDialog() {
   const setOpen = useUi((s) => s.setSearchOpen)
   // phones: Back closes search and stays on the page; a result opened takes its history entry (lib/backCloses.ts)
   useOverlayEntry(open, () => setOpen(false))
-  // a person with no DM, chosen in the palette: the new-DM list with them ticked, after the palette has closed
+  // a person with no DM, chosen in the palette: the new-DM list with them ticked, after the palette has closed; while
+  // the team hides its general rooms and DMs (lib/teamChat.ts), the person's card instead (no Message on it)
   const [dmWith, setDmWith] = useState<string | null>(null)
+  const roomsHidden = useRoomsHidden()
+  const t = useT()
+  const card = usePeople((s) => (roomsHidden && dmWith ? s.byId[dmWith] ?? null : null))
   return (
     <>
       {open && <SearchBox scope={scope} here={here} onClose={() => setOpen(false)} onPerson={setDmWith} />}
-      <PeoplePicker open={!!dmWith} onClose={() => setDmWith(null)} mode={{ kind: 'new', preselect: dmWith ? [dmWith] : [] }} />
+      <PeoplePicker open={!!dmWith && !roomsHidden} onClose={() => setDmWith(null)} mode={{ kind: 'new', preselect: dmWith ? [dmWith] : [] }} />
+      <Modal open={!!card} onClose={() => setDmWith(null)} title={t('person.open', { name: card?.name ?? '' })} width={360}>
+        {card && <PersonCard person={card} close={() => setDmWith(null)} />}
+      </Modal>
     </>
   )
 }
@@ -358,7 +366,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const inputRef = useRef<HTMLInputElement>(null)
   const [q, setQ] = useState('')
   // the team hides its general rooms and DMs (lib/teamChat.ts): only project rooms are found (their rooms, messages and
-  // files), and no people (a person row opens a DM or the new-DM picker); a guest keeps theirs
+  // files); a person is a person row (their DM is not listed), which opens their card (SearchDialog); a guest keeps theirs
   const roomsHidden = useRoomsHidden()
   const [tab, setTabState] = useState<SearchType>(scope ?? 'all')
   // the chips that are on, in the order they were turned on (Backspace in an empty box turns off the last); "This
@@ -790,7 +798,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       return out
     }
     if (tab === 'rooms') {
-      if (!filtered) push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, roomsHidden ? [] : people ?? [], meId, query, roomTitle, ROOMS_FEW).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
+      if (!filtered) push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, people ?? [], meId, query, roomTitle, ROOMS_FEW).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
       pushMessages()
       // "Files you sent" is the conversations' too: found here by its words
       push('actions', t('search.actions'), actions.filter((a) => a.key === 'act:sentFiles' && has(query, a.title, a.terms)))
@@ -805,7 +813,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       return out
     }
     // a name jump first, matched here in the lists the app has (they may load a moment after the text)
-    if (tab === 'all') push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, roomsHidden ? [] : people ?? [], meId, query, roomTitle).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
+    if (tab === 'all') push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, people ?? [], meId, query, roomTitle).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
     // opened from Chats (a room or the list): the team's messages before my AI history (audit 12-02 #43; rooms matter
     // more there); elsewhere the AI history first, as before
     if (tab === 'all' && fromRooms) pushMessages()

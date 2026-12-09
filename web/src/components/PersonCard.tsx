@@ -108,8 +108,9 @@ export function PersonButton({ user, look, className, boxClassName, onGo, childr
   )
 }
 
-/** The card itself, inside the menu: who it is, then the one thing to do. */
-function PersonCard({ person, close, onGo }: { person: Person; close: () => void; onGo?: () => void }) {
+/** The card itself, inside the menu (or ⌘K's dialog while the team hides its rooms): who it is, then the one thing to
+ * do. */
+export function PersonCard({ person, close, onGo }: { person: Person; close: () => void; onGo?: () => void }) {
   const t = useT()
   const locale = useLocale()
   const navigate = useNavigate()

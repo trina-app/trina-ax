@@ -3,7 +3,7 @@
   (it left Home).
 - A new team setting, **Team chat** (Admin › Team settings › General). When it is off, general chat rooms and DMs are
   only in More: the rail and the phone's tabs have no Chats; "Send to room", the share sheet and search offer project
-  rooms only (search shows no people); a general room has no Trina side chat; a person's card has no Message; the welcome card has no "Say hi", Admin › Members copies the Chrome how-to instead of drafting it in the
+  rooms only (a person found in search opens their card); a general room has no Trina side chat; a person's card has no Message; the welcome card has no "Say hi", Admin › Members copies the Chrome how-to instead of drafting it in the
   Everyone room, and Trina no longer lists or posts to general rooms or DMs. A project's own chat room is not affected: it
   still opens from its project page, keeps the Trina side chat, and Trina still reads it and posts there. Nothing is
   deleted, and old room links still open.
