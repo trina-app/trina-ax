@@ -473,7 +473,7 @@ export function DeckGetButton({ id }: { id: string }) {
         <Download size={14} aria-hidden /> {t('deck.get')} <ChevronDown size={14} className="text-faint" aria-hidden />
       </Button>
       {open && (
-        <div role="menu" aria-label={t('deck.menu')} className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-lg" data-testid="deck-menu">
+        <div role="menu" aria-label={t('deck.menu')} className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" data-testid="deck-menu">
           {files.map((f) => (
             <button
               key={f.ext}

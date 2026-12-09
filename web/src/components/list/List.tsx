@@ -18,10 +18,11 @@ import { useT } from '../../i18n'
 import { useFolds } from '../panels/folds'
 import { MenuButton, useRowMenu, type MenuItem } from '../rooms/MenuButton'
 
-/** A row's name: unread or selected semibold in ink; otherwise the read look (a panel on a computer: muted 400; a phone
- * and a page's main list, `page`: ink 400). `history`: the Trina history's names, 14px on a computer (--text-row-history) */
+/** A row's name: unread semibold in ink, the selected one (the place on screen) medium in ink; otherwise the read look
+ * (a panel on a computer: muted 400; a phone and a page's main list, `page`: ink 400). `history`: the Trina history's
+ * names, 14px on a computer (--text-row-history) */
 export const rowName = ({ unread = false, selected = false, page = false, history = false }: { unread?: boolean; selected?: boolean; page?: boolean; history?: boolean } = {}) =>
-  clsx(history ? 'text-row-history' : 'text-row', unread || selected ? 'font-semibold text-ink' : page ? 'font-normal text-ink' : 'font-row-read text-row-read')
+  clsx(history ? 'text-row-history' : 'text-row', unread ? 'font-semibold text-ink' : selected ? 'font-medium text-ink' : page ? 'font-normal text-ink' : 'font-row-read text-row-read')
 
 /** A row's icon: a bare icon on a computer, a round tile on a phone (index.css --spacing-list-icon, --color-list-icon-bg).
  * `face`: a list of people (the member picker): a box a picture reads in, 28px on a computer (--spacing-list-face) */
@@ -52,14 +53,14 @@ export interface RowMenu {
 
 /** A row's trailing tag (a chat's project, a task's last run): 13px and faint at the row's right, every row's at the
  * same edge; it keeps its words up to 40% of the row and the name is cut first */
-/** A row's height (index.css --spacing-row-min): 30px on a computer, 48px on a phone, never under 44px on a touch
+/** A row's height (index.css --spacing-row-min): 32px on a computer, 48px on a phone, never under 44px on a touch
  * screen. Every list row's box takes it (ListRow; a panel's fixed rows, PanelFrame panelRowBox; a room's row) */
 export const rowBox = 'min-h-row-min pointer-coarse:min-h-[max(2.75rem,var(--spacing-row-min))]'
 /** The room a row's "···" takes at its right on a computer only while it shows (a mouse on the row, the keyboard in it,
  * its menu open), as a room's row in 대화 (nav/RoomsList.tsx): at rest the name and tag reach the row's edge. A phone
  * always shows the "···" and keeps its room. ListRow `scale="history"` (the Trina history; docs/decisions/20261121-trina-history-like-rooms.md) */
 export const rowMenuRoomOnHover = 'max-md:pr-11 md:group-hover:pr-9 md:group-focus-within:pr-9 md:group-has-[[aria-expanded=true]]:pr-9'
-/** A section header's row (ListSection; a group of the filtered history, history/HistoryGroups.tsx): the rows' 30px on
+/** A section header's row (ListSection; a group of the filtered history, history/HistoryGroups.tsx): the rows' 32px on
  * a computer, 44px to tap on a phone and a touch screen */
 export const headBox = 'flex h-row items-center gap-1 pointer-coarse:min-h-11 max-md:min-h-11'
 /** A page's main list's row (ListRow `scale="page"`: a project's 트리나 기록, 팀 스킬's skills; docs/DECISIONS.md "Page
@@ -260,6 +261,11 @@ export function ListRow({ expanded, to, state, onClick, icon, lead, faces, name,
 /** a section's body: its rows (a list's `li > a`, a quiet button) indented so their icon starts under the header's words
  * (a computer; a phone keeps the rows' own inset); a group in it (a 대화 folder) indented the same */
 const sectionBody = '[&>button]:pl-row-indent [&>ul>li>a]:pl-row-indent [&>section]:pl-row-indent'
+/** A section header's tools (its filter, "+", "⋯"; docs/decisions/20261209-ui-polish-t3-chrome.md): on a computer with a
+ * mouse they show while the pointer is on the header or the keyboard is in it (Tab still reaches them: they are only
+ * see-through at rest), while one of their menus is open and while the filter is on (its dot); always on a touch screen
+ * and a phone */
+export const sectionTools = 'flex shrink-0 items-center transition-opacity duration-150 motion-reduce:transition-none md:pointer-fine:opacity-0 md:pointer-fine:group-hover/head:opacity-100 md:pointer-fine:group-focus-within/head:opacity-100 md:pointer-fine:has-[[aria-expanded=true]]:opacity-100 md:pointer-fine:has-[[data-testid=recents-filter-dot]]:opacity-100'
 
 /**
  * A section of a list (트리나's 고정, 최근 기록; 대화's kinds; 프로젝트's 팀/내; 파일's places; 활동's 읽음): its header (the
@@ -317,13 +323,13 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
   )
   const lit = folded && unread
   return (
-    <section aria-labelledby={id} className={clsx('mt-4 first:mt-0', className)} data-folded={folded ? '' : undefined} data-unread={lit ? '' : undefined} {...rest}>
-      <div className={clsx(headBox, headClassName ?? 'pr-1', headProps && 'pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]')} {...headProps} data-testid={labelTestId}>
+    <section aria-labelledby={id} className={clsx('group/section mt-4 first:mt-0', className)} data-folded={folded ? '' : undefined} data-unread={lit ? '' : undefined} {...rest}>
+      <div className={clsx(headBox, 'group/head', headClassName ?? 'pr-1', headProps && 'pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]')} {...headProps} data-testid={labelTestId}>
         {/* a header with a link (파일's 팀 폴더): its ▸ sits before the heading, not in it, so the heading and the section
             are named by the link's words once (QA audit 12-02 #66: "Team folders Team folders" to a screen reader) */}
         {/* its name says what it does, so it is not a second "Team folders" beside the link (QA 12-04 #66) */}
         {link && <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? t(folded ? 'list.section.show' : 'list.section.hide', { name: label }) : undefined} onClick={toggle} testId="panel-section-fold" />}
-        <Heading id={id} className={clsx('flex min-w-0 flex-1 items-center gap-1.5 text-list-head', link && 'ml-0.5', lit ? 'font-bold text-ink' : 'font-semibold text-list-head-ink')}>
+        <Heading id={id} className={clsx('flex min-w-0 flex-1 items-center gap-1.5 text-list-head', link && 'ml-0.5', lit ? 'font-bold text-ink' : 'font-list-head text-list-head-ink')}>
           {link ? (
             <span className="flex min-w-0 items-center gap-1.5">{link}</span>
           ) : (
@@ -335,7 +341,7 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
             </button>
           )}
         </Heading>
-        {action}
+        {action && <span className={sectionTools}>{action}</span>}
       </div>
       <div id={bodyId} hidden={folded && !keep} className={indent ? sectionBody : undefined}>
         {folded ? keep : children}
@@ -348,7 +354,7 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
  * heading level (h2 on a page's own list, h3 inside a panel). */
 export function ListHeading({ id, children, className, as: Tag = 'h3', testId }: { id?: string; children: ReactNode; className?: string; as?: 'h2' | 'h3'; testId?: string }) {
   return (
-    <Tag id={id} className={clsx('truncate text-list-head font-semibold text-list-head-ink', className)} data-testid={testId}>
+    <Tag id={id} className={clsx('truncate text-list-head font-list-head text-list-head-ink', className)} data-testid={testId}>
       {children}
     </Tag>
   )

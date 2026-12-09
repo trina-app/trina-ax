@@ -12,7 +12,9 @@ import { reset, signIn } from './helpers'
 import { accountButton, navRoomRow, navRoomsList, openAccountMenu, roomRowLink, showRooms } from './nav'
 import { routeRooms, type MockRoomSpec } from './rooms-mock'
 
-test.use({ serviceWorkers: 'block' })
+// popups open with a 150ms fade and scale (index.css animate-pop-in): these checks measure and read colours right
+// after a click, so the page runs with reduced motion (no animation; docs/decisions/20261209-ui-polish-t3-chrome.md)
+test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' })
 
 const rid = (n: number) => `019a5f00-0000-7000-8000-0000000d${String(n).padStart(4, '0')}`
 const BOB = { id: 'bob', name: 'Bob' }
