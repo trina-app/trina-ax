@@ -64,8 +64,19 @@ export function levelFrom(own: ChatNotifyLevel | null | undefined, prefs: Pick<P
   if (prefs?.roomLevel === 'all') return 'all'
   return kindLevel(r)
 }
-const ownLevel = (db: Database, userId: string, chatId: string): ChatNotifyLevel | null =>
-  (db.query('SELECT level FROM chat_notify_levels WHERE chat_id = ? AND user_id = ?').get(chatId, userId) as { level: ChatNotifyLevel } | null)?.level ?? null
+/**
+ * My own level, with an older build's mute: this build keeps chat_mutes in step with 'off' (setLevel), so where they
+ * differ an older build (a rollback) muted or unmuted since. A mute row there with no 'off' here is 'off'; 'off' here
+ * with no mute row (unmuted there) is back to the default. (security review of #1321: a mute set after a rollback.)
+ */
+export function withLegacyMute(level: ChatNotifyLevel | null, muted: boolean): ChatNotifyLevel | null {
+  if (muted) return 'off'
+  return level === 'off' ? null : level
+}
+const ownLevel = (db: Database, userId: string, chatId: string): ChatNotifyLevel | null => {
+  const r = db.query('SELECT (SELECT level FROM chat_notify_levels WHERE chat_id = ?1 AND user_id = ?2) AS level, EXISTS (SELECT 1 FROM chat_mutes WHERE chat_id = ?1 AND user_id = ?2) AS muted').get(chatId, userId) as { level: ChatNotifyLevel | null; muted: number }
+  return withLegacyMute(r.level, !!r.muted)
+}
 /** My level in this chat now (own → room default → kind). */
 export function levelOf(db: Database, userId: string, r: Pick<ChatRow, 'id' | 'shared_at' | 'project_id' | 'people_shared_at'>): ChatNotifyLevel {
   return levelFrom(ownLevel(db, userId, r.id), getPreferences(db, userId), r)
@@ -161,7 +172,9 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
     // one read each for everyone (a project may have hundreds of people): who is active, their levels, their settings
     const list = JSON.stringify(ids)
     const active = new Set((db.query("SELECT id FROM users WHERE id IN (SELECT value FROM json_each(?)) AND status = 'active' AND deleted_at IS NULL").all(list) as { id: string }[]).map((r) => r.id))
-    const own = new Map((db.query('SELECT user_id, level FROM chat_notify_levels WHERE chat_id = ?').all(chat.id) as { user_id: string; level: ChatNotifyLevel }[]).map((r) => [r.user_id, r.level]))
+    const levels = new Map((db.query('SELECT user_id, level FROM chat_notify_levels WHERE chat_id = ?').all(chat.id) as { user_id: string; level: ChatNotifyLevel }[]).map((r) => [r.user_id, r.level]))
+    const muted = new Set((db.query('SELECT user_id FROM chat_mutes WHERE chat_id = ?').all(chat.id) as { user_id: string }[]).map((r) => r.user_id))
+    const own = new Map(ids.map((uid) => [uid, withLegacyMute(levels.get(uid) ?? null, muted.has(uid))] as const).filter((x): x is readonly [string, ChatNotifyLevel] => !!x[1]))
     const prefs = getPreferencesOf(db, ids.filter((id) => active.has(id)))
     // an answer: who this one answer is hidden from, worked out before the write transaction from its own branch only
     // (shared-answers.ts answerHiddenFrom), never held inside the write

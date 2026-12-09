@@ -52,7 +52,7 @@ import { TEXT, tr } from './i18n'
 import { canSeeProject } from './projects'
 import { saveTypedOnly, sourceTyped, typedAfterEdit, typedRowOf } from './typed-text'
 import { copyPeopleToFork } from './people-messages'
-import { quoteFor } from './reply-quote'
+import { quoteFor, staticFor } from './reply-quote'
 
 /** Why this chat cannot be forked by this person (a 409 or 403 with its reason), or null. */
 function refusal(rt: ChatRuntime, userId: string, r: ChatRow, projectId: string | null): { code: 'conflict' | 'forbidden'; reason: string } | null {
@@ -226,7 +226,7 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
       // mentions copied, never ringing (no notice is made for a copy)
       if (m.role === 'user' && !withheld && (m.reply_kind || m.reply_quote || (m.mentions && m.mentions !== '[]'))) {
         const q = quoteFor(db, rt.store, src.id, m, userId, (x) => view?.withheld?.(x) ?? false)
-        db.query('UPDATE messages SET reply_quote = ?, mentions = ? WHERE id = ?').run(q ? JSON.stringify({ ...q, static: true }) : null, m.mentions ?? '[]', id)
+        db.query('UPDATE messages SET reply_quote = ?, mentions = ? WHERE id = ?').run(q ? staticFor(q, ids) : null, m.mentions ?? '[]', id)
       }
       // a message of the person that was not all typed (an answer to the AI's cards, a request the server wrote): the copy
       // has no card answer and no client id, so it keeps only which words were typed (chat/typed-text.ts; re-audit
@@ -249,7 +249,7 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
       }
     }
     // what people wrote to each other up to that answer, as this person sees it (quotes static, mentions never ringing)
-    const people = copyPeopleToFork(rt, src, forkId, userId, until, L)
+    const people = copyPeopleToFork(rt, src, forkId, userId, until, L, ids)
     audit(db, { actor: userId, action: 'chat.fork', target: forkId, detail: { from: src.id, messages: msgs.length, projectId, ...(people ? { people } : {}), ...(a.shared ? {} : { own: true }) } })
   })()
 

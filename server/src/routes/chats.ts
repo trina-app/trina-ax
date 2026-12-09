@@ -275,6 +275,12 @@ function messageInChat(rt: ChatRuntime, chatId: string, id: string): MessageRow 
 }
 
 /** A used-up "block" budget of this person stops the turn before it is queued (tab 5 "사용 한도 도달"). */
+/** A guest asks Trina only while their AI is on (a send, a regenerate, an edit, a card answer that starts the next
+ * turn): refused before anything is stored. They still write to the people of a shared chat (chat/people-messages.ts). */
+function guestAiOff(ctx: AppContext, userId: string, locale: Locale): void {
+  if (isGuest(ctx.db, userId) && guestAiChoice(ctx.db, userId).mode === 'none') fail('forbidden', tr('guestAiOff', locale), { params: { reason: 'guest_ai_off' } })
+}
+
 function checkBudget(ctx: AppContext, userId: string, locale: Locale): void {
   const b = budgetBlock(ctx.db, userId, locale)
   if (b) fail('budget_exceeded', b.message, { params: b.params })
@@ -926,7 +932,7 @@ export const chatsRoutes: RouteModule = {
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
       // a guest asks Trina only while their AI is on (they still write to the people of a shared chat: people-messages.ts)
-      if (isGuest(ctx.db, auth.user.id) && guestAiChoice(ctx.db, auth.user.id).mode === 'none') fail('forbidden', tr('guestAiOff', locale), { params: { reason: 'guest_ai_off' } })
+      guestAiOff(ctx, auth.user.id, locale)
       // the message it quotes (답장: a message of this chat the sender sees now, else 404) and the people it mentions (kept
       // only for people who see the chat now, never the sender; a mention never starts anything by itself)
       const reply = checkReply(rt, chat, auth.user.id, body.replyTo, locale)
@@ -1060,6 +1066,7 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.regenerate, ({ c, params, body, auth }) => {
       const a = chatOf(rt, c, auth, params.id, 'continue')
       const chat = a.row
+      guestAiOff(ctx, auth.user.id, c.get('locale'))
       const target = messageInChat(rt, chat.id, params.messageId)
       if (target.role !== 'assistant' || !target.parent_id) fail('validation', tr('notAssistantMessage', c.get('locale')))
       const question = messageInChat(rt, chat.id, target.parent_id!)
@@ -1077,6 +1084,7 @@ export const chatsRoutes: RouteModule = {
       const chat = a.row
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
+      guestAiOff(ctx, auth.user.id, c.get('locale'))
       const target = messageInChat(rt, chat.id, params.messageId)
       if (target.role !== 'user') fail('validation', tr('notUserMessage', c.get('locale')))
       if (a.shared && target.author_id !== auth.user.id) fail('forbidden', tr('sharedChatOwnMessages', c.get('locale')), { params: { reason: 'shared_chat_own_messages' } })
@@ -1204,6 +1212,8 @@ export const chatsRoutes: RouteModule = {
       if (later && later.request.kind !== body.kind) fail('conflict', tr('requestClosed', c.get('locale')))
       // a card for one desktop window (a browser site) is answered from that window only, as when it waited in its call
       if (later?.window && windowOf(c, rt.hub, auth) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
+      // (an answer that starts the next turn: refused before it is stored while a guest's AI is off, as a send is)
+      if (later) guestAiOff(ctx, auth.user.id, c.get('locale'))
       if (later) return answerLater(c, auth, params.id, body.requestId, later, value, body.kind === 'ask_user' ? { ...(body.prefill !== undefined ? { prefill: body.prefill } : {}), ...(body.notTyped ? { notTyped: true as const } : {}) } : {})
       const open = exec?.openRequest(body.requestId)
       const done = exec ? exec.answer(body.requestId, body.kind, value) : 'closed'

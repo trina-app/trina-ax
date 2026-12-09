@@ -31,7 +31,7 @@ import { getChatRuntime, type ChatRuntime } from './runtime'
 import { Audiences, chatFor, isProjectSharedRow, labelName, messageView, type ChatAccess } from './shared'
 import { isSharedRow } from './chat-audience'
 import { decodeCursor, encodeCursor, type ChatRow, type MessageView } from './store'
-import { mayQuote, quoteFor, quotePromptLine, type ReplyCols } from './reply-quote'
+import { mayQuote, quoteFor, quotePromptLine, staticFor, type ReplyCols } from './reply-quote'
 import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
@@ -58,11 +58,17 @@ export const peopleRow = (db: Database, id: string): PeopleRow | null => db.quer
 /** May `userId` delete other people's messages in this chat (the thread rule): its creator; in a project chat an
  * editor of its project too. */
 export function moderates(rt: ChatRuntime, row: ChatRow, userId: string): boolean {
-  if (row.user_id === userId) return true
-  if (!isProjectSharedRow(row)) return false
-  const p = rt.store.projectRow(row.project_id!)
-  const me = loadPrincipal(rt.db, userId)
-  return !!p && !!me && mayEditProject(rt.files, me, p)
+  return moderatorCheck(rt, row)(userId)
+}
+/** moderates() for many people of one chat: the project read once. */
+function moderatorCheck(rt: ChatRuntime, row: ChatRow): (userId: string) => boolean {
+  const p = isProjectSharedRow(row) ? rt.store.projectRow(row.project_id!) : null
+  return (userId) => {
+    if (row.user_id === userId) return true
+    if (!p) return false
+    const me = loadPrincipal(rt.db, userId)
+    return !!me && mayEditProject(rt.files, me, p)
+  }
 }
 
 /** The gate for a write: chatFor 'continue' (not in the trash, not while safe operations are on or for a confidential
@@ -180,12 +186,14 @@ function fanOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, change: 'created' |
   const aud = new Audiences(rt.db, rt.files)
   let ids = aud.ofChat(row)
   if (!ids.length) ids = [row.user_id]
-  const writableFor = new Map<string, boolean>()
+  // per person: whether they may still change it (chatFor), moderate it, and their hidden-answer check for a quote (only
+  // when it quotes an answer); the project read once. (chatFor per person stays: the plan's follow-up "fanOut at
+  // project size", security review of #1321)
+  const moderator = moderatorCheck(rt, row)
   for (const uid of ids) {
     let msg: PeopleMessage
     try {
-      if (!writableFor.has(uid)) writableFor.set(uid, writableNow(rt, uid, row))
-      msg = peopleOut(rt, row, r, uid, { moderator: moderates(rt, row, uid), locale: rt.userLocale(uid), writable: writableFor.get(uid)! })
+      msg = peopleOut(rt, row, r, uid, { moderator: moderator(uid), locale: rt.userLocale(uid), writable: writableNow(rt, uid, row) })
     } catch (e) { rt.log.warn('people message event skipped', { err: e }); continue }
     const notice = notices?.get(uid)
     rt.hub.publish(uid, { type: 'chat.people', data: { chatId: row.id, change, message: msg, ...(notice ? { notice } : {}) } })
@@ -355,14 +363,17 @@ export function othersWrotePeople(db: Database, chatId: string, userId: string):
  * as `userId` sees them: their words and authors, quotes made static as the person sees them now (a hidden answer as
  * withheld), mentions kept but never ringing (no notice is made), deleted ones left out. In the fork's transaction.
  */
-export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, userId: string, until: string, locale: Locale): number {
+export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, userId: string, until: string, locale: Locale, ids?: Map<string, string>): number {
   const rows = rt.db.query(`SELECT ${PEOPLE_COLS} FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL AND created_at <= ? ORDER BY created_at, id`).all(src.id, until) as PeopleRow[]
   if (!rows.length) return 0
   const withheld = lazyWithheld(rt, src, userId, locale)
   const ins = rt.db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,NULL,NULL,?,NULL,1,?,?,NULL)`)
+  // (each copy's id first, so a quote of an earlier people message names its copy here)
+  const all = new Map(ids)
+  for (const r of rows) all.set(r.id, newId())
   for (const r of rows) {
     const q = quoteFor(rt.db, rt.store, src.id, r, userId, withheld)
-    ins.run(newId(), forkId, r.author_id, r.content, r.mentions, q ? JSON.stringify({ ...q, static: true }) : null, r.created_at, r.edited_at)
+    ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at)
   }
   return rows.length
 }

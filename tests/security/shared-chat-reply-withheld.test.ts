@@ -122,3 +122,35 @@ test('a deleted original reads "deleted" for everyone', async () => {
     expect(JSON.stringify(got)).not.toContain('DELETED-ORIGINAL')
   }
 })
+
+test('a fork\'s frozen quote of an answer hidden from someone it is shared with: "hidden" for them, never the text', async () => {
+  // alice's answer H read an HR file only she may read (its record: only alice saw it); she quotes it in a question to
+  // Trina, continues the chat in a fork of her own (the quote frozen as she saw it) and shares the fork with carol
+  const HR = 'HR-SALARY-CANARY-5521'
+  const hAns = await ask('alice', `salaries\n${fake({ say: 'the salaries' })}`)
+  const hId = hAns.started.assistantMessage.id
+  db().query('UPDATE messages SET content = ? WHERE id = ?').run(`Salaries: ${HR}.`, hId)
+  setAnswerReads(db(), chatId, hId, [{ c: ['alice'], s: [], x: 1 }])
+  const q = await ask('alice', `explain the first line\n${fake({ say: 'explained' })}`, { kind: 'message', id: hId })
+  const fork = await h.api('alice').call(API.forkChat, { params: { id: chatId }, body: {} })
+  // alice, who made the fork, sees her frozen quote with its text
+  const mine = (await h.api('alice').call(API.listMessages, { params: { id: fork.id }, query: {} })).items
+  const myQuote = mine.find((m) => m.role === 'user' && m.content.startsWith('explain the first line'))!
+  expect(myQuote.replyTo).toMatchObject({ ai: true, static: true })
+  expect(myQuote.replyTo!.text).toContain(HR)
+  expect(myQuote.replyTo!.id).not.toBe(hId) // (the fork's copy of H, not the source's)
+  void q
+  const subjects = [{ subjectType: 'user' as const, subjectId: 'carol' }]
+  let r = await h.api('alice').call(API.putChatAudience, { params: { id: fork.id }, body: { subjects } })
+  if (r.status === 'confirm') r = await h.api('alice').call(API.putChatAudience, { params: { id: fork.id }, body: { subjects, confirmKey: r.confirmKey } })
+  expect(r.status).toBe('saved')
+  const hers = await h.api('carol').call(API.listMessages, { params: { id: fork.id }, query: {} })
+  const quote = hers.items.find((m) => m.id === myQuote.id)!.replyTo!
+  expect(quote).toMatchObject({ kind: 'message', ai: true, withheld: true, text: '', static: true })
+  expect(JSON.stringify(hers)).not.toContain(HR)
+  // a frozen quote naming an answer this fork does not hold (another branch): hidden from carol too (fails closed)
+  db().query('UPDATE messages SET reply_quote = json_set(reply_quote, \'$.id\', ?) WHERE id = ?').run(hId, myQuote.id)
+  const again = await h.api('carol').call(API.listMessages, { params: { id: fork.id }, query: {} })
+  expect(again.items.find((m) => m.id === myQuote.id)!.replyTo).toMatchObject({ withheld: true, text: '' })
+  expect(JSON.stringify(again)).not.toContain(HR)
+})
