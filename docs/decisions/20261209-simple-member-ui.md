@@ -14,10 +14,10 @@
   avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
   rooms are shown. Activity becomes a **bell** in the top bar with every notice it has today, filters 전체 · 나를 부른 것
   and an 안 읽음 switch.
-- **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only as far as the admin lets
-  members choose; the Auto switch only in the picker's footer and only when the team's `autoMode` is `allowed` (each
-  person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there (or in Settings ›
-  More › Allowances when the picker is hidden). The folder chip stays as it is on the desktop app; there is no
+- **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
+  AI engines "팀원이 엔진 고르기 허용" lets pick (effort follows the same rule); the Auto switch in the picker's footer and only when the team's `autoMode` is `allowed` (each
+  person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there; without the picker a small
+  **자동** tag in the box shows while Auto is on and opens the same switch. The folder chip stays as it is on the desktop app; there is no
   "developer mode".
 - **Rule, Settings:** Profile, Security, Notifications, Connectors (Google first, the rest behind "More services"),
   Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded "More"
@@ -34,8 +34,8 @@
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
   allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
-  the Everyone room, and the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and
-  names). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
+  the Everyone room, the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and
+  names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
   phone back-parent is More. A guest always sees their own place.
 - **Rule, one team setting:** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2

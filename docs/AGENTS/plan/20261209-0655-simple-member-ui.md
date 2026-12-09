@@ -39,18 +39,19 @@ Why this shape (short, from the owner's research):
 - Settings: 14 sections (`web/src/pages/settingsTabs.ts:35-53`). AI providers shows only while the member may have
   their own AI accounts or still has one (`settingsTabs.ts:54-59`).
 - Composer: AttachMenu (`chat/Composer.tsx:469`), VoiceBar (`composer/ComposerShell.tsx:155`), ModelPicker with effort
-  (`chat/Composer.tsx:490`; after #1291 also the engine's Auto switch in its footer), AutoModePill
-  (`chat/Composer.tsx:456`), FolderChip (desktop app only, `pages/Chat.tsx:909`), WhoSees
+  (`chat/Composer.tsx:490`; the server engine's Auto switch is already in its footer on dev, `Composer.tsx:458-460`),
+  AutoModePill (`chat/Composer.tsx:456`; a pill in the row only when there is no picker, `:461-462`), FolderChip (desktop app only, `pages/Chat.tsx:909`), WhoSees
   (`chat/NewChatComposer.tsx:98`), skills by "/".
 - Answer threads: `chat/ChatThreadPanel.tsx` (opened at `pages/Chat.tsx:1051`), `server/src/chat/threads.ts` (one gate
-  `threadAccess`, `:88-104`; shared chats only, `:92-96`; hidden answers `rootHidden`, `:71`), migrations 408/409/412/417.
+  `threadAccess`, `:88-104`; shared chats only, `:92-96`; hidden answers `rootHidden`, `:71`), migrations 408, 409 and 417 (412 is the chats' `others_words` column, not a thread table).
   No file comments exist (no table, no route).
 - Room entry points outside the Chats place: send to room (`pages/Chat.tsx:916`, `chat/Messages.tsx:1019`), the ✦ side
   chat (`pages/Room.tsx:812`), the share sheet's conversation list (`components/ShareInSheet.tsx:4-8`), the AI's room
   tools (`rooms`, `room_read`, `room_file`: `server/src/chat/room-tools.ts:73`; `post_to_room`:
   `server/src/chat/post-to-room.ts:111`), MemberWelcome's "You're in {rooms}" and "Say hi to the team"
   (`onboarding/MemberWelcome.tsx:8,24-25,86`), Admin › Members' "Ask everyone to set up Chrome" draft in the Everyone
-  room (`web/src/lib/chromeAsk.ts:1-4`).
+  room (`web/src/lib/chromeAsk.ts:1-4`), PersonCard's Message action that opens a DM (`components/PersonCard.tsx:122`),
+  ⌘K's rooms type and its new-DM people picker (`components/SearchDialog.tsx:108-112,122-123`).
 - Other member screens in the cut list: Scheduled (`App.tsx:477`), Skills (`App.tsx:474`), Sent files (`App.tsx:473`,
   `SearchDialog.tsx:685`), ⌘K tabs incl. Scheduled and MCP (`SearchDialog.tsx:120`), Away (`nav/AccountMenu.tsx:65-81`,
   `components/Presence.tsx`), history sections and filters (`nav/HistorySections.tsx`, `nav/HistoryList.tsx:311`), the
@@ -112,13 +113,17 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
    stays a tab until Phase 2. More and Settings in the avatar menu (`MeButton.tsx`). Back-parents
    (`lib/screens.ts:99,109`): with `hidden`, a room's parent is `/more` (not `/rooms`).
 5. More: a list page `/more` (computer: the panel beside the rail; phone: a page under the avatar menu) with the rows
-   of Scope, each a link to a page that exists today.
+   of Scope, each a link to a page that exists today. Continue from Claude Code leaves Home here, in 1a, since it moves
+   into More (`Home.tsx:243`).
 6. Room entry points with `hidden`: no "send to room" in an answer's menu or after a send (`pages/Chat.tsx:916`,
    `chat/Messages.tsx:1019`); no ✦ side chat entry; the share sheet lists "Ask Trina" and the person's chats, no rooms or
    DMs (`ShareInSheet.tsx`); MemberWelcome drops "You're in {rooms}" and the "Say hi" row (its required count is then
    tools + asked, `MemberWelcome.tsx:86`); Admin › Members' Chrome how-to becomes **Copy message** (the same text to the
    clipboard with a toast "Paste it where your team reads messages") instead of a draft in the Everyone room
-   (`lib/chromeAsk.ts`); room apps leave Admin's menus; a project page shows no room tab (the room keeps existing).
+   (`lib/chromeAsk.ts`); room apps leave Admin's menus; a project page shows no room tab (the room keeps existing); PersonCard has no
+   Message action (`PersonCard.tsx:122`; an existing DM still opens from More › Chat rooms); ⌘K has no rooms type,
+   its people rows open the person's card instead of the new-DM picker (`SearchDialog.tsx:108-112,122-123`), and its
+   Scheduled tab goes (Scheduled is in More).
 7. Old addresses keep their routes (`App.tsx:445-455`): `/rooms`, `/rooms/:id`, its threads, `/activity`, `/f/:id`.
 8. Guests unchanged: a guest's one place is their room or project (`components/GuestView.tsx:151-168`); `teamChat`
    never applies to a guest.
@@ -126,21 +131,23 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
 
 ### Phase 1b: composer, Settings, removals
 
-Revertible alone. Server change: only the weekly suggestion (step 4); the rest is web.
+Revertible alone, and it never relies on More: everything that moves into More (Scheduled, Skills, Continue from
+   Claude Code, ⌘K's Scheduled tab) is done in 1a, so reverting 1a alone leaves 1b with nothing stranded, and reverting
+   1b alone leaves 1a whole. Server change: only the weekly suggestion (step 4); the rest is web.
 
-1. Composer (after #1291): the AutoModePill leaves the box; the engine's Auto switch stays in the picker's footer,
-   shown only when the team's `autoMode` is `allowed` or `default` (see "Settings that must not be lost").
-   ModelPicker: engines and models only when the admin lets members pick (Admin › Team settings › AI, "who picks the
-   engine"), the 3 effort levels (Low · Medium · High) only when the admin lets members choose; otherwise the picker is
-   not shown. FolderChip unchanged (desktop app only). WhoSees, attach, mic and "/" stay.
+1. Composer: the Auto switch stays in the picker's footer (already so on dev, `Composer.tsx:458-460`), shown only
+   when the team's `autoMode` is `allowed` or `default` (see "Settings that must not be lost"). The picker (engine,
+   model and the 3 effort levels Low · Medium · High) shows only to a member whom Admin › AI engines "팀원이 엔진 고르기
+   허용" lets pick (`server/src/admin/engine-choice.ts:1-3`); effort follows the same rule (`engine-choice.ts:34`),
+   there is no separate effort permission. Without the picker, the pill in the row (`Composer.tsx:461-462`) becomes a
+   small **자동** tag, shown only while Auto is on for the person: it opens the same switch, so Auto is never on unseen. FolderChip unchanged (desktop app only). WhoSees, attach, mic and "/" stay.
 2. Settings (`pages/settingsTabs.ts:59`): main list Profile, Security, Notifications, Connectors, Memory, Usage, Apps,
    About, and AI providers under today's rule (`withCredentials`). Folded "More": Export, Allowances, Browser, AI apps
    (Trina AX MCP). Dev env sites leave members' Settings (Admin › `DevEnvTeam.tsx`). Connectors: Google first, the
    rest behind "More services".
 3. Remove from the screen: Away in `AccountMenu.tsx` and the presence dots (`Presence.tsx` callers); `HistorySections`
    and the history filter (`panels/TrinaList.tsx:146`, `phone/TrinaDrawer.tsx:139`, `nav/HistoryList.tsx:311`: a flat
-   pinned + by-date list); `/sent-files` → redirect to `/files`; `SEARCH_TABS` without `scheduled` and `mcp`;
-   `ClaudeSessionsHome` off Home (`Home.tsx:243`, it is in More).
+   pinned + by-date list); `/sent-files` → redirect to `/files`; `SEARCH_TABS` without `mcp` (AI apps are in Settings › More, also 1b).
 4. **Server:** `server/src/onboarding/suggestions.ts` stops picking the "every week at this time?" suggestion; its
    branch in `ResultSuggestion.tsx` goes. The "make it a team skill" offer for admins stays.
 5. Files: project folders inside Team folders (`panels/FilesPanel.tsx:39,168`, `pages/Files.tsx`).
@@ -180,9 +187,10 @@ Revertible alone. Server change: only the weekly suggestion (step 4); the rest i
    route `ft/:threadId` asks the server for the thread (through `fileThreadAccess`) and opens the file's view with it.
 4. **@트리나**: see "The thread turn" below. The mention picker's AI entry is always **first**, and its name comes from
    i18n per language (@트리나 in Korean, @Trina in English, the AI's name in the other four), like `aiName`
-   (`web/src/lib/tabs.ts`). A **guest** gets it only when their AI is on: the guest's own AI choice `guestAi`
-   (`none | team | own`, `shared/src/api/common.ts:100-104`), set on the guest's invite and changed by an owner or admin
-   in Admin › Guests; with `none` the picker leaves Trina out and shows one line: "AI isn't turned on for you. Ask an
+   (`web/src/lib/tabs.ts`). A **guest** gets it only when their AI is on: the guest's own AI choice
+   `GuestAiChoice` (`mode`: `none | team | own`, `shared/src/api/common.ts:94-98`), stored as `GuestDetail.ai`
+   (`common.ts:119`), set on the guest's invite and changed by an owner or admin in Admin › Guests; the web reads it
+   with `useGuestAiOff` (`components/GuestView.tsx:41`); with `none` the picker leaves Trina out and shows one line: "AI isn't turned on for you. Ask an
    admin." (the server refuses the turn either way). A failed @트리나 turn shows **Retry** only to the person who asked,
    because it runs on their account and access; the others see "트리나가 답하지 못했어요".
 5. **해결하기 / 해결됨 (Resolve).** Anyone who may post resolves a thread. Resolving starts **no AI turn**: the
@@ -191,9 +199,12 @@ Revertible alone. Server change: only the weekly suggestion (step 4); the rest i
    access, to propose the line; the person edits it before saving. A resolved thread
    folds to that line under the answer or on the file ("해결됨 · Mina: 대표 직인으로"); Reopen brings it back.
    `answer_comments` returns the line too.
-6. Copy under the box: "Everyone who can open this file sees comments." / "Everyone in this chat sees comments."
-7. `docs/ASKS.md`: the thread turn's cards (they are the chat's cards, shown in the thread to the asker).
-8. `changes/simple-member-ui-comments.md`.
+6. **Notices for a file's comments:** the file's owner follows its threads (a row in the bell and an unread dot), and,
+   as for answer threads ([20261122-project-chat-notices-threads-mention-only](../../decisions/20261122-project-chat-notices-threads-mention-only.md)),
+   a push, a desktop notice or a sound only on a mention. The same holds for everyone else who follows a thread.
+7. Copy under the box: "Everyone who can open this file sees comments." / "Everyone in this chat sees comments."
+8. `docs/ASKS.md`: the thread turn's cards (they are the chat's cards, shown in the thread to the asker).
+9. `changes/simple-member-ui-comments.md`.
 
 ### Phase 4: the project page: 아직 안 끝난 댓글 and 어디까지 됐는지 물어보기
 
@@ -230,38 +241,61 @@ access read. Its project is the source chat's project (answer) or the file's pro
 
 - (a) **Hidden answers.** The context (the source chat up to the answer, the answer itself) leaves out every answer that
   `rootHidden` (`threads.ts:71`) hides from **any** current reader of the thread, not only from the asker.
-- (b) **Shared reads.** The turn's audience is the thread's audience: for an answer thread, the source chat's people now
-  (`chat/shared.ts`); for a file thread, everyone who can open the file now, **guests included**. Every tool read goes
-  through `TurnExec.confirmSharedRead` (`server/src/chat/turn.ts:5350`) against that audience, so a place some of them
-  cannot open asks the asker first. The asker's Always allow and auto mode never skip that card, and a thread turn
+- (b) **Shared reads, a third audience kind.** As written today the card would never fire: `sharedReadRefusal` returns
+  at once when `this.shared` is null (`turn.ts:5395-5396`), `this.shared` knows only `project` and `people`
+  (`turn.ts:707`, set in the constructor `:1000-1003`, read by `sharedAudience()` `:4868-4874`), and `isSharedRow` needs
+  `shared_at` or `people_shared_at` (`chat-audience.ts:28`), which the hidden chat has not. So:
+  - `TurnExec.shared` gains `{ kind: 'thread'; thread: ThreadTurnRow }`. The constructor checks `thread_turn_chats`
+    **first** (before `isPeopleRow`/`isSharedRow`) and sets it for the hidden chat. Every gate keyed on `this.shared`
+    (SHARED_TOOLS, no browser, no dev environment, no memories, the instructions' allowlist, the read gate) then applies.
+  - `sharedAudience()` gets a `thread` branch: an answer thread's readers (the source chat's audience through the
+    source chat's own `project`/`people` rule, less anyone `rootHidden` hides the answer from); a file thread's readers
+    (every active account and guest whose rules give read on the file's path now, the same check as
+    `fileThreadAccess`). `sharedReadRefusal` then works unchanged on that list, so `confirmSharedRead`
+    (`turn.ts:5350`) fires for any place some of them cannot open.
+  - The 19 `this.shared.kind` branches in `turn.ts` treat `thread` like `people` where they pick a search place or a
+    save target (no project folder to scope to; a save goes to the asker's own place behind the save card), and
+    `LiveAnswer` is **not** made for it (rule e).
+  - Security test that proves the card shows: `tests/security/thread-turn-shared-read.test.ts`: a file thread whose
+    reader set includes a guest; the asker's @트리나 asks to read a file the guest cannot open; the turn must stop at the
+    shared-read card, with Always allow on and with auto mode on; a no leaves nothing of it in the thread. The asker's Always allow and auto mode never skip that card, and a thread turn
   follows `AUTO_IN_SHARED_CHATS = false` (`server/src/chat/terminal-auto.ts:40`): no auto mode in a thread turn.
 - (c) **Prompt injection.** People's words (comments, the source chat's other people) go in the "other people's words"
   data block with tags neutralized (`neutralizeTags`, as `answer-comments.ts`), never as instructions. Named test
   `tests/security/thread-turn-comment-injection.test.ts`: a guest's comment tells Trina to read a file only the asker
   can open and post it into the thread; the asker's @트리나 turn must hit the shared-read card (b), and with no yes
   nothing of that file reaches the thread; with auto mode on, the same.
-- (d) **Later viewers.** Trina's replies store their read sources like an answer (`message_sources`-style, on the
-  reply). A person who joins later sees a Trina reply only when they may read every source of it, as hidden answers
-  work (`chat/shared-answers.ts`); otherwise one line "Trina's reply uses files you can't open". People's replies are
-  unchanged (who sees the thread sees them).
-- (e) **Streaming.** The thread shows the reply only when the turn ends. While it runs, everyone sees "트리나가 답하는
-  중"; while a card waits, the asker sees the card and the others "트리나가 <name>님을 기다려요". No tool result and no
+- (d) **Later viewers.** The hidden-answer check is `shared_answer_reads` (`chat/shared-answers.ts:1-30`), not
+  `message_sources` (that table is the answer's citations). A Trina reply keeps the same record in a column
+  `reads` on the reply, in `shared_answer_reads.reads`' format (groups c, s, k), written by the same code, and is
+  judged by the same function as an answer after the cutover: a person who sees the thread later sees the reply (the
+  card told the asker that what it reads stays for everyone who sees the thread, later people included), except a reply
+  built on a connected service's result (k), which is hidden from anyone who may not use that connection, with one
+  line in its place. People's replies are unchanged.
+- (e) **Streaming.** The thread shows the reply only when the turn ends. While it runs, everyone sees "트리나가 답을
+  만드는 중이에요 · 서연님 부탁" (the asker's name); while a card waits, the asker sees the card and the others
+  "서연님이 확인 중이에요". No tool result and no
   partial text reaches the thread before the card is answered.
 - (f) **One at a time.** One thread turn per thread at a time. A second @트리나 is saved as a reply and its turn
   **queued** (first in, first out, at most 3 waiting; a 4th is refused with "트리나가 아직 답하는 중이에요"); a queued
-  turn re-reads the thread when it starts.
+  turn re-reads the thread when it starts. Queued turns are rows of a table `thread_turn_queue (id, root_kind, root_id,
+  reply_id, user_id, created_at)` in the same migration, so they **survive a restart**: at start the server runs the
+  oldest row of each thread; a turn that was running when the server stopped ends as interrupted, and its asker gets
+  Retry. When a row's turn is due, its asker is checked again (`threadAccess` / `fileThreadAccess`, an active
+  account): an asker who left the team, or to whom the item is now hidden, has the row dropped without a turn, an audit
+  row `chat.thread_turn_dropped`, and the others see "요청이 취소됐어요" in place of the waiting line; the next row runs.
 
 ## Settings that must not be lost (Phase 1b)
 
-- **Members picking an engine or model:** when the admin allows it, the choice stays inside the picker (only the AutoModePill
-  leaves the box); when not, the picker is not shown and nothing changes in the stored choices.
+- **Members picking an engine or model:** when Admin › AI engines "팀원이 엔진 고르기 허용" lets them, the choice stays
+  inside the picker (effort with it); when not, the picker is not shown and nothing changes in the stored choices.
 - **Members' own AI accounts:** when Admin allows them, Settings › AI providers stays in the member's main list (today's
   `withCredentials` rule, `settingsTabs.ts:54-59`); a member who still has one sees it either way.
 - **Auto mode:** the team value stays in Admin (`autoMode` `off | allowed | default`, `entities.ts:1349-1352`).
-  `allowed`: each person may turn it on with the Auto switch in the picker's footer (after #1291); it starts off.
+  `allowed`: each person may turn it on with the Auto switch in the picker's footer (on dev today); it starts off.
   `default`: it starts on for everyone who did not choose. A person whose `users.auto_mode` is already 1
-  (migration 461) sees the footer switch on and turns it off there; with the picker hidden, Settings › More ›
-  Allowances shows the same switch. `off`: no switch, and `users.auto_mode` is ignored (as today).
+  (migration 461) sees the footer switch on and turns it off there; with the picker hidden they see the **자동** tag in
+  the composer, which opens the same switch (and Settings › More › Allowances has it too). `off`: no switch, and `users.auto_mode` is ignored (as today).
 
 ## Data and migrations
 
@@ -269,13 +303,13 @@ access read. Its project is the source chat's project (answer) or the file's pro
 - Phase 3: one additive migration, reader 1, in B's range. Dev's highest is 482 and open #1291 takes **483**, so this is
   **`484_b_comments.sql`** unless another PR took it by then (`bun run check:prepush` warns):
   - `chat_thread_replies.ai_turn_id TEXT` (NULL: a person; set: Trina's reply, `author_id` NULL) and
-    `chat_thread_replies.sources TEXT` (Trina's read sources, rule d).
+    `chat_thread_replies.reads TEXT` (rule d, `shared_answer_reads.reads`' format).
   - `chat_thread_state (root_id PK → messages ON DELETE CASCADE, resolved_at, resolved_by, outcome)`.
   - `file_threads (id, path, ino, dev, created_by, created_at, resolved_at, resolved_by, outcome)`,
-    `file_thread_replies` (with `ai_turn_id`, `sources`, `mentions`), `file_thread_follows`, `file_thread_notices`,
+    `file_thread_replies` (with `ai_turn_id`, `reads`, `mentions`), `file_thread_follows`, `file_thread_notices`,
     `file_thread_push_deliveries`, in the shape of `chat_thread_*` (408, 417); separate because
     `chat_thread_replies.root_id` references `messages` and `chat_id` is NOT NULL (`408_b_chat_answer_threads.sql:18-25`).
-  - `thread_turn_chats` (above).
+  - `thread_turn_chats` and `thread_turn_queue` (above).
 
 ## docs/CONNECTIONS.md rows that change
 
@@ -327,7 +361,7 @@ Other risks:
 - **Six app languages** (en source, ko, ja, zh, es, id with "Anda"; `web/src/i18n/`): every new string through i18n;
   `bun run check:i18n`.
 - **Phone and desktop:** the phone app and the desktop apps (Mac, Windows, Linux) load the server's web app, so they
-  change with the server; the phone app's only change is accepting `/ft/<id>` (it already accepts id-only paths). The
+  change with the server; the phone app needs no change at all (`/ft/<id>` is an id-only path it already accepts). The
   desktop's FolderChip and Continue from Claude Code show the same on all three.
 
 ## Tests
@@ -340,18 +374,20 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 - 1a: unit: the one-time `teamChat` default (2 people in a group/channel/DM in 30 days → shown; 1 person, only "Say hi",
   only system/app/AI posts, or only project rooms → hidden; stored once); `RAIL_ITEMS`/tabs per `teamChat`; which item
   is lit for `/rooms/:id`; back-parents; room tools offered per `teamChat`; e2e: a member's rail and tabs, More, the
-  share sheet, MemberWelcome, Admin › Members' Copy message; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
+  share sheet, MemberWelcome, Admin › Members' Copy message, PersonCard without Message, ⌘K without rooms type and
+  Scheduled tab, Continue from Claude Code in More; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
   guest lands in their room.
 - 1b: unit: `settingsTabs` (main, More, a member with an own AI account, guests); the picker per admin rule; the Auto
-  switch per `autoMode` and `users.auto_mode`; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
-  redirect, ⌘K tabs.
+  switch per `autoMode` and `users.auto_mode`; the **자동** tag shows when the picker is hidden and Auto is on; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
+  redirect, ⌘K without the MCP tab; reverting 1a alone (1b kept) leaves no page unreachable.
 - 2: unit: the bell lists every notice table the Inbox reads; e2e: a mention, a comment, a scheduled result, a file
   request and a broken connector each show, open the right place and mark read; inline reply posts once.
 - 3: unit: `fileThreadAccess` (no access → 404; moved file keeps its thread; trash → read-only), `/ft/<id>` push path
   passes `notificationPath` and opens the file; resolve/reopen with and without 트리나에게 부탁; the thread turn's
-  hidden chat (usage, audit, taint); rules (a), (d), (e), (f); the picker's AI entry first and named per language;
-  Retry only for the asker; a guest with `guestAi = none` gets no AI entry, the one line, and a refused turn; security: `tests/security/thread-turn-comment-injection.test.ts`
-  and a file thread whose guest cannot open what the asker reads (b); e2e: comment on an answer and a file, @person
+  hidden chat (usage, audit, taint); the `thread` audience kind; rules (a), (d), (e), (f) incl. the queue across a
+  restart and a dropped asker; the picker's AI entry first and named per language;
+  Retry only for the asker; a guest whose `GuestDetail.ai.mode` is `none` gets no AI entry, the one line, and a refused turn; security: `tests/security/thread-turn-comment-injection.test.ts`
+  (c) and `tests/security/thread-turn-shared-read.test.ts` (b); e2e: comment on an answer and a file, @person
   notice → item with thread open, @트리나 answers with a card for the asker only, resolve folds to the outcome line.
 - 4: unit: the open-discussions route returns only threads the person sees; e2e: 나를 부른 것 chip; 어디까지 됐는지
   물어보기 opens a private chat whose answer cites only items the person can open.
@@ -363,8 +399,9 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
    "hidden"; the admin can switch it.
 2. **Who sees a file's comments.** Recommendation: everyone who can open the file now, guests included (like Google
    Docs), with the one line under the box saying so; no separate comment permission.
-3. **Trina's replies for people who join later.** Recommendation: they see a Trina reply only if they can open every
-   file it read (as hidden answers work today); otherwise one line says it uses files they can't open.
+3. **Trina's replies for people who join later.** Recommendation: the same rule as answers today: they see it (the card
+   told the asker so), except a reply built on a connected service's result, hidden from anyone who may not use that
+   connection.
 
 ## Result
 

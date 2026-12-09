@@ -16,25 +16,30 @@
   an answer's comments: who sees the chat and the answer now (`threadAccess`, unchanged). Who sees a file's comments:
   who can open the file now, guests included (`fileThreadAccess`). Everyone else gets the 404 of a missing thread. A
   file's thread follows the file through moves and renames, is read-only in the trash and goes with the purged file.
+- **Rule, notices:** a file's owner follows its threads; like answer threads, a push, desktop notice or sound only on a
+  mention.
 - **Rule, @person:** the mention list is the people who see the item now; the notice opens the item with the thread
   open; the bell's row can reply inline on a computer. A file thread's push path is id-only, `/ft/<threadId>` (a push
   path holds plain id segments only, `mobile/src/protocol.ts:356-357`).
 - **Rule, @트리나 (where it runs):** a reply that mentions 트리나 is saved as the person's reply, then a thread turn runs
   **as that person** (their engine, access, usage, audit) in a hidden chat per thread and asker, marked by its own
-  table like the server's internal chats, made with `others_words` and `session_tainted` set. Trina reads the item, its
+  table like the server's internal chats, made with `others_words` and `session_tainted` set. The turn's shared state
+  gets a third kind, `thread`, whose audience is the thread's readers (a file thread: the file's readers, guests
+  included), so every gate of a shared chat, the shared-read card first, applies there. Trina reads the item, its
   source chat up to that answer, the thread and the project's files, and writes one reply into the thread.
 - **Rule, @트리나 (security):** (a) the context leaves out every answer hidden from any current reader of the thread;
-  (b) every read goes through the shared-read card (`confirmSharedRead`) against the thread's audience (a file thread's
-  audience is everyone who can open the file, guests included); the asker's Always allow and auto mode never skip it,
+  (b) every read goes through the shared-read card (`confirmSharedRead`) against that `thread` audience (security test
+  `thread-turn-shared-read`); the asker's Always allow and auto mode never skip it,
   and no thread turn runs in auto mode (`AUTO_IN_SHARED_CHATS = false`); (c) people's words reach Trina in the "other
-  people's words" data block, never as instructions (security test `thread-turn-comment-injection`); (d) a person who
-  can see the thread later sees a Trina reply only if they may read every source it read, else one line that it uses
-  files they can't open; (e) the reply shows in the thread only when the turn ends; while a card waits, only the asker
-  sees it, the others see that Trina waits for them; (f) one thread turn per thread at a time, later ones queued (at
-  most 3 waiting).
+  people's words" data block, never as instructions (security test `thread-turn-comment-injection`); (d) a Trina reply keeps the hidden-answer record of
+  `shared_answer_reads` and is judged as an answer: people who see the thread later see it, except a reply built on a
+  connected service's result, hidden from anyone who may not use that connection; (e) the reply shows in the thread only
+  when the turn ends; while it runs everyone sees "트리나가 답을 만드는 중이에요 · 서연님 부탁", while a card waits only the
+  asker sees it and the others see "서연님이 확인 중이에요"; (f) one thread turn per thread at a time, later ones queued in a
+  table (at most 3 waiting), kept across a restart; a queued asker who left or can no longer see the item is dropped.
   The picker's AI entry is always first, named per language from i18n (@트리나, @Trina). Only the asker can retry a
-  failed turn (it runs on their account). A guest gets the entry only when their own AI choice (`guestAi`, set on the
-  invite, changed in Admin › Guests) is not `none`; otherwise the picker leaves Trina out and says why in one line.
+  failed turn (it runs on their account). A guest gets the entry only when their own AI choice (`GuestAiChoice`, stored as
+  `GuestDetail.ai`, set on the invite, changed in Admin › Guests) is not `none`; otherwise the picker leaves Trina out and says why in one line.
   Off (트리나 is not in the mention list): a confidential chat, safe ops, a guest whose AI is off, a person with no AI,
   a scheduled run; never for a sub-agent.
 - **Rule, 해결하기 / 해결됨:** anyone who may post resolves a thread. It starts no AI turn: the 결론 한 줄 (outcome line)
@@ -44,8 +49,8 @@
 - **Rule, the project page:** 아직 안 끝난 댓글 (unresolved threads the person sees on the project's chats and files, a
   나를 부른 것 chip) and 어디까지 됐는지 물어보기, which opens a private Trina chat that reads them. No summary without a press.
 - **Data:** one additive migration (reader 1) in B's range after #1291's 483: `chat_thread_replies.ai_turn_id` and
-  `sources`, `chat_thread_state` (resolve), `file_thread_*` tables in the shape of `chat_thread_*` (separate, because
-  `chat_thread_replies.root_id` references `messages`), `thread_turn_chats`.
+  `reads`, `chat_thread_state` (resolve), `file_thread_*` tables in the shape of `chat_thread_*` (separate, because
+  `chat_thread_replies.root_id` references `messages`), `thread_turn_chats`, `thread_turn_queue`.
 - **Why:** Docs, Notion, Linear, Copilot Pages and ChatGPT Pages put talk on the object and let the AI read and answer
   there; our threads under answers already have the gate, follows, mentions and notices (migrations 408, 417), so the
   smallest step is to let Trina take part and give files the same thread. The 2026-11-18 rule removed a button that only
