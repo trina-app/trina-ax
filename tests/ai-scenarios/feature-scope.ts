@@ -47,6 +47,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.share': { reach: 'acts', tools: ['post_to_room'] },
   'chat.engine': { reach: 'explains' },
   'chat.artifacts': { reach: 'acts', tools: ['artifact'] },
+  'chat.artifact-docs': { reach: 'acts', tools: ['artifact_doc'] },
   'chat.decks': { reach: 'acts', tools: ['intro_deck', 'make_file'] },
   'chat.promo-video': { reach: 'acts', tools: ['promo_video', 'generate_video'] },
   'chat.voice': { reach: 'acts', tools: ['read'], why: 'an audio file in the team folder is read as a transcript' },

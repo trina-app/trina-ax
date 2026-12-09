@@ -70,6 +70,7 @@ export const FEATURES: Feature[] = [
   { id: 'chat.people-messages', name: 'A shared chat as a group chat with Trina: people messages (no turn), quote replies, edit and delete', area: 'AI chat', endpoints: ['listPeopleMessages', 'sendPeopleMessage', 'editPeopleMessage', 'deletePeopleMessage'], screens: ['/c/:chatId'] },
   { id: 'chat.engine', name: 'Pick the AI engine and model', area: 'AI chat', endpoints: ['chatEngines'] },
   { id: 'chat.artifacts', name: 'Artifacts made in a chat (pages, documents)', area: 'AI chat', endpoints: ['listChatArtifacts', 'getArtifact', 'restoreArtifact'] },
+  { id: 'chat.artifact-docs', name: 'Artifacts from templates (slides, documents, dashboards) full screen: pages, versions, history, restore; the chat card', area: 'AI chat', endpoints: ['getArtifactDoc', 'listArtifactDocVersions', 'getArtifactDocPages', 'restoreArtifactDoc', 'listChatArtifactDocs'], screens: ['/a/:id'] },
   { id: 'chat.decks', name: 'Intro decks (slides, PPTX, PDF)', area: 'AI chat', endpoints: ['*IntroDeck*', 'listDeckBuilds', 'deckBuildSlide'] },
   { id: 'chat.promo-video', name: 'Promo videos (MP4)', area: 'AI chat', endpoints: ['*PromoVideo'] },
   { id: 'chat.voice', name: 'Voice input and recordings to text', area: 'AI chat', endpoints: ['transcribe', 'transcribePiece', 'getJob', 'cancelJob'] },

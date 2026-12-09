@@ -3,6 +3,7 @@
 import { adminRoutes } from './admin'
 import { peopleRoutes } from './people'
 import { artifactsRoutes } from './artifacts'
+import { artifactDocsRoutes } from './artifact-docs'
 import { authRoutes } from './auth'
 import { browserRoutes } from './browser'
 import { chromeRoutes } from './chrome'
@@ -62,6 +63,7 @@ export const ROUTE_MODULES: readonly RouteModule[] = [
   localAppsRoutes, // C
   filesRoutes, // C
   artifactsRoutes, // C
+  artifactDocsRoutes, // C: the artifact viewer /a/<id> (docs/decisions/20261209-artifacts-viewer.md)
   jobsRoutes, // C
   relayRoutes, // F
   remoteMcpRoutes, // Optional external apps, separate OAuth audience and core file permissions.
