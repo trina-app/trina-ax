@@ -10,6 +10,9 @@
 // - a frame with no screen (a confidential chat is open) clears the window: it then tells nothing;
 // - more than LOOKING_FRAMES_PER_MIN frames a minute from one window are ignored.
 //
+// The work card beside a chat asks who has the chat open now (onChat): ids only, and the caller names someone only
+// after checking them against the chat's audience and gate (chat/people-messages.ts chatViewers).
+//
 // A turn's snapshot (what its window showed when the message was sent) is taken by ChatRuntime.createTurn and kept
 // until the turn reads it or LOOKING_SNAPSHOT_MS pass. Nothing here is checked against the person's access: these are
 // the person's own claims about their own screen, and the tool checks each id before it names anything.
@@ -107,6 +110,21 @@ export class Looking {
     if (!w || now - w.heard >= LOOKING_TTL_MS) return null
     const items = this.live(w, now)
     return items.length ? { windowId, current: w.current, items: items.map((x) => ({ ...x })) } : null
+  }
+
+  /** The people with a window that shows this chat now (its current place, heard from within LOOKING_TTL_MS), for the
+   * chat's work card ("지금 보고 있는 사람", chat/people-messages.ts chatViewers). Ids only: the caller checks each one
+   * against the chat's audience and gate before naming anyone. */
+  onChat(chatId: string): string[] {
+    const now = this.now()
+    const out: string[] = []
+    for (const [userId, wins] of this.people) {
+      for (const w of wins.values()) {
+        const top = w.items[0]
+        if (w.current && top && top.screen === 'chat' && top.chatId === chatId && now - w.heard < LOOKING_TTL_MS) { out.push(userId); break }
+      }
+    }
+    return out
   }
 
   /** The person's other windows that told something, the most recently changed first. */

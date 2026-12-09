@@ -161,6 +161,25 @@ export function mentionPeople(rt: ChatRuntime, row: ChatRow, viewer: string): Us
   return out.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
+/** The work card's "지금 보고 있는 사람" (GET /api/chats/:id/viewers): the people other than the viewer with a window
+ * on this chat now (realtime/looking.ts, the window report each app sends; in memory only). A shared chat only; each
+ * person must be in its audience now and pass its gate for themselves (chatFor 'view'), so nobody is named to a chat
+ * they no longer see, and nothing is said about a chat of one person. The caller's own gate is the route's (chatOf). */
+export function chatViewers(rt: ChatRuntime, row: ChatRow, viewer: string): UserRef[] {
+  if (!isSharedRow(row) || row.deleted_at) return []
+  const here = rt.looking.onChat(row.id).filter((id) => id !== viewer)
+  if (!here.length) return []
+  const people = new Set(new Audiences(rt.db, rt.files).ofChat(row))
+  const out: UserRef[] = []
+  for (const id of here) {
+    if (!people.has(id)) continue
+    try { chatFor(rt, id, row.id, 'view') } catch { continue }
+    const u = rt.store.userRef(id)
+    if (u) out.push(u)
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+}
+
 /** The mentions of a send that count (people messages and messages to Trina alike): each id once, in the order given,
  * never the sender, only someone who sees the chat now (its audience) and passes its gate for themselves (chatFor
  * 'view'). Everyone else is dropped without a word (the sender's app shows the hint). */

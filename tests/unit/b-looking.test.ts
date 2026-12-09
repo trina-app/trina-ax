@@ -169,3 +169,23 @@ describe('a turn\'s snapshot', () => {
     expect(l.snapshotOf('old', 'u')).toBeUndefined()
   })
 })
+
+// the work card's "who has it open now" (chat/people-messages.ts chatViewers checks every id it gives)
+describe('Looking.onChat', () => {
+  test('ids of the people whose current place is the chat; a stale window does not count', () => {
+    let now = 1_000_000
+    const l = new Looking(() => now)
+    l.frame('u1', 'w1', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u2', 'w2', { type: 'looking', screen: 'chat', chatId: 'c2' })
+    // u3 opened c1, then went to Files: only its current place counts
+    l.frame('u3', 'w3', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u3', 'w3', { type: 'looking', screen: 'files' })
+    // u4 with two windows on c1: listed once
+    l.frame('u4', 'a', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u4', 'b', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    expect(l.onChat('c1').sort()).toEqual(['u1', 'u4'])
+    now += 6 * 60_000
+    l.heard('u4', 'a')
+    expect(l.onChat('c1')).toEqual(['u4'])
+  })
+})
