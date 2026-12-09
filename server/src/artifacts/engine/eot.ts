@@ -1,3 +1,5 @@
+// Part of the artifacts engine (display.ts, template.ts), moved from server/src/intro-deck/ with only its imports and
+// types made general. Written for the intro deck, its first template:
 // Fonts embedded in the intro deck's PowerPoint file (docs/DECISIONS.md "D2", the owner's decision 1): PowerPoint keeps
 // an embedded font as ppt/fonts/*.fntdata, an Embedded OpenType file: the EOT header (version 0x00020001, the W3C
 // submission's layout, little-endian) and the whole TrueType font after it, uncompressed and not obfuscated

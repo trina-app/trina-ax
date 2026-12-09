@@ -11,6 +11,7 @@ import { TOP_FOLDER_LABELS } from '@mycel/shared'
 import { DICTS, translate } from '../../src/i18n'
 import { reset, signIn } from './helpers'
 
+
 const t = DICTS.en
 const en = (k: keyof typeof DICTS.en, p?: Record<string, string | number>) => translate('en', k, p)
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -464,7 +465,8 @@ for (const scheme of ['light', 'dark'] as const) {
       const serious = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
       expect(serious.map((v) => `${where}: ${v.id} — ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`)).toEqual([])
     }
-    await page.emulateMedia({ colorScheme: scheme })
+    // reduced motion: axe reads colours right after a popup opens, before its fade would end (index.css animate-pop-in)
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await signIn(page)
     await post(page, '/__test/file', { path: 'marketing/plans/q4.md', text: 'plans' })
     await post(page, '/api/admin/folders', { path: 'marketing', create: false, rules: [{ subjectType: 'user', subjectId: 'bob', access: 'write' }], limited: true })
@@ -475,7 +477,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('sharing-outcome')).toBeVisible()
     await axe(page, 'admin panel')
     // axe needs a page of a context of its own
-    const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin, locale: 'en-US', colorScheme: scheme })
+    const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin, locale: 'en-US', colorScheme: scheme, reducedMotion: 'reduce' })
     const bob = await ctx.newPage()
     await signIn(bob, BOB)
     await bob.goto('/files?path=marketing')

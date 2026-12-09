@@ -74,10 +74,10 @@ describe('settings rows: one component, the lists’ sizes', () => {
     expect(out).toEqual([])
   })
 
-  test('the list tokens: rows 15px on a computer and 16px / 22px at 400 on a phone, 32px tiles and faces, 48px rows, meta 13px', () => {
+  test('the list tokens: rows 14px on a computer and 16px / 22px at 400 on a phone, 32px tiles and faces, 48px rows, meta 13px', () => {
     const css = fs.readFileSync(path.join(SRC, 'index.css'), 'utf8')
     const [computer, phone] = [css.slice(0, css.indexOf('@media (max-width: 767.98px)')), css.slice(css.indexOf('/* The shared lists on phones'))]
-    expect(computer).toMatch(/--text-row: 0\.9375rem;/)
+    expect(computer).toMatch(/--text-row: 0\.875rem;/)
     expect(computer).toMatch(/--text-meta: 0\.8125rem;/)
     expect(computer).toMatch(/--text-xs: 0\.8125rem;/)
     expect(computer).toMatch(/--text-sm: 0\.9375rem;/)
@@ -89,9 +89,9 @@ describe('settings rows: one component, the lists’ sizes', () => {
     expect(phone).toMatch(/--spacing-list-glyph: 1\.125rem;/)
     expect(phone).toMatch(/--spacing-list-face: 2rem;/)
     expect(phone).not.toMatch(/--text-meta:/)
-    // the Trina history's rows: every list's 30px rows (--spacing-row-min, as a room's row; no height of their own) with
+    // the Trina history's rows: every list's 32px rows (--spacing-row-min, as a room's row; no height of their own) with
     // 14px names on a computer, the phone list rows' sizes on a phone (docs/decisions/20261121-trina-history-like-rooms.md)
-    expect(computer).toMatch(/--spacing-row-min: 1\.875rem;/)
+    expect(computer).toMatch(/--spacing-row-min: 2rem;/)
     expect(css).not.toMatch(/--spacing-row-history/)
     expect(computer).toMatch(/--text-row-history: 0\.875rem;/)
     expect(computer).toMatch(/--text-row-history--line-height: 1\.25rem;/)

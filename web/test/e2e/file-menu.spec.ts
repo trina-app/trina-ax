@@ -131,6 +131,8 @@ test('a file chip: no 이미지 복사; the viewer picture: its menu, and 링크
 })
 
 test("a Files row's right-click opens its ⋯ menu at the pointer, with 링크 복사 of the file", async ({ page }) => {
+  // reduced motion: the menu is measured right after it opens, before its scale (index.css animate-pop-in) would end
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await reset(page)
   await signIn(page)
   await page.goto('/files?path=marketing')
