@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 08:06
 - Branch: `feat/chrome-trina-title-prefix`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (a new `title-mark.ts`, hooks in tools.ts, tabs.ts, runs.ts, calls.ts, pair.ts,
   history-filter.ts, panel-worker.ts, worker.ts, messages.ts). Why: only the extension changes; the server and the AI
   never see the mark (docs/REPOSITORY-RULES.md)
@@ -23,6 +23,12 @@ In:
   has: the team link's label when linked, else the standalone (Claude Code / Codex) name the person gave it, else the
   profile's own name from the helper (not a browser-made name such as "Person 1"), else its Google account, else
   nothing: `[Trina] `. At most 30 characters; `[`, `]`, `|` in a name become `(`, `)`, `/`.
+- The only profile (owner, 2026-12-09): when the person has one browser profile linked (team and local combined), the
+  name tells them nothing, so the mark is just `[Trina] `. What the extension can know: the helper's count of this
+  computer's browser profiles (`local.profiles`: total, and those connected to the AI apps). One profile on this
+  computer, or no team link and no other profile connected: `[Trina] `. The team's list of links is not reachable with
+  the link token, so a team-linked profile on a computer with more profiles keeps its name; without the helper (count
+  unknown) the name stays too.
 - Every tab of a run's group (team runs and standalone runs both go through runs.ts) that the AI acts on carries the
   mark. The debugger is already attached for each call; the mark is set by a tiny script in an isolated world
   (Page.createIsolatedWorld + Runtime.evaluate, already in the allowed CDP list): `document.title = mark + title`,
@@ -77,4 +83,15 @@ rarely cares, and the mark never goes to a site in a request.
 
 ## Result
 
-(filled in at the end)
+Built as planned in `chrome-extension/src/title-mark.ts` with the hooks listed. Differences from the first sketch:
+- No `chrome.scripting` (the extension has no `scripting` permission and no host access to every site; adding them
+  would add an install warning). The mark uses the debugger session each call already holds (isolated world), so no new
+  permission.
+- Background-window runs keep the mark for the document's life (their window closes with the run); only panel runs
+  restore and lease, because their tabs stay the person's.
+- Old observers stop on a random DOM event, since a debugger that detaches and attaches again makes a new isolated
+  world.
+- The only-profile rule (owner, same day) uses the helper's profile count; the team's link count is not reachable.
+- e2e `tests/e2e/chrome-title-mark.test.ts` (real Chromium): mark kept through 5 title rewrites a second, once; after
+  navigation; after the debugger's idle let-go and the next call; the AI's read_page title has none; out of the group
+  the real title is back. `TITLE_MARK_SHOTS=<folder>` runs it headed and takes screenshots.
