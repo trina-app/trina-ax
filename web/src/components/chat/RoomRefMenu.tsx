@@ -10,6 +10,8 @@ import { PRODUCT_NAMED_AFTER_AI, roomRefParts, roomRefTitle, type Room } from '@
 import { useT } from '../../i18n'
 import { deleteToken, insertRoomRef, keepPicked, matchRooms, roomMenuWanted, roomRefAt, tokenRanges, toWire, type PickedRoom, type TokenRange } from '../../lib/roomRefs'
 import { useRooms } from '../../store/rooms'
+import { roomsOffered } from '../../lib/rooms'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { RoomIcon, useRoomTitle } from '../rooms/RoomIcon'
 import { scrollToShow } from './SkillMenu'
 
@@ -32,7 +34,9 @@ export function useRoomRefMenu({ text, setText, input, initial = [], enabled = t
   const wanted = roomMenuWanted({ enabled, at, closedFor, text })
   // the rooms are the 대화 list's (store/rooms.ts); read once when "#" is typed before it ever loaded
   useEffect(() => { if (wanted && !rooms.length) void loadRooms().catch(() => {}) }, [wanted, rooms.length, loadRooms])
-  const hits = useMemo(() => (wanted ? matchRooms(rooms, at!.query, title, 50) : []), [wanted, rooms, at, title])
+  // while the team hides its general rooms and DMs (lib/teamChat.ts): a project's own rooms only, as ShareToRoom
+  const roomsHidden = useRoomsHidden()
+  const hits = useMemo(() => (wanted ? matchRooms(roomsOffered(rooms, roomsHidden), at!.query, title, 50) : []), [wanted, rooms, at, title, roomsHidden])
   const open = hits.length > 0
   const ranges = useMemo(() => tokenRanges(text, picked), [text, picked])
   useEffect(() => setActive(0), [at?.start, at?.query])

@@ -20,6 +20,7 @@
 // - A guest is never granted and never asked for.
 // - share_project runs nothing here: the app opens its own "Share with project members" flow (POST /api/chats/:id/share,
 //   with its check and confirm). The offer only says the chat is private in a team project.
+import { teamChatHidden } from '../admin/team-chat'
 import type { Database } from 'bun:sqlite'
 import type { Locale, RunStepFixResult, StepFix } from '@mycel/shared/api'
 import { plainLabel } from '@mycel/shared/api'
@@ -186,8 +187,16 @@ export class ShareFixes {
   }
 
   /** The team's owner and admins a member's "Ask an admin" goes to: active, the owner first, at most FIX_ADMINS_MAX. */
+  // (while the team hides its general rooms and DMs, admin/team-chat.ts: only those the person already has a 1:1 chat
+  // with, which stays; no new one is opened, so with none there is no "Ask an admin")
   admins(but: string): string[] {
-    return (this.db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL AND guest = 0 AND role IN ('owner','admin') AND id <> ? ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, name, id LIMIT ?").all(but, FIX_ADMINS_MAX) as { id: string }[]).map((r) => r.id)
+    const all = (this.db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL AND guest = 0 AND role IN ('owner','admin') AND id <> ? ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, name, id LIMIT ?").all(but, FIX_ADMINS_MAX) as { id: string }[]).map((r) => r.id)
+    return teamChatHidden(this.db) ? all.filter((a) => this.hasDm(but, a)) : all
+  }
+
+  /** The two already have a 1:1 chat. */
+  private hasDm(a: string, b: string): boolean {
+    return !!this.db.query("SELECT 1 FROM rooms WHERE kind = 'dm' AND dm_key = ?").get([a, b].sort().join('|'))
   }
 
   /** "Ask an admin" about a team folder the person can open but may not share (they are no owner or admin): for
@@ -331,6 +340,8 @@ export class ShareFixes {
     for (const admin of p.admins.slice(0, FIX_ADMINS_MAX)) {
       const a = loadPrincipal(this.db, admin)
       if (!a || !isStaff(a)) continue
+      // the team hides its general rooms and DMs: an existing 1:1 chat only, never a new one
+      if (teamChatHidden(this.db) && !this.hasDm(userId, admin)) continue
       const room = rooms.openDm(userId, admin)
       rooms.takeSendToken(userId)
       rooms.send(userId, room.id, { body, mentions: [], fileIds: [], clientMessageId: `fix-${offerId}-${sent}`, threadRootId: null }, { locale: L })

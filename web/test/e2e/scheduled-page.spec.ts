@@ -1,4 +1,4 @@
-// Scheduled tasks in the sidebar (pages/Scheduled.tsx, like Claude's "Scheduled"): the sidebar item, the list of cards
+// Scheduled tasks in 더보기 (pages/Scheduled.tsx, like Claude's "Scheduled"): 더보기's row, the list of cards
 // with search and "New task", a task's page (its top line and menu, the switch, the history, what it is), old Settings
 // links that land there, the phone layout, and no serious accessibility problems in either theme.
 import AxeBuilder from '@axe-core/playwright'
@@ -22,7 +22,9 @@ test('the sidebar opens Scheduled tasks; the cards, search, and a task page with
   await signIn(page)
   await openTrinaRow(page, 'scheduled')
   await expect(page).toHaveURL(/\/scheduled$/)
-  await expect(page.getByTestId('nav-scheduled')).toHaveAttribute('aria-current', 'page')
+  // 예약 작업 is 더보기's row (docs/decisions/20261209-simple-member-ui.md): lit there, and 더보기 lit on the rail
+  await expect(page.getByTestId('more-panel').getByTestId('nav-scheduled')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('rail-more')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('예약 작업')
   const cards = page.getByTestId('schedule-item')
   await expect(cards).toHaveCount(2)

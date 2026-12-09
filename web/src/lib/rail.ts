@@ -10,15 +10,23 @@ import { matchPath, useLocation } from 'react-router-dom'
 import { create } from 'zustand'
 import { RAIL_LAST_KEY } from './localData'
 import { oldChatsActivity } from './screens'
+import { roomsHiddenNow } from './teamChat'
+import { projectOfRoomNow } from './projectRoomNow'
 
-export type RailItem = 'ai' | 'chats' | 'projects' | 'files' | 'activity'
-/** the rail's order, top to bottom: the phone's tabs 1–4, then 활동 (the phone has it under 나) */
-export const RAIL_ITEMS: readonly RailItem[] = ['ai', 'chats', 'projects', 'files', 'activity']
+export type RailItem = 'ai' | 'chats' | 'projects' | 'files' | 'activity' | 'more'
+/** every place, in the rail's order top to bottom: the phone's tabs (트리나 · 파일 · 프로젝트, then 대화방 while the team
+ * shows its rooms), 활동, and 더보기 at the rail's bottom (docs/decisions/20261209-simple-member-ui.md) */
+export const RAIL_ITEMS: readonly RailItem[] = ['ai', 'files', 'projects', 'chats', 'activity', 'more']
+/** The places in the rail's list (더보기 is drawn on its own at the bottom): 대화방 only while the team shows its rooms
+ * (lib/teamChat.ts); hidden, rooms and DMs are in 더보기. */
+export function railItems(roomsHidden: boolean): RailItem[] {
+  return RAIL_ITEMS.filter((i) => i !== 'more' && !(roomsHidden && i === 'chats'))
+}
 
 /** where a place starts (its first visit, or a press on the place already lit). 파일's is the person's own folder, 내 파일
  * (docs/decisions/20261125-upload-destination.md, like Drive's My Drive: upload there first, share later); this
  * table's 최근 파일 is only the start while who is signed in is not known yet (railRoot) */
-export const RAIL_ROOT: Record<RailItem, string> = { ai: '/', chats: '/rooms', projects: '/projects', files: '/files?view=recent', activity: '/activity' }
+export const RAIL_ROOT: Record<RailItem, string> = { ai: '/', chats: '/rooms', projects: '/projects', files: '/files?view=recent', activity: '/activity', more: '/more' }
 /** A place's start for this person: 파일 opens their own folder. */
 export const railRoot = (item: RailItem, me?: string | null): string => (item === 'files' && me ? myFilesPath(me) : RAIL_ROOT[item])
 /** The address of a person's own folder, 내 파일. */
@@ -28,14 +36,17 @@ export const myFilesPath = (me: string): string => `/files?path=${encodeURICompo
  * the Slack link pages, an address that only shows "not found") lights none. `/new` is the phone's composer of a later
  * phase. test/unit/rail.test.ts keeps this in step with App.tsx. */
 const PAGES: Record<RailItem, readonly string[]> = {
-  ai: ['/', '/new', '/c/:chatId', '/c/:chatId/t/:messageId', '/c/:chatId/m/:target', '/scheduled', '/scheduled/:id', '/skills', '/skills/share/:id', '/trash', '/connectors/authorize', '/browser-ask/:id', '/welcome'],
+  ai: ['/', '/new', '/c/:chatId', '/c/:chatId/t/:messageId', '/c/:chatId/m/:target', '/trash', '/connectors/authorize', '/browser-ask/:id', '/welcome'],
   // (…/m/<message>: a phone notification's tap at one message, which goes on to ?m=<message>)
-  chats: ['/rooms', '/rooms/:roomId', '/rooms/:roomId/t/:messageId', '/rooms/:roomId/m/:target', '/rooms/:roomId/t/:messageId/m/:target', '/sent-files'],
+  chats: ['/rooms', '/rooms/:roomId', '/rooms/:roomId/t/:messageId', '/rooms/:roomId/m/:target', '/rooms/:roomId/t/:messageId/m/:target'],
   projects: ['/projects', '/projects/:projectId', '/projects/:projectId/files'],
   // a file's link page (/f/<id>, QA TC-3093) is the file's: Files is lit
-  files: ['/files', '/files/view', '/f/:id', '/f/batch/:id'],
+  // ("Files you sent", /sent-files, is the person's own files: Files)
+  files: ['/files', '/files/view', '/f/:id', '/f/batch/:id', '/sent-files'],
   // one notice by its id (/activity/<id>, a phone notification's tap) goes on to /activity?n=<id>
   activity: ['/activity', '/activity/:noticeId'],
+  // 더보기 (pages/More.tsx): scheduled tasks and skills, and the rooms while the team hides them (railOf)
+  more: ['/more', '/scheduled', '/scheduled/:id', '/skills', '/skills/share/:id'],
 }
 
 /**
@@ -44,8 +55,12 @@ const PAGES: Record<RailItem, readonly string[]> = {
  * (docs/decisions/20261126-one-activity.md), whatever its search.
  */
 // (`search` stays in the signature: the callers pass the address whole)
-export function railOf(pathname: string, _search = ''): RailItem | null {
+// `roomsHidden`: the team hides its chat rooms (lib/teamChat.ts): a room's address (an old link, a notice) lights 더보기,
+// where rooms and DMs are
+export function railOf(pathname: string, _search = '', roomsHidden = roomsHiddenNow()): RailItem | null {
   const item = RAIL_ITEMS.find((i) => PAGES[i].some((p) => matchPath(p, pathname)))
+  // (a project's own room is never hidden: it lights 프로젝트, where it opens from)
+  if (item === 'chats' && roomsHidden) return projectOfRoomNow(pathname) !== null ? 'projects' : 'more'
   return item ?? null
 }
 
@@ -84,7 +99,9 @@ export const useRailMemory = create<{ last: Partial<Record<RailItem, string>>; r
 export const RAIL_STATE_KEY = 'rail'
 export function railState(state: unknown): RailItem | null {
   const v = state && typeof state === 'object' ? (state as Record<string, unknown>)[RAIL_STATE_KEY] : null
-  return typeof v === 'string' && (RAIL_ITEMS as readonly string[]).includes(v) ? (v as RailItem) : null
+  if (typeof v !== 'string' || !(RAIL_ITEMS as readonly string[]).includes(v)) return null
+  // (a 대화방 entry kept from before the team hid its rooms: 더보기, where they are now)
+  return v === 'chats' && roomsHiddenNow() ? 'more' : (v as RailItem)
 }
 
 /** The place lit for an entry: the place its state names (an address that belongs to a place: never Admin or an unknown

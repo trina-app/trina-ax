@@ -452,17 +452,20 @@ function memberLine(db: Database, roomId: string, userId: string, ids = false, t
 
 // ---------------- rooms: the list ----------------
 /** My rooms (narrowed by `ref` when given), the most recent activity first. */
-export function listRooms(db: Database, userId: string, tz: string, ref?: string): ReadResult {
+/** `keep`: the rooms a caller may show (the AI's rooms tool while the team hides its general rooms and DMs: a project's
+ * own rooms only, chat/room-tools.ts); others are left out as if the person were not in them. */
+export type RoomKeep = (roomId: string) => boolean
+export function listRooms(db: Database, userId: string, tz: string, ref?: string, keep: RoomKeep = () => true): ReadResult {
   // the most recent first by the rooms' own activity, and only those shown get their counts
   let rooms: (Mine & { view: Room })[]
   let total: number
   if (ref !== undefined) {
     const f = findRoom(db, userId, ref)
-    rooms = !f ? [] : 'one' in f ? [f.one] : f.many
+    rooms = (!f ? [] : 'one' in f ? [f.one] : f.many).filter((r) => keep(r.room.id))
     if (!rooms.length) return { text: NO_ROOM(ref), seen: [], ok: true, count: 0 }
     total = rooms.length
   } else {
-    const mine = myRooms(db, userId)
+    const mine = myRooms(db, userId).filter((m) => keep(m.room.id))
     total = mine.length
     rooms = mine.slice(0, ROOM_LIST_MAX).map((m) => ({ ...m, view: roomOut(db, m.room, m.me) }))
   }
@@ -515,11 +518,11 @@ const WITH_ORDER: Record<RoomKind, number> = { dm: 0, group: 1, team: 2, all: 3 
 /** How many messages the person sees in their rooms hold `word` (in their text or a file name sent with them), counted
  * the way searchRooms looks (the same rooms, the same window per room and in all, what they see: after they joined, no
  * hidden answers, no private previews), up to `cap` (more: at least that many). For the grep line of chat/room-hint.ts: a count only, never a message. */
-export function roomMatchCount(db: Database, userId: string, word: string, cap = 20): { messages: number; rooms: number; more: boolean } {
+export function roomMatchCount(db: Database, userId: string, word: string, cap = 20, keep: RoomKeep = () => true): { messages: number; rooms: number; more: boolean } {
   // the word itself in the text or a file name (no file type expansion: the line says the rooms "mention" it)
   const w = wordWhere(word.normalize('NFC'), false)
   let budget = ROOM_SEARCH_BUDGET, messages = 0, rooms = 0
-  for (const mine of myRooms(db, userId).slice(0, ROOM_SEARCH_ROOMS)) {
+  for (const mine of myRooms(db, userId).filter((m) => keep(m.room.id)).slice(0, ROOM_SEARCH_ROOMS)) {
     const held = Math.max(0, mine.room.last_seq - seesFrom(mine.me))
     const window = Math.min(held, ROOM_SEARCH_SCAN, budget)
     if (window <= 0) continue
@@ -537,16 +540,17 @@ export function roomMatchCount(db: Database, userId: string, word: string, cap =
  * room or all of mine (those with the latest activity, ROOM_SEARCH_ROOMS), or those `with_person` is in too. None with
  * the words as written: those with every word as written or with a typing mistake, said as close spellings
  * (docs/decisions/20261121-search-near-every-word.md). */
-export function searchRooms(db: Database, userId: string, tz: string, o: SearchOptions): ReadResult {
+export function searchRooms(db: Database, userId: string, tz: string, o: SearchOptions, keep: RoomKeep = () => true): ReadResult {
   const since = parseWhen(o.since, tz), until = parseWhen(o.until, tz, true)
   if (since === null || until === null) return { text: 'Invalid since or until: give a date ("2026-11-01") or a date and time ("2026-11-01T09:00").', seen: [], ok: false }
   let rooms: Mine[]
   if (o.room !== undefined) {
     const f = findRoom(db, userId, o.room)
-    if (!f) return { text: NO_ROOM(o.room), seen: [], ok: true, count: 0 }
-    if ('many' in f) return { text: several(o.room, f.many, tz), seen: [], ok: true, count: 0, listed: f.many.map((r) => r.room.id) }
-    rooms = [f.one]
-  } else rooms = myRooms(db, userId)
+    const found = !f ? [] : ('many' in f ? f.many : [f.one]).filter((r) => keep(r.room.id))
+    if (!found.length) return { text: NO_ROOM(o.room), seen: [], ok: true, count: 0 }
+    if (found.length > 1) return { text: several(o.room, found, tz), seen: [], ok: true, count: 0, listed: found.map((r) => r.room.id) }
+    rooms = [found[0]!]
+  } else rooms = myRooms(db, userId).filter((m) => keep(m.room.id))
   // with_person: only my rooms that one of the people of that name is in now (their members are what I see in each room
   // anyway); nobody of that name in a room with me: no room
   if (o.with_person !== undefined) {

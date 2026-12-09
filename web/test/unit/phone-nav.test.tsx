@@ -144,7 +144,7 @@ describe('the tab bar', () => {
 
   test('five tabs in order, each to its list', async () => {
     const html = await bar('/')
-    expect(tabs(html)).toEqual(['tab-ai', 'tab-chats', 'tab-projects', 'tab-files', 'tab-activity'])
+    expect(tabs(html)).toEqual(['tab-ai', 'tab-files', 'tab-projects', 'tab-chats', 'tab-activity'])
     for (const [id, to] of [['tab-ai', '/'], ['tab-chats', '/rooms'], ['tab-projects', '/projects'], ['tab-files', '/files'], ['tab-activity', '/activity']]) {
       expect(new RegExp(`<a [^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0]).toContain(`href="${to}"`)
     }
@@ -152,7 +152,7 @@ describe('the tab bar', () => {
     // each label within the tab's width (QA TC-255), on up to two lines, never an ellipsis (ja "アクティビティ" was cut:
     // QA 2026-11-22 F15)
     const labels = [...html.matchAll(/<span class="([^"]*)" data-testid="bottom-tab-label">([^<]*)</g)]
-    expect(labels.map((m) => m[2])).toEqual([aiName(ko), ko('tabs.chats'), ko('projects.title'), ko('sidebar.files'), ko('inbox.title')])
+    expect(labels.map((m) => m[2])).toEqual([aiName(ko), ko('sidebar.files'), ko('projects.title'), ko('tabs.chats'), ko('inbox.title')])
     for (const m of labels) expect(m[1]).toContain('line-clamp-2')
     for (const m of labels) expect(m[1]).not.toContain('truncate')
   })
