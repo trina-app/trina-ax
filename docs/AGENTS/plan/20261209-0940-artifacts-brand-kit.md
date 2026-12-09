@@ -19,7 +19,7 @@ page opens it is filled from the company profile and the team logo, and the admi
 
 In:
 
-1. Migration `709_a_brand_kits.sql` (dev's highest is 708): `brand_kits` with the doc's columns (`id`, `name`,
+1. Migration `144_a_brand_kits.sql` (Admin is component A, 100–199; dev's highest A is 143): `brand_kits` with the doc's columns (`id`, `name`,
    `logo`, `primary`, `secondary`, `font`, `footer`, `footer_flags`, `theme`, `version`, `updated_by`,
    `updated_at`). One row per team in phase 1 (Q6 proposal: per project is phase 2).
 2. Logo: PNG, JPEG or WebP up to 1 MiB (the team logo's checks), or an SVG that is drawn to a PNG on the server
@@ -62,7 +62,7 @@ the open questions answered with the design doc's proposals (Q6).
 
 ## Risks
 
-- Migration number: 709 is free on dev at the time of writing; check again before the PR.
+- Migration number: 144 (A range) is free on dev at the time of writing; check again before the PR.
 - An SVG logo is code: it is never stored or served as SVG, only the PNG the browser drew with scripts off.
 - Members can read the kit (they render with it) but only owners/admins write it.
 - Six locales; phone width (the page is one column there, the preview under the settings).
