@@ -17,7 +17,9 @@ export const APP_MAP_KEYS = [
   // skills, files
   'skills.catalog.more', 'skills.catalog.bring', 'files.findWork.entryButton',
   // the 2026-11-17 catalog rerun: Shared with me, folder sharing, threads under an answer, the desktop app hand-off
-  'filesPanel.shared', 'folderAccess.menu', 'fileShare.stop', 'common.undo', 'rooms.replyInThread',
+  'filesPanel.shared', 'folderAccess.menu', 'fileShare.stop', 'common.undo',
+  // a shared chat as a group chat (2026-12-10): 답장 and the box's "to people"
+  'chat.group.reply', 'chat.group.toPeople',
   'openApp.lineLink', 'openApp.mac', 'openApp.download',
   // Admin
   'admin.members', 'members.inviteToTeam', 'members.inviteMore', 'teamLink.title', 'members.resetLinkButton', 'members.reset', 'admin.groups',

@@ -38,7 +38,7 @@ import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Hourglass, Zap } from 'lucide-react'
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
-import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId } from '@mycel/shared/api'
+import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId, type ReplyQuote, type UserRef } from '@mycel/shared/api'
 import { errorText, isApiError, isConnectionError } from '../../lib/api'
 import { textOverLimit } from '../../lib/longPaste'
 import { waitForUpdate, waitsForUpdate } from '../../lib/serverUpdating'
@@ -72,12 +72,21 @@ import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
+import { aiName } from '../../lib/tabs'
+import type { Side } from '../../lib/groupChat'
+import { AddressSwitch, ReplyChip } from './GroupChat'
+import { useChatMentionMenu } from './ChatMentionMenu'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
 /** `prepareDraft`: text the app puts in the box (lib/provenance.ts: `base`, the app's own words, by default all of
  * `request`; the person's own message taken back: '') */
 export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void }
+/** A shared chat as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): the switch's side and its change
+ * (Tab in the box switches it), the message a reply quotes (its chip above the text; `replySide`: where that reply goes
+ * whatever the switch says), and who "@" may mention (the people who see the chat now). `fixed`: no switch (a guest
+ * whose AI is off writes to people only) */
+export interface ComposerGroup { side: Side; onSide: (s: Side) => void; fixed?: boolean; replyTo: ReplyQuote | null; replySide: Side | null; onCancelReply: () => void; people: readonly UserRef[]; meId: string }
 
 
 export default function Composer({
@@ -112,6 +121,7 @@ export default function Composer({
   tools,
   aiBand = false,
   reportBox = false,
+  group,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -181,6 +191,8 @@ export default function Composer({
   aiBand?: boolean
   /** the desktop app puts its run card just above this box: tell it where the box is (an AI chat's box only) */
   reportBox?: boolean
+  /** a shared chat drawn as a group chat: the switch, the reply's chip, "@" people (ComposerGroup) */
+  group?: ComposerGroup
 }) {
   const t = useT()
   const locale = useLocale()
@@ -210,6 +222,11 @@ export default function Composer({
   const roomMenu = useRoomRefMenu({ text, setText, input: taRef, initial: initial.picked, enabled: confidential === false && !answering })
   const wired = roomMenu.wire(text)
   const tokens = roomMenu.ranges.length > 0
+  // "@" in a group chat's box: Trina first, then the people who see the chat (ChatMentionMenu.tsx); not while the box
+  // answers the AI's question
+  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering })
+  // where this send goes as the box shows it (a reply goes its own way); "@Trina" at the start is the page's to read
+  const toPeople = !!group && (group.replySide ?? group.side) === 'people'
   const [scrollTop, setScrollTop] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // the error that is the AI limit used up: a known state, shown as a calm notice, never in red (owner rule; QA TC-2491)
@@ -275,7 +292,7 @@ export default function Composer({
     chatId: voiceChatId,
     blocked: voiceBlockedHere(me, confidential),
     enabled: mic === 'on' && !sending,
-    menuOpen: skillMenu.open || roomMenu.open,
+    menuOpen: skillMenu.open || roomMenu.open || mention.open,
     onError: setError,
     afterFocus: roomMenu.track,
   })
@@ -310,7 +327,7 @@ export default function Composer({
   const phone = useMediaQuery('(max-width: 767.98px)')
   // free roam with the questions used up: the box says so itself (HN QA 12-05: it kept "Ask anything" while it did not send)
   const demoOut = useDemoOut()
-  const hint = demoOut ? t('demo.free.outPlaceholder') : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
+  const hint = demoOut ? t('demo.free.outPlaceholder') : toPeople && !transcribing ? t('chat.group.peopleHint', { ai: aiName(t) }) : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
   // back after a recording: the newest words in sight, as they were while recording
   useEndAfterRecording(taRef, voice.recording, voice.busy, text)
 
@@ -345,7 +362,7 @@ export default function Composer({
   // a free-roam demo whose AI is used up (store/demo.ts): nothing goes to the AI any more; one line under the box says so
   const canSend = demoOut ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
-    : !hold && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
+    : (!hold || toPeople) && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
 
   // onClick hands submit the click event: "Send anyway" goes through send(true)
   const submit = () => send(false)
@@ -393,6 +410,7 @@ export default function Composer({
       setText('')
       setBase('')
       roomMenu.reset()
+      mention.reset()
       setChosen(null)
       writeDraft(userId, draftId, '')
       clearSent()
@@ -452,7 +470,14 @@ export default function Composer({
   const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
   const autoPill = pick ? null : autoPillNode
-  const stacked = !phone || !!card || !!pick || !!tools || !!autoPill
+  const stacked = !phone || !!card || !!pick || !!tools || !!autoPill || !!group
+  /** Tab in a group chat's box: the other side of the switch (no modifier; a list open takes Tab first) */
+  const switchKey = (e: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; preventDefault: () => void; nativeEvent: { isComposing?: boolean } }): boolean => {
+    if (!group || group.fixed || e.key !== 'Tab' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return false
+    e.preventDefault()
+    group.onSide(group.side === 'trina' ? 'people' : 'trina')
+    return true
+  }
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
   // phone); team files go on by reference
@@ -513,9 +538,12 @@ export default function Composer({
       top={<>
         <ComposerFileList files={files} onRemove={removeFile} className="px-4 pt-3" />
         {sharedUploads && <SharedUploadLine files={files} audience={sharedUploads.audience} kind={sharedUploads.kind} className="px-4 pt-2" />}
+        {/* a reply's quote (a group chat): above the text, ✕ takes it away */}
+        {group?.replyTo && <ReplyChip q={group.replyTo} onCancel={group.onCancelReply} />}
         {!voice.recording && <>
           {skillMenu.menu}
           {roomMenu.list}
+          {mention.list}
           {/* answering the AI's open question: the placeholder says so and the card is right above, so no line naming
               the question again (QA TC-ask1-18), and no line about secrets (owner 2026-12-02: the AI types the passwords
               and codes the person gives, like Claude) */}
@@ -540,8 +568,10 @@ export default function Composer({
           onText={(v) => {
             setText(v)
             roomMenu.track()
+            mention.track()
           }}
-          keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e)}
+          // Tab switches a group chat's "to Trina / to people" when no list takes it (Shift+Tab still leaves the box)
+          keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e) || mention.onKeyDown(e) || switchKey(e)}
           voice={voice}
           onSend={submit}
           pad={pad}
@@ -551,6 +581,10 @@ export default function Composer({
           aria-label={t('composer.label')}
           aria-describedby={!answering && (hold || note) ? `${answeringId}-hold` : undefined}
           {...roomMenu.inputProps}
+          {...(mention.open ? mention.inputProps : {})}
+          onSelect={() => { roomMenu.inputProps.onSelect(); mention.track() }}
+          onClick={() => { roomMenu.inputProps.onClick(); mention.track() }}
+          onKeyUp={() => { roomMenu.inputProps.onKeyUp(); mention.track() }}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onPaste={onPaste}
           placeholder={hint}
@@ -563,10 +597,13 @@ export default function Composer({
           data-testid="composer-input"
         />
       }
-      start={<>{attachControls}{tools}{autoPill}</>}
+      start={<>{attachControls}{group && !group.fixed && <AddressSwitch side={group.side} onSide={(s) => { group.onSide(s); taRef.current?.focus() }} reply={group.replySide} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }
+        // a group chat's message to people goes at once, also while Trina works (no clock)
+        : toPeople
+          ? { kind: 'send', now: true, can: canSend, sending, onSend: submit, testId: 'send' }
         : running || later
           ? { kind: 'later', can: canSend, onSend: submit, testId: 'send-later' }
           : { kind: 'send', can: canSend, sending, onSend: submit, testId: 'send' }}

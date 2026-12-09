@@ -17,9 +17,12 @@ import { SharedQueuedLine } from './ComposerFiles'
 import { UserText } from './Messages'
 import { capBlankLines } from '../../lib/blankLines'
 import { enterSends } from '../composer/keys'
+import { AddressTag } from './GroupChat'
 
 /** a shared chat: who sees the files (as the line under the box counts them), and how many other people have messages waiting */
-export interface QueueShared { audience: number; kind?: 'project' | 'people'; othersWaiting: number }
+/** `group`: a shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): each waiting
+ * message says "✦ To Trina · Waiting · N" (its place in my line), and others' line "N people waiting" */
+export interface QueueShared { audience: number; kind?: 'project' | 'people'; othersWaiting: number; group?: boolean }
 
 export default function QueuedMessages({ chatId, onFocusComposer, shared }: { chatId: string; onFocusComposer: () => void; shared?: QueueShared }) {
   const t = useT()
@@ -32,7 +35,7 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
   const others = shared?.othersWaiting ?? 0
   const othersLine = others > 0 && (
     <p role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-muted" data-testid="outbox-others">
-      <Clock size={12} className="shrink-0" aria-hidden /> {t('outbox.othersWaiting', { n: others })}
+      <Clock size={12} className="shrink-0" aria-hidden /> {t(shared?.group ? 'chat.group.othersWaiting' : 'outbox.othersWaiting', { n: others })}
     </p>
   )
   if (!q?.items.length) return othersLine ? <div className="flex justify-end">{othersLine}</div> : null
@@ -61,6 +64,7 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
           <QueuedItem
             key={it.id}
             item={it}
+            place={i + 1}
             shared={shared}
             editing={editing === it.id}
             onEdit={() => setEditing(chatId, it.id)}
@@ -101,7 +105,7 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
   )
 }
 
-function QueuedItem({ item, shared, editing, onEdit, onCancelEdit, onSave, onRemove }: { item: QueuedMessage; shared?: QueueShared; editing: boolean; onEdit: () => void; onCancelEdit: () => void; onSave: (content: string) => void; onRemove: () => void }) {
+function QueuedItem({ item, place, shared, editing, onEdit, onCancelEdit, onSave, onRemove }: { item: QueuedMessage; place: number; shared?: QueueShared; editing: boolean; onEdit: () => void; onCancelEdit: () => void; onSave: (content: string) => void; onRemove: () => void }) {
   const t = useT()
   // "#" room tokens: "#<title>" in the box, kept with their rooms when saved (lib/roomRefs.ts)
   const [draft, setDraft] = useState(() => fromWire(item.content).text)
@@ -122,6 +126,14 @@ function QueuedItem({ item, shared, editing, onEdit, onCancelEdit, onSave, onRem
   }
   return (
     <li ref={row} className="flex w-full max-w-[85%] flex-col items-end gap-1.5 sm:max-w-[80%]" data-testid="outbox-item" data-item-id={item.id}>
+      {/* a group chat: to Trina, and its place in my line */}
+      {shared?.group && (
+        <span className="flex items-center gap-1.5 text-xs text-muted" data-testid="outbox-group-tag">
+          <AddressTag />
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{t('chat.group.waiting', { n: place })}</span>
+        </span>
+      )}
       {item.attachments.length > 0 && (
         <span className="flex flex-wrap justify-end gap-1.5">
           {item.attachments.map((a) => (

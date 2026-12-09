@@ -421,11 +421,12 @@ describe('a chat row\'s "…"', () => {
       expect(await items(m, '채팅 1')).toEqual([pin, section, link, ['chat-row-rename', ko('chat.rename')], ['chat-row-move', ko('chat.project.add')], ['chat-row-share', ko('chat.share.menu')], fork, ['chat-row-delete', ko('common.delete')]])
       expect(await items(m, '채팅 2')).toEqual([pin, section, link, ['chat-row-rename', ko('chat.rename')], ['chat-row-move', ko('chat.project.change')], fork, ['chat-row-delete', ko('common.delete')]])
       // shared project chats stay in their project: mine to rename and delete, an editor's to delete; a pin for anyone
-      // and no "Mute this chat": a project's shared chat tells nothing but a mention (docs/decisions/
-      // 20261126-project-chat-mention-only.md)
-      expect(await items(m, '채팅 3')).toEqual([pin, section, link, ['chat-row-rename', ko('chat.rename')], privately, ['chat-row-delete', ko('common.delete')]])
-      expect(await items(m, '채팅 4')).toEqual([pin, section, link, privately, ['chat-row-delete', ko('common.delete')]])
-      expect(await items(m, '채팅 5')).toEqual([['chat-row-unpin', ko('chat.unpin')], section, link, privately])
+      // and "알림 끄기": a shared chat is a group chat, its notices off also in a project (docs/decisions/
+      // 20261210-shared-chat-group-chat.md; it was no Mute before: 20261126-project-chat-mention-only.md)
+      const mute = ['chat-row-mute', ko('chat.group.notifyOff')]
+      expect(await items(m, '채팅 3')).toEqual([pin, section, mute, link, ['chat-row-rename', ko('chat.rename')], privately, ['chat-row-delete', ko('common.delete')]])
+      expect(await items(m, '채팅 4')).toEqual([pin, section, mute, link, privately, ['chat-row-delete', ko('common.delete')]])
+      expect(await items(m, '채팅 5')).toEqual([['chat-row-unpin', ko('chat.unpin')], section, mute, link, privately])
     } finally {
       await m.unmount()
     }

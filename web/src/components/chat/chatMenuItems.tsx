@@ -50,7 +50,10 @@ export function useChatMenuItems(chat: Chat, { testId, more, select = (fn) => ()
   const share = shareKindOf(chat, project, me.user.id, !!me.server?.allChatsConfidential)
   const copyLink = useCopyChatLink()
   const pin = () => actions.togglePin(chat, onChanged)
-  const mute = () => actions.toggleMute(chat, onChanged)
+  // a shared chat's notices off, or back to its default (docs/decisions/20261210-shared-chat-group-chat.md; the chat's
+  // title menu has the three levels: GroupChat.tsx ChatNotifyMenu)
+  const notifyOff = (chat.notifyLevel ?? (chat.muted ? 'off' : null)) === 'off'
+  const mute = () => actions.setNotify(chat, notifyOff ? null : 'off', onChanged)
   // Fork (my own chat) or "Continue in a chat only you see" (a shared one), and Detach to top level for a fork under a
   // chat in my history (components/chat/forkItems.tsx; docs/decisions/20261126-chat-fork-tree.md)
   const forkItems = useForkItems(chat, { testId, onFork: select(() => actions.fork(chat)), ...(rights.creator ? { onDetach: select(() => actions.detachFork(chat, onChanged)) } : {}) })
@@ -59,9 +62,8 @@ export function useChatMenuItems(chat: Chat, { testId, more, select = (fn) => ()
     menuItem(t, chat.pinnedAt ? 'unpin' : 'pin', { onSelect: select(pin), testId: `${testId}-${chat.pinnedAt ? 'unpin' : 'pin'}` }),
     ...forkItems,
     ...extra,
-    // a chat shared with people is a conversation: its new messages tell me unless I mute it (chat/message-notices.ts). A
-    // project's shared chat tells nothing but a mention (docs/decisions/20261126-project-chat-mention-only.md): no Mute
-    ...(chat.shared && !chat.projectId && !chat.deletedAt ? [menuItem(t, chat.muted ? 'unmute' : 'mute', { onSelect: select(mute), testId: `${testId}-${chat.muted ? 'unmute' : 'mute'}` })] : []),
+    // a shared chat is a group chat: its notices off or on again (all, or a project's chat: mentions), also in a project
+    ...(chat.shared && !chat.deletedAt ? [menuItem(t, notifyOff ? 'unmute' : 'mute', { label: t(notifyOff ? 'chat.group.notifyOn' : 'chat.group.notifyOff'), onSelect: select(mute), testId: `${testId}-${notifyOff ? 'unmute' : 'mute'}` })] : []),
     menuItem(t, 'copyLink', { onSelect: select(() => copyLink(chat)), testId: `${testId}-copy-link` }),
     ...(rights.creator ? [menuItem(t, 'rename', { onSelect: select(() => actions.rename(chat, onChanged)), testId: `${testId}-rename` })] : []),
     // the item goes with the menu: the dialog gives the keyboard back to "···" when it closes
