@@ -1,4 +1,4 @@
-- A simpler menu for everyone: Trina, Files and Projects first, then Activity, and a new **More** at the bottom of the
+- A simpler menu for everyone: Trina, Drive and Projects first, then Activity, and a new **More** at the bottom of the
   rail (on a phone, tap your photo) with Scheduled tasks, Skills and, in the desktop app, Continue from Claude Code
   (it left Home).
 - A new team setting, **Team chat** (Admin › Team settings › General). When it is off, general chat rooms and DMs are
