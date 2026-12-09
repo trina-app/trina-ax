@@ -8562,4 +8562,9 @@ export const zh: Record<MessageKey, string> = {
   "artifactDoc.restore": "恢复到此版本",
   "artifactDoc.savedInDrive": "已保存到云盘",
   "artifactDoc.open": "打开",
+  "artifactDoc.notRestorable": "v{n} 无法按原样恢复。请让 AI 把最新版本改得接近它。",
+  "artifactDoc.notRestorablePicture": "v{n} 中有一张你无法打开的图片（{picture}），因此无法恢复。请让 AI 在不用这张图片的情况下修改最新版本。",
+  "artifactDoc.trashedTitle": "它在回收站中",
+  "artifactDoc.trashedBody": "该作品的文件已移到回收站。从回收站恢复后即可再次打开。",
+  "artifactDoc.openTrash": "打开回收站",
 }

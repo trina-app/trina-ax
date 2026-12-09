@@ -8634,4 +8634,9 @@ export const id: Record<MessageKey, string> = {
   "artifactDoc.restore": "Pulihkan versi ini",
   "artifactDoc.savedInDrive": "disimpan di Drive",
   "artifactDoc.open": "Buka",
+  "artifactDoc.notRestorable": "v{n} tidak dapat dipulihkan apa adanya. Minta AI mengubah versi terbaru agar mendekatinya.",
+  "artifactDoc.notRestorablePicture": "v{n} berisi gambar yang tidak dapat Anda buka ({picture}), jadi tidak dapat dipulihkan. Minta AI mengubah versi terbaru tanpa gambar itu.",
+  "artifactDoc.trashedTitle": "Ada di tempat sampah",
+  "artifactDoc.trashedBody": "File artefak ini dipindahkan ke tempat sampah. Pulihkan dari tempat sampah untuk membukanya lagi.",
+  "artifactDoc.openTrash": "Buka tempat sampah",
 }

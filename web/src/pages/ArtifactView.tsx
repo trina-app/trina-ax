@@ -11,11 +11,12 @@
 // - History: newest first, "v4 · 김지민 · '표를 차트로' · 2시간 전" (the request only where the server allows it), the
 //   version shown marked, Restore on older kept versions for someone who may write the file. Restore is one press
 //   with Undo in the toast (docs/decisions/20261123-do-then-undo.md); the view then follows the newest.
-// Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more).
+// Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more); one in
+// the trash says so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, LayoutDashboard, Presentation, RotateCcw, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, LayoutDashboard, Presentation, RotateCcw, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import type { ArtifactDocKind, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
@@ -28,7 +29,7 @@ import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
 import { Tooltip } from '../components/Tooltip'
-import { Button, EmptyState, IconButton, PreviewLoading, useMediaQuery } from '../components/ui'
+import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useMediaQuery } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
 
@@ -40,7 +41,8 @@ export default function ArtifactView() {
   const goBack = useGoBack('/files')
   const [meta, setMeta] = useState<ArtifactDocMeta | null>(null)
   const [versions, setVersions] = useState<ArtifactDocVersion[] | null>(null)
-  const [missing, setMissing] = useState(false)
+  // not found; 'trashed': it is in the trash, and this person may see it there (the server says so only to them)
+  const [missing, setMissing] = useState<false | 'gone' | 'trashed'>(false)
   const [failed, setFailed] = useState<string | null>(null)
   // the version shown (null: the newest)
   const [picked, setPicked] = useState<number | null>(null)
@@ -56,7 +58,7 @@ export default function ArtifactView() {
       setFailed(null)
       return m
     } catch (e) {
-      if (isApiError(e, 'not_found')) setMissing(true)
+      if (isApiError(e, 'not_found')) setMissing(e.body.params?.reason === 'trashed' ? 'trashed' : 'gone')
       else setFailed(errorText(e, locale, t('error.network')))
       return null
     }
@@ -77,7 +79,13 @@ export default function ArtifactView() {
       await load()
       toast({ level: 'success', text: undo ? t('artifactDoc.restoreUndone') : t('artifactDoc.restored', { n: v }), ...(!undo ? { action: { label: t('common.undo'), run: () => void restore(was, true) } } : {}) })
     } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      // checked like an edit as the person restoring: a picture they cannot open does not come back, and the toast says
+      // which one and what to do instead
+      const p = isApiError(e, 'conflict') ? e.body.params : undefined
+      const text = p?.reason === 'not_restorable'
+        ? (typeof p.picture === 'string' ? t('artifactDoc.notRestorablePicture', { n: v, picture: p.picture }) : t('artifactDoc.notRestorable', { n: v }))
+        : p?.reason === 'outside' ? t('artifactDoc.outside') : errorText(e, locale, t('error.network'))
+      toast({ level: 'error', text })
     } finally {
       setRestoring(null)
     }
@@ -87,10 +95,20 @@ export default function ArtifactView() {
     return (
       <div className="flex h-full items-center justify-center bg-canvas p-4" data-testid="artifact-view-missing">
         <div className="max-w-sm">
-          <EmptyState title={t('artifactDoc.missingTitle')}>
-            <p>{t('artifactDoc.missingBody')}</p>
-            <Button className="mt-4" onClick={goBack}>{t('artifactDoc.back')}</Button>
-          </EmptyState>
+          {missing === 'trashed' ? (
+            <EmptyState icon={<Trash2 size={22} aria-hidden />} title={t('artifactDoc.trashedTitle')}>
+              <p>{t('artifactDoc.trashedBody')}</p>
+              <div className="mt-4 flex justify-center gap-2">
+                <Button onClick={goBack}>{t('artifactDoc.back')}</Button>
+                <Link to="/trash" className={buttonClass({ variant: 'primary' })} data-testid="artifact-view-trash">{t('artifactDoc.openTrash')}</Link>
+              </div>
+            </EmptyState>
+          ) : (
+            <EmptyState title={t('artifactDoc.missingTitle')}>
+              <p>{t('artifactDoc.missingBody')}</p>
+              <Button className="mt-4" onClick={goBack}>{t('artifactDoc.back')}</Button>
+            </EmptyState>
+          )}
         </div>
       </div>
     )

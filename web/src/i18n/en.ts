@@ -8639,4 +8639,9 @@ export const en: Record<MessageKey, string> = {
   "artifactDoc.restore": "Restore this version",
   "artifactDoc.savedInDrive": "saved in Drive",
   "artifactDoc.open": "Open",
+  "artifactDoc.notRestorable": "v{n} cannot be restored as it is. Ask the AI to change the newest version toward it instead.",
+  "artifactDoc.notRestorablePicture": "v{n} has a picture you cannot open ({picture}), so it cannot be restored. Ask the AI to change the newest version without it.",
+  "artifactDoc.trashedTitle": "It is in the trash",
+  "artifactDoc.trashedBody": "This artifact's file was moved to the trash. Restore it from the trash to open it again.",
+  "artifactDoc.openTrash": "Open the trash",
 }

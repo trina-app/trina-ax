@@ -8636,6 +8636,11 @@ export const ko = {
   "artifactDoc.restore": "이 버전으로 되돌리기",
   "artifactDoc.savedInDrive": "드라이브에 저장됨",
   "artifactDoc.open": "열기",
+  "artifactDoc.notRestorable": "v{n}은(는) 그대로 되돌릴 수 없어요. AI에게 최신 버전을 그쪽으로 고쳐 달라고 해 주세요.",
+  "artifactDoc.notRestorablePicture": "v{n}에 내가 열 수 없는 사진({picture})이 있어서 되돌릴 수 없어요. AI에게 그 사진 없이 최신 버전을 고쳐 달라고 해 주세요.",
+  "artifactDoc.trashedTitle": "휴지통에 있어요",
+  "artifactDoc.trashedBody": "이 아티팩트의 파일이 휴지통으로 옮겨졌어요. 휴지통에서 복원하면 다시 열 수 있어요.",
+  "artifactDoc.openTrash": "휴지통 열기",
 } as const
 
 export type MessageKey = keyof typeof ko

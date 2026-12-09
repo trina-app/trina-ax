@@ -8590,4 +8590,9 @@ export const ja: Record<MessageKey, string> = {
   "artifactDoc.restore": "このバージョンに戻す",
   "artifactDoc.savedInDrive": "ドライブに保存済み",
   "artifactDoc.open": "開く",
+  "artifactDoc.notRestorable": "v{n} はそのままでは戻せません。代わりに、最新バージョンをそれに近づけるよう AI に頼んでください。",
+  "artifactDoc.notRestorablePicture": "v{n} には開けない画像（{picture}）があるため戻せません。その画像なしで最新バージョンを直すよう AI に頼んでください。",
+  "artifactDoc.trashedTitle": "ゴミ箱にあります",
+  "artifactDoc.trashedBody": "このアーティファクトのファイルはゴミ箱に移動されました。ゴミ箱から復元すると、また開けます。",
+  "artifactDoc.openTrash": "ゴミ箱を開く",
 }

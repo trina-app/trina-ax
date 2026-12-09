@@ -14,10 +14,12 @@ import { HttpError } from '../http/errors'
 import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import { DECK_FONT_CSS } from '../intro-deck/theme'
+import { componentC } from '../team-files/component'
 import { artifactTemplate } from './catalogue'
 import { pageHtml } from './engine/html'
 import type { SlidesContent } from './model'
-import { latestOf, openDoc, requestVisible, restoreDoc, versionKept, versionsOf, type Opened } from './store'
+import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
+import { restoreChecked } from './tool'
 
 /** restores a person may make in a minute (as chat artifacts: tools/artifact.ts ARTIFACT_RESTORES_PER_MINUTE) */
 export const ARTIFACT_DOC_RESTORES_PER_MINUTE = 30
@@ -29,7 +31,16 @@ const ctxOf = (ctx: AppContext, userId: string): ToolCtx => ({ user: ctx.files.p
 function open(ctx: AppContext, userId: string, id: string, version?: number): { c: ToolCtx; o: Opened } {
   let c: ToolCtx
   try { c = ctxOf(ctx, userId) } catch { throw new HttpError('not_found') }
-  try { return { c, o: openDoc(ctx, c, id, version) } } catch (e) { throw httpOf(e) }
+  try { return { c, o: openDoc(ctx, c, id, version) } } catch (e) { throw trashedOr(ctx, userId, id, httpOf(e)) }
+}
+
+/** A trashed artifact (artifacts/file-life.ts) is the same 404, saying "in the trash" only to someone who may see that
+ * trash item in Files › Trash (team-files/service.ts mayRestoreTrash); a dead row and everyone else: the plain 404. */
+function trashedOr(ctx: AppContext, userId: string, id: string, e: unknown): unknown {
+  if (!(e instanceof HttpError) || e.code !== 'not_found' || e.extra.params) return e
+  const d = docRow(ctx.db, id)
+  if (d?.state === 'trashed' && d.trash_id && componentC(ctx).files.mayRestoreTrash(userId, d.trash_id)) return new HttpError('not_found', undefined, { params: { reason: 'trashed' } })
+  return e
 }
 
 function httpOf(e: unknown): unknown {
@@ -100,7 +111,7 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
 }
 
 const restores = new Map<string, number[]>()
-export function restoreArtifactDocByPerson(ctx: AppContext, userId: string, id: string, version: number): { version: number; restoredFrom: number } {
+export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string, id: string, version: number): Promise<{ version: number; restoredFrom: number }> {
   const { c, o } = open(ctx, userId, id, version)
   // a reader learns no more than they see already: write is the folder rules' (store.ts saveVersion writes as them)
   if (!canWrite(ctx, c, o.doc.path)) throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
@@ -112,10 +123,16 @@ export function restoreArtifactDocByPerson(ctx: AppContext, userId: string, id: 
   recent.push(at)
   restores.set(userId, recent)
   if (restores.size > 10_000) for (const [k, ts] of restores) if (!ts.some((x) => at - x < 60_000)) restores.delete(k)
-  try {
-    const r = restoreDoc(ctx, c, id, version)
-    return { version: r.latest, restoredFrom: version }
-  } catch (e) { throw httpOf(e) }
+  let r
+  try { r = await restoreChecked(ctx, c, id, version) } catch (e) { throw httpOf(e) }
+  if (r.kind === 'already') throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
+  // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it
+  // (its file name: they see the picture in that version through the artifact already)
+  if (r.kind === 'problems') {
+    const pic = r.pictures[0]
+    throw new HttpError('conflict', undefined, { params: { reason: 'not_restorable', ...(pic ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
+  }
+  return { version: r.version, restoredFrom: version }
 }
 /** Tests only: forget the restore counts. */
 export const resetArtifactDocRestores = () => restores.clear()

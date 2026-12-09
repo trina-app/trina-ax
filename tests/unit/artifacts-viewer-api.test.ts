@@ -4,6 +4,9 @@
 // history rule, the pages, a person's restore (a new version through the tool's own restore; a reader gets 403), the
 // chat's answer cards and the Fetch Metadata refusal.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { componentC } from '../../server/src/team-files/component'
 import { createDoc, saveVersion, versionsOf } from '../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
@@ -202,5 +205,37 @@ describe('the chat\'s answer cards', () => {
   })
   test('someone else\'s chat: the 404 of a missing chat', async () => {
     expect((await get(`/api/chats/${chatA}/artifact-docs`, 'bob')).status).toBe(404)
+  })
+})
+
+describe('restore is checked as the person restoring (review of #1310)', () => {
+  test('a picture they cannot open does not come back, and the refusal names it', async () => {
+    fs.mkdirSync(path.join(A.team, 'users/bob'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, 'users/bob/private.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    const chat = projectChat('bob', 'p-atlas')
+    const c = deck('en'); c.slides.splice(1, 0, { layout: 'picture', slots: { title: 'Private', photo: { path: 'users/bob/private.png' } } })
+    const bc = A.toolCtx('bob', A.turn('bob', chat))
+    const { doc } = await createDoc(A.ctx, bc, { template: TEST_SLIDES, title: 'With a picture', content: c, chatId: chat })
+    saveVersion(A.ctx, bc, doc.id, { base: 1, content: deck('en') })
+    resetArtifactDocRestores()
+    const r = await restore(doc.id, 'dana', 1)
+    expect(r.status).toBe(409)
+    expect(r.body.error.params).toMatchObject({ reason: 'not_restorable', picture: 'private.png' })
+    expect(versionsOf(A.ctx.db, doc.id)).toHaveLength(2)
+    // bob can open it: restored
+    expect((await restore(doc.id, 'bob', 1)).body).toEqual({ version: 3, restoredFrom: 1 })
+  })
+})
+
+describe('an artifact in the trash', () => {
+  test('says "in the trash" only to someone who may see it there; the others get the plain 404', async () => {
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'To the trash', content: deck('en'), chatId: null })
+    componentC(A.ctx).files.remove('alice', doc.path)
+    const a = await get(`/api/artifact-docs/${doc.id}`, 'alice')
+    expect(a.status).toBe(404)
+    expect(a.body.error.params).toEqual({ reason: 'trashed' })
+    const b = await get(`/api/artifact-docs/${doc.id}`, 'bob')
+    expect(b.status).toBe(404)
+    expect(b.body.error.params).toBeUndefined()
   })
 })

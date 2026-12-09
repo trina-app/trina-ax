@@ -8590,4 +8590,9 @@ export const es: Record<MessageKey, string> = {
   "artifactDoc.restore": "Restaurar esta versión",
   "artifactDoc.savedInDrive": "guardado en Drive",
   "artifactDoc.open": "Abrir",
+  "artifactDoc.notRestorable": "La v{n} no se puede restaurar tal cual. Pida a la IA que cambie la versión más reciente para acercarla a ella.",
+  "artifactDoc.notRestorablePicture": "La v{n} tiene una imagen que usted no puede abrir ({picture}), así que no se puede restaurar. Pida a la IA que cambie la versión más reciente sin ella.",
+  "artifactDoc.trashedTitle": "Está en la papelera",
+  "artifactDoc.trashedBody": "El archivo de este artefacto se movió a la papelera. Restáurelo desde la papelera para volver a abrirlo.",
+  "artifactDoc.openTrash": "Abrir la papelera",
 }

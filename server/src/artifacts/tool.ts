@@ -24,8 +24,8 @@ import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalogue'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate } from './model'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
-import { createDoc, openDoc, requestVisible, restoreDoc, saveVersion, versionsOf, type DocRow } from './store'
-import { picturesOf, problemsText, validateArtifact, type Grounding } from './validate'
+import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow } from './store'
+import { picturesOf, problemsText, validateArtifact, type Grounding, type Problem, type Stage } from './validate'
 
 export const ARTIFACT_DOC_TOOL = 'artifact_doc'
 
@@ -127,7 +127,8 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     const base = need(a.base, 'base (the version you read)', 'edit')
     const ops = need(a.patch, 'patch', 'edit')
     if (!ops.length) throw new ToolError('edit needs at least one patch operation')
-    const cur = openDoc(ctx, c, id)
+    // changed outside the tool: refused first, before its content is used (a broken file is that refusal too)
+    const cur = openDoc(ctx, c, id, undefined, { change: true })
     if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
     const t = templateOf(cur.doc)
     let next: unknown
@@ -140,9 +141,35 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   }
   // restore
   const want = need(a.version, 'version', 'restore')
-  const r = restoreDoc(ctx, c, id, want, a.request)
-  if (r.already) return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
-  return { text: `Restored version ${want} of "${oneLine(r.title, 120)}" (id ${id}) as version ${r.latest}; earlier versions are kept. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> v${r.latest}`, structured: { id, version: r.latest, restoredFrom: want } }
+  const r = await restoreChecked(ctx, c, id, want, a.request)
+  if (r.kind === 'already') return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
+  if (r.kind === 'problems') return { text: `Version ${want} cannot be restored as it is. ${problemsText(r.stage, r.problems)}
+Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${r.stage}: ${r.problems.length} problems`, structured: { problems: r.problems, stage: r.stage } }
+  return { text: `Restored version ${want} of "${oneLine(r.title, 120)}" (id ${id}) as version ${r.version}; earlier versions are kept. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> v${r.version}`, structured: { id, version: r.version, restoredFrom: want } }
+}
+
+export type RestoreOutcome =
+  | { kind: 'already' }
+  /** `pictures`: the Drive paths of the old version's pictures the restorer may not bring back (grounding) */
+  | { kind: 'problems'; stage: Stage; problems: Problem[]; pictures: string[] }
+  | { kind: 'restored'; version: number; title: string }
+/** Restore: version `want`'s content saved as the newest (a new version recording `restoredFrom`; nothing is deleted),
+ * checked like an edit as the person restoring (review of #1310): a picture taken out since comes back only when they
+ * can read it themselves; the newest version's pictures stay allowed. The one path for the tool's `restore` and the
+ * viewer's Restore (artifacts/http.ts). */
+export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, want: number, request?: string): Promise<RestoreOutcome> {
+  const now = openDoc(ctx, c, id, undefined, { change: true })
+  if (want === now.latest) return { kind: 'already' }
+  const old = openDoc(ctx, c, id, want)
+  const t = templateOf(now.doc)
+  const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
+  const checked = await validateArtifact(t, old.file.content, groundingFor(ctx, c, kept))
+  if (!checked.ok) {
+    const at = new Set(checked.problems.map((p) => p.path))
+    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, old.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
+  }
+  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request, restoredFrom: want })
+  return { kind: 'restored', version: v.version, title: old.file.title }
 }
 
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {

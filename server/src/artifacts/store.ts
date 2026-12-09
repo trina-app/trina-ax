@@ -27,7 +27,8 @@ export interface DocRow {
   id: string; path: string; ino: number | null; dev: number | null
   kind: ArtifactFile['kind']; template_id: string; template_version: number
   created_by: string; source_chat_id: string | null; confidential: number
-  share_id: string | null; thumb_version: number | null; created_at: string; updated_at: string
+  share_id: string | null; thumb_version: number | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null
+  created_at: string; updated_at: string
 }
 export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string }
 
@@ -42,9 +43,10 @@ export const docRow = (db: Database, id: string) => db.query('SELECT * FROM arti
 export const versionsOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version').all(id) as VersionRow[]
 export const latestOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(id) as VersionRow | null
 
-/** A file name from the title: no path or reserved characters, at most 80 characters. */
+/** A file name from the title: no path or reserved characters, no control or direction characters (an RLO would show
+ * "report\u202Eexe.tslides" as another extension), at most 80 characters. */
 export function fileTitle(title: string): string {
-  const t = title.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^[.\s]+/, '').trim()
+  const t = title.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^[.\s]+/, '').trim()
   return t || 'Artifact'
 }
 
@@ -68,13 +70,15 @@ export async function placeFolder(ctx: AppContext, c: ToolCtx, chatId: string | 
   return r.rel
 }
 
-/** A free name in `folder`: "<title>.<ext>", then "<title> (2).<ext>" … */
+/** A free name in `folder`: "<title>.<ext>", then "<title> (2).<ext>" … A name is free when no file is there and no
+ * live or trashed artifact row holds it (a trashed file's row comes back with it: artifacts/file-life.ts). */
 function freeName(ctx: AppContext, c: ToolCtx, folder: string, title: string, ext: string): string {
   const base = fileTitle(title)
+  const held = (rel: string) => !!ctx.db.query(`SELECT 1 FROM artifact_docs WHERE state IN ('live', 'trashed') AND ${ctx.files.fx.caseInsensitive ? 'lower(path) = lower(?)' : 'path = ?'}`).get(rel)
   for (let n = 1; n <= 200; n++) {
     const rel = `${folder}/${base}${n > 1 ? ` (${n})` : ''}${ext}`
     const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'write', { mustExist: false, createDirs: true })
-    if (!r.exists) return r.rel
+    if (!r.exists && !held(r.rel)) return r.rel
   }
   throw new ToolError(`too many artifacts named "${base}" in ${folder}: pick another title`)
 }
@@ -99,7 +103,7 @@ export interface CreateInput { template: ArtifactTemplate; title: string; conten
 export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Promise<{ doc: DocRow; version: VersionRow }> {
   const folder = await placeFolder(ctx, c, o.chatId, o.place)
   const rel = freeName(ctx, c, folder, o.title, KIND_EXT[o.template.kind])
-  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: o.title.trim().slice(0, 120), content: o.content }
+  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: o.title.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || fileTitle(o.title), content: o.content }
   const data = fileBytes(file)
   const w = writeFile(ctx, c, rel, data, null)
   const id = newDocId(), at = now()
@@ -119,18 +123,31 @@ function addVersion(db: Database, id: string, version: number, data: Buffer, o: 
 
 export interface Opened { doc: DocRow; file: ArtifactFile; version: number; latest: number; /** the file was changed outside artifact_doc since its newest version */ outside: boolean; raw: Buffer }
 const NO_DOC = (id: string) => new Denied(`no artifact ${id} you can open (it may have been moved to a folder you cannot read, or deleted)`)
+/** the refusal of a change to a file someone changed outside the tool (edit, restore) */
+export const OUTSIDE = (rel: string, latest: number) => new ToolError(`the file ${rel} was changed outside artifact_doc since version ${latest}: nothing was saved. Read it again (action "read") and tell the user`, 'outside')
 
 /** The artifact `id` as the caller may see it: its file read with their rights (op 'read'), version `version` or the
  * newest. Someone the folder rules do not let read the file learns nothing about it. */
-export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: number): Opened {
+export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: number, o: { change?: boolean } = {}): Opened {
   const doc = docRow(ctx.db, id)
-  if (!doc) throw NO_DOC(id)
+  // a trashed or dead row never opens: its file waits in the trash, or another file took its path
+  if (!doc || doc.state !== 'live') throw NO_DOC(id)
   let r
   try { r = authorize(ctx.files.fx, ctx.files.rules(), c.user, doc.path, 'read') } catch (e) { if (e instanceof Denied || e instanceof ToolError) throw NO_DOC(id); throw e }
   if (!r.exists || !r.st!.isFile()) throw NO_DOC(id)
   const latest = latestOf(ctx.db, id)!
   const cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes
   const outside = sha(cur) !== latest.sha256
+  // pinned to its file (review of #1310): another file at the path (the old one deleted, a new one written there) is
+  // not this artifact. A file restored from the trash as a copy has a new inode but this artifact's newest content:
+  // pinned again to it.
+  if (Number(r.st!.ino) !== Number(doc.ino) || Number(r.st!.dev) !== Number(doc.dev)) {
+    if (outside) throw NO_DOC(id)
+    ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ? WHERE id = ?').run(r.st!.ino, r.st!.dev, id)
+  }
+  // a change (edit, restore) to a file changed outside the tool: refused before its content is even parsed, so a file
+  // broken outside the app gets this refusal too
+  if (o.change && outside) throw OUTSIDE(doc.path, latest.version)
   const want = version ?? latest.version
   if (want < 1 || want > latest.version) throw new ToolError(`version ${want} does not exist: versions 1 to ${latest.version}`)
   let raw: Buffer
@@ -160,8 +177,7 @@ export function parseFile(raw: Buffer): ArtifactFile | null {
 /** A new version: `content` written over the newest, which must be `base` (else 'stale'). The write checks the
  * caller's write access to the file's folder. */
 export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number }): VersionRow {
-  const cur = openDoc(ctx, c, id)
-  if (cur.outside) throw new ToolError(`the file ${cur.doc.path} was changed outside artifact_doc since version ${cur.latest}: nothing was saved. Read it again (action "read") and tell the user`, 'outside')
+  const cur = openDoc(ctx, c, id, undefined, { change: true })
   if (o.base !== cur.latest) throw new ToolError(`stale: you edited version ${o.base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
   const file: ArtifactFile = { ...cur.file, content: o.content }
   const data = fileBytes(file)
@@ -172,16 +188,6 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
     addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, restoredFrom: o.restoredFrom, turnId: c.turnId, at })
   })()
   return latestOf(ctx.db, id)!
-}
-
-/** Restore: version `want`'s content saved as the newest (a new version that records `restoredFrom`); nothing is
- * deleted. The one path for the tool's `restore` and the viewer's Restore (routes/artifact-docs.ts). `already`: `want`
- * is the newest, so nothing was written. */
-export function restoreDoc(ctx: AppContext, c: ToolCtx, id: string, want: number, request?: string): { title: string; latest: number; version: VersionRow | null; already: boolean } {
-  const old = openDoc(ctx, c, id, want)
-  if (want === old.latest) return { title: old.file.title, latest: old.latest, version: null, already: true }
-  const v = saveVersion(ctx, c, id, { base: old.latest, content: old.file.content, request, restoredFrom: want })
-  return { title: old.file.title, latest: v.version, version: v, already: false }
 }
 
 /** Whether `viewer` may read a version's request text (docs/design/artifacts.md §6.4, §6.3, §7.3). Who asked and when

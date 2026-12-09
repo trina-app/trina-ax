@@ -69,6 +69,28 @@
       changes nothing anyone sees. Tests register a test-only template (`tests/lib/artifact-test-template.ts`).
   - **§6.4:** every call runs with the caller's rights. Read and write go through the folder rules of the file's
     place, and new pictures must be readable by the caller. `source_chat_id` is named to the creator only.
+  - **Restore is checked like an edit** (review of #1310). It runs the same three steps as the person restoring. A
+    picture in the newest version stays allowed; any other picture must be one they can read. Otherwise an editor
+    could bring back, by restoring, a picture they could not add by editing.
+  - **The row is pinned to its file** (review of #1310, the way `file_shares` is):
+    - `artifact_docs.state` is `live`, `trashed` (with `trash_id`) or `dead`. The trash, a restore from the trash, a
+      purge, a move and a removed account update it in the same step as the file (`artifacts/file-life.ts`, called
+      from `team-files/service.ts`).
+    - `openDoc` opens only a live row whose file has the recorded inode and device. A different file written at the
+      path is refused as "no artifact you can open". A file that came back as a copy with the artifact's newest
+      content is pinned again.
+    - A new artifact never takes a path that a live or trashed row holds. So a new artifact can never inherit an old
+      one's versions, askers or requests.
+    - A change made outside the app that replaces the file (and so its inode) also stops the row from opening. Direct
+      editing is phase 2.
+  - **Control and direction characters** (U+0000–U+001F except a line break, U+007F, U+200E/U+200F, U+202A–U+202E,
+    U+2066–U+2069):
+    - Refused in every content string.
+    - A line break is allowed only where the slot has several lines by design: a text slot with `lines` > 1,
+      speaker notes, a document paragraph, a callout.
+    - Stripped from the title and the file name, so an RLO can't fake a file extension.
+  - **A change to a file changed outside the app** (edit or restore) is refused before its content is parsed, so a
+    file broken outside the app gets the same refusal.
   - **The app map** gets one line ("slides, documents and dashboards … artifacts from templates … saved in Files"),
     but only while the tool is offered, and never in a shared chat or a free-roam demo.
 - **Why:**
@@ -87,6 +109,12 @@
     is in `tool_events` now.
   - The server's safe fixes after two repair rounds (§4.2), which need real layouts (PR 4).
   - No route, so no security-matrix entry and no API docs change.
+  - Pictures are judged by their extension only. The renderer PR (PR 4) must check the bytes (PNG, JPEG, WebP or
+    GIF) before it draws or embeds one.
+  - The request text kept with a version has no confidentiality check yet (a request typed in a confidential chat
+    shows in the history). That comes with sharing (PR 7).
+  - No lock per artifact and no rate limit yet. Two edits at once are kept safe only by the base version and
+    `stale`. The lock, the queue and the limits of §7 come in PR 8.
 - **Tests:** `tests/unit/artifacts-validate.test.ts`, `artifacts-store.test.ts` and `artifacts-tool.test.ts`. The
   intro-deck golden test passes unchanged.
 - **Version impact:** minor. A new AI tool and two new tables, inert in production until templates exist.

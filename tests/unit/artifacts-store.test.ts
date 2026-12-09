@@ -7,6 +7,7 @@ import path from 'node:path'
 import { MIGRATIONS_DIR } from '../../server/src/db'
 import { createDoc, docRow, openDoc, parseFile, saveVersion, versionsOf, fileTitle } from '../../server/src/artifacts/store'
 import { toolRegistry } from '../../server/src/tools/registry'
+import { componentC } from '../../server/src/team-files/component'
 import { makeCApp, type CApp } from '../lib/c-app'
 import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
 
@@ -18,7 +19,7 @@ describe('migration 370', () => {
   test('is the only migration with its number, and adds the two tables with their columns', () => {
     expect(fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.startsWith('370_'))).toEqual(['370_c_artifact_docs.sql'])
     const cols = (t: string) => (A.ctx.db.query(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
-    expect(cols('artifact_docs')).toEqual(['id', 'path', 'ino', 'dev', 'kind', 'template_id', 'template_version', 'created_by', 'source_chat_id', 'confidential', 'share_id', 'thumb_version', 'created_at', 'updated_at'])
+    expect(cols('artifact_docs')).toEqual(['id', 'path', 'ino', 'dev', 'kind', 'template_id', 'template_version', 'created_by', 'source_chat_id', 'confidential', 'share_id', 'thumb_version', 'state', 'trash_id', 'created_at', 'updated_at'])
     expect(cols('artifact_doc_versions')).toEqual(['doc_id', 'version', 'sha256', 'size', 'asked_by', 'request', 'restored_from', 'turn_id', 'created_at'])
     expect(() => A.ctx.db.query("INSERT INTO artifact_docs (id, path, kind, template_id, template_version, created_by, created_at, updated_at) VALUES ('x', 'p', 'poster', 'T0', 1, 'alice', '', '')").run()).toThrow()
   })
@@ -86,5 +87,49 @@ describe('the Drive file', () => {
     expect(docRow(A.ctx.db, doc.id)!.path).toBe('users/alice/Reports/Moving.tslides')
     expect((openDoc(A.ctx, c, doc.id, 1).file.content as ReturnType<typeof deck>).slides[0]!.slots.title).toBe('Q4 2026 sales review')
     expect(saveVersion(A.ctx, c, doc.id, { base: 2, content: deck('en') }).version).toBe(3)
+  })
+
+  test('pinned to its file: another file at the path never opens as the old artifact (review of #1310)', async () => {
+    const c = A.toolCtx('alice')
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Report', content: deck('en'), chatId: null, request: 'secret request words' })
+    // the file deleted outside the app, then a different artifact file written at the same path
+    const abs = path.join(A.team, doc.path)
+    const other = JSON.parse(fs.readFileSync(abs, 'utf8'))
+    other.title = 'Someone else'
+    fs.unlinkSync(abs)
+    fs.writeFileSync(abs, JSON.stringify(other))
+    expect(() => openDoc(A.ctx, c, doc.id)).toThrow(`no artifact ${doc.id} you can open`)
+    // the tool never makes a new artifact on a path a live row still holds
+    const again = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Report', content: deck('en'), chatId: null })
+    expect(again.doc.path).toBe('users/alice/Artifacts/Report (2).tslides')
+  })
+
+  test('the trash: the row waits with its file, holds its name, and comes back on restore; a purge drops it', async () => {
+    const c = A.toolCtx('alice')
+    const tf = componentC(A.ctx).files
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Trashed', content: deck('en'), chatId: null })
+    const { trashId } = tf.remove('alice', doc.path)
+    expect(docRow(A.ctx.db, doc.id)).toMatchObject({ state: 'trashed', trash_id: trashId })
+    expect(() => openDoc(A.ctx, c, doc.id)).toThrow('you can open')
+    // its name is held while it may come back: a new artifact takes another
+    const next = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Trashed', content: deck('en'), chatId: null })
+    expect(next.doc.path).toBe('users/alice/Artifacts/Trashed (2).tslides')
+    tf.restoreTrash('alice', trashId)
+    expect(docRow(A.ctx.db, doc.id)).toMatchObject({ state: 'live', trash_id: null, path: doc.path })
+    expect(openDoc(A.ctx, c, doc.id).version).toBe(1)
+    // trashed again and purged: the row and its versions go
+    const t2 = tf.remove('alice', doc.path)
+    tf.purgeTrash(t2.trashId, 'alice')
+    expect(docRow(A.ctx.db, doc.id)).toBeNull()
+    expect(versionsOf(A.ctx.db, doc.id)).toEqual([])
+  })
+
+  test('file names and titles: no control or direction characters', async () => {
+    expect(fileTitle('report\u202Egpj.exe')).toBe('report gpj.exe')
+    expect(fileTitle('a\u2066b\u0007c')).toBe('a b c')
+    const c = A.toolCtx('alice')
+    const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Q4\u202Ereview', content: deck('en'), chatId: null })
+    expect(doc.path).toBe('users/alice/Artifacts/Q4 review.tslides')
+    expect(parseFile(fs.readFileSync(path.join(A.team, doc.path)))!.title).toBe('Q4 review')
   })
 })
