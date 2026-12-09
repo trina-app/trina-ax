@@ -5,10 +5,10 @@
 - Supersedes: none yet. The Phase 2 PR (the bell) supersedes the rail and phone-tab place of Activity in
   [20261126-one-activity](20261126-one-activity.md) and [20261201-phone-activity-tab](20261201-phone-activity-tab.md)
   and updates their Status lines.
-- Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). Assumes #1291 (Local Claude Code removed) is on dev.
+- Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). #1291 (Local Claude Code removed) merged 2026-12-09.
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
-  Team chat rooms are hidden. Team talk about work moves to comments on AI answers and files, with @트리나 in the
+  Team chat rooms are hidden. Team talk about work moves to comments on AI answers, with @트리나 in the
   thread ([20261209-simple-member-ui-comments](20261209-simple-member-ui-comments.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
   avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
@@ -37,7 +37,7 @@
   the Everyone room, the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and
   names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
   phone back-parent is More. A guest always sees their own place.
-- **Rule, one team setting:** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
+- **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
   group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
