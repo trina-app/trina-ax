@@ -16,7 +16,7 @@ import type { Chat, ChatNotifyLevel, ReplyQuote, UserRef } from '@mycel/shared/a
 import { useLocale, useT } from '../../i18n'
 import { aiName } from '../../lib/tabs'
 import { formatTime } from '../../lib/format'
-import { quoteJumps, quoteLook, type Side } from '../../lib/groupChat'
+import { mentionIds, quoteJumps, quoteLook, type Side } from '../../lib/groupChat'
 import { destructive } from '../../lib/destructive'
 import { api, API, errorText } from '../../lib/api'
 import { useAutoGrow } from '../../lib/autoGrow'
@@ -119,8 +119,8 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
 }
 
 /** The box's "✦ To Trina / To people" (a shared chat only): a pill in the box's row that opens the two choices; Tab in
- * the box switches it (pages/Chat.tsx keeps it per chat). `reply`: the send is a reply that goes its own way whatever
- * the switch says (a reply to Trina's answer asks her: "To Trina · reply"). */
+ * the box switches it (pages/Chat.tsx keeps it per chat). `reply`: where a pending reply goes (a reply to Trina's answer
+ * asks her: "To Trina · reply"); the switch shows it, and a switch (or Tab) while replying sends the reply the other way. */
 export function AddressSwitch({ side, onSide, reply }: { side: Side; onSide: (s: Side) => void; reply?: Side | null }) {
   const t = useT()
   const ai = aiName(t)
@@ -147,8 +147,8 @@ export function AddressSwitch({ side, onSide, reply }: { side: Side; onSide: (s:
       buttonClassName={clsx('touch-hit inline-flex h-8 items-center rounded-full border px-2.5 text-sm font-medium transition max-md:min-h-11', shown === 'trina' ? 'border-accent/40 bg-accent-soft text-accent-text hover:bg-accent-soft/80' : 'border-line bg-surface text-ink hover:bg-hover')}
       testId="address-switch"
       items={[
-        { label: t('chat.group.toAi', { ai }), icon: <AiMark place="menu" />, checked: side === 'trina', onSelect: () => onSide('trina'), testId: 'address-trina' },
-        { label: t('chat.group.toPeople'), icon: <Users size={14} aria-hidden />, checked: side === 'people', onSelect: () => onSide('people'), testId: 'address-people' },
+        { label: t('chat.group.toAi', { ai }), icon: <AiMark place="menu" />, checked: shown === 'trina', onSelect: () => onSide('trina'), testId: 'address-trina' },
+        { label: t('chat.group.toPeople'), icon: <Users size={14} aria-hidden />, checked: shown === 'people', onSelect: () => onSide('people'), testId: 'address-people' },
       ]}
     />
   )
@@ -179,12 +179,14 @@ export function FloatChip({ children, onClick, testId }: { children: ReactNode; 
 
 /** A people message. `mine`: on the right; else on the left under its writer's face and name. `readBy`: "Read by N" on
  * my newest one. `onReply`: 답장; `onJump`: a tap on its quote. */
-export function PeopleMessageView({ p, chatId, mine, readBy, mentioned, meId, onReply, onJump }: {
+export function PeopleMessageView({ p, chatId, mine, readBy, mentioned, people = [], meId, onReply, onJump }: {
   p: ViewPeople
   chatId: string
   mine: boolean
   readBy?: number
   mentioned: { id: string; name: string }[]
+  /** who may be mentioned now (the people who see the chat): an edit may add an "@name" of theirs */
+  people?: readonly { id: string; name: string }[]
   meId: string
   onReply?: (p: ViewPeople) => void
   onJump: (q: ReplyQuote) => void
@@ -203,7 +205,9 @@ export function PeopleMessageView({ p, chatId, mine, readBy, mentioned, meId, on
     if (!draft.trim() || saving) return
     setSaving(true)
     try {
-      await store.edit(chatId, p.id, draft, mentioned.filter((m) => draft.includes(`@${m.name}`)).map((m) => m.id).filter((id, i, all) => all.indexOf(id) === i))
+      // the "@name"s the edited text has: the ones it had and new ones of people who see the chat (the server keeps only
+      // those who may be mentioned)
+      await store.edit(chatId, p.id, draft, mentionIds(draft, [...mentioned, ...people.filter((x) => !mentioned.some((m) => m.id === x.id))], meId))
       setEditing(false)
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })

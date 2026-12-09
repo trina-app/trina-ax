@@ -131,8 +131,10 @@ export default function Composer({
   running: boolean
   /** the box of an AI chat has no "@" people, also when it is shared or a project's: a person is mentioned in a
    * thread under an AI answer (docs/decisions/20261122-ai-session-no-main-mention.md) */
-  /** `provenance`: what of `text` the app put in the box (lib/provenance.ts) */
-  onSend: (text: string, attachments: Attachment[], provenance: Provenance) => Promise<void>
+  /** `provenance`: what of `text` the app put in the box (lib/provenance.ts). `plain`: the same message as people read
+   * it, without the AI's tokens (a "#" room by its name as the box shows it, a skill chip by its title): what a group
+   * chat sends to people (pages/Chat.tsx onBoxSend) */
+  onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => Promise<void>
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
   /** `onAnswer`: the box's text answers the AI's question, with what of it the app put there (lib/provenance.ts) */
   answering?: { question: string; onAnswer: (a: { text: string; provenance: Provenance }) => Promise<void> }
@@ -406,7 +408,9 @@ export default function Composer({
     try {
       // an Auto mode choice still being saved: the turn starts with it (AutoModePill)
       await autoModeSaved()
-      await onSend(body, atts, prefilled(base))
+      // (a group chat's box, to people: the words as the box shows them, never a room's id token or a "/name" command)
+      if (group) await onSend(body, atts, prefilled(base), chosen ? `${chosen.title} ${text}`.trimEnd() : text)
+      else await onSend(body, atts, prefilled(base))
       setText('')
       setBase('')
       roomMenu.reset()
@@ -477,7 +481,7 @@ export default function Composer({
   const switchKey = (e: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; preventDefault: () => void; nativeEvent: { isComposing?: boolean } }): boolean => {
     if (!group || group.fixed || e.key !== 'Tab' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return false
     e.preventDefault()
-    group.onSide(group.side === 'trina' ? 'people' : 'trina')
+    group.onSide((group.replySide ?? group.side) === 'trina' ? 'people' : 'trina')
     return true
   }
 
@@ -599,7 +603,7 @@ export default function Composer({
           data-testid="composer-input"
         />
       }
-      start={<>{attachControls}{group && !group.fixed && <AddressSwitch side={group.side} onSide={(s) => { group.onSide(s); taRef.current?.focus() }} reply={group.replySide} />}{tools}{autoPill}</>}
+      start={<>{toPeople ? null : attachControls}{group && !group.fixed && <AddressSwitch side={group.side} onSide={(s) => { group.onSide(s); taRef.current?.focus() }} reply={group.replySide} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }

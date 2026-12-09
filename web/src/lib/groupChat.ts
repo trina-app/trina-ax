@@ -13,15 +13,19 @@ import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/sha
 export type TimelineItem<M> = { kind: 'message'; m: M; i: number } | { kind: 'people'; p: PeopleMessage }
 
 /** The conversation and the people messages by time. The conversation keeps its own order (its branch); each people
- * message goes before the first message of the conversation made after it. While older messages of the conversation
- * are still to load (`messagesComplete` false) a people message older than the first one shown waits for them, so
- * nothing shows out of order at the top. */
-export function mergeTimeline<M extends { createdAt: string }>(messages: readonly M[], people: readonly PeopleMessage[], messagesComplete: boolean): TimelineItem<M>[] {
-  const cut = !messagesComplete && messages.length ? messages[0]!.createdAt : null
+ * message goes before the first message of the conversation made after it. Each list loads its older pages only when
+ * the reader scrolls up (lib/groupChat.ts olderToLoad), so while one still has older ones to read, the other shows nothing
+ * older than the first it shows: the timeline starts at the later of the two (nothing out of order at the top).
+ * `messagesComplete` / `peopleComplete`: that list has no older page left. */
+export function mergeTimeline<M extends { createdAt: string }>(messages: readonly M[], people: readonly PeopleMessage[], messagesComplete: boolean, peopleComplete = true): TimelineItem<M>[] {
+  const cutM = !messagesComplete && messages.length ? messages[0]!.createdAt : null
+  const cutP = !peopleComplete && people.length ? people[0]!.createdAt : null
+  const cut = cutM && cutP ? (cutM > cutP ? cutM : cutP) : cutM ?? cutP
   const ps = cut ? people.filter((p) => p.createdAt >= cut) : people
   const out: TimelineItem<M>[] = []
   let j = 0
   messages.forEach((m, i) => {
+    if (cut && m.createdAt < cut) return
     while (j < ps.length && ps[j]!.createdAt < m.createdAt) out.push({ kind: 'people', p: ps[j++]! })
     out.push({ kind: 'message', m, i })
   })
@@ -29,14 +33,14 @@ export function mergeTimeline<M extends { createdAt: string }>(messages: readonl
   return out
 }
 
-/** The people messages need an older page: what they have starts after the conversation's first message shown (or the
- * conversation is all here) and the server has more. */
-export function peopleNeedOlder(people: readonly PeopleMessage[], peopleCursor: string | null, firstMessageAt: string | null, messagesComplete: boolean): boolean {
-  if (!peopleCursor) return false
-  const oldest = people[0]?.createdAt
-  if (!oldest) return true
-  if (messagesComplete) return true
-  return !!firstMessageAt && oldest > firstMessageAt
+/** Which list reads its next older page when the reader reaches the top: the one the timeline starts at (its oldest
+ * shown is the later of the two), or the one that still has older pages. Never both at once, never on opening. */
+export function olderToLoad(firstMessageAt: string | null, convCursor: string | null, people: readonly PeopleMessage[], peopleCursor: string | null): 'conversation' | 'people' | null {
+  if (!convCursor) return peopleCursor ? 'people' : null
+  if (!peopleCursor) return 'conversation'
+  const oldestPeople = people[0]?.createdAt
+  if (!oldestPeople || !firstMessageAt) return 'conversation'
+  return oldestPeople > firstMessageAt ? 'people' : 'conversation'
 }
 
 export type Side = 'trina' | 'people'

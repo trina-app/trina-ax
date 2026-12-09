@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
-import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, peopleNeedOlder, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide } from '../../src/lib/groupChat'
+import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
 import { AddressSwitch, PeopleMessageView, QuoteBlock } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
@@ -36,10 +36,25 @@ describe('the timeline', () => {
     const q = msg({ role: 'user', content: 'Q', createdAt: at(10) })
     const old = people({ createdAt: at(1), content: 'old' })
     expect(mergeTimeline([q], [old], false).map((x) => x.kind)).toEqual(['message'])
-    expect(peopleNeedOlder([], 'c', at(10), false)).toBe(true)
-    expect(peopleNeedOlder([people({ createdAt: at(12) })], 'c', at(10), false)).toBe(true)
-    expect(peopleNeedOlder([people({ createdAt: at(8) })], 'c', at(10), false)).toBe(false)
-    expect(peopleNeedOlder([people({ createdAt: at(8) })], null, at(10), true)).toBe(false)
+  })
+  test('while older people messages are still to load, the conversation starts at the oldest one read (none on opening)', () => {
+    const q1 = msg({ role: 'user', content: 'Q1', createdAt: at(1) })
+    const q2 = msg({ role: 'user', content: 'Q2', createdAt: at(30) })
+    const p = people({ createdAt: at(20), content: 'p' })
+    // the people messages have older pages: Q1 (older than the oldest read) waits for them
+    expect(mergeTimeline([q1, q2], [p], true, false).map((x) => (x.kind === 'message' ? x.m.content : x.p.content))).toEqual(['p', 'Q2'])
+    // the index stays the conversation's own
+    expect(mergeTimeline([q1, q2], [p], true, false).find((x) => x.kind === 'message')).toMatchObject({ i: 1 })
+    // both with older pages: the later of the two starts it
+    expect(mergeTimeline([q2], [p], false, false).map((x) => x.kind)).toEqual(['message'])
+    expect(mergeTimeline([q1, q2], [p], true, true).length).toBe(3)
+  })
+  test('the way up reads one list at a time: the one the timeline starts at', () => {
+    expect(olderToLoad(at(10), null, [people({ createdAt: at(12) })], null)).toBe(null)
+    expect(olderToLoad(at(10), null, [people({ createdAt: at(12) })], 'c')).toBe('people')
+    expect(olderToLoad(at(10), 'm', [people({ createdAt: at(12) })], null)).toBe('conversation')
+    expect(olderToLoad(at(10), 'm', [people({ createdAt: at(12) })], 'c')).toBe('people')
+    expect(olderToLoad(at(10), 'm', [people({ createdAt: at(8) })], 'c')).toBe('conversation')
   })
 })
 
@@ -189,11 +204,28 @@ describe('drawing', () => {
     expect(plain).not.toContain('data-testid="answer-reply"')
     expect(plain).not.toContain('data-testid="answer-head"')
   })
+  test('a chat I may only read, or a deleted one: no 답장 on an answer (Chat.tsx canReply gives none)', async () => {
+    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ asker: BEN }} />)
+    expect(h).toContain('data-testid="answer-head"')
+    expect(h).not.toContain('data-testid="answer-reply"')
+  })
   test('the switch: "트리나에게" or "사람들에게"; a reply to her answer says "· 답장"', async () => {
     expect(await html(<AddressSwitch side="trina" onSide={() => {}} />)).toContain('트리나에게')
     expect(await html(<AddressSwitch side="people" onSide={() => {}} />)).toContain('사람들에게')
     const r = await html(<AddressSwitch side="people" onSide={() => {}} reply="trina" />)
     expect(r).toContain('트리나에게')
     expect(r).toContain('답장')
+  })
+  test('Tab or a pick while replying: the switch shows where the reply goes now, its other choice unticked', async () => {
+    const page = await mount(<MemoryRouter><AddressSwitch side="trina" onSide={() => {}} reply="people" /></MemoryRouter>)
+    try {
+      expect(page.html()).toContain('사람들에게')
+      await page.click('address-switch')
+      const body = page.container.ownerDocument!.body
+      expect(body.querySelector('[data-testid="address-people"]')!.getAttribute('aria-checked')).toBe('true')
+      expect(body.querySelector('[data-testid="address-trina"]')!.getAttribute('aria-checked')).toBe('false')
+    } finally {
+      await page.unmount()
+    }
   })
 })

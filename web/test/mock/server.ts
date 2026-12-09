@@ -7519,6 +7519,11 @@ export class MockServer {
       const chat = this.chats.find((x) => x.id === String(body.chatId))
       const u = this.users.find((x) => x.username === String(body.as))
       if (!chat || !u) return Response.json({ ok: false }, { status: 404 })
+      // {count}: that many at once, "<content> 1", "<content> 2", … (a long history; no events: the page reads them)
+      if (Number(body.count) > 1) {
+        for (let i = 1; i <= Number(body.count); i++) this.peopleMsgs.push({ id: uuidv7(), chatId: chat.id, authorId: u.id, content: `${String(body.content)} ${i}`, mentions: [], clientId: uuidv7(), createdAt: now(), editedAt: null })
+        return Response.json({ ok: true })
+      }
       const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null }
       this.peopleMsgs.push(pm)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })

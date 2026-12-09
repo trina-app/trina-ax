@@ -722,7 +722,7 @@ export function AssistantMessage({
   /** a shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): "✦ Trina · time · for
    * <asker>" above the answer, and under it 복사 · 답장 · ⋯ (싫어요, 새 채팅으로 and the rest). `asker`: who asked; `onReply`:
    * a reply to this answer (it asks Trina); `onNewChat`: a chat only I see that goes on from this answer */
-  group?: { asker: UserRef | null; onReply: () => void; onNewChat?: () => void }
+  group?: { asker: UserRef | null; onReply?: () => void; onNewChat?: () => void }
   /** 👎's sheet may offer "이 답변과 질문 함께 보내기": my own question in my own chat of one person (not shared, not in a
    * project, not a side chat; docs/decisions/20261126-problem-reports.md). The server checks it again. */
   reportConversation?: boolean
@@ -832,7 +832,7 @@ export function AssistantMessage({
   // ones with the same icons (components/messages/MessageActions.tsx); the sheet leaves out what cannot run now
   const copyAction: MessageAction[] = m.content ? [{ id: 'copy', label: t('chat.copyAnswer'), copy: { text: () => m.content, html: () => answerHtml(m.content) }, menuTestId: 'side-answer-copy' }] : []
   // a group chat: 답장 (it asks Trina) on a finished answer, and a chat only I see that goes on from it
-  const replyAction: MessageAction[] = group && !streaming && !m.local ? [{ id: 'reply', label: t('chat.group.reply'), run: group.onReply, testId: 'answer-reply', menuTestId: 'answer-sheet-reply' }] : []
+  const replyAction: MessageAction[] = group?.onReply && !streaming && !m.local ? [{ id: 'reply', label: t('chat.group.reply'), run: group.onReply, testId: 'answer-reply', menuTestId: 'answer-sheet-reply' }] : []
   const newChatAction: MessageAction[] = group?.onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: group.onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
@@ -1024,7 +1024,7 @@ export function AssistantMessage({
             {undoScope && <AnswerUndo steps={m.steps} scope={undoScope} />}
             <MessageActions layout="row" actions={copyAction} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap" />
             {/* a group chat: 답장 as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
-            {group && replyAction.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><ReplyButton label={t('chat.group.reply')} onClick={group.onReply} testId="answer-reply" /></span>}
+            {group?.onReply && replyAction.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><ReplyButton label={t('chat.group.reply')} onClick={group.onReply} testId="answer-reply" /></span>}
             {group && groupMore.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><MoreMenu actions={groupMore} testId="answer-more" /></span>}
             {/* a room's side chat sends the answer to its room or the asked message's thread with one click (SendHere), in
                 sight in its panel on a phone too */}

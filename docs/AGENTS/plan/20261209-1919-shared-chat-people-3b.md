@@ -92,3 +92,10 @@ guest, the level menu, private chats unchanged, at 1440 and 390.
   `share-words.ts` still describes comments under answers.
 - Guests see only their own chat in their project (server/src/chat/shared.ts), so the guest flow is a guest's own
   project chat that its members see.
+- Review of #1326 (approve with fixes), all done: older people messages are read only on the way up (one page on
+  opening; the timeline starts at the later of the two lists' oldest, lib/groupChat.ts mergeTimeline/olderToLoad);
+  알림 in the title menu only for a group chat; 답장 off in a read-only or deleted chat; no + and no "to Trina" look
+  in people mode (also a guest without AI); Tab while replying turns the reply's way and the switch shows it; the Ask
+  chip comes back when its send fails; an edit keeps new mentions; the mention list is read again on every change of
+  the chat; text to people goes as the box shows it (no room token, a skill by its title); a room's side chat keeps
+  its old view and Mute.

@@ -23,7 +23,7 @@
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, TYPED, type Provenance } from '../lib/provenance'
 import { sendRoute } from '@mycel/shared'
-import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, peopleNeedOlder, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide, type Side } from '../lib/groupChat'
+import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide, type Side } from '../lib/groupChat'
 import { usePeopleMessages, EMPTY_PEOPLE, type ViewPeople } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
 import { AskAiChip, ChatNotifyMenu, FloatChip, PeopleMessageView, useTick } from '../components/chat/GroupChat'
@@ -247,8 +247,11 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const readOnly = !!shared && !!me.server.allChatsConfidential
   // a shared chat is a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md): people messages
   // merged with the conversation, my messages on the right, others' on the left, the box's "to Trina / to people"
-  // a group chat: shared with someone else (a project chat nobody else sees yet is still mine alone: no switch)
-  const groupView = !!shared && (!!shared.audienceHidden || shared.audience > 1)
+  // a group chat: shared with someone else (a project chat nobody else sees yet is still mine alone: no switch). A room's
+  // side chat (sideRoomId) is not one: it keeps its own way (its answers go to the room; Mute in its title menu)
+  const groupView = !!shared && !chat?.sideRoomId && (!!shared.audienceHidden || shared.audience > 1)
+  // 답장 on a message: not in a chat I may only read, not in a deleted one
+  const canReply = groupView && !readOnly && !chat?.deletedAt
   const peopleView = usePeopleMessages((s) => s.byChat[chatId]) ?? EMPTY_PEOPLE
   useEffect(() => {
     if (!groupView) return
@@ -256,14 +259,17 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     // the server could not resume the socket: read them again
     return reloadAsked.on(() => void usePeopleMessages.getState().load(chatId))
   }, [groupView, chatId])
-  // who "@" may mention: the people who see the chat now (read again when how many see it changes)
+  // every chat.updated of this chat on screen (below: chatChanged)
+  const [chatRev, setChatRev] = useState(0)
+  // who "@" may mention: the people who see the chat now, read again on every change of the chat (someone added and
+  // someone removed keeps how many see it the same, and a chat with a group in it says no number: audienceHidden)
   const [audience, setAudience] = useState<UserRef[]>([])
   useEffect(() => {
     if (!groupView || readOnly) return
     let live = true
     api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => live && setAudience(r.people), () => {})
     return () => { live = false }
-  }, [groupView, readOnly, chatId, shared?.audience])
+  }, [groupView, readOnly, chatId, shared?.audience, chatRev])
   // the switch, per chat on this device (lib/groupChat.ts), starting on Trina
   const [side, setSideNow] = useState<Side>(() => readSide(me.user.id, chatId))
   const setSide = (s: Side) => { setSideNow(s); writeSide(me.user.id, chatId, s) }
@@ -318,7 +324,6 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const ownLines = !!chat && !chat.shared && !chat.projectId && !chat.sideRoomId
   // ...and on every change of the chat itself (chat.updated: someone added and someone removed keeps how many see it the
   // same, QA TC-b3s-16) and every new version of one of its pages (a page's restore line, QA b3s S-033)
-  const [chatRev, setChatRev] = useState(0)
   const pagesRev = useChats((s) => s.artifactsRev[chatId] ?? 0)
   const audienceEvents = useAudienceEvents((people || ownLines) && chat && !chat.deletedAt ? chatId : null, people ? `${shared?.audience ?? 0}:${thread.messages.length}:${filesAt}:${chatRev}:${pagesRev}` : `own:${pagesRev}`)
   const sharedToMeAlone = people && !!shared && !rights.creator && !shared.audienceHidden && (shared.audience ?? 0) <= 1
@@ -446,11 +451,10 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   }, [messages, chatId, sharedChat])
   const running = runningMessage(messages)
   // the conversation and the people messages by time (a chat of one person: the conversation alone)
-  const timeline = useMemo(() => (groupView ? mergeTimeline(messages, peopleView.items, !thread.nextCursor) : messages.map((m, i) => ({ kind: 'message' as const, m, i }))), [groupView, messages, peopleView.items, thread.nextCursor])
-  // the people messages reach as far back as the conversation shown (a page more when they start after it)
-  useEffect(() => {
-    if (groupView && peopleView.loaded && !peopleView.loading && peopleNeedOlder(peopleView.items, peopleView.nextCursor, messages[0]?.createdAt ?? null, !thread.nextCursor)) void usePeopleMessages.getState().loadOlder(chatId)
-  }, [groupView, peopleView.loaded, peopleView.loading, peopleView.items, peopleView.nextCursor, messages, thread.nextCursor, chatId])
+  // the whole history is here (a group chat: its people messages too): what goes at its very top shows
+  const allHere = !thread.nextCursor && (!groupView || !peopleView.nextCursor)
+  // (older people messages are read only on the way up, never all at once on opening: onScroll)
+  const timeline = useMemo(() => (groupView ? mergeTimeline(messages, peopleView.items, !thread.nextCursor, !peopleView.nextCursor) : messages.map((m, i) => ({ kind: 'message' as const, m, i }))), [groupView, messages, peopleView.items, thread.nextCursor, peopleView.nextCursor])
   // "Ask Trina" under my fresh people message (lib/groupChat.ts askAiTarget), gone a minute after it was sent
   const askTarget = groupView && !readOnly && !guestNoAi ? askAiTarget(timeline, me.user.id, Date.now(), asked) : null
   useTick(askTarget ? Date.parse(askTarget.createdAt) + ASK_AI_MS : null)
@@ -465,25 +469,46 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   }
   const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: dirById[id]?.name ?? audience.find((p) => p.id === id)?.name ?? (id === me.user.id ? me.user.name : '') })).filter((x) => x.name)
 
+  /** a group chat: read older people messages until they reach back to `at` (a place someone opens or taps further back
+   * than the people messages read so far); true when it read any */
+  const reachPeopleBack = async (at: string): Promise<boolean> => {
+    let read = false
+    for (let k = 0; k < 40; k++) {
+      const v = usePeopleMessages.getState().byChat[chatId]
+      if (!groupView || !v?.nextCursor || (v.items[0] && v.items[0].createdAt <= at)) break
+      await usePeopleMessages.getState().loadOlder(chatId).catch(() => {})
+      if (usePeopleMessages.getState().byChat[chatId]?.nextCursor === v.nextCursor) break
+      read = true
+    }
+    return read
+  }
+  const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+
   // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place) for a moment, once it is read; gone (or
   // hidden from me): say so
   const focused = useRef(false)
   useEffect(() => {
-    if (!focusAnswer || focused.current || loading || loadError) return
+    // a group chat: once its people messages are here (they decide where the timeline starts)
+    if (!focusAnswer || focused.current || loading || loadError || (groupView && !peopleView.loaded)) return
     focused.current = true
     const m = messages.find((x) => x.id === focusAnswer)
-    const el = m && !m.withheld ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusAnswer)}"]`) : null
-    // a message the AI found in a past chat (?answer= of any message, docs/decisions/20261130-past-chat-search.md): gone, or
-    // further back than the first page reaches (THROUGH_PAGE_MAX on the server)
-    if (!el) { toast({ level: 'info', text: t(!m && thread.nextCursor ? 'chat.messageTooFar' : 'share.widenList.gone') }); return }
-    stick.current = false
-    requestAnimationFrame(() => {
-      el.scrollIntoView({ block: 'center' })
-      el.setAttribute('data-focused', '')
-      setTimeout(() => el.removeAttribute('data-focused'), 2400)
-    })
+    const find = () => (m && !m.withheld ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusAnswer)}"]`) : null)
+    void (async () => {
+      // an answer older than the people messages read so far: they read back to it first (mergeTimeline starts there)
+      if (m && !m.withheld && !find() && (await reachPeopleBack(m.createdAt))) await nextFrame()
+      const el = find()
+      // a message the AI found in a past chat (?answer= of any message, docs/decisions/20261130-past-chat-search.md): gone,
+      // or further back than the first page reaches (THROUGH_PAGE_MAX on the server)
+      if (!el) { toast({ level: 'info', text: t(!m && thread.nextCursor ? 'chat.messageTooFar' : 'share.widenList.gone') }); return }
+      stick.current = false
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ block: 'center' })
+        el.setAttribute('data-focused', '')
+        setTimeout(() => el.removeAttribute('data-focused'), 2400)
+      })
+    })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusAnswer, loading, loadError, messages.length])
+  }, [focusAnswer, loading, loadError, messages.length, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
   const draft = useWideningDraft((s) => s.draft)
@@ -591,22 +616,17 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     setAway(far)
     // back at the end: "Back to latest" and "Trina answered" have done their part
     if (!far) { setJumped(false); setAnsweredChip(null) }
-    // a group chat with all of the conversation here: its older people messages on the way up
-    if (el.scrollTop < 200 && !thread.nextCursor && groupView && peopleView.nextCursor && !peopleView.loading && !olderBusy) {
-      setOlderBusy(true)
-      const keep = holdPlace(el, CHAT_ROW, list.reanchor)
-      await usePeopleMessages.getState().loadOlder(chatId).catch(() => {})
-      requestAnimationFrame(keep)
-      setOlderBusy(false)
-    }
-    if (el.scrollTop < 200 && thread.nextCursor && !olderBusy) {
-      setOlderBusy(true)
-      // the message in sight stays where it is (lib/stickToBottom.ts holdPlace)
-      const keep = holdPlace(el, CHAT_ROW, list.reanchor)
-      await loadOlder(chatId).catch(() => {})
-      requestAnimationFrame(keep)
-      setOlderBusy(false)
-    }
+    // at the top: the next older page of the list the timeline starts at (a group chat: the conversation or the people
+    // messages, lib/groupChat.ts olderToLoad; else the conversation)
+    if (el.scrollTop >= 200 || olderBusy || (groupView && peopleView.loading)) return
+    const which = groupView ? olderToLoad(messages[0]?.createdAt ?? null, thread.nextCursor, peopleView.items, peopleView.nextCursor) : thread.nextCursor ? 'conversation' : null
+    if (!which) return
+    setOlderBusy(true)
+    // the message in sight stays where it is (lib/stickToBottom.ts holdPlace)
+    const keep = holdPlace(el, CHAT_ROW, list.reanchor)
+    await (which === 'people' ? usePeopleMessages.getState().loadOlder(chatId) : loadOlder(chatId)).catch(() => {})
+    requestAnimationFrame(keep)
+    setOlderBusy(false)
   }
 
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
@@ -734,10 +754,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
    * mention, and a hint to me alone for an "@name" of someone who cannot see the chat. To people: saved at once, even
    * while Trina works (store/peopleMessages.ts); to Trina: the conversation's own way (onSend), with the quote. A guest
    * whose AI is off writes to people only. */
-  const onBoxSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
+  const onBoxSend = async (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => {
     if (!groupView) return onSend(text, attachments, provenance)
     const ai = aiName(t)
-    const route = guestNoAi ? { to: 'people' as const, text } : sendRoute({ shared: true, toggle: side, text, replyTo: reply ? { ai: reply.side === 'trina' } : null, aiNames: [ai, t('rooms.aiName')] })
+    const route0 = guestNoAi ? { to: 'people' as const, text } : sendRoute({ shared: true, toggle: side, text, replyTo: reply ? { ai: reply.side === 'trina' } : null, aiNames: [ai, t('rooms.aiName')] })
+    // to people: the words as people read them (Composer `plain`: a "#" room by its name, a skill by its title)
+    const route = route0.to === 'people' && plain !== undefined ? { to: 'people' as const, text: plain } : route0
     const people = usePeople.getState().people ?? []
     setOutside(mentionsOutside(route.text, people, audience, me.user.id, [ai]))
     const mentions = mentionIds(route.text, audience, me.user.id)
@@ -764,10 +786,17 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   /** "Ask Trina" under my fresh people message: my own words to her, the message quoted (the server keeps my words as
    * typed: plan 3a item 7) */
   const askAboutPeople = (p: ViewPeople) => {
+    // the chip goes while the question is on its way (no second tap) and comes back if it was not sent
     setAsked((was) => new Set([...was, p.id]))
     sendExtra.current = { replyTo: { kind: 'people', id: p.id }, quote: quoteOfPeople(p) }
-    onSend(p.content, [], TYPED).catch(fail)
+    onSend(p.content, [], TYPED).catch((e: unknown) => {
+      setAsked((was) => new Set([...was].filter((id) => id !== p.id)))
+      fail(e)
+    })
   }
+  /** the switch (or Tab): the side I keep for this chat, and a pending reply goes that way too (the switch shows where the
+   * send goes, never the other side) */
+  const pickSide = (s: Side) => { setSide(s); setReply((r) => (r ? { ...r, side: s } : r)) }
   /** 답장: the quote above the box; a reply to one of Trina's answers asks her, any other goes to people */
   const replyTo = (quote: ReplyQuote) => {
     setReply({ quote, to: { kind: quote.kind, id: quote.id }, side: replyAsksAi(quote) ? 'trina' : 'people' })
@@ -791,9 +820,11 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       if (!conv && !ppl) break
       setOlderBusy(true)
       try {
-        if (q.kind === 'people' && ppl) await usePeopleMessages.getState().loadOlder(chatId)
-        else if (conv) await loadOlder(chatId)
-        else await usePeopleMessages.getState().loadOlder(chatId)
+        // the list the timeline starts at reads on (the other one's older part shows only once both reach back)
+        const pv = usePeopleMessages.getState().byChat[chatId]
+        const first = useChats.getState().threads[chatId]?.messages[0]?.createdAt ?? null
+        if (olderToLoad(first, conv ?? null, pv?.items ?? [], ppl ?? null) === 'people') await usePeopleMessages.getState().loadOlder(chatId)
+        else await loadOlder(chatId)
       } catch { break } finally { setOlderBusy(false) }
       await new Promise((r) => requestAnimationFrame(() => r(null)))
     }
@@ -876,8 +907,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // a thread opened from outside this chat (an Activity row, a push tap, a link): the chat goes to the answer it is under
   // and marks it (`data-focused`, no look) for a moment, reading older pages to find it (lib/linkedAnswer.ts); one opened
   // here leaves it as it was
-  const lightAnswer = (id: string) => {
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+  const lightAnswer = async (id: string) => {
+    const find = () => scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+    let el = find()
+    // a group chat whose people messages start after it: they read back to it first
+    const at = !el ? useChats.getState().threads[chatId]?.messages.find((x) => x.id === id)?.createdAt : undefined
+    if (at && (await reachPeopleBack(at))) { await nextFrame(); el = find() }
     if (!el) return
     // at once, not in the next frame: a scroll event of the list's own jump to its bottom, still on its way, would make it
     // follow the bottom again first (onListScroll near the bottom), and the answer would be pushed out of sight. Then the
@@ -904,7 +939,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       return
     }
     now.done = true
-    if (step === 'show') lightAnswer(linked)
+    if (step === 'show') void lightAnswer(linked)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linked, loading, loadError, olderBusy, messages.length, thread.nextCursor])
   // a phone: the thread was over the chat, so the chat goes to that answer (lit) when the thread closes
@@ -913,7 +948,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const was = lastLinked.current
     lastLinked.current = linked
     if (linked || !was || !phone) return
-    requestAnimationFrame(() => lightAnswer(was))
+    requestAnimationFrame(() => void lightAnswer(was))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linked])
   const closeThread = useCallback(() => {
@@ -1020,7 +1055,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
               onPin={() => void actions.togglePin(chat, setChat)}
               // after the title menu has closed and given the keyboard back (a menu opened in the same moment closes with it)
-              onNotify={() => requestAnimationFrame(() => setNotifyAsk((n) => n + 1))}
+              // (only a group chat; a room's side chat keeps its Mute)
+              onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
+              onMute={chat.sideRoomId ? () => void actions.toggleMute(chat, setChat) : undefined}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
               onMove={rights.canMove ? () => setMovingProject(true) : undefined}
               onDelete={rights.canDelete ? () => void actions.remove(chat) : undefined}
@@ -1081,13 +1118,13 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           <ChatLinks.Provider value={chatLinks}>
           <ImageGroup>
             {/* a chat made by "Continue in a chat only you see": where it came from, above its first message */}
-            {chat?.forkedFrom && messages.length > 0 && !thread.nextCursor && !loading && <ForkedFromLine from={chat.forkedFrom} />}
+            {chat?.forkedFrom && messages.length > 0 && allHere && !loading && <ForkedFromLine from={chat.forkedFrom} />}
             {timeline.map((item, k) => {
               // who changed its people since the row before (a chat shared with people; nothing before the oldest row
               // read while older ones are still to load)
               const at = item.kind === 'message' ? item.m.createdAt : item.p.createdAt
               const prevAt = k ? (timeline[k - 1]!.kind === 'message' ? (timeline[k - 1] as { m: { createdAt: string } }).m.createdAt : (timeline[k - 1] as { p: { createdAt: string } }).p.createdAt) : null
-              const lines = audienceEvents.length ? eventsBetween(audienceEvents, prevAt, at).filter(() => k > 0 || !thread.nextCursor) : []
+              const lines = audienceEvents.length ? eventsBetween(audienceEvents, prevAt, at).filter(() => k > 0 || allHere) : []
               const before = lines.map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)
               if (item.kind === 'people') {
                 const p = item.p
@@ -1096,7 +1133,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                   <Fragment key={p.id}>
                     {before}
                     <ViewerMeta sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
-                      <PeopleMessageView p={p} chatId={chatId} mine={own} readBy={own && p.id === myNewestPeople ? p.readBy : undefined} mentioned={mentionedOf(p.mentions)} meId={me.user.id} onReply={readOnly ? undefined : (x) => replyTo(quoteOfPeople(x))} onJump={(q) => void jumpTo(q)} />
+                      <PeopleMessageView p={p} chatId={chatId} mine={own} readBy={own && p.id === myNewestPeople ? p.readBy : undefined} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
                     </ViewerMeta>
                     {askTarget?.id === p.id && <AskAiChip onAsk={() => askAboutPeople(p)} />}
                   </Fragment>
@@ -1109,7 +1146,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                     {before}
                     <ViewerMeta sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
                       <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
-                        {...(groupView ? { group: { mine: mine(m.author?.id) }, onReply: readOnly ? undefined : (x: typeof m) => replyTo(quoteOfMessage(x)), onJump: (q: ReplyQuote) => void jumpTo(q) } : {})} />
+                        {...(groupView ? { group: { mine: mine(m.author?.id) }, onReply: canReply ? (x: typeof m) => replyTo(quoteOfMessage(x)) : undefined, onJump: (q: ReplyQuote) => void jumpTo(q) } : {})} />
                     </ViewerMeta>
                   </Fragment>
                 )
@@ -1120,7 +1157,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                 {before}
                 <ViewerMeta sender={{ kind: 'ai' }} at={m.createdAt}>
                   <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))}
-                    group={groupView ? { asker: messages.find((x) => x.id === m.parentId)?.author ?? null, onReply: () => replyTo(quoteOfMessage(m)), onNewChat: chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined } : undefined} />
+                    group={groupView ? { asker: messages.find((x) => x.id === m.parentId)?.author ?? null, onReply: canReply ? () => replyTo(quoteOfMessage(m)) : undefined, onNewChat: chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined } : undefined} />
                   {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
                   {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
                     <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
@@ -1130,7 +1167,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                 </Fragment>
               )
             })}
-            {eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || !thread.nextCursor).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
+            {eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || allHere).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
           </ImageGroup>
           </ChatLinks.Provider>
           </BoxAnswers.Provider>
@@ -1183,7 +1220,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             ensureChat={async () => chatId}
             running={runningMine}
             onSend={onBoxSend}
-            group={groupView ? { side: guestNoAi ? 'people' : side, onSide: setSide, fixed: guestNoAi, replyTo: reply?.quote ?? null, replySide: reply?.side ?? null, onCancelReply: () => setReply(null), people: audience, meId: me.user.id } : undefined}
+            group={groupView ? { side: guestNoAi ? 'people' : side, onSide: pickSide, fixed: guestNoAi, replyTo: reply?.quote ?? null, replySide: !reply ? null : guestNoAi ? 'people' : reply.side, onCancelReply: () => setReply(null), people: audience, meId: me.user.id } : undefined}
             answering={question ? { question: question.request.question, onAnswer: ({ text, provenance }) => onAnswer(question.request.requestId, text, provenance) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}
