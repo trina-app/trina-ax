@@ -249,6 +249,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.project.leave` | `web/src/components/LeaveProject.tsx` (through `web/src/lib/destructive.ts`) | Leave a project. | Leave '{name}'? / '{name}'에서 나갈까요? | Cancel / Leave | none | n/a | n/a | same | irreversible | OK |
 | `ui.project.delete` | `web/src/components/projectActions.tsx` (through `web/src/lib/destructive.ts`) | Delete a project (to the trash, for good, or plain). | Move '{name}' to the trash? / '{name}' 프로젝트를 휴지통으로 옮길까요? | Cancel / Move to trash · Delete for good · Delete | none | n/a | n/a | the project's guests are switched off, the body says how many | irreversible | OK |
 | `ui.scheduled.delete` | `web/src/pages/Scheduled.tsx` (through `web/src/lib/destructive.ts`) | Delete a scheduled task. | Delete scheduled task / 예약 작업 삭제 (`schedules.deleteTitle`) | Delete / Cancel | none | n/a | n/a | hidden for guests | irreversible | OK |
+| `ui.sentFiles.delete` | `web/src/pages/SentFiles.tsx:63` | "Files you sent" › Delete (the message goes for everyone). | Delete {name}? / {name} 파일을 지울까요? (`sentFiles.confirmTitle`) | Delete / Cancel | none | n/a | n/a | same | irreversible | OK |
 | `ui.nav.sectionDelete` | `web/src/components/nav/SidebarSections.tsx:142` | Delete a sidebar section. | Delete the section '{name}'? / '{name}' 섹션을 지울까요? | Cancel / Delete section | none | n/a | n/a | same | irreversible | OK |
 | `ui.room.leave` | `web/src/components/rooms/RoomMenu.tsx` (through `web/src/lib/destructive.ts`) | Leave a group chat or private channel. | Leave this group chat? / 이 그룹 대화에서 나갈까요? | Cancel / Leave | none | n/a | n/a | a guest gets its own body | irreversible | OK |
 | `ui.room.memberRemove` | `web/src/components/rooms/MembersDialog.tsx:51` | Remove someone from a group room. | Remove {name}? / {name}님을 내보낼까요? (`rooms.info.removeTitle`) | Cancel / Remove from chat | none | n/a | n/a | a guest subject gets its own body | other:access | OK |
@@ -592,6 +593,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/BrowserSettings.tsx` | 3 | `ui.settings.browser.allowAll`, `ui.settings.browser.clearSites` |
 | `web/src/pages/Files.tsx` | 14 | `ui.files.bulkMove.narrow`, `ui.files.bulkMove.widen`, `ui.files.bulkShare`, `ui.files.uploadClash`, `ui.files.move.widen`, `ui.files.move.narrow`, `ui.files.share`, `ui.files.trashUndo.widen`, `ui.files.restoreVersion`, `ui.files.restoreVersion.widen`, `ui.files.trash.restore.widen` |
 | `web/src/pages/Projects.tsx` | 1 | `not-an-ask` |
+| `web/src/pages/SentFiles.tsx` | 2 | `ui.sentFiles.delete` |
 | `web/src/pages/Settings.tsx` | 5 | `ui.settings.profile.emailReauth`, `ui.settings.security.signOutDevice`, `ui.settings.security.signOutOthers`, `ui.settings.memory.clear`, `ui.settings.memory.forget` |
 | `web/src/pages/SlackLink.tsx` | 1 | `slack.link` |
 | `web/src/pages/admin/Credentials.tsx` | 2 | `ui.admin.credentials.delete`, `ui.settings.providers.deleteMine` |

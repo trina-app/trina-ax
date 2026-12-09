@@ -25,8 +25,9 @@ In (the plan's Phase 1b, steps 1–6):
    today's rule); folded **고급**: Export, Allowances, Browser, AI apps, and Dev environment sites (see Decisions).
    Connectors: Google (and what the team recommends) first, the rest behind "More services".
 3. Removed from the screen: Away and every presence dot; history sections and the history filter (a flat pinned +
-   by-date list; the stored sections and view stay on the server); `/sent-files` redirects to `/files`; ⌘K without
-   the MCP type (and without the Sent files action). ⌘K's Scheduled type: already gone in 1a (checked).
+   by-date list; the stored sections and view stay on the server); Sent files leaves the nav and menus (no ⌘K action)
+   but stays a page at `/sent-files`, reached from the admin's clean-up notice, the storage-full message and one row in
+   Settings › Usage › 저장 공간 ("보낸 파일 정리"); ⌘K without the MCP type. ⌘K's Scheduled type: already gone in 1a (checked).
 4. Server: `onboarding/suggestions.ts` never picks the weekly suggestion; its branch in `ResultSuggestion.tsx` goes.
 5. Files panel: project folders listed inside 팀 폴더 (no own section).
 6. Guest invites: the "Invite a guest" rows in a group chat's people picker and a project's members are for owners and
@@ -48,7 +49,7 @@ change there stays in the `autoPill` lines.
 ## Tests
 
 Unit: `settingsTabs` groups (main, 고급, own AI account, guest), the 자동 tag (shown only while on, hidden with the
-picker), the weekly suggestion never picked, ⌘K types without MCP, `/sent-files` redirect, the flat history, the Files
+picker), the weekly suggestion never picked, ⌘K types without MCP, Sent files reached from Usage (no redirect), the flat history, the Files
 panel's project rows, the Connectors' first cards. `bun run typecheck`, `check:i18n`, `check:docs`, `check:prepush`.
 A local UI walk at 1440 and 390 as owner, admin, member and guest.
 
@@ -64,5 +65,8 @@ Built as scoped. Differences from the plan, each to keep something people use or
 - Guest invites: owners and admins keep "Invite a guest" in a group chat's people list and a project's members; members
   no longer see it (the server is unchanged).
 - Room apps: already handled in 1a (#1303), nothing more here.
-- Not in this PR: the docs site pages that still describe Away, the history filter and sections, and "Files you sent"
-  (six languages); the clean-up notice's "See the files you sent." words (it now opens Drive).
+- Sent files (coordinator, after review of the first push): removing the page broke the admin's "Ask people to clean
+  up" flow and the storage-full message, so the page stays at `/sent-files` (no redirect) and only leaves the nav and
+  menus (the ⌘K action). It is reached from the clean-up notice, the storage-full message and a new row in Settings ›
+  Usage › 저장 공간, "보낸 파일 정리". The notice's words are unchanged.
+- The docs site pages (Away, the history filter and sections, Files you sent) are a separate docs-only PR.

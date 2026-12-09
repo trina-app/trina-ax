@@ -12,6 +12,11 @@ import { mayInviteGuests } from '../../src/lib/guests'
 import { useSession } from '../../src/store/session'
 import { useUi } from '../../src/store/ui'
 import { installDom, mount, removeDom } from './dom-host'
+import { readFileSync } from 'node:fs'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
+import MyUsage from '../../src/components/settings/MyUsage'
+import { RefusalLinks } from '../../src/components/rooms/storageRefusal'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const meOf = (o: { role?: string; teamAuto?: boolean; auto?: boolean } = {}) => ({
@@ -132,5 +137,32 @@ describe('guest invites outside Admin', () => {
     expect(mayInviteGuests(meOf({ role: 'guest' }))).toBe(false)
     expect(mayInviteGuests(meOf({ role: 'owner' }), true)).toBe(false)
     expect(mayInviteGuests(null)).toBe(false)
+  })
+})
+
+describe('Files you sent: off the nav and menus, still a page with three ways in', () => {
+  const src = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8')
+  test('/sent-files is its own page (no redirect); ⌘K has no Sent files action', () => {
+    expect(src('App.tsx')).toContain('<Route path="sent-files" element={<SentFiles />} />')
+    expect(src('App.tsx')).not.toMatch(/path="sent-files" element={<Navigate/)
+    expect(src('components/SearchDialog.tsx')).not.toContain("href: '/sent-files'")
+  })
+
+  test('Settings › Usage › Storage: one row, 보낸 파일 정리, opens /sent-files (even while usage fails to load)', async () => {
+    signIn(meOf())
+    const m = await mount(<MemoryRouter><MyUsage /></MemoryRouter>)
+    try {
+      const row = await m.until(() => m.find('my-usage-sent-files'), 'the storage row')
+      expect(row.getAttribute('href')).toBe('/sent-files')
+      expect(m.html()).toContain('보낸 파일 정리')
+      expect(m.html()).toContain('저장 공간')
+    } finally { await m.unmount() }
+    for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) for (const k of ['myUsage.storage', 'myUsage.sentFiles', 'myUsage.sentFilesDesc'] as const) expect(translate(l, k)).not.toBe(k)
+  })
+
+  test('storage full, a member or guest: the words and "See the files you sent" to /sent-files', () => {
+    const html = renderToStaticMarkup(<MemoryRouter><RefusalLinks full={false} mine /></MemoryRouter>)
+    expect(html).toContain('href="/sent-files"')
+    expect(html).toContain('data-testid="room-storage-full-mine"')
   })
 })

@@ -1,5 +1,5 @@
-// "Ask people to clean up" (docs/decisions/20261116-room-files-cleanup.md): the notice's words and where it opens (Drive:
-// the "Files you sent" page left the screen in Phase 1b, docs/decisions/20261209-simple-member-ui.md).
+// "Ask people to clean up" and "Files you sent" (docs/decisions/20261116-room-files-cleanup.md): the notice's words and
+// where it opens, and the words of a delete there.
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { InboxNotification, uuidv7 } from '@mycel/shared/api'
@@ -12,12 +12,15 @@ const notice = (by: string | null) => InboxNotification.parse({
 })
 const text = (item: InboxNotification) => renderToStaticMarkup(<>{noticeText(item, en, 'en')}</>)
 
-test('the clean-up notice names who asked (or "An admin") and opens Drive; it names nobody else', () => {
+test('the clean-up notice names who asked (or "An admin") and opens Files you sent; it names nobody else', () => {
   expect(text(notice('Mina Park'))).toBe('Mina Park asked the people whose files in conversations take the most space to delete what they no longer need. See the files you sent.')
   expect(text(notice(null))).toBe('An admin asked the people whose files in conversations take the most space to delete what they no longer need. See the files you sent.')
-  expect(noticeLink(notice(null))).toEqual({ to: '/files', testId: 'notification-sent-files-link' })
+  expect(noticeLink(notice(null))).toEqual({ to: '/sent-files', testId: 'notification-sent-files-link' })
 })
 
-test('the admin\'s ask says nobody is named', () => {
+test('deleting a file says its message goes, and how many other files with it', () => {
+  expect(en('sentFiles.confirmBody')).toBe('The message it was sent with is deleted too, for everyone in the conversation.')
+  expect(en('sentFiles.confirmBodyOthers', { n: 1 })).toBe('The message it was sent with is deleted too, with 1 other file, for everyone in the conversation.')
+  expect(en('sentFiles.confirmBodyOthers', { n: 3 })).toContain('3 other files')
   expect(en('storage.askConfirmBody')).toContain("You won't see who.")
 })
