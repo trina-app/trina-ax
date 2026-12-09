@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 04:16
 - Branch: `feat/ui-polish-t3-chrome`
-- Status: in progress
+- Status: done
 - Where: web/ (index.css, theme.edition.css and the menu, tooltip, toast, dialog, sidebar and chat components). Why:
   only how the web app (and the desktop app, which shows the same web UI) looks (docs/REPOSITORY-RULES.md)
 - Version impact: minor. A visible UI change, no API, settings or data change (docs/RELEASE-CI.md "Version numbers")
@@ -65,4 +65,15 @@ web e2e specs for the sidebar, chat, menus, picker, settings and search.
 
 ## Result
 
-Filled in at the end.
+Built as planned, with these differences:
+
+- Closing is instant (no 100ms close): an exit animation needs the popup kept in the page after it closes.
+- Empty sections: on a computer with a mouse an empty section of mine is its header alone, and its "how to fill it" line
+  shows only with keyboard focus in the section. On hover it pushed every section under it down while the pointer moved.
+  The kind sections (채널, 1:1 대화) and empty sections of mine stay listed: their header holds "+", "⋯" and the drop.
+- No test-only switch. Under reduced motion a popup has no animation at all (a 0.01ms one still drew its transparent
+  first frame), and the few specs that measure a popup right after a click ask for reduced motion, as other specs do.
+  Menus never transition their place (`md:transition-none` in menuBoxCls).
+- Settings rows (SettingRow uses the list row size) are 14px on computers too.
+
+Before/after screenshots (1440×900, dark and light, mock server) are attached to the PR for the owner's review.
