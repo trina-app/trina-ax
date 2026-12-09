@@ -8,7 +8,7 @@
 // (panels/RoomsByKind.tsx), as the 채팅 panel would list them.
 import clsx from 'clsx'
 import { BookMarked, CalendarClock, Hash, SquareTerminal } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { desktop } from '../../lib/desktop'
@@ -46,6 +46,9 @@ export function useMoreRows(computer: boolean): MoreRow[] {
   const freeRoam = useFreeRoam()
   const waiting = useSkillsWaiting(!guest)
   const unread = useRooms((s) => (hidden ? unreadRooms(s.rooms) : 0))
+  // (the rooms' list, for the row's count, read once where no other place read it: a phone's 더보기)
+  const loaded = useRooms((s) => s.loaded)
+  useEffect(() => { if (hidden && !loaded && !guest) void useRooms.getState().loadRooms().catch(() => {}) }, [hidden, loaded, guest])
   if (guest) return []
   const rows: MoreRow[] = []
   if (hidden) rows.push({ id: 'rooms', to: '/rooms', label: t('more.rooms'), icon: <Hash size={16} aria-hidden />, ...(unread > 0 ? { count: { n: unread, label: t('rail.unreadRooms', { n: unread }) } } : {}), testId: 'more-rooms' })
