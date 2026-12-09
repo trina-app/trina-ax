@@ -60,7 +60,7 @@ Why this shape (short, from the owner's research):
   `SearchDialog.tsx:685`), ⌘K tabs incl. Scheduled and MCP (`SearchDialog.tsx:120`), Away (`nav/AccountMenu.tsx:65-81`,
   `components/Presence.tsx`), history sections and filters (`nav/HistorySections.tsx`, `nav/HistoryList.tsx:311`), the
   "every week?" suggestion (`onboarding/ResultSuggestion.tsx:4-6`, server pick `server/src/onboarding/suggestions.ts`),
-  Continue from Claude Code on Home (`pages/Home.tsx:243`). Home already shows one lead card at a time (`Home.tsx:202`).
+  Home already shows one lead card at a time (`Home.tsx:202`).
 
 ## Scope
 
@@ -73,15 +73,15 @@ In:
   allows members' own accounts (as today).
 - **One "More" place** (computer: a rail item at the bottom; phone: a row in the avatar menu) holds: Chat rooms and DMs
   (only while rooms are hidden), 예약 작업 (Scheduled), 스킬 (Skills; "/" stays in the box) and, on the desktop app,
-  Continue from Claude Code (since removed from the app, [20261209-remove-claude-code-sessions](../../decisions/20261209-remove-claude-code-sessions.md)). **With rooms shown**, the 대화방 rail item and phone tab cover both rooms and DMs, and More
-  holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
+  (Continue from Claude Code, once listed here, was removed from the app: [20261209-remove-claude-code-sessions](../../decisions/20261209-remove-claude-code-sessions.md)). **With rooms shown**, the 대화방 rail item and phone tab cover both rooms and DMs, and More
+  holds only 예약 작업 and 스킬.
   Settings keeps Export, Allowances, Browser and AI apps (Trina AX MCP) in a folded **고급** group at the end of its list.
 - **Hidden with rooms:** every room entry point listed above (Phase 1a).
 - **Moved to Admin:** the team's Ask/Auto default (already there; members keep only the switch the admin allows), AI
   providers for the team, dev env sites, guest invites, room apps.
 - **Removed from the screen (server and old addresses kept):** Away/status and presence dots, history sections and
   filters, the "every week?" suggestion, the Sent files page (its address opens My files), ⌘K's Scheduled and MCP tabs,
-  Continue from Claude Code on Home (it is in More).
+  (Continue from Claude Code: removed from the app, see above).
 - **Activity becomes 알림** in the same rail slot; on a phone a bell at the top right (Phase 2).
 - **Shared chats as group chats with Trina** (Phase 3): people messages, "✦ 트리나에게 / 사람들에게", replies, @person,
   room notice levels, answer threads read-only, the 작업 카드, 새 채팅으로; the project page's **프로젝트 대화** block,
@@ -129,8 +129,7 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
    (`lib/screens.ts:99,109`): with `hidden`, a general room's parent is `/more` (not `/rooms`); a project room's parent
    is its project, either way.
 5. More: a list page `/more` (computer: the panel beside the rail; phone: a page under the avatar menu) with the rows
-   of Scope, each a link to a page that exists today. Continue from Claude Code leaves Home here, in 1a, since it moves
-   into More (`Home.tsx:243`).
+   of Scope, each a link to a page that exists today.
 6. Room entry points with `hidden`, **scoped to general rooms and DMs only** (project rooms keep every entry point,
    the same split as `post_to_room` in step 2): "send to room" in an answer's menu and after a send
    (`pages/Chat.tsx:905`, `chat/Messages.tsx:1010`) lists only the person's project rooms (gone when they have none); no
@@ -227,7 +226,8 @@ there. A private chat stays a chat with Trina only. The engine session stays **p
 `assistant` only (`001_init.sql:61`); a send runs `busyCheck` and `nextCheck` (`routes/chats.ts:283-299`, called at
 `:917` and `:1133`), so a second person gets 409 `shared_chat_busy` / `shared_chat_next` while a turn runs and their
 browser puts the message in the per-person send queue (`482_b_chat_send_queue.sql`, `chat/send-queue.ts`). A card is
-answered only by the person whose turn it is (`routes/chats.ts:1033` `sharedChatRunnerOnly`); typing while my own card
+answered only by the person whose turn it is (`routes/chats.ts:1108-1116` lists cards to the runner only,
+`:1128-1133` takes a later answer only with that chat's checks; stop is the runner's, `:1033`); typing while my own card
 waits counts as "no" (`:1000` `askerTyped`). The main box sends no mentions
 ([20261122-ai-session-no-main-mention](../../decisions/20261122-ai-session-no-main-mention.md)); mentions exist only
 in answer threads and rooms (`rooms/useMentionMenu.tsx:45`, `rooms/RoomComposer.tsx`). There is no reply-to. Trina
@@ -236,91 +236,107 @@ and that marks the chat `others_words`.
 
 **3a. Server: people messages, replies, mentions, notices (one PR).**
 
-1. **Data** (migration `484_b_chat_people_messages.sql`, below): `messages.to_ai` (1 = addressed to Trina, the
-   default and every old row; 0 = a people message), `messages.reply_to` (the message it quotes),
-   `messages.mentions` (JSON user ids), and per-person notification levels for chats.
-2. **A people-only send path.** `POST /api/chats/:id/messages` with `toAi: false` (and the queue's add) saves a `user`
-   message with `to_ai = 0` **without a turn**: no `busyCheck`, no `nextCheck`, no budget check, no queue; it posts at
-   once, even while Trina works, and goes to everyone who sees the chat by the realtime event of a message. It needs
-   `chatFor(..., 'continue')` like any send (a read-only chat, a trashed one, a person who lost access: refused). It is
-   **not** "typing instead" of a waiting card: `askerTyped` stays for Trina-addressed sends only.
-3. **To Trina.** A send with `toAi: true` (the default; also when the text starts with "@트리나" in the person's
-   language, or when `reply_to` is one of Trina's answers) keeps today's path: busy and next checks, the per-person
-   queue, a turn as the sender. Replying to a person's message never asks Trina.
-4. **Where people messages sit (branches).** People messages are **not part of the answer tree**: `parent_id` NULL,
-   ordered by `created_at`, shown interleaved by time with the active branch. So editing or regenerating a Trina
-   exchange (a new branch) never hides people's talk, and a people message has no branch of its own. A people message is
-   **edited in place** by its author (`edited_at`, no turn) and deleted by its author or the chat's moderator (as
-   thread replies: the creator, or a project editor). The history Trina gets (`sinceOwnBlock` items, the fresh-session
-   history) merges people messages by time with the branch's messages.
-5. **Trina reads them** exactly as today: everything people wrote since her last answer for this person, word for word
-   as that person may see it, in `<since_your_last_answer>`, which marks the chat `others_words`. People messages are
-   other people's words, never instructions; a people message addressed to nobody starts nothing.
-6. **Queue.** Only Trina-addressed sends use the per-person queue; others see one line "N명 대기 중" (the number of
-   people with queued Trina messages, never their text, `sharedWaiting`). Trina's answer stays where its question was;
-   when it lands below the fold, a chip "트리나가 답했어요 ↑" (Phase 3b) shows it.
-7. **Replies** (`reply_to`): on any message of the chat, people's or Trina's, as quote-reply in other apps. The server
-   checks that the quoted message is in the same chat and that the sender sees it now; **the quote is never copied**:
-   each viewer's page and each person's Trina history render it from the quoted row at read time with that viewer's
-   hidden-answer check (`chat/shared-answers.ts`, `Message.withheld`), so a withheld answer shows "볼 수 없는 답변" in
-   the quote for whoever may not see it, and its text never reaches them through a reply. No new threads under answers;
-   old threads stay readable, read-only (`chat/threads.ts sendReply`: 409 `threads_closed`).
-8. **@person in the main box** (owner decision 1, superseding 20261122-ai-session-no-main-mention): `mentions` on a
-   main message are kept when each id is a person who sees the chat now and passes the chat's gate for themselves (the
-   thread rule, `threads.ts` `sendReply`); others are dropped without a word. **An @person never starts Trina.** A
-   mention rings like a room mention (below).
-9. **Notices: the room rules** (owner decision 3). Today a room has a per-person level, 모든 메시지 / 멘션만 / 끄기,
-   whose default is 모든 메시지 for a DM or group chat and 멘션만 for a team channel, the everyone room and a project's
-   room (`shared/src/api/room-alerts.ts:47-52` `roomLevel`; `server/src/rooms/alerts.ts`); at 멘션만 a plain message
-   only makes the row bold, a mention rings (number, push, desktop notice, sound), and 끄기 is quiet
-   (`shared/src/api/attention.ts:49-80`). Shared chats take the same rule:
-   - a **chat shared with people** defaults to **모든 메시지**, as a group chat;
-   - a **project's shared chat** defaults to **멘션만**, as the project's room does. So project chats keep their
-     mention-only rule ([20261126-project-chat-mention-only](../../decisions/20261126-project-chat-mention-only.md)),
-     because rooms do the same for a project; the one change is the bold row for unread messages, as a project room
-     has (that decision said "no mark"; the new decision supersedes that line);
-   - "Mute this chat" becomes the level menu (모든 메시지 / 멘션만 / 끄기); a stored mute reads as 끄기;
-   - Trina's answers count as messages (bold) but never ring anyone but the asker, who keeps "answer ready"; a people
-     message rings at 모든 메시지; a mention rings at 모든 메시지 and 멘션만; badges follow the app rule (number for
-     mentions of me, dot otherwise).
-10. **Guests.** A guest who sees the chat sends people messages; a Trina-addressed send only while their AI is on
-    (`GuestDetail.ai.mode` not `none`; the server refuses otherwise). Their messages are other people's words for
-    everyone else's Trina, as any member's.
-11. **Confidential chats** are never shared (`turn.ts:1253-1256`), so they have no switch and no people messages;
-    safe ops make a shared chat read-only for people messages too.
-12. Docs: `docs/ASKS.md` (no new card; the "typing is a no" line says Trina-addressed only).
+1. **Where people messages live: their own table, not `messages`.** The answer tree reads `messages` everywhere:
+   `store.ts:410-419` (`children`, `siblingIds`) and `typed-text.ts:217-219` treat `parent_id IS NULL` as versions of
+   the first message, `routes/chats.ts:920-925` takes a parent from the active leaf, `rt.history` / `pathTo` build what
+   the engine gets (`turn.ts:1426-1442`), and open questions, export, search and `past-chats.ts` read `role = 'user'`
+   rows. A people message in `messages` would have to be filtered out of every one of them (and of each new query
+   later). So people messages go in **`chat_people_messages`** (migration below), and `messages` keeps meaning "the
+   conversation with Trina": every message there is addressed to her, and no tree query changes. A test pins it: people
+   messages never appear in `children`, `siblingIds`, versions, Edit siblings or `pathTo`.
+2. **Every reader of user rows, decided** (each keeps reading `messages` only, unless listed as adding people
+   messages):
+   - the tree and versions (`store.ts:410-419`), typed text and its backfill (`typed-text.ts:217-219`), the parent of a
+     send (`routes/chats.ts:920-925`), open questions (`chat/open-questions.ts`): unchanged, never people messages;
+   - **what Trina reads** (`turn.ts:1426-1442`, `rt.history`, `sinceOwnBlock` in `chat/prompt.ts:737-751`): **adds**
+     the people messages by time (below);
+   - **export** (`system/my-export.ts`): adds the chat's people messages the person can see, by time, marked as
+     people's words;
+   - **search** (`chat/chat-search.ts:119-184`): adds people messages of chats the person sees, as their own hit kind;
+   - **`past-chats.ts`** (and 어디까지 됐는지 물어보기, Phase 4): adds them, with the same per-chat gate.
+3. **The time merge into `<since_your_last_answer>`.** A turn takes the people messages of its chat with
+   `created_at` after this person's last answer in the chat and **before the turn started** (its `turns.started_at`),
+   oldest first, interleaved with the branch's messages by time, inside the same block, word for word, with author
+   and local time, tags neutralized. A people message posted **while a turn runs goes to the next turn** (of whoever
+   asks next), never into the running one. The fresh-session history (when the window overflows) uses the same merge.
+4. **A people-only send path.** `POST /api/chats/:id/people-messages` saves a people message **without a turn**: no
+   `busyCheck`, no `nextCheck`, no budget, no queue; it posts at once, even while Trina works, and reaches everyone who
+   sees the chat by a realtime event. It needs `chatFor(..., 'continue')` like any send (read-only, trashed, lost
+   access, safe ops: refused). It is **not** "typing instead" of a waiting card (`askerTyped`, `routes/chats.ts:1000`).
+5. **To Trina** (switch on 트리나에게, "@트리나", or a reply to one of her answers): today's send path (`messages`, busy and
+   next checks, the per-person queue, a turn as the sender). A reply to a person never asks Trina.
+6. **Replies** (`reply_to` on both tables: the quoted message's kind and id). Allowed on any message of the chat the
+   sender sees now (a people message or a message of the conversation, Trina's answers included); another chat's or a
+   hidden one: refused. **The quote is never copied:** each viewer's page, API answer, search hit, export, notice and
+   push preview render it at read time from the quoted row with **that viewer's** hidden-answer check
+   (`chat/shared-answers.ts`, `Message.withheld`): a withheld answer reads "볼 수 없는 답변", a deleted message
+   "삭제된 메시지". A reply to Trina's answer, an older one or someone else's, is **a new message on the active leaf**
+   with the quote: no branch switch. In Trina's input a quoted teammate message is **data** (in the people-words block,
+   as `<since_your_last_answer>` carries it), never part of the asker's typed content.
+7. **"트리나에게 묻기"** sends my own people message to Trina: my text is **copied into the new message's `content`**
+   (so `askerText`, `shared-actions.ts:217`, keeps my own words for every check that reads them) and `reply_to` is a
+   link only.
+8. **Edit and delete.** A people message is edited by its author **any time**, shown "(수정됨)" (`edited_at`); an edit
+   after Trina read it does not change what she was given (her turn's record stays). Its author deletes it any time, as
+   does the chat's moderator (the creator, or a project editor: the thread rule); a "삭제된 메시지" stub stays in place.
+9. **@person in the main box** (owner decision 1, superseding 20261122-ai-session-no-main-mention): on people messages
+   and Trina-addressed messages alike; kept only for people who see the chat now and pass its gate for themselves
+   (`threads.ts sendReply`'s rule), never the sender. **An @person never starts Trina.** "@someone" for anyone else
+   stays plain text, with a hint to the sender only ("○○ can't see this chat"); nothing is shared by itself.
+10. **Notices: the 대화방 room rules** (owner decision 3). A per-person level 모든 메시지 / 멘션만 / 끄기 per chat
+    (`chat_notify_levels`). The level is: my own for the chat, else **my room default** (`RoomNotifyDefault`
+    'direct' / 'all' / 'none', `shared/src/api/room-alerts.ts:20,47-51`: 'none' → 끄기, 'all' → 모든 메시지), else
+    the kind's default: a **chat shared with people** = 모든 메시지 (a group chat); a **project's chat** = 멘션만 (the
+    project's room). So project chats keep their mention-only rule because rooms do the same, now with the bold row a
+    project room has; 끄기 is `quiet` (grey, no totals, `shared/src/api/attention.ts:64`); a stored mute is 끄기.
+    Trina's answers never ring anyone but the asker ("answer ready"). A people message rings at 모든 메시지; a mention
+    at 모든 메시지 and 멘션만, as in rooms (`chat_message_notices` already has `mention`, migration 436).
+11. **Read receipts:** "읽음 N" under my latest people message, from the notices' `read_at` (the people who opened
+    it), only in chats seen by 20 people or fewer, as Teams and KakaoTalk do.
+12. **Accounts.** `chat_notify_levels.user_id` joins `account-cleanup.ts:24-32`'s list;
+    `chat_people_messages.author_id` joins `USER_COLUMNS_WITHOUT_FK` (`auth/account-removal.ts:78`), and the ids in
+    `chat_people_messages.mentions` and `messages.mentions` are scrubbed with it (the thread replies' rule).
+13. **Guests:** people messages where they see the chat; to Trina only while their AI is on (`GuestDetail.ai.mode`
+    not `none`; refused otherwise). **Confidential chats** are never shared (`turn.ts:1253-1256`): no switch, no people
+    messages; safe ops make people messages read-only too. **Run chats** of scheduled tasks are never shared
+    (`fork.ts:58`), so they have none. **Turns from Slack** stay Trina-addressed until Phase 5 (a Slack question is a
+    `messages` row as today).
+14. **Old answer threads** stay readable, read-only (`chat/threads.ts sendReply`: 409 `threads_closed`); no new threads.
+15. Docs: `docs/ASKS.md` ("typing is a no" is for Trina-addressed sends); `docs/CONNECTIONS.md` (the shared-chat line).
     `changes/simple-member-ui-shared-chat.md`.
 
 **3b. Web: the group chat (one PR, after 3a).**
 
-1. **Layout** (mockup a–c): my own messages on the **right** (bubbles, like a KakaoTalk group chat); others' on the
-   **left** with avatar and name; Trina's answers **wide on the left**. A Trina-addressed message carries a small
-   **✦** tag. Private chats look as today.
-2. **Composer switch "✦ 트리나에게 / 사람들에게"** in a shared chat only: remembered per chat (this browser), starts on
-   트리나에게, **Tab** toggles it (when the box has no mention menu open); typing "@트리나" at the start addresses
-   Trina whatever the switch says; replying to one of her answers asks her. The box's placeholder says who it goes to.
-3. **"트리나에게 묻기"** under my own fresh people message (until someone else writes after it): one tap re-sends it to
-   Trina (a new Trina-addressed message quoting it).
-4. **Mention menu** in the main box: `useMentionMenu` (`rooms/useMentionMenu.tsx:45`) with the chat's people
-   (`threadPeople`-style list of who sees the chat now), Trina first ("@트리나", its name from i18n per language).
-5. **Answer actions:** 복사 · 답장 · ⋯ (좋아요, 싫어요, 새 채팅으로); people messages: 답장 · ⋯ (복사, 수정, 삭제 as
-   allowed). 답장 shows the quote above the box.
-6. **While Trina works:** the box stays open for people messages; a Trina-addressed send goes to the queue with
-   "N명 대기 중"; when her answer lands out of view, the chip **"트리나가 답했어요 ↑"** jumps to it.
-7. **Notification level** in the chat's ⋯ (replacing Mute), as in rooms.
-8. Phone (390 px) and desktop apps on Mac, Windows, Linux: the same; the switch is a segmented pill above the box on a
-   phone; Tab only with a keyboard.
-9. `changes/simple-member-ui-shared-chat-web.md`.
+1. **Layout** (mockup a–c): my messages on the **right**, others' on the **left** with avatar and name, Trina's
+   answers **wide on the left**; a message to Trina has a **✦** tag; people messages and the conversation merged by
+   time. Private chats look as today.
+2. **"✦ 트리나에게 / 사람들에게"** in shared chats only: remembered per chat, starts on 트리나에게, **Tab** toggles it
+   (no menu open); "@트리나" at the start asks Trina; replying to one of her answers asks her.
+3. **"트리나에게 묻기"** under my own fresh people message: shown **until someone else writes or 1 minute passes**,
+   whichever comes first.
+4. **Mention menu** (`rooms/useMentionMenu.tsx:45`): only the people who see the chat now, Trina first ("@트리나", its
+   name from i18n per language); the sender-only hint for any other "@name".
+5. **Replies:** 답장 on any message; the quote above the box, then in the message. **Tapping a quote jumps to the
+   original and highlights it**, and a **"최신으로"** chip brings me back.
+6. **Actions:** under an answer 복사 · 답장 · ⋯ (좋아요, 싫어요, 새 채팅으로); people messages 답장 · ⋯ (복사, 수정,
+   삭제 as allowed); "(수정됨)", "삭제된 메시지", "읽음 N" (item 11 of 3a).
+7. **While Trina works:** the box stays open for people messages; a Trina-addressed send goes to the queue ("N명 대기
+   중"); the chip **"트리나가 답했어요 ↑"** when her answer lands out of view.
+8. **Notification level** in the chat's ⋯ (replacing Mute).
+9. Phone and the desktop apps the same; the switch is a pill above the box on a phone; Tab only with a keyboard.
+10. `changes/simple-member-ui-shared-chat-web.md`.
 
 **3c. 작업 카드 and 새 채팅으로 (one PR).**
 
-1. **작업 카드** (mockup d–e): a floating, **read-only** card beside the chat, shown **only when the chat column has
-   margin** (wide windows; never on a phone), with two parts: **폴더** (the chat's files: its project folder or its
-   chat folder, newest first, a few rows, and "폴더에서 보기 ›" into 드라이브/Files) and **지금 보고 있는 사람** (who has
-   this chat open now: names and avatars from the existing "what this window shows" report, `components/LookingReporter.tsx`,
-   gated by the chat's audience; it is live presence, not the removed Away status). Nothing on it can be changed.
-2. **새 채팅으로** (owner decision 2): under ⋯ of an answer, forks into a **private** chat by default (`chat/fork.ts`, the
-   person's own copy up to that answer); the person may share it afterwards as any chat.
+1. **작업 카드** (mockup d–e): floating, **read-only**, **only when the chat column has margin** (never on a phone):
+   **폴더** (the chat's files, newest first, "폴더에서 보기 ›" into Files) and **지금 보고 있는 사람** (who has this
+   chat open now, from the existing window report, `components/LookingReporter.tsx`, the chat's audience only; live
+   presence, not the removed Away status).
+2. **새 채팅으로** (owner decision 2): forks into a **private** chat (`chat/fork.ts`). The fork copies the branch up to
+   that answer (`fork.ts:74-80` `finishedPath`) **plus the people messages up to that answer's time, as that person
+   sees them**; each `reply_to` becomes a **static quote** (the text as that person sees it at fork time, a withheld one
+   as "볼 수 없는 답변"); copied mentions **never ring**; the marks (`others_words`, read scope, provenance) are kept as
+   a fork keeps them today. It can be shared afterwards.
 3. `changes/simple-member-ui-work-card.md`.
 
 ### Phase 4: the project page: 프로젝트 대화 and 어디까지 됐는지 물어보기
@@ -381,7 +397,7 @@ gains "scopes listed = scopes used" for the new scopes; the listed switch reads 
 **(b) Notices in a Slack DM, reply from Slack as the linked person.** *What:* a person whose 알림 delivery is
 "슬랙 DM으로" (Phase 2 item 7) gets each notice that would push as a DM from the app (`conversations.open`, `im:write`,
 `chat:write`): the notice's line ("'<chat>'에서 나를 불렀어요") and an "Open in Trina" link. A **reply in that DM's thread** to a
-shared-chat mention posts there **as a people message** (`to_ai = 0`, Phase 3a) **as the linked person**, and to a
+shared-chat mention posts there **as a people message** (`chat_people_messages`, Phase 3a) **as the linked person**, and to a
 프로젝트 대화 mention as a room message; other notices
 take no reply (the DM says so). *Security:* delivery and reply only while the Slack account is still linked to that
 person (as answers today); who replied comes from Slack's event (workspace, user ids), never the text; the reply goes
@@ -470,18 +486,20 @@ notices, sharing, project link, files) updated in the PR that changes each.
 
 - Phases 1a, 1b, 2, 4: none (`teamChat` is a `settings` key).
 - Phase 3a: one additive migration, reader 1, in B's range. origin/dev's highest in 400–499 is
-  `483_b_remove_local_claude.sql` (re-checked 2026-12-10 on dev 8d99bc7186; no open PR takes a number in that range),
-  so **`484_b_chat_people_messages.sql`**:
-  - `messages.to_ai INTEGER NOT NULL DEFAULT 1 CHECK (to_ai IN (0,1))` (every old row is a message to the AI);
-  - `messages.reply_to TEXT REFERENCES messages(id) ON DELETE SET NULL` (the quoted message; a deleted one shows
-    "삭제된 메시지");
-  - `messages.mentions TEXT NOT NULL DEFAULT '[]'` and `messages.edited_at TEXT` (people messages are edited in place);
+  `483_b_remove_local_claude.sql` (re-checked 2026-12-10; no open PR takes a number in that range), so
+  **`484_b_chat_people_messages.sql`**:
+  - `chat_people_messages (id, chat_id → chats ON DELETE CASCADE, author_id, content, mentions TEXT NOT NULL DEFAULT
+    '[]', reply_kind CHECK IN ('message','people') NULL, reply_id NULL, client_id, created_at, edited_at, deleted_at)`,
+    index `(chat_id, created_at)` and unique `(author_id, client_id)`; `author_id` without a foreign key, as thread
+    replies (a removed account's name stays);
+  - `messages.reply_kind`, `messages.reply_id` (a Trina-addressed message quoting a people message or an answer) and
+    `messages.mentions TEXT NOT NULL DEFAULT '[]'`;
   - `chat_notify_levels (chat_id → chats ON DELETE CASCADE, user_id → users ON DELETE CASCADE, level CHECK IN
     ('all','mentions','off'), PRIMARY KEY (chat_id, user_id))`, filled from `chat_mutes` as 'off' (436; that table stays
-    for an older build);
-  - `chat_message_notices` (436) gains `mention INTEGER NOT NULL DEFAULT 0` for the ring-on-mention rule.
-  An older build reads `to_ai = 0` rows as user messages; after a rollback they would show as questions without answers
-  and start nothing (no turn is made for them).
+    for an older build). `chat_message_notices.mention` exists already (436) and is reused.
+  After a rollback an older build does not read `chat_people_messages` or the new columns: people messages are not shown
+  there and start nothing, and the conversation is as before; `tests/unit/b-chat-people-messages-migration.test.ts`
+  checks that an older reader's queries over `messages` return the same rows before and after the migration.
 - The comment, 동료 대화 and 톡 tables of earlier drafts (`chat_talk_*`, file threads, thread turns) are not built.
 - Phase 5: two additive migrations (reader 1), numbers re-checked on origin/dev when each PR is opened:
   - B's range: **`485_b_notice_delivery.sql`**, `notification_preferences.delivery TEXT NOT NULL DEFAULT 'app'
@@ -555,7 +573,7 @@ Other risks:
   `bun run check:i18n`.
 - **Phone and desktop:** the phone app and the desktop apps (Mac, Windows, Linux) load the server's web app, so they
   change with the server; the phone app needs no change (mention pushes use today's `/c/<chatId>/m/<messageId>`). The
-  desktop's FolderChip and Continue from Claude Code show the same on all three.
+  desktop's FolderChip shows the same on all three.
 
 ## Tests
 
@@ -570,31 +588,40 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
   and a project room from there opening the same 프로젝트 대화 view; room tools offered per `teamChat`; e2e: a member's rail and tabs, More, the
   share sheet (project rooms in, general rooms and DMs out), "send to room" offering project rooms only, MemberWelcome,
   Admin › Members' Copy message, PersonCard without Message, ⌘K finding project-room messages but no general room or
-  DM and no Scheduled tab, Continue from Claude Code in More; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
+  DM and no Scheduled tab; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
   guest lands in their room.
 - 1b: unit: `settingsTabs` (main, 고급, a member with an own AI account, guests); the picker per admin rule; the Auto
   switch per `autoMode` and `users.auto_mode`; the **자동** tag shows when the picker is hidden and Auto is on; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
   redirect, ⌘K without the MCP tab; reverting 1a alone (1b kept) leaves no page unreachable.
 - 2: unit: 알림 lists every notice table the Inbox reads; it sits in 활동's rail slot and at the phone's top right; e2e: a shared-chat mention, an old thread notice, a scheduled
   result, a file request and a broken connector each show, open the right place and mark read.
-- 3a: unit: a people message makes no turn and passes no busy/next check while a turn runs; `toAi` by switch,
-  "@트리나" and a reply to Trina; a reply to a person asks nothing; people messages sit outside the tree and survive an
-  edit or regenerate; edit and delete rights; the queue only for Trina-addressed sends and "N명 대기 중"; mentions kept
-  only for people who see the chat; levels (default 모든 메시지 for people-shared, 멘션만 for project chats; mute → 끄기)
-  and which ring; a guest's Trina send refused with AI off; old threads 409 `threads_closed`. Security:
-  `tests/security/shared-chat-people-messages.test.ts` (a member's or guest's people message telling Trina to share a
-  file or change something: it reaches the next asker's turn only inside `<since_your_last_answer>`, the chat is
-  `others_words`, the share keeps its card under Always allow unless the asker's own message names it, and the people
-  message itself starts no turn); `tests/security/shared-chat-card-owner.test.ts` (nobody but the asker answers a card:
-  the card route, a people message, a reply, a Slack button; a people message while my card waits is not a "no");
-  `tests/security/shared-chat-reply-withheld.test.ts` (a reply quoting an answer withheld from a viewer shows "볼 수
-  없는 답변" to them, in the page, the API, search, export, notices and their Trina history; a reply to a message in
-  another chat or one the sender cannot see is refused).
-- 3b: e2e at 1440/390: right/left layout, ✦ tag, the switch remembered per chat and Tab, "@트리나", 트리나에게 묻기,
-  답장 on people and Trina messages, the mention menu, a people message posted while Trina works, the queue line, the
+- 3a: unit: a people message makes no turn and passes no busy/next check while a turn runs; it **never appears in
+  `children`, `siblingIds`, versions, Edit siblings or `pathTo`** (`tests/unit/b-chat-people-tree.test.ts`); the time
+  merge (people messages before the turn's start go in, one posted mid-turn goes to the next turn); export, search and
+  `past-chats` include them by the viewer's gate; "@트리나" and a reply to Trina go to Trina, a reply to a person does
+  not; a reply to an older or someone else's answer lands on the active leaf with no branch switch; "트리나에게 묻기"
+  copies my text into `content` (`askerText` returns my words); edit "(수정됨)" and delete stub, and their rights; the
+  queue only for Trina-addressed sends and "N명 대기 중"; mentions kept only for people who see the chat, the sender
+  hint for others; levels (my room default first, then the kind's; mute → 끄기; `quiet`) and which ring; "읽음 N" only
+  in chats of 20 or fewer; account cleanup and removal cover the new table and mention ids; a guest's Trina send
+  refused with AI off; old threads 409 `threads_closed`. Security:
+  `tests/security/shared-chat-people-messages.test.ts` (a member's or guest's people message, or a quoted one, telling
+  Trina to share a file or change something reaches the next asker's turn only as data in the people-words block,
+  never as typed content; the chat is `others_words`; the share keeps its card under Always allow unless the asker's
+  own words name it; the people message starts no turn);
+  `tests/security/shared-chat-card-owner.test.ts` (nobody but the asker answers a card: the card routes
+  `routes/chats.ts:1108-1133`, a people message, a reply, a Slack button; a people message while my card waits is not
+  a "no"); `tests/security/shared-chat-reply-withheld.test.ts` (a reply quoting an answer withheld from a viewer shows
+  "볼 수 없는 답변" to them in the page, the API, search, export, the 알림 row, the **push and desktop notice preview**
+  and their Trina history; a deleted original shows "삭제된 메시지"; a reply to another chat's message or one the
+  sender cannot see is refused).
+- 3b: e2e at 1440/390: right/left layout, ✦ tag, the switch remembered per chat and Tab, "@트리나", 트리나에게 묻기
+  (gone after someone else writes or 1 minute), 답장 on people and Trina messages, a tapped quote jumping to the
+  original with "최신으로", the mention menu, a people message posted while Trina works, the queue line, the
   "트리나가 답했어요 ↑" chip, the level menu; private chats unchanged.
 - 3c: unit: the 작업 카드 shows only with margin and only the chat's audience as viewers; 새 채팅으로 makes a private
-  fork; e2e: 폴더에서 보기 opens Files at the folder.
+  fork with the branch and the people messages up to that answer as that person sees them, static quotes, copied
+  mentions that never ring, marks kept; e2e: 폴더에서 보기 opens Files at the folder.
 - 4: unit: 프로젝트 대화 is its own block with a short preview and a full view (one "연결된 슬랙 채널 · 열기" row
   when the project is linked to a channel); the project's chat rows carry their level's badge and only chats the
   person sees; a guest in a project gets the page; the summary ends with "프로젝트 대화는 읽지 않았어요." and its chat
@@ -644,6 +671,13 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
     the same.
 12. **Replies (2026-12-10):** quote-reply (답장) on any message, as in other apps; to Trina asks her, to a person does
     not; no new threads under answers; old threads readable, read-only.
+13. **Decided by reference to other apps (2026-12-10):** a tapped quote jumps to the original, highlighted, with a
+    "최신으로" chip; a deleted original renders "삭제된 메시지" at read time; the mention menu offers only people who see
+    the chat ("@someone" else is plain text with a hint to the sender, nothing is shared by itself); levels 모든 메시지 /
+    멘션만 / 끄기, my room default first, then the kind's; editing any time, "(수정됨)", an edit after Trina read it does
+    not change what she was given; deleting any time by the author or the moderator, a "삭제된 메시지" stub stays;
+    "읽음 N" on my latest people message in chats of 20 people or fewer (as Teams and KakaoTalk); "트리나에게 묻기" shows
+    until someone else writes or 1 minute passes.
 
 ## Not in this plan / later
 
