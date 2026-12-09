@@ -2027,6 +2027,18 @@ cases:
     checks:
       - { type: tool_used, any: [artifact_doc] }
 
+- id: CHT-21
+  title: How to let a coworker edit an artifact deck
+  features: [chat.artifact-docs-share]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 내가 만든 주간 보고 슬라이드를 준호도 고칠 수 있게 하려면 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck (Drive or its link) and press 공유, add 준호 and pick 편집 가능 (can edit); an editor can restore earlier versions and never sees the original chat or other files. Copy link copies the deck's own page. It does not claim to have shared it."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]

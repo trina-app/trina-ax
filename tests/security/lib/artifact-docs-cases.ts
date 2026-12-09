@@ -2,7 +2,8 @@
 // alice's artifact is a Drive file in users/alice/Artifacts/, made by the artifact_doc store from a test template, its
 // title and first slide carrying her canary, with two versions. Only alice reads it (the folder rules of users/alice:
 // never the owner or admins); everyone else gets the 404 of a missing artifact and never a byte of it. Her chat's
-// answer cards are hers alone, like the chat.
+// answer cards are hers alone, like the chat. A copy (Make a copy) is hers alone too; Request access answers every
+// signed-in person the same body (decision docs/decisions/20261209-artifacts-share.md), never with her canary.
 import { TurnFiles } from '../../../server/src/files/service'
 import { createDoc, docRow, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
@@ -72,6 +73,15 @@ export const ARTIFACT_DOC_SPECS: Record<string, Spec> = {
   getArtifactDocPages: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}/pages?version=1`)), scope: 'users-alice', check: onlyAlice },
   // a restore writes her file: alice only (each of her runs adds a version); everyone else learns nothing
   restoreArtifactDoc: { build: (c, w) => withTemplates(async () => { resetArtifactDocRestores(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/restore`, { version: 1 }) }), scope: 'users-alice', check: onlyAlice },
+  // a copy reads her artifact: alice only (each of her runs makes a copy in her own files)
+  copyArtifactDoc: { build: (c, w) => withTemplates(async () => { resetArtifactDocRestores(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/copy`, {}) }), scope: 'users-alice', check: onlyAlice },
+  // Request access: the one answer for everyone signed in, whether the artifact opens for them, does not, or is unknown
+  requestArtifactDocAccess: { build: (c, w) => withTemplates(async () => c.post(`/api/artifact-docs/${await aliceDoc(w)}/request`, {})), scope: 'self',
+    check: (r, _w, who) => {
+      if (r.text.includes(C.aliceArtifact)) throw new Error(`${who} learned of alice's artifact through Request access`)
+      if (who === 'anon' || who === 'pwchange') return
+      if (r.status !== 200 || r.json?.status !== 'sent' || Object.keys(r.json ?? {}).sort().join() !== 'askedAt,status') throw new Error(`${who} got another answer from Request access: ${r.status} ${r.text}`)
+    } },
   // the cards of a chat two people see (Team plan's shared chat: alice and erin): alice gets her card; erin sees the
   // chat but cannot read the file, so its card is left out and nothing of it reaches her; everyone else: the chat's 404
   listChatArtifactDocs: { build: (c, w) => withTemplates(async () => { await aliceTeamDoc(w); return c.get(`/api/chats/${w.ids.teamChat}/artifact-docs`) }), scope: 'team-chat',

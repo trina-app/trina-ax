@@ -19,8 +19,8 @@
 import { Tooltip } from '../components/Tooltip'
 import { ChevronLeft, ChevronRight, Download, Folder, Lock, Trash2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { FILE_REQUEST_NOTE_MAX, fileLinkUrl, type SharedFileView, type SharedFolderEntry, type SharedFolderList } from '@mycel/shared/api'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { artifactDocUrl, FILE_REQUEST_NOTE_MAX, fileLinkUrl, type SharedFileView, type SharedFolderEntry, type SharedFolderList } from '@mycel/shared/api'
 import { api, API, ApiError, errorText, isApiError, startDownload } from '../lib/api'
 import { formatDate, formatSize } from '../lib/format'
 import { previewFits, previewKind, previewLimit } from '../lib/preview'
@@ -96,6 +96,8 @@ function LinkPage() {
   if (error) return <Centered><ErrorNote onRetry={load}>{errorText(error, locale, t('error.network'))}</ErrorNote></Centered>
   if (!view) return <Centered><Skeleton lines={3} className="w-full" /></Centered>
   if (view.status === 'open' && view.kind === 'folder') return <OpenFolder id={id} view={view} />
+  // an artifact opens in its viewer (through a share it is never served as a raw file)
+  if (view.status === 'open' && view.artifact) return <Navigate to={artifactDocUrl(view.artifact)} replace />
   if (view.status === 'open') return <OpenFile id={id} view={view} />
   if (view.status === 'trashed')
     return (

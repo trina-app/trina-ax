@@ -7,7 +7,13 @@
 //   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml)
 //   restore   store.ts restoreDoc, the tool's own restore (write needed: 403 for a reader); 30 a minute per person
 //   chat      the artifacts a chat's turns saved, for its answer cards (the chat check first, then openDoc each)
-import type { ArtifactDocCard, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersions, Locale } from '@mycel/shared/api'
+//   copy      Make a copy: tool.ts copyChecked into the caller's own My files › Artifacts; 20 a minute per person
+//   request   "Request access" on the link page's 404: the file's existing access request (files/shares.ts request),
+//             answered the same whether the artifact exists or not
+// The viewer's routes open with { grants: true } (store.ts openDoc): someone the artifact's file is shared with opens it
+// through that share (decision docs/decisions/20261209-artifacts-share.md). They never see its path; an edit grant may
+// restore. The chat cards stay on the folder rules (a chat's own artifacts).
+import { FILE_REQUESTS_PER_HOUR, type ArtifactDocCard, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
 import { HttpError } from '../http/errors'
@@ -19,7 +25,10 @@ import { artifactTemplate } from './catalogue'
 import { pageHtml } from './engine/html'
 import type { SlidesContent } from './model'
 import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
-import { restoreChecked } from './tool'
+import { copyChecked, restoreChecked } from './tool'
+import { maskPictures } from './validate'
+import { audit } from '../admin/audit'
+import { fileSharesOf } from '../files/shares'
 
 /** restores a person may make in a minute (as chat artifacts: tools/artifact.ts ARTIFACT_RESTORES_PER_MINUTE) */
 export const ARTIFACT_DOC_RESTORES_PER_MINUTE = 30
@@ -31,7 +40,7 @@ const ctxOf = (ctx: AppContext, userId: string): ToolCtx => ({ user: ctx.files.p
 function open(ctx: AppContext, userId: string, id: string, version?: number): { c: ToolCtx; o: Opened } {
   let c: ToolCtx
   try { c = ctxOf(ctx, userId) } catch { throw new HttpError('not_found') }
-  try { return { c, o: openDoc(ctx, c, id, version) } } catch (e) { throw trashedOr(ctx, userId, id, httpOf(e)) }
+  try { return { c, o: openDoc(ctx, c, id, version, { grants: true }) } } catch (e) { throw trashedOr(ctx, userId, id, httpOf(e)) }
 }
 
 /** A trashed artifact (artifacts/file-life.ts) is the same 404, saying "in the trash" only to someone who may see that
@@ -66,8 +75,13 @@ export function artifactDocMeta(ctx: AppContext, userId: string, id: string, loc
   return {
     id, title: o.file.title, kind: o.doc.kind,
     template: { id: o.doc.template_id, version: o.doc.template_version, name: t ? (t.name[locale] ?? t.name.en) : null },
-    latest: o.latest, path: o.doc.path,
-    canEdit: canWrite(ctx, c, o.doc.path),
+    latest: o.latest,
+    // a grant never shows where the file is (files/shares.ts: the id routes serve no path or folder)
+    path: o.via === 'rules' ? o.doc.path : null,
+    canEdit: !!o.writer || (o.via === 'rules' && canWrite(ctx, c, o.doc.path)),
+    via: o.via,
+    // the Share dialog works on the file's path: for someone the folder rules let read it (it then says what they may do)
+    canShare: o.via === 'rules' && c.user.role !== 'guest',
     confidential: !!o.doc.confidential,
     outside: o.outside,
     // §6.4: the chat behind it is its creator's only
@@ -102,19 +116,28 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
   const { o } = open(ctx, userId, id, version)
   const t = artifactTemplate(o.doc.template_id)
   // the template drew this version's content when it was saved; laying it out again gives the same pages (pure)
+  // through a grant: a picture the reader cannot open themselves is drawn from a placeholder, so no path of the owner's
+  // folders reaches the page (the frame fails closed either way; review of #1323)
+  const content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
   if (t?.engine && o.file.kind === 'slides') {
-    const out = t.engine.layout(o.file.content as SlidesContent)
+    const out = t.engine.layout(content as SlidesContent)
     return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
   }
-  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(o.file.content, { lang, title: o.file.title }) }] }
+  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title }) }] }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
+}
+
+/** a team path the person can read by the folder rules (a picture of a shared artifact) */
+function readable(ctx: AppContext, userId: string, rel: string): boolean {
+  try { const r = authorize(ctx.files.fx, ctx.files.rules(), ctx.files.principal(userId), rel, 'read'); return !!r.exists && r.st!.isFile() } catch { return false }
 }
 
 const restores = new Map<string, number[]>()
 export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string, id: string, version: number): Promise<{ version: number; restoredFrom: number }> {
   const { c, o } = open(ctx, userId, id, version)
-  // a reader learns no more than they see already: write is the folder rules' (store.ts saveVersion writes as them)
-  if (!canWrite(ctx, c, o.doc.path)) throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
+  // a reader learns no more than they see already: write is the folder rules' (store.ts saveVersion writes as them), or
+  // an edit grant on the file's share (written as the file's keeper)
+  if (!o.writer && (o.via === 'grant' || !canWrite(ctx, c, o.doc.path))) throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
   if (version === o.latest) throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
   // (after the checks above: someone who may not restore gets 404 or 403 first, never a 429)
   const at = Date.now()
@@ -124,18 +147,98 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   restores.set(userId, recent)
   if (restores.size > 10_000) for (const [k, ts] of restores) if (!ts.some((x) => at - x < 60_000)) restores.delete(k)
   let r
-  try { r = await restoreChecked(ctx, c, id, version) } catch (e) { throw httpOf(e) }
+  try { r = await restoreChecked(ctx, c, id, version, undefined, { grants: true }) } catch (e) { throw httpOf(e) }
   if (r.kind === 'already') throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
   // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it by
   // its file name only (the path is in the version's content, which they may read; the picture's bytes they may not)
   if (r.kind === 'problems') {
     const pic = r.pictures[0]
-    throw new HttpError('conflict', undefined, { params: { reason: 'not_restorable', ...(pic ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
+    // through a grant the picture's name is the owner's (a file the editor cannot open): left out
+    throw new HttpError('conflict', undefined, { params: { reason: 'not_restorable', ...(pic && o.via === 'rules' ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
   }
   return { version: r.version, restoredFrom: version }
 }
-/** Tests only: forget the restore counts. */
-export const resetArtifactDocRestores = () => restores.clear()
+/** Tests only: forget the restore and copy counts. */
+export const resetArtifactDocRestores = () => { restores.clear(); copies.clear(); quietAsks.clear() }
+
+/** copies a person may make in a minute */
+export const ARTIFACT_DOC_COPIES_PER_MINUTE = 20
+const copies = new Map<string, number[]>()
+/** POST /api/artifact-docs/:id/copy: Make a copy (tool.ts copyChecked). Anyone who can open it (also through a grant). */
+export async function copyArtifactDocByPerson(ctx: AppContext, userId: string, id: string, version: number | undefined): Promise<{ id: string; version: 1 }> {
+  const { c, o } = open(ctx, userId, id, version)
+  if (c.user.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
+  const at = Date.now()
+  const recent = (copies.get(userId) ?? []).filter((x) => at - x < 60_000)
+  if (recent.length >= ARTIFACT_DOC_COPIES_PER_MINUTE) throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (at - recent[0]!)) / 1000)) })
+  recent.push(at)
+  copies.set(userId, recent)
+  if (copies.size > 10_000) for (const [k, ts] of copies) if (!ts.some((x) => at - x < 60_000)) copies.delete(k)
+  let r
+  try { r = await copyChecked(ctx, c, id, version) } catch (e) { throw httpOf(e) }
+  const viaRules = o.via === 'rules'
+  if (r.kind === 'problems') {
+    const pic = r.pictures[0]
+    throw new HttpError('conflict', undefined, { params: { reason: 'not_copyable', ...(pic && viaRules ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })
+  }
+  // the source by its link id only (its path may be one the copier cannot read); the copy is the caller's own
+  audit(ctx.db, { actor: userId, action: 'artifact.copy', target: `artifact:${r.id}`, detail: { from: id, ...(version ? { version } : {}) } })
+  return { id: r.id, version: 1 as const }
+}
+
+/**
+ * POST /api/artifact-docs/:id/request: "Request access" on the link page (decision 20261209-artifacts-share.md). The
+ * same answer ('sent') for an artifact that does not exist, one the caller can already open, one in the trash and one
+ * nobody can be asked about, so the answer never tells that an artifact is there. For a live one the caller cannot
+ * open, the file's share row is made if it has none (as linkFor would, as its keeper) and the existing file access
+ * request goes to the file's owner (or the team's owner and admins): their Activity notice names the file, which they can
+ * open; the requester's side names only the link. The owner's Share gives view; they raise it to edit in the dialog.
+ */
+/** Request access calls that wrote no request row (an unknown, trashed, confidential, already-open or already-asked
+ * artifact), per asker: they cost the hourly budget like a real request, so the budget tells nothing either */
+const quietAsks = new Map<string, number[]>()
+/** Request access takes at least this long, whatever the artifact (a real one does a little more work than an unknown
+ * id: about 2 ms against 0.2 ms), so the answer's time tells nothing either (review of #1323) */
+export const ARTIFACT_REQUEST_MIN_MS = 5
+export async function requestArtifactDocAccess(ctx: AppContext, userId: string, id: string, locale: Locale): Promise<{ status: 'sent'; askedAt: string }> {
+  const started = performance.now()
+  try { return requestArtifactDocAccessNow(ctx, userId, id, locale) } finally {
+    const left = ARTIFACT_REQUEST_MIN_MS - (performance.now() - started)
+    if (left > 0) await Bun.sleep(left)
+  }
+}
+function requestArtifactDocAccessNow(ctx: AppContext, userId: string, id: string, locale: Locale): { status: 'sent'; askedAt: string } {
+  let p
+  try { p = ctx.files.principal(userId) } catch { throw new HttpError('not_found') }
+  if (!p || p.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
+  const at = Date.now()
+  // one answer for every id: always now, never the time of an earlier request (review of #1323)
+  const sent = { status: 'sent' as const, askedAt: new Date(at).toISOString() }
+  // the asker's hourly budget, for every id alike: the request rows they wrote (files/shares.ts request counts them the
+  // same way) plus this route's calls that wrote none. Each call costs one, whatever the artifact
+  const hourAgo = new Date(at - 3600_000).toISOString()
+  const quiet = (quietAsks.get(userId) ?? []).filter((x) => at - x < 3600_000)
+  const hour = quiet.length + (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ? AND asked_by IS NULL AND created_at > ?').get(userId, hourAgo) as { n: number }).n
+    + (ctx.db.query('SELECT COUNT(*) n FROM access_requests WHERE requester_id = ? AND created_at > ?').get(userId, hourAgo) as { n: number }).n
+  if (hour >= FILE_REQUESTS_PER_HOUR) throw new HttpError('rate_limited', undefined, { retryAfter: 3600 })
+  const before = (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ?').get(userId) as { n: number }).n
+  try {
+    const d = docRow(ctx.db, id)
+    if (d && d.state === 'live' && !d.confidential) {
+      let opens = false
+      try { openDoc(ctx, ctxOf(ctx, userId), id, undefined, { grants: true }); opens = true } catch {}
+      const shareId = opens ? null : fileSharesOf(ctx).ensureFor(d.path, d.created_by)
+      // every refusal (already asked, nobody to ask, the owner's daily limit) is answered as sent: the asker learns
+      // nothing about the artifact from it
+      if (shareId) { try { fileSharesOf(ctx).request(userId, shareId, undefined, locale) } catch {} }
+    }
+  } finally {
+    const wrote = (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ?').get(userId) as { n: number }).n > before
+    if (!wrote) { quiet.push(at); quietAsks.set(userId, quiet) } else if (quiet.length) quietAsks.set(userId, quiet)
+    if (quietAsks.size > 10_000) for (const [k, ts] of quietAsks) if (!ts.some((x) => at - x < 3600_000)) quietAsks.delete(k)
+  }
+  return sent
+}
 
 /** The artifacts a chat's turns saved, one card per artifact and answer (the newest version that answer saved). The
  * caller has passed the chat check (routes/artifact-docs.ts: chatFor 'view'); each artifact is opened again as them. */

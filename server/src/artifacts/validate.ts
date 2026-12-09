@@ -119,6 +119,24 @@ export function picturesOf(t: ArtifactTemplate, c: ArtifactContent): { at: strin
   return out
 }
 
+/** A placeholder picture path: no file is there (a dot folder is never a Drive file), so the frame draws nothing */
+export const HIDDEN_PICTURE = '.artifact-hidden/picture.png'
+/** A copy of the content with every picture whose path `keep` refuses replaced by HIDDEN_PICTURE (a shared artifact's
+ * pages for someone who cannot open its pictures themselves: artifacts/http.ts). */
+export function maskPictures(t: ArtifactTemplate, c: ArtifactContent, keep: (path: string) => boolean): ArtifactContent {
+  const out = structuredClone(c)
+  const rows = t.kind === 'slides' ? (out as SlidesContent).slides : t.kind === 'dashboard' ? (out as DashboardContent).tiles : []
+  for (const s of rows) {
+    const l = t.layouts[s.layout]
+    if (!l) continue
+    for (const [name, slot] of Object.entries(l.slots)) {
+      const v = s.slots[name] as ImageValue | undefined
+      if (slot.t === 'image' && v && typeof v.path === 'string' && !keep(v.path)) s.slots[name] = { ...v, path: HIDDEN_PICTURE }
+    }
+  }
+  return out
+}
+
 /** Step 3. */
 export async function checkGrounding(t: ArtifactTemplate, c: ArtifactContent, g: Grounding): Promise<Problem[]> {
   const problems: Problem[] = []
