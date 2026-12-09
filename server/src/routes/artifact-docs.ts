@@ -1,0 +1,34 @@
+// Route module "artifact-docs" — owner: component C (docs/WORKPLAN.md).
+// Implements: ARTIFACT_DOCS (the full-screen viewer /a/<id> of an artifact made from a template: its meta, versions,
+// pages and a person's restore; the chat's answer cards). Contract: shared/src/api/artifact-docs.ts. Logic:
+// server/src/artifacts/http.ts, which opens every artifact with the caller's own read check (artifacts/store.ts
+// openDoc). A request another site starts is refused (Fetch Metadata: only this app's own fetch; a client that sends
+// no such header is not a page), like /api/files/thumb.
+import { API } from '@mycel/shared/api'
+import { artifactDocMeta, artifactDocPages, artifactDocVersions, chatArtifactDocs, restoreArtifactDocByPerson } from '../artifacts/http'
+import { getChatRuntime } from '../chat/runtime'
+import { chatFor } from '../chat/shared'
+import { HttpError } from '../http/errors'
+import type { RouteModule } from './module'
+
+const sameSite = (site: string | undefined) => {
+  if (site !== undefined && site !== 'same-origin') throw new HttpError('forbidden', undefined, { params: { reason: 'cross_site' } })
+}
+
+export const artifactDocsRoutes: RouteModule = {
+  name: 'artifact-docs',
+  owner: 'C',
+  register(kit, ctx) {
+    kit.handle(API.getArtifactDoc, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocMeta(ctx, auth.user.id, params.id, c.get('locale')) })
+    kit.handle(API.listArtifactDocVersions, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocVersions(ctx, auth.user.id, params.id) })
+    kit.handle(API.getArtifactDocPages, ({ c, params, query, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocPages(ctx, auth.user.id, params.id, query.version, c.get('locale')) })
+    kit.handle(API.restoreArtifactDoc, ({ c, params, body, auth }) => { sameSite(c.req.header('sec-fetch-site')); return restoreArtifactDocByPerson(ctx, auth.user.id, params.id, body.version) })
+    // the chat check first (chat/shared.ts chatFor 'view': a missing or someone else's chat is 404), then each artifact
+    // is opened again as the caller
+    kit.handle(API.listChatArtifactDocs, ({ c, params, auth }) => {
+      sameSite(c.req.header('sec-fetch-site'))
+      chatFor(getChatRuntime(ctx), auth.user.id, params.id, 'view', { locale: c.get('locale') })
+      return chatArtifactDocs(ctx, auth.user.id, params.id)
+    })
+  },
+}

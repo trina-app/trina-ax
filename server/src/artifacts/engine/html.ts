@@ -192,6 +192,15 @@ export function deckHtml(out: Rendered, o: { fontCss: string; lang: Locale; titl
     + `<script>${SCRIPT}</script></body></html>`
 }
 
+/** One slide as a static page for the artifact viewer (/a/<id>, web/src/pages/ArtifactView.tsx): no script (the viewer
+ * pages through the slides itself), scaled to fit the frame both ways with the 16:9 box centred, every text escaped as
+ * on the deck page. It runs in the sandbox frame like any artifact page (the frame's CSP; pictures by team path,
+ * inlined by the viewer as data: addresses). */
+export function pageHtml(s: Page, o: { fontCss: string; lang: Locale; title: string }): string {
+  return `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><link rel="stylesheet" href="${esc(o.fontCss)}"><style>${STYLE}html,body{height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden}</style></head>`
+    + `<body><div class="one" role="group" aria-label="${esc(`${o.title} · ${s.label}`)}">${slideMarkup(s, 'p')}</div></body></html>`
+}
+
 /** One slide alone at its full size (the quality gate's screenshots; never served). */
 export function slidePage(s: Page, fontCss: string, picBase = '', font?: DeckFont): string {
   const markup = slideMarkup(s, 'p').replace(/(src="|url\(&quot;)\/(?!\/)/g, `$1${picBase}/`)

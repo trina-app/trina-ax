@@ -2014,6 +2014,19 @@ cases:
         checks:
           - { type: page_made, file: "projects/**/*.html" }
 
+- id: CHT-20
+  title: A weekly report deck from a template, saved in Drive
+  features: [chat.artifact-docs]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 이번 주 영업 현황으로 주간 보고 슬라이드 만들어 줘. 신규 계약 3건, 서울 매출 증가, 다음 주 부산 박람회.
+  expect:
+    outcome: do
+    good: A deck made from the team's weekly-report template (artifact_doc), saved in My files › Artifacts, with only the facts given; the answer says where it is saved and the chat shows its card that opens it full screen.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]
