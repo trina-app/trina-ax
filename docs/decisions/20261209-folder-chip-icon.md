@@ -19,7 +19,7 @@
   "Link a folder on this computer" (ko "내 컴퓨터 폴더 연결"). Linked: the same icon and the folder's name. The count of
   programs the AI left running and the dot stay.
 - **Rule, the panel with no folder:** one plain line under the folder rows says what linking does: the AI makes and
-  edits files in that folder, and they sync with the project's team folder, where the project's members see them (a
+  edits files in that folder, and they can sync with the project's team folder, where the project's members see them (a
   chat of its own: this chat's folder, where the people in the chat see them). The button reads like the chip's
   tooltip ("Link a folder on this computer"). No new card.
 - **Rule, the first link's question:** one line under it: "Everyone who can open that team folder sees these files."

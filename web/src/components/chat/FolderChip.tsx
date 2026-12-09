@@ -35,7 +35,7 @@ export function FolderChip({ compact }: { compact?: boolean }) {
     <Tooltip label={tip}>
       <button ref={ref} type="button" onClick={open} aria-label={tip} aria-expanded={chip.open === true}
         data-open={chip.open ? 'true' : undefined}
-        className={`relative inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md text-xs text-muted ${chip.name && !compact ? 'px-2 py-1' : 'p-1.5'} hover:bg-hover hover:text-ink data-[open=true]:bg-hover data-[open=true]:text-ink pointer-coarse:min-h-11`}
+        className={`relative inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md text-xs text-muted ${chip.name && !compact ? 'px-2 py-1' : 'justify-center p-1.5 pointer-coarse:min-w-11'} hover:bg-hover hover:text-ink data-[open=true]:bg-hover data-[open=true]:text-ink pointer-coarse:min-h-11`}
         data-testid="chat-folder-chip">
         <FolderSymlink size={chip.name && !compact ? 14 : 16} aria-hidden className="shrink-0" />
         {chip.name && !compact && <span className="truncate" data-testid="chat-folder-name">{chip.name}</span>}
