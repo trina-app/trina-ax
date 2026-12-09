@@ -125,7 +125,8 @@ const meets = (a: Box, b: Box) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 
 const itemBox = (it: Item): Box | null =>
   it.t === 'line' ? { x0: Math.min(it.x1, it.x2), y0: Math.min(it.y1, it.y2), x1: Math.max(it.x1, it.x2), y1: Math.max(it.y1, it.y2) }
     : it.t === 'path' || it.t === 'text' ? null
-      : { x0: it.x, y0: it.y, x1: it.x + it.w, y1: it.y + it.h }
+      : it.t === 'table' ? { x0: it.x, y0: it.y, x1: it.x + it.cols.reduce((a, b) => a + b, 0), y1: it.y + it.rows.reduce((a, b) => a + b, 0) }
+        : { x0: it.x, y0: it.y, x1: it.x + it.w, y1: it.y + it.h }
 /** The pixel rectangle of a box on a render (clamped; null when nothing is left). */
 function pixels(img: Rgba, b: Box): { x0: number; y0: number; x1: number; y1: number } | null {
   const k = img.width / SLIDE_W

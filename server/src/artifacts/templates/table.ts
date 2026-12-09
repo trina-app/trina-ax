@@ -1,0 +1,75 @@
+// A table slot laid out in its box (artifacts PR 4): column widths from the cells' own widths, every cell's text broken
+// by the fitter (two lines at most, keep-all), numbers right-aligned, a tinted header row, hairlines between rows. The
+// result is one display list `table` item: drawn as rects, lines and texts in the preview and the PDF, and written as
+// one native, editable table in the PowerPoint file (engine/pptx.ts). A status table (S3) shows a cell that names a
+// status (on-track / at-risk / late / done, or 정상 / 주의 / 지연 / 완료) as a tinted cell in the status colour, with
+// its word, so it reads without colour too. A cell or a table that does not fit is a problem with its path.
+import type { TableCell, TableItem } from '../engine/display'
+import { width } from '../engine/text'
+import type { StatusValue, TableValue } from '../model'
+import { fmt } from './chart'
+import { R, WORDS, place, type Deck } from './kit'
+
+const PAD = 20
+const STATUS_WORDS: Record<string, StatusValue> = {
+  'on-track': 'on-track', 'on track': 'on-track', 'green': 'on-track', '정상': 'on-track', '순조': 'on-track', '양호': 'on-track',
+  'at-risk': 'at-risk', 'at risk': 'at-risk', 'amber': 'at-risk', 'yellow': 'at-risk', '주의': 'at-risk', '위험': 'at-risk',
+  'late': 'late', 'red': 'late', 'delayed': 'late', 'blocked': 'late', '지연': 'late', '중단': 'late',
+  'done': 'done', 'complete': 'done', 'completed': 'done', '완료': 'done',
+}
+/** The status a cell names, if any. */
+export const statusOf = (v: unknown): StatusValue | null => (typeof v === 'string' ? STATUS_WORDS[v.trim().toLowerCase()] ?? null : null)
+const isNumeric = (v: unknown) => typeof v === 'number' || (typeof v === 'string' && /^[-+]?[\d,.]+\s*(%|원|만원|억|건|명|개|x|×)?$/.test(v.trim()) && /\d/.test(v))
+const cellText = (v: unknown) => (typeof v === 'number' ? fmt(v) : String(v ?? ''))
+
+export interface TableOpts { status?: boolean }
+
+/** The table in the box (x, y, width w; at most maxH tall); problems go to `at`. */
+export function layoutTable(d: Deck, v: TableValue, box: { x: number; y: number; w: number; maxH: number }, at: string, o: TableOpts = {}): { item: TableItem; h: number } {
+  const p = d.pal
+  const C = v.columns.length
+  const numeric = v.columns.map((_, c) => v.rows.length > 0 && v.rows.every((r) => isNumeric(r[c])))
+  const status = v.columns.map((_, c) => !!o.status && v.rows.some((r) => statusOf(r[c])))
+  // natural widths: the widest one-line text in each column, with its insets
+  const nat = v.columns.map((h, c) => Math.max(
+    width(h, R.cellHead.size, 700, R.cellHead.tracking),
+    ...v.rows.map((r) => width(status[c] && statusOf(r[c]) ? WORDS[d.lang].status[statusOf(r[c])!] : cellText(r[c]), R.cell.size, status[c] ? 700 : 400, R.cell.tracking)),
+  ) * 1.1 + PAD * 2)
+  const sum = nat.reduce((a, b) => a + b, 0)
+  let cols = nat.map((n) => Math.max(140, (n / sum) * box.w))
+  const k = box.w / cols.reduce((a, b) => a + b, 0)
+  cols = cols.map((c) => Math.round(c * k))
+  cols[C - 1] = box.w - cols.slice(0, -1).reduce((a, b) => a + b, 0)
+
+  const cells: TableCell[][] = []
+  const rows: number[] = []
+  let y = box.y
+  const all = [v.columns, ...v.rows] as unknown[][]
+  all.forEach((row, r) => {
+    const headRow = r === 0
+    const role = headRow ? R.cellHead : R.cell
+    const placed = row.map((val, c) => {
+      const st = !headRow && status[c] ? statusOf(val) : null
+      const txt = st ? WORDS[d.lang].status[st] : cellText(val)
+      if (!txt.trim()) return null
+      const color = headRow ? p.ink : st ? p.status[st].text : p.ink
+      const x = box.x + cols.slice(0, c).reduce((a, b) => a + b, 0)
+      const align = st || (headRow && status[c]) ? 'c' : numeric[c] ? 'r' : 'l'
+      const path = headRow ? `${at}.columns[${c}]` : `${at}.rows[${r - 1}][${c}]`
+      const t = place(txt, st ? { ...role, weight: 700 } : role, { x: x + PAD, y: 0, w: cols[c]! - PAD * 2, lines: 2, color, align, tabular: numeric[c], name: headRow ? 'label' : 'cell' }, (why) => d.problem(path, why))
+      return { t, st }
+    })
+    const h = Math.max(headRow ? 60 : 68, ...placed.map((q) => (q ? q.t.h + (headRow ? 28 : 32) : 0)))
+    cells.push(placed.map((q, c) => {
+      const x = box.x + cols.slice(0, c).reduce((a, b) => a + b, 0)
+      if (q) q.t.item.y = Math.round(y + (h - q.t.h) / 2)
+      const fill = headRow ? p.panel : q?.st ? p.status[q.st].fill : undefined
+      return { x, y, w: cols[c]!, h, ...(fill ? { fill } : {}), text: q?.t.item ?? null }
+    }))
+    rows.push(h)
+    y += h
+  })
+  const h = y - box.y
+  if (h > box.maxH) d.problem(`${at}.rows`, `the table is ${Math.round(h)} px tall and ${Math.round(box.maxH)} px fit: fewer rows or shorter cells (or split it over two slides)`)
+  return { item: { t: 'table', x: box.x, y: box.y, cols, rows, cells, rule: { color: p.line, width: 2 }, header: true, role: 'table' }, h }
+}

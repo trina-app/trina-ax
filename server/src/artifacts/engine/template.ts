@@ -7,7 +7,7 @@
 //
 // The intro deck (server/src/intro-deck/template.ts) is the first template. The templates of the artifacts design
 // (S1–S3, D1–D4, B1–B2) come in later pull requests.
-import type { Rendered } from './display'
+import type { PicInfo, Rendered } from './display'
 
 /** The brand as the renderers will see it: colours already checked for contrast and the font family. This is the seam
  * for the team's brand kit (docs/design/artifacts.md §5: one function turns a brand_kits row into these), which a
@@ -24,10 +24,12 @@ export interface BrandTokens {
   paper?: string
   /** hairlines (--line) */
   line?: string
-  /** the type family (--font) */
+  /** the type family (--font): a brand kit font id (shared/src/brand-tokens.ts BRAND_FONTS) */
   font?: string
   /** the logo, a team path (the brand kit's upload or the team icon) */
   logo?: string
+  /** the logo picture's size (a layout is pure: it reads no file), given with `logo` */
+  logoInfo?: PicInfo
   /** the footer line and its marks (page numbers, the confidentiality mark "대외비") */
   footer?: { text: string; pageNumbers: boolean; confidential: boolean }
   /** the look the brand kit resolved ('auto' already decided) */
