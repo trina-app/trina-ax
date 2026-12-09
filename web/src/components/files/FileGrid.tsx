@@ -1,6 +1,10 @@
 // Files' grid view (docs/decisions/20261209-files-grid-view.md): the list/grid switch in a place's header, and the grid
 // in sections, each its own grid, in this order (the listing's own order kept inside each):
 //   - 폴더: compact 48 px pills (the folder or project mark, the name, ⋯ under the pointer);
+//   - 아티팩트: artifacts made from a template (FileEntry.artifact): tall cards with the first page of the newest version
+//     (GET /api/files/thumb, the same read check) in a 16:9 box, the kind's badge, the title, the version and the time;
+//     the kind's placeholder where there is no picture (documents and dashboards until their renderer lands). A card
+//     opens the viewer /a/<id> (docs/decisions/20261209-artifacts-drive-grid.md);
 //   - 사진: tall cards with the picture's thumbnail (GET /api/files/thumb, after the server's read check), loaded lazily
 //     in a fixed 4:3 box so nothing jumps;
 //   - 문서: short cards (about 80 px) for every file without a picture: the coloured type tile on the left (the kind's
@@ -9,7 +13,7 @@
 // a single grid, and a big empty box for a PDF says less than its tile. The arrow keys move across the sections in
 // reading order (lib/filesView.ts gridMove: by where the cards are on screen).
 import clsx from 'clsx'
-import { File as FileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, FolderKanban, LayoutGrid, List, Presentation } from 'lucide-react'
+import { File as FileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, FolderKanban, LayoutDashboard, LayoutGrid, List, Presentation } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useT } from '../../i18n'
@@ -93,15 +97,18 @@ export function GridSections({ children, testId = 'file-grid' }: { children: Rea
  * least 156 px wide (6 at 1440 px with the panels open), documents at least 232 px (their name sits beside the tile)
  * and one a row on a phone */
 const COLUMNS: Record<CardKind, string> = {
+  artifact: 'grid-cols-2 @lg:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]',
   folder: 'grid-cols-2 @lg:grid-cols-[repeat(auto-fill,minmax(156px,1fr))]',
   picture: 'grid-cols-2 @lg:grid-cols-[repeat(auto-fill,minmax(156px,1fr))]',
   doc: 'grid-cols-1 @lg:grid-cols-[repeat(auto-fill,minmax(232px,1fr))]',
 }
 
-/** One section: a small muted label (폴더 / 사진 / 문서), then its own grid. */
+const SECTION_LABEL = { folder: 'files.section.folders', artifact: 'files.section.artifacts', picture: 'files.section.pictures', doc: 'files.section.documents' } as const
+
+/** One section: a small muted label (폴더 / 아티팩트 / 사진 / 문서), then its own grid. */
 export function GridSection({ kind, children }: { kind: CardKind; children: ReactNode }) {
   const t = useT()
-  const label = t(kind === 'folder' ? 'files.section.folders' : kind === 'picture' ? 'files.section.pictures' : 'files.section.documents')
+  const label = t(SECTION_LABEL[kind])
   return (
     <section aria-label={label} data-testid={`file-grid-${kind}s`}>
       <h2 className="mb-1.5 px-1 text-meta font-medium text-muted">{label}</h2>
@@ -135,6 +142,59 @@ export function CardPreview({ name, path, thumb = true, dim = false }: { name: s
   )
 }
 
+export type ArtifactKind = 'slides' | 'document' | 'dashboard'
+/** an artifact kind's icon and tone (the app's own tokens: slides as the slides type tile, documents as documents) */
+export const ARTIFACT_KINDS: Record<ArtifactKind, { icon: typeof FileIcon; bg: string; fg: string }> = {
+  slides: { icon: Presentation, bg: 'bg-warn-soft', fg: 'text-warn' },
+  document: { icon: FileText, bg: 'bg-accent-soft', fg: 'text-accent-text' },
+  dashboard: { icon: LayoutDashboard, bg: 'bg-ok-soft', fg: 'text-ok' },
+}
+
+/** An artifact card's first page: the server's thumbnail of the newest version (`path` given and `thumb`) in a fixed
+ * 16:9 box, else (none made, a document or dashboard before its renderer, a failed load) the kind's placeholder. The
+ * kind's badge sits in the lower left corner either way. */
+export function ArtifactPreview({ kind, path, thumb = true, dim = false }: { kind: ArtifactKind; path?: string | null; thumb?: boolean; dim?: boolean }) {
+  const [failed, setFailed] = useState(false)
+  // only slides have a renderer on the server so far: documents and dashboards show the placeholder without asking
+  const show = thumb && !!path && !failed && kind === 'slides'
+  const k = ARTIFACT_KINDS[kind] ?? ARTIFACT_KINDS.slides
+  const Icon = k.icon
+  return (
+    <span className={clsx('relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-t-[11px] border-b border-line bg-subtle', dim && 'opacity-60')} data-testid="file-card-preview" data-preview={show ? 'thumb' : 'placeholder'}>
+      {show ? (
+        <img
+          src={api.url(API.thumb, { query: { path: path! } })}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="size-full object-cover object-top"
+          data-testid="file-card-thumb"
+        />
+      ) : (
+        <span className={clsx('flex size-12 items-center justify-center rounded-xl', k.bg, k.fg)} aria-hidden>
+          <Icon size={22} strokeWidth={1.75} aria-hidden />
+        </span>
+      )}
+      <ArtifactBadge kind={kind} className="absolute bottom-1.5 left-1.5" />
+    </span>
+  )
+}
+
+/** The kind's badge: its icon and name (슬라이드 / 문서 / 대시보드). */
+export function ArtifactBadge({ kind, className }: { kind: ArtifactKind; className?: string }) {
+  const t = useT()
+  const k = ARTIFACT_KINDS[kind] ?? ARTIFACT_KINDS.slides
+  const Icon = k.icon
+  return (
+    <span className={clsx('inline-flex items-center gap-1 rounded-md bg-surface/90 px-1.5 py-0.5 text-xs leading-4 font-medium text-ink shadow-sm', className)} data-testid="artifact-kind" data-kind={kind}>
+      <Icon size={11} className={k.fg} aria-hidden />
+      {t(`artifactDoc.kind.${kind}`)}
+    </span>
+  )
+}
+
 /** The coloured type tile, 40 px: the kind's icon and its extension ("PDF", "XLSX"). */
 export function TypeTile({ name, dim = false }: { name: string; dim?: boolean }) {
   const kind = iconKind(name)
@@ -161,7 +221,7 @@ export const cardClass = (active: boolean, dim = false, kind: CardKind = 'pictur
   clsx(
     'group relative flex min-w-0 border transition-colors',
     kind === 'folder' ? 'rounded-lg' : 'rounded-xl',
-    kind === 'picture' && 'flex-col',
+    (kind === 'picture' || kind === 'artifact') && 'flex-col',
     active ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-[color-mix(in_srgb,var(--c-ink)_6%,var(--c-surface))]',
     dim && 'text-muted',
   )
@@ -194,7 +254,7 @@ export function CardMeta({ meta, badges }: { meta: ReactNode; badges?: ReactNode
 export const cardFocusClass = (kind: CardKind = 'picture') =>
   clsx(
     'flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
-    kind === 'picture' && 'flex-col rounded-xl',
+    (kind === 'picture' || kind === 'artifact') && 'flex-col rounded-xl',
     kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3 pr-10',
     kind === 'folder' && 'h-12 items-center gap-2.5 rounded-lg pr-10 pl-3',
   )

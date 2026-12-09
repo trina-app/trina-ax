@@ -1490,6 +1490,8 @@ export const id: Record<MessageKey, string> = {
   'files.gridLabel': 'Kartu berkas',
   'files.gridKeys': 'Tombol panah untuk berpindah, Enter untuk membuka, Spasi untuk memilih',
   'files.section.folders': 'Folder',
+  'files.section.artifacts': 'Artefak',
+  'files.artifactVersion': 'v{v}',
   'files.section.pictures': 'Gambar',
   'files.section.documents': 'Dokumen',
   'files.actions': 'Aksi',

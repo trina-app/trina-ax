@@ -16,9 +16,9 @@ import path from 'node:path'
 
 const ROOT = path.join(import.meta.dir, '..', '..')
 /** functions that count readers (or are the hook), called by name */
-const CALLS = /\b(activePeople|readersOf|viewersOf|missingReaders|widening|roomWidening|audienceOf|viewersAdded|lostViewers|audienceChange|aiAudience|readersAmong|folderAudience|readersAt|readerCheck|shareReaders|privateToMe|embedNarrower)\(/g
+const CALLS = /\b(activePeople|readersOf|viewersOf|missingReaders|widening|roomWidening|audienceOf|viewersAdded|lostViewers|audienceChange|aiAudience|readersAmong|folderAudience|readersAt|readerCheck|shareReaders|privateToMe|embedNarrower|embedNarrowerFor)\(/g
 /** the same functions imported (under any local name) */
-const READER_FNS = new Set(['activePeople', 'readersOf', 'viewersOf', 'missingReaders', 'widening', 'roomWidening', 'audienceChange', 'folderAudience', 'readersAt', 'readerCheck', 'shareReaders', 'privateToMe', 'embedNarrower', 'viewersByHistory', 'roomViewers', 'chatViewers', 'cardSources'])
+const READER_FNS = new Set(['activePeople', 'readersOf', 'viewersOf', 'missingReaders', 'widening', 'roomWidening', 'audienceChange', 'folderAudience', 'readersAt', 'readerCheck', 'shareReaders', 'privateToMe', 'embedNarrower', 'embedNarrowerFor', 'viewersByHistory', 'roomViewers', 'chatViewers', 'cardSources'])
 const IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*'([^']+)'/g
 /** a rule check, for anyone */
 const ACCESS = /\.access\(/g
@@ -50,6 +50,7 @@ const REVIEWED: Record<string, { n: Counts; why: string }> = {
   "server/src/admin/folders.ts": { n: {"access": 12, "users/": 1}, why: "team-folder rules and their losses; group leavers reset while folders are shared; the access notice's words (one person's read before/after a folder the notice already names)" },
   "server/src/admin/groups.ts": { n: {"access": 2}, why: "a deleted group's members who lost its folder: one person's read before and after, for their Activity row (no reader count)" },
   "server/src/admin/users.ts": { n: {"users/": 5}, why: "the archive of a removed member (never shared, D3); their folder shares end with fresh sessions" },
+  "server/src/artifacts/thumb.ts": { n: {"embedNarrowerFor": 2, "import:embedNarrowerFor": 1}, why: "embedNarrowerFor (readerCheck, folder shares included), once per draw and once per show of a kept thumbnail: a picture is drawn into, or shown from, the one thumbnail of a version only while everyone who reads the artifact where it is now reads the picture too" },
   "server/src/artifacts/store.ts": { n: {"users/": 1}, why: "the caller's own folder as the default place of a new artifact (users/<me>/Artifacts); the folder rules still decide the write, nothing is counted" },
   "server/src/sync/purge-due.ts": { n: {"users/": 1}, why: "finds the synced folders inside a deleted account's personal folder to drop their history; no access decision" },
   "server/src/auth/guest-invites.ts": { n: {"access": 1, "users/": 1}, why: "a guest place is never under users/" },
@@ -158,7 +159,7 @@ const REVIEWED: Record<string, { n: Counts; why: string }> = {
   "server/src/system/export.ts": { n: {"users/": 3}, why: "an export's own folders" },
   "server/src/team-files/changes.ts": { n: {"access": 1}, why: "file change events: by path" },
   "server/src/team-files/component.ts": { n: {"access": 2}, why: "conflict-copy notices: by path" },
-  "server/src/team-files/embed.ts": { n: {"activePeople": 2, "embedNarrower": 1, "readerCheck": 1, "import:readerCheck": 1}, why: "readerCheck" },
+  "server/src/team-files/embed.ts": { n: {"activePeople": 2, "embedNarrower": 1, "embedNarrowerFor": 2, "readerCheck": 1, "import:readerCheck": 1}, why: "readerCheck (embedNarrowerFor: the same check with the people loaded once for many files)" },
   "server/src/team-files/html-pdf-save.ts": { n: {"embedNarrower": 1, "widening": 1, "import:widening": 1, "import:embedNarrower": 1}, why: "widening and embedNarrower" },
   "server/src/team-files/move-suggest.ts": { n: {"access": 2, "users/": 1}, why: "where the caller may write; users/ line: widen (a move meant to share) only leaves personal folders out of the suggestions, it grants nothing and counts no readers" },
   "server/src/files/moved.ts": { n: {"access": 2, "activePeople": 1, "missingReaders": 1, "import:chatViewers": 1, "import:missingReaders": 1, "import:activePeople": 1}, why: "in a chat others see, the new place is named only when missingReaders (share-aware, read-scope.ts) finds nobody in the chat who cannot open it; where a moved file went, and a file the person read in this chat and may no longer open (QA TC-7234, TC-r2u-28): the caller's own access to the old path, by the folder rules only; a file someone shares with them by a grant is simply not explained (the usual refusal stays), so a share never makes it tell more" },

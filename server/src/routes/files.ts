@@ -8,7 +8,9 @@ import path from 'node:path'
 import { API, CONTENT_SHA_HEADER } from '@mycel/shared/api'
 import { fileError, mapErrors } from '../team-files/errors'
 import { HeicPreviews, isHeic, noPreviewError } from '../files/heic-preview'
-import { FILE_THUMBS, smallWebImage, teamFileThumbId, teamThumbPossible, thumbKey, TeamThumbs } from '../rooms/team-thumbs'
+import { FILE_THUMBS, smallWebImage, teamFileThumbId, teamThumbPossible, thumbKey, ThumbQueue, TeamThumbs } from '../rooms/team-thumbs'
+import { ARTIFACT_THUMBS, artifactAt, artifactThumb } from '../artifacts/thumb'
+import { kindOfPath } from '../artifacts/model'
 import { checkRegular } from '../team-files/place'
 import { componentC } from '../team-files/component'
 import { fileSharesOf, registerFileShareCleanup } from '../files/shares'
@@ -181,8 +183,16 @@ export const filesRoutes: RouteModule = {
     // version), never to a request another site starts (Fetch Metadata: only this app's own <img> and fetch; a client
     // that sends no such header is not a page). No converter, another kind, a busy queue: 503 no_preview (the card shows
     // its type tile); a small web image is then sent as it is, as a room picture's would be.
-    const fileThumbs = new TeamThumbs(ctx.config.dataDir, ctx.log, FILE_THUMBS)
-    const pruneThumbs = () => { try { fileThumbs.pruneOlderThan(FILE_THUMBS_KEPT_MS) } catch (e) { ctx.log.debug('file thumbnail prune failed', { err: e }) } }
+    // An artifact (.tslides, .tdoc, .tboard with its artifact_docs row: artifacts/thumb.ts) gets the first page of its
+    // newest version instead, after the same checks, from the same queue (one ThumbQueue: 2 converters at once for
+    // both), kept per version under <data dir>/artifact-thumbs and pruned the same way. A request the browser cancels
+    // leaves the queue, or stops the draw.
+    const thumbQueue = new ThumbQueue()
+    const fileThumbs = new TeamThumbs(ctx.config.dataDir, ctx.log, FILE_THUMBS, thumbQueue)
+    const docThumbs = new TeamThumbs(ctx.config.dataDir, ctx.log, ARTIFACT_THUMBS, thumbQueue)
+    const pruneThumbs = () => {
+      for (const t of [fileThumbs, docThumbs]) try { t.pruneOlderThan(FILE_THUMBS_KEPT_MS) } catch (e) { ctx.log.debug('file thumbnail prune failed', { err: e }) }
+    }
     pruneThumbs()
     setInterval(pruneThumbs, 24 * 3600_000).unref?.()
     kit.handle(API.thumb, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
@@ -191,13 +201,25 @@ export const filesRoutes: RouteModule = {
       // download=false: the in-app preview rule, so a quarantined file is refused here (503 quarantined)
       const f = svc.fileForDownload(auth.user.id, query.path, false)
       const noPreview = () => fileError('unavailable', 'noPreview', undefined, { reason: 'no_preview' })
+      const via = c.get('info')?.via
+      if (kindOfPath(f.name)) {
+        // an artifact: only its newest version, only while the file is that version (artifacts/thumb.ts)
+        const rel = path.relative(svc.root, f.abs).split(path.sep).join('/')
+        const doc = artifactAt(ctx, rel, f.st)
+        if (!doc) return noPreview()
+        const made = await artifactThumb(ctx, docThumbs, auth.user.id, doc, { lang: c.get('locale'), signal: c.req.raw.signal })
+        // checked again after the wait: still mine to read, not quarantined, the same version of the same artifact
+        const now = svc.fileForDownload(auth.user.id, query.path, false)
+        if (made === 'none' || thumbKey(now.st) !== thumbKey(f.st) || artifactAt(ctx, rel, now.st)?.id !== doc.id) return noPreview()
+        try { checkRegular(made.abs) } catch { return noPreview() }
+        return streamFile({ abs: made.abs, name: `${f.name.replace(/\.[^.]+$/, '')}.${made.ext}`, req: c.req.raw, disposition: 'inline', via })
+      }
       if (!teamThumbPossible(f.name, f.st.size)) return noPreview()
       const id = teamFileThumbId(f.st)
       const made = fileThumbs.cached(id, thumbKey(f.st)) ?? await fileThumbs.make(id, f.abs, f.st)
       // checked again after the wait, whatever came of it: still mine to read, not quarantined, the same version
       const now = svc.fileForDownload(auth.user.id, query.path, false)
       if (thumbKey(now.st) !== thumbKey(f.st)) return noPreview()
-      const via = c.get('info')?.via
       if (made) {
         try { checkRegular(made.abs) } catch { return noPreview() }
         return streamFile({ abs: made.abs, name: `${f.name}.${made.ext}`, req: c.req.raw, disposition: 'inline', via })
