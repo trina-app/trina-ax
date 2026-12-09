@@ -733,6 +733,8 @@ function registerIpc() {
   // the card's page asks for its height (its content); the panel closes (Escape, its ✕)
   ipcMain.on('ui:term-size', (e, h: unknown) => fromTerm(e) && typeof h === 'number' && win!.cardSize(h))
   ipcMain.on('ui:term-panel-close', (e) => fromPanel(e) && terminal.openPanel(false))
+  // the floating panel's page asks for its height (its content); from the panel's own view only
+  ipcMain.on('ui:term-panel-size', (e, h: unknown) => Boolean(win && e.sender === win.side.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url)) && typeof h === 'number' && win!.panelSize(h))
   // "Asked in the chat '…'": open that chat
   ipcMain.on('ui:term-open-chat', (e, chatId: unknown) => fromTerm(e) && typeof chatId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(chatId) && void win?.openPage(`/c/${chatId}`))
   // the folder panel's Stop (Ctrl-C, then the run ends with what it started), for the person signed in now

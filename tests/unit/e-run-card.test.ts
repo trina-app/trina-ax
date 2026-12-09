@@ -11,7 +11,7 @@ import { homeWalk, longRunning, promptBefore, runOutputText, runStepText, runWor
 import { runRisks } from '../../desktop/src/common/run-risk'
 
 const runRisk = (c: string, o: { home: string; folderIsHome: boolean; outside?: boolean }) => runRisks(c, o)[0]?.kind ?? null
-import { anchoredRect, CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, PANEL_WIDTH, panelRect, SIDE_PANEL_MIN_COLUMN, SIDE_PANEL_WIDTH, sidePanelLayout } from '../../desktop/src/common/run-card-place'
+import { anchoredRect, CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, FLOAT_PANEL_GAP, FLOAT_PANEL_INLINE_MIN, FLOAT_PANEL_WIDTH, floatPanelRect, PANEL_WIDTH, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
 import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
 
@@ -167,19 +167,40 @@ describe('the card\'s place (B2)', () => {
     expect(p.y).toBe(40 + 10 + 28 + 6)
     expect(panelRect(col, null, 300).y).toBe(40 + 56)
   })
-  // docs/decisions/20261208-folder-side-panel.md: docked on the right, the page narrower by its width; a narrow column
-  // keeps the page whole and the panel's view covers it (the sheet over a scrim)
-  test('the folder panel docked on the right; a sheet in a narrow column', () => {
-    const wide = { x: 0, y: 0, width: 1400, height: 900 }
-    const d = sidePanelLayout(wide)
-    expect(d.docked).toBe(true)
-    expect(d.page).toEqual({ x: 0, y: 0, width: 1400 - SIDE_PANEL_WIDTH, height: 900 })
-    expect(d.panel).toEqual({ x: 1400 - SIDE_PANEL_WIDTH, y: 0, width: SIDE_PANEL_WIDTH, height: 900 })
-    expect(d.page.x + d.page.width).toBe(d.panel.x)
-    const n = sidePanelLayout({ x: 0, y: 28, width: SIDE_PANEL_MIN_COLUMN - 1, height: 700 })
-    expect(n.docked).toBe(false)
-    expect(n.page).toEqual(n.panel)
-    expect(sidePanelLayout({ x: 0, y: 0, width: SIDE_PANEL_MIN_COLUMN, height: 700 }).docked).toBe(true)
+  // docs/decisions/20261209-folder-panel-floating.md: a 280 px card floating at the top right, 12 px from the right edge
+  // and under the chat's header (T3 Code's thread details card), as tall as its content, never over the composer
+  test('the folder panel floats at the top right, as tall as its content', () => {
+    const wide = { x: 0, y: 28, width: 1400, height: 900 }
+    const chip = { x: 1200, y: 10, width: 160, height: 28 }
+    const f = floatPanelRect(wide, chip, null, 300)
+    expect(f.inline).toBe(true)
+    expect(f.rect).toEqual({ x: 1400 - FLOAT_PANEL_GAP - FLOAT_PANEL_WIDTH, y: 28 + 10 + 28 + FLOAT_PANEL_GAP, width: FLOAT_PANEL_WIDTH, height: 300 })
+    // taller content: capped (it scrolls); with no composer box known, the composer's usual band stays clear
+    const tall = floatPanelRect(wide, chip, null, 5000).rect
+    expect(tall.y + tall.height).toBe(28 + 900 - CARD_LIFT.none - FLOAT_PANEL_GAP)
+    // no chip (the app menu): under a 56 px header
+    expect(floatPanelRect(wide, null, null, 300).rect.y).toBe(28 + 56 + FLOAT_PANEL_GAP)
+    // a chip that lies about its place is kept in the top band
+    expect(floatPanelRect(wide, { x: 0, y: 5000, width: 10, height: 10 }, null, 300).rect.y).toBe(28 + 160 + FLOAT_PANEL_GAP)
+    // not yet measured: a first guess, then the page's height
+    expect(floatPanelRect(wide, chip, null, 0).rect.height).toBe(240)
+    expect(floatPanelRect({ x: 0, y: 0, width: FLOAT_PANEL_INLINE_MIN - 1, height: 700 }, chip, null, 300).inline).toBe(false)
+  })
+  test('the floating panel stops above a composer under it; a composer elsewhere does not shorten it', () => {
+    const col = { x: 0, y: 0, width: 900, height: 760 }
+    const chip = { x: 700, y: 10, width: 160, height: 28 }
+    // a composer across the column (a narrow window): the card's bottom stays above it
+    const composer = { x: 20, y: 640, width: 860, height: 100 }
+    const r = floatPanelRect(col, chip, composer, 5000).rect
+    expect(r.y + r.height).toBeLessThanOrEqual(composer.y - FLOAT_PANEL_GAP)
+    expect(r.x + r.width).toBe(900 - FLOAT_PANEL_GAP)
+    // a composer in the middle of a wide column, clear of the card: the card may go down to the column's bottom
+    const wide = { x: 0, y: 0, width: 1600, height: 900 }
+    const mid = floatPanelRect(wide, chip, { x: 400, y: 780, width: 760, height: 100 }, 5000).rect
+    expect(mid.y + mid.height).toBe(900 - FLOAT_PANEL_GAP)
+    // a composer that says it is near the top only lifts the card's bottom within the band (never makes it tiny)
+    const liar = floatPanelRect(col, chip, { x: 20, y: 0, width: 860, height: 100 }, 5000).rect
+    expect(liar.height).toBeGreaterThanOrEqual(160)
   })
   // Local Claude Code QA 12-08: the mode sheet the Auto pill opened floated near the column's bottom, far from the pill
   // on Home (the box high on a tall window)

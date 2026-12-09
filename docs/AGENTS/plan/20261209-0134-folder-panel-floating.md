@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 01:34
 - Branch: `fix/folder-panel-floating`
-- Status: in progress
+- Status: done
 - Where: desktop/src (main process places the panel's view, ui/ draws it). Why: the panel is the desktop app's own view
   (docs/REPOSITORY-RULES.md, desktop shell)
 - Version impact: patch, the same panel with the same sections in another place and a smaller look; no protocol change
@@ -52,4 +52,7 @@ security rules do not change.
 
 ## Result
 
-(at the end)
+Built as planned. T3 Code's commit 29426f3f was not in a shallow clone of its main; the source was read at 6fdafcb2
+(NOTICE names both). Beyond the plan: with no composer box known, the card's bottom also stays above the composer's
+usual band (the e2e picture of a narrow window showed it over the composer otherwise); `desktop/e2e/terminal.spec.ts`'s
+fake composer was narrowed so it does not reach under the card. PR: see the branch's pull request.

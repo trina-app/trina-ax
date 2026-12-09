@@ -1,7 +1,8 @@
-// The folder panel docked on the right of the team page (docs/decisions/20261208-folder-side-panel.md): the chip opens
-// it in its own view at the window's right edge and the team page's view gets narrower by its width, so nothing of the
-// chat is covered; This computer, Git (the linked folder's branch, Changes +N −N, the changed files), Running. A narrow
-// column: a sheet over a scrim that a click closes. Pictures (dark, wide and narrow) go to MYCEL_E2E_SHOTS_DIR (default
+// The folder panel floats at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md), as T3 Code's
+// thread details card: the chip opens it in its own view, 280 px wide, 12 px from the right edge and under the chat's
+// header, as tall as its content; the team page keeps the whole window. This computer, Git (the linked folder's branch,
+// Changes +N −N, the changed files), Running. A narrow column: the same card, above the composer; it closes when the
+// keyboard leaves it (T3's popover). Pictures (dark, wide and narrow) go to MYCEL_E2E_SHOTS_DIR (default
 // .work/shots/folder-side-panel).
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -51,7 +52,7 @@ async function chatPage(page: Page, dark: boolean) {
   }, dark)
 }
 
-test('the chip docks the folder panel on the right and the page gets narrower; a narrow window shows a sheet', async () => {
+test('the chip floats the folder panel at the top right; the page keeps its width; the card is as tall as its content', async () => {
   test.setTimeout(120_000)
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'teamax-side-')))
   const folder = join(base, 'trina-local-claude-test')
@@ -83,17 +84,23 @@ test('the chip docks the folder panel on the right and the page gets narrower; a
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
     const side = await panelView(app)
     await expect(side.getByTestId('term-panel')).toBeVisible()
-    // docked: the page ends where the panel starts, the panel is the window's right edge, full height; nothing overlaps
-    await expect.poll(async () => (await boxes(app)).page?.width).toBe(1440 - 304)
+    // floating: 280 px, 12 px from the right edge and 12 px under the chip's bottom; the page keeps the whole window
+    await expect.poll(async () => (await boxes(app)).panel?.x).toBe(1440 - 12 - 280)
     const b = await boxes(app)
-    expect(b.panel).toEqual({ x: 1440 - 304, y: b.page!.y, width: 304, height: b.height - b.page!.y })
-    expect(b.page!.x + b.page!.width).toBeLessThanOrEqual(b.panel!.x)
-    // the page itself is narrower (its chat column shrinks with it)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1440 - 304)
+    expect(b.page!.width).toBe(1440)
+    expect(b.panel!.width).toBe(280)
+    expect(b.panel!.y).toBe(b.page!.y + 10 + 28 + 12)
+    // as tall as its content (its card fills its view; not the window's full height)
+    await expect.poll(async () => {
+      const card = await side.getByTestId('term-panel').boundingBox()
+      const v = (await boxes(app)).panel!
+      return card && Math.abs(card.height - v.height) <= 1 && v.height < b.height - v.y - 12
+    }).toBe(true)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1440)
     // the chip shows it is open
     await expect.poll(() => page.evaluate(() => (window as any).chips.at(-1)?.open)).toBe(true)
-    // no scrim when docked
-    await expect(side.getByTestId('term-panel-scrim')).toBeHidden()
+    // no scrim
+    await expect(side.getByTestId('term-panel-scrim')).toHaveCount(0)
 
     // This computer: the computer, the folder, its path as a title, Open in Finder, Change, Unlink
     await expect(side.getByTestId('term-computer')).toBeVisible()
@@ -111,7 +118,7 @@ test('the chip docks the folder panel on the right and the page gets narrower; a
     await expect(side.locator('[data-testid="term-git-file"][data-kind="??"]')).toContainText('styles.css')
     await expect(side.getByTestId('term-running-none')).toBeVisible()
 
-    // pictures: dark, wide (docked) and narrow (the sheet)
+    // pictures: dark, wide and narrow
     mkdirSync(OUT, { recursive: true })
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark' })
     for (const p of app.windows()) if (p.url().startsWith('mycel-ui:')) await p.emulateMedia({ colorScheme: 'dark' })
@@ -120,33 +127,37 @@ test('the chip docks the folder panel on the right and the page gets narrower; a
     await page.waitForTimeout(1300)
     await windowShot(app, join(OUT, 'after-dark-wide.png'))
 
-    // a narrow column: the panel's view covers the page (the page keeps its width), a scrim, the sheet on the right
+    // a narrow column: the same card at the top right; the page keeps its width
     await setSize(app, 900, 760)
-    await expect.poll(async () => (await boxes(app)).page?.width).toBe(900)
-    const n = await boxes(app)
-    expect(n.panel).toEqual(n.page)
-    await expect(side.getByTestId('term-panel-scrim')).toBeVisible()
-    const sheet = await side.getByTestId('term-panel').boundingBox()
-    expect(sheet!.x + sheet!.width).toBeLessThanOrEqual(900)
-    expect(sheet!.x).toBeGreaterThan(900 / 2)
+    await expect.poll(async () => (await boxes(app)).panel?.x).toBe(900 - 12 - 280)
+    expect((await boxes(app)).page?.width).toBe(900)
+    // its bottom stays above the composer's band (the card scrolls instead)
+    const nb = (await boxes(app)).panel!
+    expect(nb.y + nb.height).toBeLessThanOrEqual(760 - 150 - 12)
     await page.waitForTimeout(1300)
     await windowShot(app, join(OUT, 'after-dark-narrow.png'))
-    // a click on the scrim closes it: the page is whole and has the window again
-    await side.mouse.click(60, 300)
-    await expect(side.getByTestId('term-panel')).toHaveCount(0)
+    // Escape closes it
+    await side.getByTestId('term-panel').focus().catch(() => {})
+    await side.keyboard.press('Escape')
     await expect.poll(async () => (await boxes(app)).panel).toBeNull()
 
     // wide again, opened and closed by the chip (a toggle)
     await setSize(app, 1440, 900)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
-    await expect.poll(async () => (await boxes(app)).page?.width).toBe(1440 - 304)
-    // off a chat (Home) it waits hidden and the page has the whole window; back in the chat it is there again
+    await expect.poll(async () => (await boxes(app)).panel?.x).toBe(1440 - 12 - 280)
+    // off a chat (Home) it waits hidden; back in the chat it is there again
     await page.evaluate(() => history.pushState(null, '', '/'))
-    await expect.poll(async () => (await boxes(app)).page?.width).toBe(1440)
+    await expect.poll(async () => (await boxes(app)).panel).toBeNull()
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
-    await expect.poll(async () => (await boxes(app)).page?.width).toBe(1440 - 304)
+    await expect.poll(async () => (await boxes(app)).panel?.x).toBe(1440 - 12 - 280)
+    // ✕ closes it
+    await side.getByTestId('term-panel-close').click()
+    await expect.poll(async () => (await boxes(app)).panel).toBeNull()
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
-    await expect.poll(async () => (await boxes(app)).page?.width).toBe(1440)
+    await expect.poll(async () => (await boxes(app)).panel?.x).toBe(1440 - 12 - 280)
+    // the chip again closes it (a toggle)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
+    await expect.poll(async () => (await boxes(app)).panel).toBeNull()
     await expect.poll(() => page.evaluate(() => (window as any).chips.at(-1)?.open)).toBeUndefined()
   } finally {
     await close(app)

@@ -51,7 +51,7 @@ import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
 import { chatOfUrl } from '../common/terminal'
 import type { DevAgentHttp } from '../common/dev-agent'
-import { anchoredRect, cardRect, cardResized, sidePanelLayout, type Box } from '../common/run-card-place'
+import { anchoredRect, cardRect, cardResized, floatPanelRect, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -438,7 +438,7 @@ export class AppWindow {
     this.side.webContents.on('did-finish-load', () => { if (this.sideShown) this.o.terminal?.markPanelShown() })
     // the sheet (a narrow window) closes when the person clicks elsewhere; the docked panel stays, as T3 Code's (Escape,
     // its ✕ and the chip close both)
-    this.side.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && this.sideShown && !this.sideDocked) this.o.terminal.openPanel(false) })
+    this.side.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && this.sideShown && !this.sideInline) this.o.terminal.openPanel(false) })
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
@@ -1886,8 +1886,8 @@ export class AppWindow {
     const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0
     if (top) show(this.hostbar, { x: 0, y: 0, width: col, height: top })
     else hide(this.hostbar)
-    // the folder panel docked on its right takes its width from the page (a narrow column: a sheet over it); the page is
-    // a child first, so the panel goes above it
+    // the folder panel floats over the page's top right (the page keeps the column); the page is a child first, so the
+    // panel goes above it
     if (!views.children.includes(this.app)) views.addChildView(this.app)
     const page = this.placeSide({ x: 0, y: top, width: col, height: Math.max(0, h - top) }, show, hide)
     show(this.app, page)
@@ -1940,26 +1940,41 @@ export class AppWindow {
   private wasChat = false
 
   /** Open (or, from the chip again, close) the folder panel for the shown chat (the chip: `box`) or, from the app menu,
-   * for every chat (null). It is docked on the right of the page (docs/decisions/20261208-folder-side-panel.md). */
+   * for every chat (null). It floats at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md). */
   openFolderPanel(box: Box | null) {
     const term = this.o.terminal
     if (!term || this.mode !== 'team' || !this.app) return
     if (term.panelOpen && box) { term.openPanel(false); return }
     // while a question shows, the page cannot move the keyboard away from the card (review M2)
     if (term.state().ask) return
+    this.chip = box && box.height > 0 ? box : null
     term.openPanel(box ? 'chat' : 'all')
     this.layout()
     if (this.sideShown) this.keysTo(this.side, 'folder panel')
   }
 
-  /** the folder panel's view is on screen, and docked (else a sheet over a narrow column) */
+  /** the folder panel's view is on screen; inline (a wide column: it stays open when the keyboard leaves it) or, in a
+   * narrow column, T3 Code's popover (it closes then) */
   private sideShown = false
-  private sideDocked = false
+  private sideInline = false
+  /** the chip's box the panel was opened from (the page's CSS pixels), or null (the app menu) */
+  private chip: Box | null = null
+  /** the height the panel's page asked for (its content) */
+  private sideWant = 0
 
-  /** The folder panel's place in the column (the window less the browser pane): docked on its right, the page's own
-   * column is narrower by its width; below SIDE_PANEL_MIN_COLUMN its view covers the column (its page draws a scrim
-   * and the sheet). It shows while a chat is shown (the app menu's panel for every chat: on any page). Returns the
-   * team page's box. */
+  /** The panel's page asks for this height (its content changed): only its height follows. */
+  panelSize(height: number) {
+    if (!Number.isFinite(height)) return
+    const h = Math.round(Math.max(0, Math.min(4000, height)))
+    if (h === this.sideWant) return
+    this.sideWant = h
+    this.layout()
+  }
+
+  /** The folder panel floats at the top right of the column (the window less the browser pane), over the team page, as
+   * T3 Code's thread details card: 280 px, 12 px from the right and under the chat's header, as tall as its content and
+   * never over the composer (common/run-card-place.ts floatPanelRect). The page keeps the whole column. It shows while a
+   * chat is shown (the app menu's panel for every chat: on any page). Returns the team page's box. */
   private placeSide(column: Electron.Rectangle, show: (v: WebContentsView, r: Electron.Rectangle) => void, hide: (v?: WebContentsView) => void): Electron.Rectangle {
     const term = this.o.terminal
     const open = !!term?.panelOpen && (term.panelOpen === 'all' || this.showsChat())
@@ -1969,18 +1984,22 @@ export class AppWindow {
       hide(this.side)
       return column
     }
-    const l = sidePanelLayout(column)
+    const zoom = this.app?.webContents.isDestroyed() ? 1 : (this.app?.webContents.getZoomFactor() ?? 1)
+    const scale = (b: Box | null): Box | null => (b ? { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom } : null)
+    const l = floatPanelRect(column, scale(this.chip), scale(this.composer), this.sideWant)
     const views = this.win.contentView
-    const moved = !this.sideShown || JSON.stringify(this.side.getBounds()) !== JSON.stringify(l.panel) || !views.children.includes(this.side)
-    // above the team page (a sheet covers it); the run card is added above it in placeCard
+    // its buttons count a moment after it was placed or moved (review M1); a height that follows its content moves no
+    // button, so it does not start the moment again
+    const was = this.side.getBounds()
+    const moved = !this.sideShown || was.x !== l.rect.x || was.y !== l.rect.y || was.width !== l.rect.width || !views.children.includes(this.side)
+    // above the team page; the run card is added above it in placeCard
     const at = views.children.indexOf(this.side)
     if (at >= 0 && this.app && at < views.children.indexOf(this.app)) views.removeChildView(this.side)
-    show(this.side, l.panel)
+    show(this.side, l.rect)
     this.sideShown = true
-    this.sideDocked = l.docked
-    // its buttons count a moment after it was placed or moved (review M1)
+    this.sideInline = l.inline
     if (moved) term.markPanelShown()
-    return l.page
+    return column
   }
 
   /** The keyboard to the card's view; a question's moment starts again with it (review M2: a key cannot land on a
