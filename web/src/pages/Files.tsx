@@ -46,6 +46,8 @@ import { iconKind, previewKind, serverPreview, type FileIconKind } from '../lib/
 import { teamFileLink } from '../lib/fileMenu'
 import { canCopyImage } from '../lib/copyImage'
 import { copyImageFrom, useCopyFileLink } from '../components/FileMenu'
+import { CardName, CardPreview, CardText, cardClass, cardFocusClass, DocText, FolderMark, GridSection, GridSections, TypeTile, ViewToggle } from '../components/files/FileGrid'
+import { cardKind, filesPlace, gridSections, useFilesView, type CardKind } from '../lib/filesView'
 import { folderProjectAction, isProjectsFolder, isProjectsTop, projectFolderOf, projectsByFolder, type FolderProjectAction } from '../lib/projectFolders'
 import { openTeamFile, panelExpandedNow, useSidePanel } from '../lib/sidePanel'
 import { useTeamAttach } from '../lib/useTeamAttach'
@@ -261,6 +263,8 @@ function Files() {
   const byFolder = useMemo(() => projectsByFolder(projects), [projects])
   // folder sharing (open on this server): the folder on screen, if it is one of mine that can be shared
   const ownShare = useOwnFolderShare(path, me.user.id)
+  // list or grid, as this person last chose for this place (lib/filesView.ts; the list until they pick)
+  const [layout, setLayout] = useFilesView(me.user.id, filesPlace(path, me.user.id))
   // 내 파일, where 파일 opens and an upload with no folder of its own goes (docs/decisions/20261125-upload-destination.md)
   const mineRoot = `users/${me.user.id}`
   // back from Admin's Share dialog opened with from=files (AccessTree): the folder's Share dialog opens again
@@ -1028,7 +1032,7 @@ function Files() {
   /** file content search: in the toolbar on a computer; on a phone the top of the list, so it scrolls away (44 px tall,
    * 16 px text: iOS zooms into a smaller field) */
   const searchField = (
-    <label className={clsx('flex min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface focus-within:border-accent focus-within:ring-1 focus-within:ring-accent', phone ? 'mx-1 mt-2 mb-1 h-11 px-3' : 'h-8 @max-2xl:flex-1 px-2')}>
+    <label className={clsx('flex min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface focus-within:border-accent focus-within:ring-1 focus-within:ring-accent', phone ? 'h-11 flex-1 px-3' : 'h-8 @max-2xl:flex-1 px-2')}>
       <Search size={phone ? 16 : 14} className="shrink-0 text-faint" aria-hidden />
       <span className="sr-only">{t('files.search.label')}</span>
       <input
@@ -1074,6 +1078,50 @@ function Files() {
       ))}
     </>
   )
+
+  /** one item's props, for its list row and its grid card alike */
+  const rowProps = (e: FileEntry): React.ComponentProps<typeof FileRow> => ({
+    e,
+    // ?select= holds the full path (links from Search, team skills and the server); a bare name also works
+    selected: select === e.path || select === e.name,
+    open: openPath === e.path,
+    checked: checked.has(e.path),
+    onCheck: (shift) => check(e.path, shift),
+    pressSelect: phone,
+    selecting: phone && anyChecked,
+    draggable: !touchPhone && (canChange(e) || chatDraggable(e) || (checked.has(e.path) && selectionMovable)),
+    onDragStart: (ev) => startDrag(e, ev),
+    onDragEnd: endDrag,
+    dragged: dragPaths?.has(e.path) ?? false,
+    dropTarget: e.type === 'folder' ? dropTarget(e, true) : null,
+    drop: over?.path === e.path ? over : null,
+    // A file without a viewer opens the panel too: it shows the "can't be previewed" notice and a download button.
+    onOpen: () => (e.type === 'folder' ? go(e.path) : openTeamFile(e.path)),
+    onChat: () => chatWith(e),
+    onAddToChat: chatAttach.target ? () => addToChat(e) : null,
+    chatTitle: chatAttach.target?.title ?? null,
+    onRename: () => void rename(e),
+    onMove: () => setMoving(e),
+    onShare: () => setSharing(e),
+    onDelete: () => void remove(e),
+    onHistory: () => setHistory(e.path),
+    onFolderHistory: e.type === 'folder' && folderHistoryOf(syncFolders, e.path) ? () => setFolderHistory({ syncId: folderHistoryOf(syncFolders, e.path)!.syncId, path: e.path }) : null,
+    project: folderProjectAction(e, byFolder),
+    // a team project's folder the owner or an admin is not a member of: a click opens its page
+    // (toProjectPage), so it says "Members only", as Folder permissions does, not "pass-through"
+    membersOnly: e.type === 'folder' && e.access === 'none' && isAdmin(me) && isProjectsFolder(e.path),
+    onProject: (a) => navigate(`/projects/${a.project.id}`),
+    onSuggest: me.user.role !== 'guest' && e.type === 'file' && e.path.startsWith(`users/${me.user.id}/`) && /\.(md|txt)$/i.test(e.name) ? () => setSuggesting(e.path) : null,
+    onAccess: e.type !== 'folder' ? null
+    // a chat's synced folder: who can open it follows the chat; no Share here (the line inside
+    // the folder says so: ChatManagedLine)
+      : syncFolders?.some((f) => f.chat && f.folder.normalize('NFC') === e.path.normalize('NFC')) ? null
+    // a folder in my own files is shared in the file Share dialog, and my personal folder
+    // itself and the places Trina keeps there offer no Share at all
+      : isOwnPath(e.path, me.user.id) ? (offersFolderShare(e.path, me.user.id) ? () => openFileShare(e.path) : null)
+      : offersFolderAccess(e.path, e.access, me.user.id, byFolder.get(e.path.normalize('NFC')) ?? null) ? () => setAccessFor({ path: e.path, access: e.access }) : null,
+    sharedThrough: ownShare?.through ?? null,
+  })
 
   return (
     // @container: the toolbar and the columns follow the page's own width, which an open file panel makes narrow on a
@@ -1141,6 +1189,7 @@ function Files() {
           // only their icons, and the search box takes the width they leave
           <div className="ml-auto flex items-center gap-1 @max-2xl:w-full">
             {searchField}
+            <ViewToggle value={layout} onChange={setLayout} />
             {/* phones: no refresh (the list follows changes on its own), and no new folder / upload where they are off */}
             <IconButton label={t('common.refresh')} className="max-md:hidden" onClick={() => void load()}>
               <RefreshCw size={16} />
@@ -1280,7 +1329,10 @@ function Files() {
           <div className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
             {phone && (
               <>
-                {searchField}
+                <div className="mx-1 mt-2 mb-1 flex items-center gap-2">
+                  {searchField}
+                  <ViewToggle value={layout} onChange={setLayout} />
+                </div>
                 <div className="flex flex-wrap items-center gap-2 px-1 py-1 empty:hidden" data-testid="files-notes">
                   {folderNotes}
                 </div>
@@ -1315,7 +1367,18 @@ function Files() {
                     ))}
                   </EmptyState>
                 )}
-                {tree && tree.entries.length > 0 && (
+                {tree && tree.entries.length > 0 && layout === 'grid' && (
+                  <GridSections>
+                    {gridSections(rows, cardKind).map((sec) => (
+                      <GridSection key={sec.kind} kind={sec.kind}>
+                        {sec.items.map((e) => (
+                          <FileRow key={e.path} card={sec.kind} {...rowProps(e)} />
+                        ))}
+                      </GridSection>
+                    ))}
+                  </GridSections>
+                )}
+                {tree && tree.entries.length > 0 && layout === 'list' && (
                   <table className="w-full text-sm" data-testid="file-table">
                     {/* phones: no "이름" line over the rows (rows are selected by a long press), until something is
                         selected: then its box selects all */}
@@ -1346,49 +1409,7 @@ function Files() {
                     </thead>
                     <tbody>
                       {rows.map((e) => (
-                        <FileRow
-                          key={e.path}
-                          e={e}
-                          // ?select= holds the full path (links from Search, team skills and the server); a bare name also works
-                          selected={select === e.path || select === e.name}
-                          open={openPath === e.path}
-                          checked={checked.has(e.path)}
-                          onCheck={(shift) => check(e.path, shift)}
-                          pressSelect={phone}
-                          selecting={phone && anyChecked}
-                          draggable={!touchPhone && (canChange(e) || chatDraggable(e) || (checked.has(e.path) && selectionMovable))}
-                          onDragStart={(ev) => startDrag(e, ev)}
-                          onDragEnd={endDrag}
-                          dragged={dragPaths?.has(e.path) ?? false}
-                          dropTarget={e.type === 'folder' ? dropTarget(e, true) : null}
-                          drop={over?.path === e.path ? over : null}
-                          // A file without a viewer opens the panel too: it shows the "can't be previewed" notice and a download button.
-                          onOpen={() => (e.type === 'folder' ? go(e.path) : openTeamFile(e.path))}
-                          onChat={() => chatWith(e)}
-                          onAddToChat={chatAttach.target ? () => addToChat(e) : null}
-                          chatTitle={chatAttach.target?.title ?? null}
-                          onRename={() => void rename(e)}
-                          onMove={() => setMoving(e)}
-                          onShare={() => setSharing(e)}
-                          onDelete={() => void remove(e)}
-                          onHistory={() => setHistory(e.path)}
-                          onFolderHistory={e.type === 'folder' && folderHistoryOf(syncFolders, e.path) ? () => setFolderHistory({ syncId: folderHistoryOf(syncFolders, e.path)!.syncId, path: e.path }) : null}
-                          project={folderProjectAction(e, byFolder)}
-                          // a team project's folder the owner or an admin is not a member of: a click opens its page
-                          // (toProjectPage), so it says "Members only", as Folder permissions does, not "pass-through"
-                          membersOnly={e.type === 'folder' && e.access === 'none' && isAdmin(me) && isProjectsFolder(e.path)}
-                          onProject={(a) => navigate(`/projects/${a.project.id}`)}
-                          onSuggest={me.user.role !== 'guest' && e.type === 'file' && e.path.startsWith(`users/${me.user.id}/`) && /\.(md|txt)$/i.test(e.name) ? () => setSuggesting(e.path) : null}
-                          onAccess={e.type !== 'folder' ? null
-                            // a chat's synced folder: who can open it follows the chat; no Share here (the line inside
-                            // the folder says so: ChatManagedLine)
-                            : syncFolders?.some((f) => f.chat && f.folder.normalize('NFC') === e.path.normalize('NFC')) ? null
-                            // a folder in my own files is shared in the file Share dialog, and my personal folder
-                            // itself and the places Trina keeps there offer no Share at all
-                            : isOwnPath(e.path, me.user.id) ? (offersFolderShare(e.path, me.user.id) ? () => openFileShare(e.path) : null)
-                            : offersFolderAccess(e.path, e.access, me.user.id, byFolder.get(e.path.normalize('NFC')) ?? null) ? () => setAccessFor({ path: e.path, access: e.access }) : null}
-                          sharedThrough={ownShare?.through ?? null}
-                        />
+                        <FileRow key={e.path} {...rowProps(e)} />
                       ))}
                     </tbody>
                   </table>
@@ -1541,11 +1562,11 @@ function TwoLines({ phone, meta, children }: { phone: boolean; meta: string; chi
   )
 }
 
-function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, draggable, onDragStart, onDragEnd, dragged, dropTarget, drop, onOpen, onChat, onAddToChat, chatTitle, onRename, onMove, onShare, onDelete, onHistory, onFolderHistory = null, project, membersOnly = false, onProject, onSuggest, onAccess, sharedThrough = null }: { e: FileEntry; selected: boolean; open: boolean; checked: boolean; onCheck: (shift: boolean) => void; pressSelect: boolean; selecting: boolean; draggable: boolean; onDragStart: (ev: React.DragEvent) => void; onDragEnd: () => void; dragged: boolean; dropTarget: DropHandlers | null; drop: DropOver | null; onOpen: () => void; onChat: () => void; onAddToChat: (() => void) | null; chatTitle: string | null; onRename: () => void; onMove: () => void; onShare: () => void; onDelete: () => void; onHistory: () => void; onFolderHistory?: (() => void) | null; project: FolderProjectAction; membersOnly?: boolean; onProject: (a: NonNullable<FolderProjectAction>) => void; onSuggest: (() => void) | null; onAccess: (() => void) | null; sharedThrough?: string | null }) {
+function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, draggable, onDragStart, onDragEnd, dragged, dropTarget, drop, onOpen, onChat, onAddToChat, chatTitle, onRename, onMove, onShare, onDelete, onHistory, onFolderHistory = null, project, membersOnly = false, onProject, onSuggest, onAccess, sharedThrough = null, card = false }: { e: FileEntry; selected: boolean; open: boolean; checked: boolean; onCheck: (shift: boolean) => void; pressSelect: boolean; selecting: boolean; draggable: boolean; onDragStart: (ev: React.DragEvent) => void; onDragEnd: () => void; dragged: boolean; dropTarget: DropHandlers | null; drop: DropOver | null; onOpen: () => void; onChat: () => void; onAddToChat: (() => void) | null; chatTitle: string | null; onRename: () => void; onMove: () => void; onShare: () => void; onDelete: () => void; onHistory: () => void; onFolderHistory?: (() => void) | null; project: FolderProjectAction; membersOnly?: boolean; onProject: (a: NonNullable<FolderProjectAction>) => void; onSuggest: (() => void) | null; onAccess: (() => void) | null; sharedThrough?: string | null; card?: CardKind | false }) {
   const t = useT()
   const locale = useLocale()
   const words = useFolderWords()
-  const ref = useRef<HTMLTableRowElement>(null)
+  const ref = useRef<HTMLElement>(null)
   const menuTrigger = useRef<HTMLButtonElement | null>(null)
   const folder = e.type === 'folder'
   // a folder that is a project the person can see shows the project icon (and says so to screen readers)
@@ -1630,9 +1651,162 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
   // folder itself or while a move is still running
   const dropOk = !!drop && !drop.refusal
   const dropNo = !!drop && !!drop.refusal && drop.refusal !== 'self' && drop.refusal !== 'busy'
+  /** opening the row or card: a click opens it (or, while selecting on a phone, selects it); a long press selects it */
+  const openHandlers: React.ButtonHTMLAttributes<HTMLButtonElement> = {
+    onClick: (ev) => {
+      // the click a long press ends with selected the row already; a keyboard's click (detail 0) never is one
+      const long = pressed.current
+      pressed.current = false
+      if (long && ev.detail !== 0) return
+      if (selecting && !dim) onCheck(false)
+      else onOpen()
+    },
+    onPointerDown: (ev) => {
+      pressed.current = false
+      if (!pressSelect || dim || ev.button !== 0) return
+      endPress()
+      const timer = window.setTimeout(() => {
+        press.current = null
+        pressed.current = true
+        onCheck(false)
+      }, LONG_PRESS_MS)
+      press.current = { timer, x: ev.clientX, y: ev.clientY }
+    },
+    onPointerMove: (ev) => {
+      const p = press.current
+      if (p && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > LONG_PRESS_SLOP) endPress()
+    },
+    onPointerUp: endPress,
+    onPointerCancel: endPress,
+    onPointerLeave: endPress,
+    // a phone's own long-press menu (Android) does not open over the selection (nor the row's ⋯ menu: the
+    // event is cancelled, so the row's hook leaves it)
+    onContextMenu: (ev) => {
+      if (press.current || pressed.current) ev.preventDefault()
+    },
+  }
+  // the grid (components/files/FileGrid.tsx): the same item as a card, with the same opening, selection, drag and drop,
+  // and ⋯ menu; Space selects it (Shift+Space a range), Enter opens it. A folder is a one-line pill, a picture a tall card
+  // with its thumbnail, any other file a short card with its type tile beside the name
+  if (card) {
+    const name = words.name(e.path, e.name)
+    const shown = !dim || membersOnly
+    const pill = card === 'folder'
+    const badges = (
+      <>
+        {project?.kind === 'open' && <span className="sr-only">({t('files.isProject', { name: project.project.name })})</span>}
+        {dim && shown && <span className="shrink-0" data-testid={membersOnly ? 'members-only' : 'pass-through'}><Badge>{membersOnly ? t('accessTree.membersOnly') : t('files.passThroughShort')}</Badge></span>}
+        {e.shared && !(e.shared === 'through' && e.name.startsWith('.')) && (
+          <span className="inline-flex shrink-0 text-muted" data-testid="file-shared" data-shared={e.shared}>
+            <Users size={12} aria-hidden />
+            <span className="sr-only">{e.shared === 'through' && sharedThrough ? t('files.sharedThrough', { folder: sharedThrough }) : t('files.sharedBadge')}</span>
+          </span>
+        )}
+        {e.access === 'read' && e.path !== 'users' && <Lock size={12} className="shrink-0 text-faint" aria-label={t('files.readOnly')} />}
+      </>
+    )
+    const flags = (isConflictCopy(e.name) || aiOff) && (
+      <span className={clsx('flex flex-wrap gap-1', card === 'picture' && 'pointer-events-none absolute top-11 left-2')}>
+        {!folder && isConflictCopy(e.name) && <Badge tone="warn">{t('files.conflictCopy')}</Badge>}
+        {aiOff && <span data-testid="file-download-only"><Badge>{t('files.downloadOnly')}</Badge></span>}
+      </span>
+    )
+    const meta = [formatShortDateTime(e.mtime, locale), formatSize(e.size, locale)].join(' · ')
+    // under the pointer, with the keyboard on it, while open: shown; else only where a pointer can hover
+    const onHover = '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+    return (
+      <li
+        ref={ref as React.Ref<HTMLLIElement>}
+        className={clsx(cardClass(open || selected || checked, dim, card), dropOk && 'border-accent bg-accent-soft ring-2 ring-accent', open && 'ring-2 ring-accent', dragged && 'opacity-50')}
+        data-open={open || undefined}
+        data-checked={checked || undefined}
+        data-kind={card}
+        {...dropTarget}
+        data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
+        {...menu.row}
+        data-testid="file-card"
+      >
+        <button
+          type="button"
+          {...openHandlers}
+          onKeyDown={(ev) => {
+            if (ev.key !== ' ' || ev.altKey || ev.ctrlKey || ev.metaKey) return
+            ev.preventDefault()
+            if (!dim) onCheck(ev.shiftKey)
+          }}
+          // the button's own Space click (on key up) would open the card
+          onKeyUp={(ev) => ev.key === ' ' && ev.preventDefault()}
+          className={clsx(cardFocusClass(card), pressSelect && 'select-none [-webkit-touch-callout:none]')}
+          title={dim ? dimTitle : pill ? name : undefined}
+          aria-current={open ? 'true' : undefined}
+          draggable={draggable}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+          data-card-focus
+        >
+          {card === 'folder' ? (
+            <>
+              <FolderMark project={project?.kind === 'open'} dim={dim} />
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <CardName name={name} lines={1} />
+                {badges}
+              </span>
+            </>
+          ) : card === 'picture' ? (
+            <>
+              <CardPreview name={e.name} path={e.path} thumb={!aiOff && !dim} dim={dim} />
+              <CardText name={name} meta={meta} badges={badges} />
+              {flags}
+            </>
+          ) : (
+            <>
+              <TypeTile name={e.name} dim={dim} />
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <DocText name={name} meta={meta} badges={badges} />
+                {flags}
+              </span>
+            </>
+          )}
+        </button>
+        {/* the checkbox, over the folder mark, the picture's corner or the type tile: under the pointer, with the
+            keyboard on it, while checked; phones only while something is selected (a long press starts it) */}
+        {!dim && (
+          <span className={clsx('absolute rounded-lg bg-surface/90 shadow-sm', pill ? 'top-1/2 left-1.5 -translate-y-1/2' : card === 'picture' ? 'top-1.5 left-1.5' : 'top-3 left-3 flex size-10 items-center justify-center bg-surface! shadow-none', checked || selecting ? '' : onHover, pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
+            <CheckBox checked={checked} label={t('files.select', { name: e.name })} onCheck={onCheck} testId="file-check" />
+          </span>
+        )}
+        {!dim && (
+          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2' : 'top-1.5 right-1.5', card === 'picture' && 'bg-surface/90 shadow-sm', onHover)}>
+            <MenuButton
+              label={t('files.actionsFor', { name: e.name })}
+              items={items}
+              footer={footer}
+              muted
+              buttonRef={menuTrigger}
+              {...menu.open}
+              buttonClassName="max-md:size-11"
+              sheetTitle={name}
+              testId="file-menu"
+            />
+          </span>
+        )}
+        {(dropOk || dropNo) && (
+          <span className={clsx('pointer-events-none absolute flex', pill ? 'top-1/2 right-10 -translate-y-1/2' : 'inset-x-2 top-2 justify-center')} aria-hidden data-testid="drop-hint">
+            {dropOk ? (
+              <Badge tone="accent">{t(drop!.kind === 'upload' ? 'files.drop.uploadHere' : 'files.moveHere')}</Badge>
+            ) : (
+              <Badge tone="warn">
+                <Lock size={11} aria-hidden /> {t(drop!.kind === 'upload' ? 'files.drop.cannotUpload' : 'files.drop.cannot')}
+              </Badge>
+            )}
+          </span>
+        )}
+      </li>
+    )
+  }
   return (
     <tr
-      ref={ref}
+      ref={ref as React.Ref<HTMLTableRowElement>}
       // the file open in the side panel: a full accent background and a bar on the left edge (stronger than a
       // selected or checked row, which has the light background only)
       className={clsx('group border-b border-line last:border-0', dropOk ? 'bg-accent-soft outline-2 -outline-offset-2 outline-accent' : open ? 'bg-accent-soft shadow-[inset_3px_0_0_var(--c-accent)]' : (selected || checked) && 'bg-accent-soft/60', dim && 'text-muted', dragged && 'opacity-50')}
@@ -1652,37 +1826,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
       <td className="w-full max-w-0 px-2 py-1.5 max-md:py-0">
         <button
           type="button"
-          onClick={(ev) => {
-            // the click a long press ends with selected the row already; a keyboard's click (detail 0) never is one
-            const long = pressed.current
-            pressed.current = false
-            if (long && ev.detail !== 0) return
-            if (selecting && !dim) onCheck(false)
-            else onOpen()
-          }}
-          onPointerDown={(ev) => {
-            pressed.current = false
-            if (!pressSelect || dim || ev.button !== 0) return
-            endPress()
-            const timer = window.setTimeout(() => {
-              press.current = null
-              pressed.current = true
-              onCheck(false)
-            }, LONG_PRESS_MS)
-            press.current = { timer, x: ev.clientX, y: ev.clientY }
-          }}
-          onPointerMove={(ev) => {
-            const p = press.current
-            if (p && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > LONG_PRESS_SLOP) endPress()
-          }}
-          onPointerUp={endPress}
-          onPointerCancel={endPress}
-          onPointerLeave={endPress}
-          // a phone's own long-press menu (Android) does not open over the selection (nor the row's ⋯ menu: the
-          // event is cancelled, so the row's hook leaves it)
-          onContextMenu={(ev) => {
-            if (press.current || pressed.current) ev.preventDefault()
-          }}
+          {...openHandlers}
           // phones: a row of 48px or more to tap, and a long press selects the row, not its text
           className="flex w-full min-w-0 items-center gap-2.5 rounded py-1 text-left hover:underline max-md:min-h-12 max-md:gap-3 max-md:py-1.5 max-md:select-none max-md:hover:no-underline max-md:[-webkit-touch-callout:none]"
           title={dim ? dimTitle : undefined}

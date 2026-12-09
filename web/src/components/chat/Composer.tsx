@@ -56,7 +56,6 @@ import { ComposerFileList, SharedUploadLine, useComposerFiles, useFileDrop } fro
 import { useDropTarget } from '../FileDropZone'
 import { LEVEL_KEY, onlyModels, showsEnginePicker } from './EngineMenu'
 import { levelsFor, ModelPicker, pickerButtonText } from './ModelPicker'
-import { DevModeMark, DevModeMenu, type DevMode } from './DevModePicker'
 import { useEngines } from '../../store/engines'
 import { useMediaQuery } from '../ui'
 import { useSaysConnection } from '../LoadError'
@@ -113,8 +112,6 @@ export default function Composer({
   tools,
   aiBand = false,
   reportBox = false,
-  autoPill: autoPillOn = true,
-  devMode,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -184,11 +181,6 @@ export default function Composer({
   aiBand?: boolean
   /** the desktop app puts its run card just above this box: tell it where the box is (an AI chat's box only) */
   reportBox?: boolean
-  /** false: no auto mode pill (a Local Claude Code chat has its own mode control in `tools`) */
-  autoPill?: boolean
-  /** Local Claude Code's permission mode of this chat (DevModePicker useDevMode): in the picker's footer while the chat's
-   * engine is Local Claude Code, with a mark on the picker's button (docs/decisions/20261208-engine-picker-t3-style.md) */
-  devMode?: DevMode
 }) {
   const t = useT()
   const locale = useLocale()
@@ -442,8 +434,8 @@ export default function Composer({
   const teamEffort = useEngines((s) => s.defaultEffort)
   const teamEngine = useEngines((s) => s.defaultEngine)
   const effortOn = !!takesEffort[engine.engine ?? teamEngine]
-  // the level the model really takes (Local Claude Code's older models take fewer): the picker's tick and the button
-  const levels = levelsFor(engine.engine ?? teamEngine, engine.model, models, effortLevels)
+  // the level the engine takes: the picker's tick and the button
+  const levels = levelsFor(engine.engine ?? teamEngine, effortLevels)
   const effortNow: Effort | null = effortOn ? nearestEffort(engine.effort ?? teamEffort ?? 'normal', levels) : null
   // the button: the engine's mark, "<model> · <level>" as in T3 Code ("Opus 5.5 · High")
   const engineLabel = pickerButtonText({ engine: engine.engine, model: engine.model, models, level: effortNow && (engine.engine || engine.effort) ? t(LEVEL_KEY[effortNow]) : null, fallback: t('composer.defaultEngine') })
@@ -453,12 +445,11 @@ export default function Composer({
   // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
-  const autoPillNode = autoPillOn && me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
-  // with the picker, the permission mode is in its footer (Local Claude Code's, or the server engine's Auto) and the
-  // button carries a small read-only mark of it, as in T3 Code; without one it stays a pill in the row
-  const localNow = (engine.engine ?? teamEngine) === 'local-claude'
-  const pickerFooter = !pick ? undefined : localNow ? (devMode ? <DevModeMenu dev={devMode} /> : undefined) : autoPillNode ?? undefined
-  const mark = !pick ? null : localNow ? (devMode ? <DevModeMark mode={devMode.mode} /> : null)
+  const autoPillNode = me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
+  // with the picker, the permission mode (the server engine's Auto) is in its footer and the button carries a small
+  // read-only mark of it, as in T3 Code; without one it stays a pill in the row
+  const pickerFooter = !pick ? undefined : autoPillNode ?? undefined
+  const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
   const autoPill = pick ? null : autoPillNode
   const stacked = !phone || !!card || !!pick || !!tools || !!autoPill

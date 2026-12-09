@@ -50,8 +50,6 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.decks': { reach: 'acts', tools: ['intro_deck', 'make_file'] },
   'chat.promo-video': { reach: 'acts', tools: ['promo_video', 'generate_video'] },
   'chat.voice': { reach: 'acts', tools: ['read'], why: 'an audio file in the team folder is read as a transcript' },
-  'chat.local-claude': { reach: 'none', why: 'off by default and not offered in the composer until its picker ships (plan 20261208-0603-dev-mode-local-claude.md step 4); the person\'s own CLI answers there, not the team AI' },
-  'chat.local-claude-checkpoints': { reach: 'none', why: 'the Changes card, its diff and Undo are the desktop app\'s and the page\'s, on a Local Claude Code answer; the team AI has no part in them' },
   'chat.browser': { reach: 'acts', tools: ['browser_*'], why: 'desktop app only; on a web chat the AI explains' },
   'chat.chrome-browser': { reach: 'acts', tools: ['browser_*'], why: 'the person\'s own linked browser profiles, from the web, the desktop app (when chosen) and their scheduled runs' },
   'chat.web-access': { reach: 'acts', tools: ['web_fetch', 'save_url'] },
@@ -70,6 +68,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'projects.dev-env-sites': { reach: 'acts', tools: ['box_shell'], why: 'the site card of a command' },
   // Files
   'files.browse': { reach: 'acts', tools: ['list', 'glob'] },
+  'files.grid': { reach: 'none', why: 'how the Files screen shows a folder (list or cards), a choice kept in the browser: nothing for the AI to do or explain' },
   'files.view': { reach: 'acts', tools: ['read', 'hwp_render'] },
   'files.edit': { reach: 'acts', tools: ['write', 'edit', 'edit_files', 'edit_hwp', 'make_file'] },
   'files.upload': { reach: 'acts', tools: ['chat_file', 'save_url', 'save_room_file'], why: 'files sent in a chat or a room, saved to the team folder' },

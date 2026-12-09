@@ -72,15 +72,25 @@ export const WAITING_MAX = 20
 /** the converter's memory cap for one thumbnail (the image converters' own, files/vision.ts) */
 const THUMB_RSS_MIB = CONVERT_RSS_MIB
 
+/** Where a set of thumbnails is kept under the data folder, and what names its entries (one folder each). Room files:
+ * by room file id. The Files grid (GET /api/files/thumb): by the team file's device and inode (`teamFileThumbId`), so a
+ * rename or a move keeps it and a replacement is another entry; the version key inside (thumbKey) still changes with
+ * every write. */
+export interface ThumbPlace { dir: string; id: RegExp }
+export const ROOM_THUMBS: ThumbPlace = { dir: TEAM_THUMBS_DIR, id: ID }
+export const FILE_THUMBS: ThumbPlace = { dir: 'file-thumbs', id: /^\d+-\d+$/ }
+/** a team file's entry in FILE_THUMBS: its device and inode, as the read check saw them */
+export const teamFileThumbId = (st: Pick<fs.Stats, 'dev' | 'ino'>): string => `${st.dev}-${st.ino}`
+
 export class TeamThumbs {
   private making = new Map<string, Promise<{ abs: string; ext: ThumbExt } | null>>()
   private running = 0
   private waiting: (() => void)[] = []
-  constructor(private dataDir: string, private log?: { debug: (msg: string, o?: Record<string, unknown>) => void }) {}
+  constructor(private dataDir: string, private log?: { debug: (msg: string, o?: Record<string, unknown>) => void }, private place: ThumbPlace = ROOM_THUMBS) {}
 
-  root() { return path.join(this.dataDir, TEAM_THUMBS_DIR) }
+  root() { return path.join(this.dataDir, this.place.dir) }
   private dir(fileId: string) {
-    if (!ID.test(fileId)) throw new Error('not a room file id')
+    if (!this.place.id.test(fileId)) throw new Error('not a thumbnail id')
     return path.join(this.root(), fileId)
   }
 
@@ -167,6 +177,23 @@ export class TeamThumbs {
     for (const id of names) {
       if (ID.test(id) && live(id)) continue
       try { fs.rmSync(path.join(this.root(), id), { recursive: true, force: true }); n++ } catch { /* the next start */ }
+    }
+    return n
+  }
+
+  /** Entries not made or remade for `ageMs` go (FILE_THUMBS: a file deleted or replaced leaves its entry behind; one
+   * still in use is made again on its next show). */
+  pruneOlderThan(ageMs: number, now = Date.now()): number {
+    let n = 0
+    let names: string[]
+    try { names = fs.readdirSync(this.root()) } catch { return 0 }
+    for (const id of names) {
+      const at = path.join(this.root(), id)
+      try {
+        if (this.place.id.test(id) && now - fs.lstatSync(at).mtimeMs <= ageMs) continue
+        fs.rmSync(at, { recursive: true, force: true })
+        n++
+      } catch { /* the next pass */ }
     }
     return n
   }

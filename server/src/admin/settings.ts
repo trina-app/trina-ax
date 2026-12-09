@@ -209,11 +209,11 @@ export function syncFollowingLocales(db: Database, actor: string | null = null):
   })()
 }
 
-/** Which engines the admin turned on (default: the server engines on; Local Claude Code, which runs the person's own
- * `claude` on their computer, off until an admin turns it on: docs/decisions/20261208-dev-mode-local-claude.md). */
+/** Which engines the admin turned on (default: all on). A stored key of a removed engine ('local-claude', 0.47.x:
+ * docs/decisions/20261209-remove-local-claude-code.md) is ignored, and dropped on the next save. */
 export function enginesEnabled(db: Database): Record<EngineId, boolean> {
   const v = getSetting<Partial<Record<EngineId, boolean>>>(db, 'engines.enabled') ?? {}
-  return { 'claude-code': v['claude-code'] ?? true, codex: v.codex ?? true, api: v.api ?? true, 'local-claude': v['local-claude'] === true }
+  return { 'claude-code': v['claude-code'] ?? true, codex: v.codex ?? true, api: v.api ?? true }
 }
 export function setEnginesEnabled(db: Database, patch: Partial<Record<EngineId, boolean>>) {
   setSetting(db, 'engines.enabled', { ...enginesEnabled(db), ...patch })

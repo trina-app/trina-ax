@@ -73,8 +73,6 @@ export const FEATURES: Feature[] = [
   { id: 'chat.promo-video', name: 'Promo videos (MP4)', area: 'AI chat', endpoints: ['*PromoVideo'] },
   { id: 'chat.voice', name: 'Voice input and recordings to text', area: 'AI chat', endpoints: ['transcribe', 'transcribePiece', 'getJob', 'cancelJob'] },
   { id: 'chat.browser', name: 'The AI uses the browser (desktop app)', area: 'AI chat', endpoints: ['pollCalls', 'postResult', 'browserUpload', 'terminalFileOut', 'terminalVerdict'], screens: ['/settings/browser'] },
-  { id: 'chat.local-claude', name: 'Local Claude Code: a private chat from the desktop app runs the person\'s own Claude Code CLI on the team\'s AI account, with ask cards in the chat (off by default)', area: 'AI chat', endpoints: ['devAgentEvents', 'devAgentAsk', 'devAgentToken', 'devAgentTeamMcp', 'devAgentAnswer', 'getDevAgentChat', 'setDevAgentMode', 'devProxyMessages', 'devProxyCountTokens'] },
-  { id: 'chat.local-claude-checkpoints', name: 'Local Claude Code checkpoints: what an answer changed in the linked folder, its diff from the desktop app, and Undo', area: 'AI chat', endpoints: ['devAgentChanges', 'devChangesUndone'] },
   { id: 'chat.chrome-browser', name: 'The AI uses the person\'s own browser profiles (Chrome, Edge, Brave extension)', area: 'AI chat', endpoints: ['chromeLinks', 'chromeSetAllProfiles', 'chromeUnlink', 'chromeUpdateLink', 'chromePair', 'chromeRedeem', 'chromeUpload', 'chromePanelSession', 'browserAsk', 'browserAskDecide'], screens: ['/connect-chrome', '/connect-chrome/done', '/browser-ask/:id'] },
   { id: 'chat.web-access', name: 'Allow all websites for the AI', area: 'AI chat', endpoints: ['setMyWebAccess'] },
   { id: 'chat.memory', name: 'What the AI remembers about me', area: 'AI chat', endpoints: ['*Memor*'], screens: ['/settings/memory'] },
@@ -94,6 +92,7 @@ export const FEATURES: Feature[] = [
 
   // ---------------- Files ----------------
   { id: 'files.browse', name: 'Team folder: browse folders', area: 'Files', endpoints: ['tree', 'folderAudience'], screens: ['/files'] },
+  { id: 'files.grid', name: 'Files as a grid of cards: picture thumbnails, type tiles, list or grid per place', area: 'Files', endpoints: ['thumb'], screens: ['/files'] },
   { id: 'files.view', name: 'Open and preview a file (PDF, Office, HWP)', area: 'Files', endpoints: ['content', 'preview', 'hwpPreview', 'download'], screens: ['/files/view'] },
   { id: 'files.edit', name: 'Edit and save a text file; HTML to PDF', area: 'Files', endpoints: ['saveContent', 'saveHtmlPdf', 'downloadHtmlPdf'] },
   { id: 'files.upload', name: 'Upload files (also large, in pieces)', area: 'Files', endpoints: ['upload', '*UploadSession', 'uploadChunk', 'namesTaken'] },

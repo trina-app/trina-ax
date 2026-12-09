@@ -150,9 +150,7 @@ describe('translations', () => {
       // a group's name, not a count ("Design skills")
       'skills.groupPlace',
       // a message's text limit, written formatted ("200,000"), never a bare 1
-      'composer.pastedAsFile', 'composer.textTooLong',
-      // Local Claude Code's Changes card: one file has its own words (devChanges.oneFile)
-      'devChanges.files'])
+      'composer.pastedAsFile', 'composer.textTooLong'])
     for (const loc of ['en', 'es'] as const) for (const [k, v] of Object.entries(DICTS[loc])) expect({ loc, k, bare: !notCounts.has(k) && bare.test(v) }).toEqual({ loc, k, bare: false })
   })
   test('steps of older answers follow the language on screen', () => {

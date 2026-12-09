@@ -1,5 +1,5 @@
-// The chat's folder chip and the desktop app's folder panel (docs/decisions/20261209-folder-panel-floating.md):
-// a press asks the app to open or close it; the chip shows it is open (aria-expanded, pressed) from the chip's `open`.
+// The chat's folder chip (docs/decisions/20261209-folder-chip-icon.md): one icon until a folder is linked, then the
+// folder's name; a press asks the desktop app to open its folder panel.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { DesktopFolderChip } from '@mycel/shared'
@@ -30,19 +30,11 @@ afterAll(() => {
 })
 
 describe('folder chip', () => {
-  test('a press asks the app to open the panel; the chip shows it open and closed', async () => {
+  test('a press asks the app to open the folder panel', async () => {
     const m = await mount(<FolderChip />)
-    const chip = await m.until(() => m.find('chat-folder-chip'), 'the chip')
-    expect(chip.getAttribute('aria-expanded')).toBe('false')
-    expect(chip.getAttribute('data-open')).toBeNull()
+    await m.until(() => m.find('chat-folder-chip'), 'the chip')
     await m.click('chat-folder-chip')
     expect(opened.length).toBe(1)
-    await m.settle()
-    await act(async () => push?.({ name: 'shop', dot: false, running: 0, canLink: true, auto: false, open: true }))
-    await m.until(() => m.get('chat-folder-chip').getAttribute('aria-expanded') === 'true', 'open')
-    expect(m.get('chat-folder-chip').getAttribute('data-open')).toBe('true')
-    await act(async () => push?.({ name: 'shop', dot: false, running: 0, canLink: true, auto: false }))
-    await m.until(() => m.get('chat-folder-chip').getAttribute('aria-expanded') === 'false', 'closed')
     await m.unmount()
   })
 })

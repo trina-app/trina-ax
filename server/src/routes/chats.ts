@@ -263,7 +263,7 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
 /** The turn's engine and model: the chat's (or the team default when the admin switched it off); a choice in the
  * request only from people who may pick (admin/engine-choice.ts). */
 function pickEngine(ctx: AppContext, rt: ChatRuntime, auth: AuthInfo, chat: ChatRow, body: { engine?: EngineId; model?: string | null; effort?: Effort | null }, locale: Locale): TurnEngine {
-  return turnEngine(ctx, auth.user, chat, body, locale, (e) => rt.defaultModelFor(e), { local: true })
+  return turnEngine(ctx, auth.user, chat, body, locale, (e) => rt.defaultModelFor(e))
 }
 
 function messageInChat(rt: ChatRuntime, chatId: string, id: string): MessageRow {
@@ -662,8 +662,8 @@ export const chatsRoutes: RouteModule = {
       if (body.engine !== undefined) { sets.push('engine = ?'); args.push(body.engine) }
       if (body.model !== undefined) { sets.push('model = ?'); args.push(body.model) }
       else if (body.engine !== undefined && body.engine !== chat.engine) sets.push('model = NULL')
-      // the level kept for the chat's engine after this change: the nearest it takes (a stale Max does not follow the
-      // chat from Local Claude Code to the server's engines: docs/decisions/20261208-engine-picker-t3-style.md)
+      // the level kept for the chat's engine after this change: the nearest it takes (none for the API engine:
+      // docs/decisions/20261208-engine-picker-t3-style.md)
       const effortNext = body.effort !== undefined ? body.effort ?? null : body.engine !== undefined && body.engine !== chat.engine ? effortOf(chat.effort) : undefined
       if (effortNext !== undefined) { sets.push('effort = ?'); args.push(clampEffort((body.engine ?? chat.engine) as EngineId, effortNext)) }
       // "Detach to top level": a fork of mine leaves the chat it sits under in my history (chat/fork.ts; migration 463).

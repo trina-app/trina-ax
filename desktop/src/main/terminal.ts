@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type GitSummary, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
@@ -36,7 +36,6 @@ import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api
 import { TERMINAL_VERDICT_PATH, TerminalVerdictRecord } from '@mycel/shared/api/terminal-auto'
 import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
 import { claudeDataDir, listClaudeSessions } from '../common/claude-sessions'
-import { gitSummary } from './git-summary'
 
 export { readOneLink } from './sync/read'
 
@@ -166,9 +165,6 @@ export interface TerminalHostOptions {
   openExternal?: (url: string) => void
   /** the team server's clock minus this computer's (a call's deadline is in server time); absent: 0 */
   clockOffset?: () => number
-  /** a folder is no longer linked to a project (unlinked, or another linked in its place): its Local Claude Code
-   * checkpoints go (main/dev-checkpoints.ts) */
-  unlinked?: (folder: string) => void
   /** test seam: how long a request's questions wait for an answer (default ASK_WAIT_MS) */
   askWaitMs?: number
   /** Auto mode's facts for the team shown, from the app's own request to the team server (main.ts autoFactsOf, cached):
@@ -178,8 +174,6 @@ export interface TerminalHostOptions {
   /** save the mode the app's own card chose as the person's value (PUT /api/ai-allowances/auto-mode), so the team
    * server's Auto turn and the page's pill follow it */
   autoSave?: (team: string, mode: TermAutoMode) => Promise<void>
-  /** this computer's plain name for the folder panel (main/device-info.ts; never the hostname) */
-  computerName?: () => string
   /** test seam: how long the one-time question waits before the run card comes (default AUTO_FIRST_WAIT_MS) */
   autoFirstWaitMs?: number
 }
@@ -605,9 +599,6 @@ export class TerminalHost {
     this.team = t
     this.chat = c
     this.tell()
-    // the open panel now shows another chat's folder, Unlink and Stop: its moment starts again, so a press meant for the
-    // panel before cannot land on the new one (review of #1269)
-    if (this.panelOpen) this.markPanelShown()
   }
 
   /** The folder linked to the shown chat's project on this computer: `chosen` when it is there; `missing` when one was
@@ -622,37 +613,6 @@ export class TerminalHost {
     if (!this.available || !this.chat) return null
     const f = this.folder()
     return f.chosen && f.path ? realFolder(f.path) : null
-  }
-
-  /** Local Claude Code (main/dev-agent.ts): the real path of the folder linked to a chat on this computer (the shown
-   * chat's project, else the chat's project as the team server says), or why there is none. Never asks and never the
-   * home folder in its place; refused like terminal_files' folder: the home folder or above, a drive root, the apps'
-   * data or this app's own data. */
-  async chatFolder(team: string, chatId: string): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
-    if (!this.available || !team || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return { no: 'no_folder' }
-    let project: TermProject = team === this.team && chatId === this.chat ? this.project : undefined
-    if (project === undefined) project = (await this.o.projectOf?.(chatId).catch(() => null))?.project ?? null
-    const link = this.linkOf(team, project)
-    if (!link.chosen || !link.path) return { no: 'no_folder' }
-    const real = realFolder(link.path)
-    const home = realFolder(homedir())
-    if (homeOrAboveOf(real, home) || underAppData(real) || syncRefusedFolder(real, { home, userData: this.o.userData })) return { no: 'refused_folder' }
-    return { folder: real }
-  }
-
-  /**
-   * Local Claude Code's folder, asking for one first (Local Claude Code QA 12-08: a chat started from Home has none): the
-   * chat's linked folder (chatFolder); with none, or one that is gone, the folder question on the card, as a run asks it
-   * (recent folders, Choose folder, New folder; the answer is linked to the chat's project or the chat's own folder),
-   * then chatFolder again, so the same refusals hold (a folder picked for this run only, as the home folder, is never
-   * run in). No answer, Stop (the call's id: cancel) or a folder that could not be linked: `no_folder`.
-   */
-  async chatFolderAsk(team: string, me: string, call: { callId: string; chatId: string; turnId?: string }): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
-    const now = await this.chatFolder(team, call.chatId)
-    if (!('no' in now) || now.no !== 'no_folder' || !this.available || !me || team !== this.team) return now
-    const where = await this.runFolder(team, me, { callId: call.callId, chatId: call.chatId, ...(call.turnId ? { turnId: call.turnId } : {}), tool: 'devagent_run', args: {}, user: me }, chatKey(team, me, call.chatId)).catch(() => null)
-    if (!where || 'no' in where) return { no: 'no_folder' }
-    return this.chatFolder(team, call.chatId)
   }
 
   private linkOf(team: string, p: TermProject): { path: string | null; chosen: boolean; missing: boolean } {
@@ -681,8 +641,6 @@ export class TerminalHost {
       if (overlap) { this.pickRefused = key; this.tell(); return { overlap } }
     }
     this.pickRefused = null
-    const was = this.saved.projects[projectKey(this.team, p.id)]
-    if (was && was !== path) this.o.unlinked?.(was)
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
     // a link question of the folder before waits no more, nor an answer given to it (a sync of that folder still
@@ -1245,13 +1203,6 @@ export class TerminalHost {
     return { ...q, otherChat: other, ...(other && chatTitle ? { otherChatTitle: chatTitle } : {}), ...(other && chatId ? { otherChatId: chatId } : {}) }
   }
 
-  /** the panel shows its first-link question now (the narrow window's panel stays open for it) */
-  get panelAsking(): boolean {
-    const f = this.folder()
-    const root = f.chosen && f.path ? realFolder(f.path) : null
-    return !!root && this.linkAsks.has(root)
-  }
-
   /** The folder panel (the chip in the chat header, or the app menu's "Folder and running programs…"). */
   private panelView(all: boolean): FolderPanelView {
     const f = this.folder()
@@ -1274,35 +1225,9 @@ export class TerminalHost {
       ...(v ? { sync: v } : {}),
       running: this.running(all),
       ...(root && this.available ? this.claudeView(root) : {}),
-      ...(root && !f.missing ? this.gitView(root) : {}),
-      ...(this.o.computerName ? { computer: this.o.computerName() } : {}),
       all,
     }
   }
-
-  /** the folder panel's Git section of the linked folder (main/git-summary.ts): read when the panel opens, the folder
-   * changes or one of the chat's runs ends; shown once read (docs/decisions/20261208-folder-side-panel.md) */
-  private gitRead: { folder: string; summary: GitSummary | null } | undefined
-  private gitReading: string | null = null
-  private gitAgain = false
-  private gitView(root: string): { git?: GitSummary } {
-    const had = this.gitRead?.folder === root ? this.gitRead.summary : undefined
-    if ((had === undefined || this.gitAgain) && this.gitReading !== root) {
-      this.gitReading = root
-      this.gitAgain = false
-      const home = realFolder(homedir())
-      void gitSummary(root, { home, roots: appDataRoots(home) }).catch(() => null).then((summary) => {
-        if (this.gitReading !== root) return
-        this.gitReading = null
-        const before = JSON.stringify(this.gitRead)
-        this.gitRead = { folder: root, summary }
-        if (this.panelOpen && JSON.stringify(this.gitRead) !== before) this.tell()
-      })
-    }
-    return had ? { git: had } : {}
-  }
-  /** how many of the shown chat's runs ran at the last state: one fewer, a run ended (the Git section reads again) */
-  private runsBefore = 0
 
   /** the folder panel's Claude Code sessions of the linked folder (read once each time the panel opens or the folder
    * changes; the panel shows them when read) */
@@ -1389,7 +1314,6 @@ export class TerminalHost {
       running,
       canLink: !!this.project,
       auto,
-      ...(this.panelOpen ? { open: true } : {}),
     }
   }
 
@@ -1400,8 +1324,6 @@ export class TerminalHost {
     // the folder's Claude Code sessions are read again each time it opens
     this.claudeList = undefined
     this.claudeReading = null
-    // and its git state
-    this.gitAgain = true
     // not shown until the app window placed it (markPanelShown)
     this.panelShownAt = undefined
     this.tell()
@@ -1451,9 +1373,6 @@ export class TerminalHost {
 
   private lastChip = ''
   private tell() {
-    const runs = this.available && this.chat ? this.running(false).length : 0
-    if (runs < this.runsBefore) this.gitAgain = true
-    this.runsBefore = runs
     this.o.send('term:state', this.state())
     const c = this.chip()
     const j = JSON.stringify(c)

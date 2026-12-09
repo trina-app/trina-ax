@@ -1,7 +1,7 @@
 # Local Claude Code checkpoints are hidden git commits in the folder; Undo restores files and cuts the CLI back
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: superseded by [20261209-remove-local-claude-code](20261209-remove-local-claude-code.md)
 - Supersedes: none
 - Branch: feat/local-claude-checkpoints. Plan:
   [20261208-1410-local-claude-checkpoints.md](../AGENTS/plan/20261208-1410-local-claude-checkpoints.md). Step 5 of

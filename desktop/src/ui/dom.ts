@@ -169,15 +169,11 @@ export interface MycelUi {
     /** the card's content height (its place over the page follows it) */
     size(height: number): void
     panelClose(): void
-    /** the floating folder panel's content height (its view follows it) */
-    panelSize(height: number): void
     openChat(chatId: string): void
     /** the folder panel: Stop a program the AI left running; answer the first link's question; unlink the folder */
     stop(id: string): void
     linkAnswer(choice: string): void
     unlink(): void
-    /** Open in Finder / Explorer / Files: the linked folder (docs/decisions/20261208-folder-side-panel.md) */
-    reveal(): void
     /** the folder panel's Claude Code session: the team page opens its review */
     claudeOpen(id: string): void
     /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */

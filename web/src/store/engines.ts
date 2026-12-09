@@ -5,17 +5,13 @@ import { create } from 'zustand'
 import type { Effort, EngineId } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
 
-/** `efforts`: the levels this model takes where they are fewer than its engine's (Local Claude Code) */
-type Models = { id: string; label: string; efforts?: Effort[] }[]
+type Models = { id: string; label: string }[]
 
 interface EnginesState {
   loaded: boolean
   canChoose: boolean
-  /** engines this person may pick (switched on), in order; never Local Claude Code (`local`) */
+  /** engines this person may pick (switched on), in order */
   engines: EngineId[]
-  /** Local Claude Code when it is switched on for this person (ChatEngines `local`): offered only in a chat where it
-   * runs, the person's own private chat in the desktop app (pages/Chat.tsx localEngineHere) */
-  local: EngineId[]
   models: Partial<Record<EngineId, Models>>
   defaultEngine: EngineId
   defaultModel: string | null
@@ -39,7 +35,7 @@ let failed = false
 /** bumped by reset: an answer to a request made before it (the last person's) is dropped */
 let generation = 0
 
-const EMPTY = { loaded: false, canChoose: false, engines: [] as EngineId[], local: [] as EngineId[], models: {}, defaultEngine: 'claude-code' as EngineId, defaultModel: null, defaultEffort: null, effort: {}, efforts: {}, billing: {} }
+const EMPTY = { loaded: false, canChoose: false, engines: [] as EngineId[], models: {}, defaultEngine: 'claude-code' as EngineId, defaultModel: null, defaultEffort: null, effort: {}, efforts: {}, billing: {} }
 
 export const useEngines = create<EnginesState>((set, get) => ({
   ...EMPTY,
@@ -59,13 +55,11 @@ export const useEngines = create<EnginesState>((set, get) => ({
         if (e.billing) billing[e.id] = e.billing
       }
       failed = false
-      // Local Claude Code (`local`) apart: offered only where it runs (a new chat, Settings' default and "retry with
-      // another model" never list it)
-      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.filter((e) => !e.local).map((e) => e.id), local: r.engines.filter((e) => e.local).map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, efforts, billing })
+      set({ loaded: true, canChoose: r.canChoose, engines: r.engines.map((e) => e.id), models, defaultEngine: r.defaultEngine, defaultModel: r.defaultModel, defaultEffort: r.defaultEffort ?? null, effort, efforts, billing })
     }, () => {
       if (gen !== generation) return
       failed = true
-      set({ loaded: true, canChoose: false, engines: [], local: [], models: {}, effort: {}, efforts: {}, billing: {} })
+      set({ loaded: true, canChoose: false, engines: [], models: {}, effort: {}, efforts: {}, billing: {} })
     }).finally(() => {
       if (loading === run) loading = null
     })

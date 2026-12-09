@@ -176,7 +176,7 @@ export function codexManagedArgs(m: CodexManaged): string[] {
 
 /** The depth (Effort) as Codex's model_reasoning_effort. A chat turn always sends one (chat/turn.ts: nothing chosen is
  * 보통, 'medium'), so the run matches the 보통 the picker shows: some Codex models default to low. */
-export const CODEX_REASONING: Record<Effort, 'low' | 'medium' | 'high'> = { quick: 'low', normal: 'medium', thorough: 'high', xhigh: 'high', max: 'high' }
+export const CODEX_REASONING: Record<Effort, 'low' | 'medium' | 'high'> = { quick: 'low', normal: 'medium', thorough: 'high' }
 
 export function codexArgs(conf: CodexConf, o: { extraTools?: string[]; model?: string; managed?: CodexManaged; webSearch?: boolean; effort?: Effort | null } = {}): string[] {
   return ['exec', '--json', '--skip-git-repo-check', '--ephemeral', '--ignore-rules', '--ignore-user-config',

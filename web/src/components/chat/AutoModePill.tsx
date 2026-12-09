@@ -82,7 +82,7 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
     if (sheet) {
       setBusy(true)
       // the pill says the mode chosen at once; the app's chip confirms it (it came seconds later: Mac QA 12-06)
-      // the pill's box: the app opens its sheet beside it (Local Claude Code QA 12-08: placed like a run card, it floated
+      // the pill's box: the app opens its sheet beside it (QA 12-08: placed like a run card, it floated
       // far below the pill on Home)
       try { const mode = await sheet(pillBox(button.current)); if (mode !== null) setAppAuto(mode === 'auto'); await save(mode, saved) }
       catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) }

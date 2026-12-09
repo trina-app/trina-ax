@@ -1,7 +1,7 @@
 # The folder chip is one icon until a folder is linked; the folder panel says what linking does and who sees the files
 
 - Date: 2026-12-09
-- Status: accepted
+- Status: accepted (the panel's rules apply to the folder panel as it was before [20261208-folder-side-panel](20261208-folder-side-panel.md): [20261209-remove-local-claude-code](20261209-remove-local-claude-code.md))
 - Supersedes: none (narrows the chip of [20261206-chat-folder-first](20261206-chat-folder-first.md) and the sections of
   [20261208-folder-side-panel](20261208-folder-side-panel.md))
 - Branch: fix/folder-chip-icon (plan: [docs/AGENTS/plan/20261209-0153-folder-chip-icon.md](../AGENTS/plan/20261209-0153-folder-chip-icon.md); the owner Dion, 2026-12-09)

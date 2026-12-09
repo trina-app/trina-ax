@@ -22,10 +22,6 @@ const SAME: Record<string, string> = {
   // the stores' own names (the step-up's authenticator setup)
   'web:stepUp.setup.appStore': 'ko id ja es zh',
   'web:stepUp.setup.googlePlay': 'ko id ja es zh',
-  // the engine's name, as its picker and Admin › AI providers write it
-  'web:allowances.devAgent': 'ko id ja es zh',
-  // the version control program's name, the folder panel's Git section
-  'desktop:panel.git': 'ko id ja es zh',
   'desktop:localApp.program': 'id',
   'desktop:menu.edit': 'id',
   'desktop:menu.zoom': 'id es',
@@ -36,7 +32,6 @@ const SAME: Record<string, string> = {
   'web:activity.chip.admin': 'id',
   'web:activity.detail.item': 'id',
   'web:admin.title': 'id',
-  'web:devChanges.oneFile': 'id',
   'web:aiApps.browserScope': 'id',
   'web:apps.mockEdit': 'id',
   'web:apps.mockFile': 'id',
