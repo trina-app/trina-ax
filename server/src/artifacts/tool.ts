@@ -25,8 +25,8 @@ import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalog
 import { registerBuiltInTemplates } from './templates'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate } from './model'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
-import { createDoc, openDoc, saveVersion, versionsOf, type DocRow } from './store'
-import { picturesOf, problemsText, validateArtifact, type Grounding } from './validate'
+import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow } from './store'
+import { picturesOf, problemsText, validateArtifact, type Grounding, type Problem, type Stage } from './validate'
 
 export const ARTIFACT_DOC_TOOL = 'artifact_doc'
 
@@ -113,7 +113,8 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     const json = JSON.stringify(o.file.content, null, 1)
     const cut = json.length > ARTIFACT_DOC_READ_MAX_CHARS
     const versions = versionsOf(ctx.db, id)
-    const list = versions.slice(-30).map((v) => `v${v.version} · ${oneLine(nameOf(ctx, v.asked_by), 60)}${v.restored_from ? ` · back to v${v.restored_from}` : ''}${v.request ? ` · "${oneLine(v.request, 120)}"` : ''} · ${v.created_at}`).join('\n')
+    // the request words only where the history rule lets the caller see them (store.ts requestVisible, §6.4)
+    const list = versions.slice(-30).map((v) => `v${v.version} · ${oneLine(nameOf(ctx, v.asked_by), 60)}${v.restored_from ? ` · back to v${v.restored_from}` : ''}${requestVisible(o.doc, v, c.user.id) ? ` · "${oneLine(v.request!, 120)}"` : ''} · ${v.created_at}`).join('\n')
     // §6.4: the chat behind it is its creator's only; for anyone else the artifact has no chat
     const mine = o.doc.created_by === c.user.id
     const head = `Artifact "${oneLine(o.file.title, 120)}" (id ${id}, ${o.file.kind}, template ${o.file.template.id}@${o.file.template.version}) at ${o.doc.path}. Showing version ${o.version} of ${o.latest}${mine && o.doc.source_chat_id ? `; made in your chat ${o.doc.source_chat_id}` : ''}.${o.outside ? ' The file was changed outside artifact_doc after the newest version: edits are refused until the user saves it from the app again.' : ''}`
@@ -141,18 +142,35 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   }
   // restore
   const want = need(a.version, 'version', 'restore')
+  const r = await restoreChecked(ctx, c, id, want, a.request)
+  if (r.kind === 'already') return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
+  if (r.kind === 'problems') return { text: `Version ${want} cannot be restored as it is. ${problemsText(r.stage, r.problems)}
+Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${r.stage}: ${r.problems.length} problems`, structured: { problems: r.problems, stage: r.stage } }
+  return { text: `Restored version ${want} of "${oneLine(r.title, 120)}" (id ${id}) as version ${r.version}; earlier versions are kept. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> v${r.version}`, structured: { id, version: r.version, restoredFrom: want } }
+}
+
+export type RestoreOutcome =
+  | { kind: 'already' }
+  /** `pictures`: the Drive paths of the old version's pictures the restorer may not bring back (grounding) */
+  | { kind: 'problems'; stage: Stage; problems: Problem[]; pictures: string[] }
+  | { kind: 'restored'; version: number; title: string }
+/** Restore: version `want`'s content saved as the newest (a new version recording `restoredFrom`; nothing is deleted),
+ * checked like an edit as the person restoring (review of #1310): a picture taken out since comes back only when they
+ * can read it themselves; the newest version's pictures stay allowed. The one path for the tool's `restore` and the
+ * viewer's Restore (artifacts/http.ts). */
+export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, want: number, request?: string): Promise<RestoreOutcome> {
   const now = openDoc(ctx, c, id, undefined, { change: true })
-  if (want === now.latest) return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
+  if (want === now.latest) return { kind: 'already' }
   const old = openDoc(ctx, c, id, want)
-  // checked like an edit, as the person restoring (review of #1310): a picture taken out since may come back only when
-  // they can read it themselves; the pictures of the newest version stay allowed
   const t = templateOf(now.doc)
   const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
   const checked = await validateArtifact(t, old.file.content, groundingFor(ctx, c, kept))
-  if (!checked.ok) return { text: `Version ${want} cannot be restored as it is. ${problemsText(checked.stage, checked.problems)}
-Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
-  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request: a.request, restoredFrom: want })
-  return { text: `Restored version ${want} of "${oneLine(old.file.title, 120)}" (id ${id}) as version ${v.version}; earlier versions are kept. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> v${v.version}`, structured: { id, version: v.version, restoredFrom: want } }
+  if (!checked.ok) {
+    const at = new Set(checked.problems.map((p) => p.path))
+    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, old.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
+  }
+  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request, restoredFrom: want })
+  return { kind: 'restored', version: v.version, title: old.file.title }
 }
 
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {

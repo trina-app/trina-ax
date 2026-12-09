@@ -17,6 +17,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   CONNECTED: 'Connected folders',
   FILES: 'Files',
   ARTIFACTS: 'Artifacts',
+  ARTIFACT_DOCS: 'Artifacts from templates (the viewer)',
   JOBS: 'Jobs',
   LOCAL_APPS: 'Apps on your computer',
   BROWSER: 'In-app browser',

@@ -81,6 +81,8 @@ const ChatPage = lazy(() => import('./pages/Chat'))
 const Files = lazy(() => import('./pages/Files'))
 const FileView = lazy(() => import('./pages/FileView'))
 const FileLink = lazy(() => import('./pages/FileLink'))
+// an artifact made from a template, full screen, outside the side bar (docs/decisions/20261209-artifacts-viewer.md)
+const ArtifactView = lazy(() => import('./pages/ArtifactView'))
 const FileBatch = lazy(() => import('./pages/FileBatch'))
 const ProjectList = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectList })))
 const ProjectHome = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectHome })))
@@ -432,6 +434,7 @@ function Gate() {
       <div key={status.me.user.id} className="h-full" inert={settings.open} aria-hidden={settings.open || undefined}>
       {/* a guest (lib/guests.ts): the pages that are not theirs go to Home (components/GuestView.tsx NotForGuests) */}
       <Routes location={settings.under}>
+        <Route path="a/:id" element={<NotForGuests><ArtifactView /></NotForGuests>} />
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           {/* the new chat on its own page: a phone, where / is 트리나's list (lib/newChat.ts); a
