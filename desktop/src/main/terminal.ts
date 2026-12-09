@@ -685,8 +685,10 @@ export class TerminalHost {
     if (was && was !== path) this.o.unlinked?.(was)
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
-    // a link question of the folder before waits no more
+    // a link question of the folder before waits no more, nor an answer given to it (a sync of that folder still
+    // waiting must not take it)
     this.linkAsks.clear()
+    this.linkAnswers.clear()
     this.write()
     this.tell()
     return null
@@ -749,7 +751,7 @@ export class TerminalHost {
     // project was read when the chat opened, and the AI names a new chat during its first answer (the owner, 12-09:
     // "New folder" made "새 작업 폴더 1" in a chat the AI had titled). Linking still goes to `project`.
     let naming = project
-    if (!asked) {
+    if (!asked && project) {
       const r = await this.o.projectOf?.(call.chatId).catch(() => null)
       if (r && r.project && project && r.project.id === project.id) { naming = r.project; title = r.title ?? null; named = r.named === true }
     }
@@ -966,7 +968,7 @@ export class TerminalHost {
    * question says it is sending, with its buttons off. The sync can wait a long time before it gets to the answer (a
    * private chat's folder waits behind the person's running commands on the team server, server/src/devenv/track.ts
    * inProjectQueue): the owner, 12-09, saw nothing happen on Send. */
-  private linkSending = new Set<string>()
+  private linkSending = new Map<string, 'yes' | 'team'>()
 
   /**
    * The folder panel's answer to the first link's question of the shown chat's folder: Send / Combine ('yes'), Use the
@@ -986,7 +988,7 @@ export class TerminalHost {
     if (choice !== 'yes' && !(choice === 'team' && q.kind === 'sync-both')) return
     this.linkAnswers.set(s.root, { kind: q.kind, choice: choice === 'team' ? 'team' : 'yes' })
     // at once, before the team server answers: the question says it is sending
-    this.linkSending.add(s.root)
+    this.linkSending.set(s.root, choice === 'team' ? 'team' : 'yes')
     this.tell()
     try {
       await this.syncRun(s, { chatId: this.chat, ask: this.syncAsker({ callId: `panel-${++this.seq}` }, this.key, me, s.root), retryMs: 60_000 }).catch(() => {})
@@ -1260,7 +1262,7 @@ export class TerminalHost {
       missing: f.missing,
       project: this.project?.name ?? null,
       ...(this.project?.chat ? { chatFolder: true } : {}),
-      ...(linkAsk ? { linkAsk: root && this.linkSending.has(root) ? { ...linkAsk, sending: true as const } : linkAsk } : {}),
+      ...(linkAsk ? { linkAsk: root && this.linkSending.has(root) ? { ...linkAsk, sending: this.linkSending.get(root)! } : linkAsk } : {}),
       ...(g ? { github: g } : {}),
       ...(v ? { sync: v } : {}),
       running: this.running(all),

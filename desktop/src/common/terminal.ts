@@ -191,9 +191,10 @@ export interface FolderPanelView {
   project: string | null
   chatFolder?: boolean
   /** the folder sync's first-link questions wait here, not on the card (sync stays paused until answered); `git`: the
-   * folder is a git repository with a GitHub remote, so GitHub mode is offered first; `sending`: answered in the panel,
-   * its sync runs (the buttons are off until it took the answer or stopped) */
-  linkAsk?: { kind: 'sync-first' | 'sync-both'; count?: number; bytes?: number; folder: string; name?: string; git: boolean; sending?: true }
+   * folder is a git repository with a GitHub remote, so GitHub mode is offered first; `sending`: the answer given in the
+   * panel (Send / Combine, or Use the team's files) while its sync runs (the buttons are off until it took the answer or
+   * stopped) */
+  linkAsk?: { kind: 'sync-first' | 'sync-both'; count?: number; bytes?: number; folder: string; name?: string; git: boolean; sending?: 'yes' | 'team' }
   sync?: TermSyncView
   github?: TermGitHubView
   running: RunningView[]

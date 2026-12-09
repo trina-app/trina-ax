@@ -448,15 +448,16 @@ function linkQuestion(q: NonNullable<FolderPanelView['linkAsk']>): HTMLElement {
   const title = q.kind === 'sync-first' ? tr('sync.firstAsk', { count: String(q.count ?? 0), size: sizeText(q.bytes ?? 0), folder: teamPlace(q.folder) }) : tr('sync.bothAsk', { folder: teamPlace(q.folder) })
   // answered, its sync runs (the team server may make it wait): Send says so and every button is off until it is done
   const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn rc-small${primary ? ' rc-primary' : ''}`, 'data-testid': testid, disabled: !!q.sending, 'data-hold': q.sending ? 'sending' : undefined, onclick: () => ui.term.linkAnswer(choice) }, label)
-  const yes = (label: UiKey) => tr(q.sending ? 'sync.sending' : label)
+  // the pressed button says what goes on: sending (Send, Combine) or working (Use the team's files)
+  const label = (key: UiKey, choice: 'yes' | 'team') => tr(q.sending === choice ? (choice === 'yes' ? 'sync.sending' : 'sync.working') : key)
   const choices = q.kind === 'sync-first'
-    ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(yes(q.git ? 'link.useTrina' : 'sync.send'), 'term-link-yes', 'yes', !q.git)]
-    : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr('sync.useTeam'), 'term-link-team', 'team'), b(yes('sync.combine'), 'term-link-yes', 'yes', !q.git)]
+    ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(label(q.git ? 'link.useTrina' : 'sync.send', 'yes'), 'term-link-yes', 'yes', !q.git)]
+    : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(label('sync.useTeam', 'team'), 'term-link-team', 'team'), b(label('sync.combine', 'yes'), 'term-link-yes', 'yes', !q.git)]
   if (q.git) choices.push(b(tr('link.useGitHub'), 'term-link-github', 'github', true))
   // a compact notice in "This computer" (the owner, 12-08: it was a big card at the top of the panel); the notes are
   // under the notice's own Details, the three choices stay as they were
   const notes = [q.git ? tr('link.git') : null, q.kind === 'sync-both' ? tr('link.combineNote') : null, q.kind === 'sync-both' ? tr('link.teamNote', { moved: tr('sync.beforeLinking', { name: q.name ?? '' }) }) : null].filter((x): x is string => !!x)
-  return h('div', { class: 'fp-notice', 'data-testid': 'term-link-ask', 'data-kind': q.kind, 'data-sending': q.sending ? 'true' : undefined, 'aria-busy': q.sending ? 'true' : undefined, role: 'group', 'aria-label': title },
+  return h('div', { class: 'fp-notice', 'data-testid': 'term-link-ask', 'data-kind': q.kind, 'data-sending': q.sending, 'aria-busy': q.sending ? 'true' : undefined, role: 'group', 'aria-label': title },
     h('div', { class: 'fp-notice-text' }, h('span', { class: 'fp-notice-dot', 'aria-hidden': 'true' }), h('span', { class: 'fp-notice-title', title }, title)),
     // who sees the files once they are sent, in one plain line (the owner, 12-09: shared project chats)
     h('div', { class: 'rc-sub fp-notice-who', 'data-testid': 'term-link-who' }, tr('sync.whoSees')),

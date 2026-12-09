@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 02:52
 - Branch: `fix/folder-link-send-and-name`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/terminal.ts, desktop/src/ui/terminal.ts, server/src/chat/store.ts. Why: the owner's live bug,
   12-09 (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. A button that looked dead answers now and a folder gets the name the decision gives it; dev is
@@ -63,4 +63,14 @@ says. No migration. Six languages for the one new string.
 
 ## Result
 
-(filled in at the end)
+- Send / Combine / Use the team's files: the pressed button says "올리는 중…" / "처리하는 중…" (six languages) with every
+  button off from the press until the sync took the answer; a sync that stopped first gives the question back.
+  Relinking another folder drops a waiting answer (review).
+- New folder: the chat's project and title are read again before the question (only when the shown chat's project was
+  cached); `Chat.titleNamed` for 'user' and 'ai'. Older desktop apps get the AI title too.
+- Tests: desktop/e2e/folder-new-link.spec.ts fails on dev (folder "새 작업 폴더 1"; no sending state while the server
+  holds the changes list) and passes here; tests/unit/b-chat-title-named.test.ts. Desktop e2e folder-new-link,
+  folder-sync, folder-side-panel, terminal, terminal-ai: 23 passed. Unit: e-run-card, e-folder-sync, b-chat-titles.
+  typecheck and check:prepush OK. One independent review: no blocking issues; its three small points are in.
+- Left: a server command longer than about two minutes still ends the panel's sync (request timeout); the question
+  comes back with the line saying it could not reach the server.
