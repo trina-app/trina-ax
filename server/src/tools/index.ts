@@ -33,6 +33,7 @@ import { registerHiggsfield } from './higgsfield'
 import { DEMO_BANNER_TOOL, registerDemoBanner } from './demo-banner'
 import { registerPromoVideo } from '../promo-video/tool'
 import { registerIntroDeck } from '../intro-deck/tool'
+import { ARTIFACT_DOC_TOOL, registerArtifactDoc } from '../artifacts/tool'
 import { registerScheduleTools, SCHEDULE_TOOL_NAMES } from './schedules'
 import { registerDriveTools, DRIVE_TOOL_NAMES } from './drive'
 import { saveConnectorFile, SAVE_CONNECTOR_FILE_DESCRIPTION } from './save-connector-file'
@@ -488,6 +489,10 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
   // the company's intro deck (intro-deck/tool.ts, docs/DECISIONS.md "D2"): slots in, our layout out
   registerIntroDeck(ctx, reg, { fetch: o.fetch })
   exposeToTurns('intro_deck')
+  // slides, documents and dashboards from templates, saved as Drive files (artifacts/tool.ts, docs/design/artifacts.md):
+  // offered only once a template exists (none in production until artifacts PR 4)
+  registerArtifactDoc(ctx, reg)
+  exposeToTurns(ARTIFACT_DOC_TOOL)
   // Higgsfield video (tools/higgsfield.ts): only when an admin put the team's key in <data>/secrets/higgsfield.key
   if (registerHiggsfield(ctx, reg)) exposeToTurns('generate_video')
   // the free-roam demo's banner words (tools/demo-banner.ts): a local tool, offered only on a demo with a banner kit

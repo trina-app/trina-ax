@@ -11,4 +11,7 @@ export const introDeckTemplate: Template<DeckDoc | DeckDoc2, DeckOut> = {
   version: 2,
   kind: 'slides',
   layout: (doc) => ('v' in doc && doc.v === 2 ? layoutDeck2(doc) : layoutDeck(doc as DeckDoc)),
+  // the deck's own checks stay as they are (build.ts reads DeckOut.problems, sentences that name the slide): here
+  // under the contract's shape, for a caller that takes any template
+  problems: (out) => out.problems.map((reason) => ({ path: 'deck', reason })),
 }

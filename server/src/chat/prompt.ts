@@ -1541,7 +1541,7 @@ export const PARENT_ONLY_WORDS: Readonly<Record<string, string>> = {
   move_skill: 'moving skills', skill_files: 'changing skill folders', delete_files: 'putting files in the trash',
   change_project_members: 'project members', change_folder_access: 'folder access',
   schedule_create: 'schedules', schedule_list: 'schedules', schedule_delete: 'schedules',
-  generate_video: 'videos', promo_video: 'videos', promo_video_versions: 'videos', save_promo_video: 'videos', box_shell: 'running commands in the dev environment',
+  generate_video: 'videos', promo_video: 'videos', promo_video_versions: 'videos', save_promo_video: 'videos', artifact_doc: 'slides, documents and dashboards made from templates', box_shell: 'running commands in the dev environment',
   save_room_file: 'saving room files to the team folder', post_to_room: 'posting to a room',
   chat_file: 'files attached to this chat', save_chat_file: 'files attached to this chat', restore_chat_file: 'files attached to this chat', save_work_file: 'running commands in the dev environment', share_with_person: 'sharing with people', stop_sharing: 'sharing with people', share_folder: 'sharing with people',
   who_can_open: 'checking who can open something', looking_at: 'what the user has open', my_folders: 'the folders the user can open',

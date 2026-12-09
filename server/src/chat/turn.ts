@@ -1,3 +1,4 @@
+import { hasArtifactTemplates } from '../artifacts/catalogue'
 import { confidentialChat } from "../safe-ops/confidential"
 import { BrowserGiveUp } from './browser-give-up'
 import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
@@ -1620,6 +1621,8 @@ export class TurnExec {
           // whether this person may pick their own AI and model (in a shared chat too: the asker's own fact)
           pickModel: canChooseEngine(rt.ctx, { id: spec.userId, role: this.principal.role }),
           // a free-roam demo: no page the demo fences or hides (QA TC-5570)
+          // artifacts from templates (artifacts/tool.ts): named only while a template exists, as the tool is offered
+          ...(hasArtifactTemplates() && !this.shared ? { artifacts: true } : {}),
           ...(freeRoam ? { freeRoam: true } : {}) }
     const runKind = runKindOf(rt.ctx.config)
     // the read tools open a file shared with the person one by one (FileService.readAuth), and shared_with_me lists them
