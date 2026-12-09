@@ -3,10 +3,12 @@
 // is what turns the artifact_doc tool and the app map's artifacts line on.
 import { artifactTemplate, registerArtifactTemplate, unregisterArtifactTemplate } from '../catalogue'
 import type { ArtifactTemplate } from '../model'
+import { PAGE_TEMPLATE } from '../page'
 import { S1 } from './s1'
 import { S3 } from './s3'
 
-export const BUILT_IN_TEMPLATES: readonly ArtifactTemplate[] = [S1, S3]
+/** `page`: free-form artifacts (artifacts/page.ts, PR 13), offered with the templates */
+export const BUILT_IN_TEMPLATES: readonly ArtifactTemplate[] = [S1, S3, PAGE_TEMPLATE]
 
 /** Register the built-in templates (again: nothing; a process registers them once). */
 export function registerBuiltInTemplates(): void {

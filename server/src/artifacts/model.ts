@@ -15,10 +15,12 @@ import type { Rendered } from './engine/display'
 import type { BrandTokens, Template as EngineTemplate } from './engine/template'
 import type { RoleName } from './engine/text'
 
-export type ArtifactKind = 'slides' | 'document' | 'dashboard'
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['slides', 'document', 'dashboard']
+/** `page`: a free-form artifact (html, react, svg, mermaid, markdown, code; §4.4, PR 13, artifacts/page.ts): its source
+ * and type, run in the viewer's script sandbox, made from the built-in pseudo-template `page`. */
+export type ArtifactKind = 'slides' | 'document' | 'dashboard' | 'page'
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['slides', 'document', 'dashboard', 'page']
 /** One extension per kind, so the grid and its icons know the kind without opening the file (§3.1, Q9). */
-export const KIND_EXT: Record<ArtifactKind, string> = { slides: '.tslides', document: '.tdoc', dashboard: '.tboard' }
+export const KIND_EXT: Record<ArtifactKind, string> = { slides: '.tslides', document: '.tdoc', dashboard: '.tboard', page: '.tpage' }
 export const kindOfPath = (p: string): ArtifactKind | null => (ARTIFACT_KINDS.find((k) => p.toLowerCase().endsWith(KIND_EXT[k])) ?? null)
 /** the file format's version (the `format` field) */
 export const ARTIFACT_FORMAT = 1
@@ -168,7 +170,12 @@ export type DocBlock =
   | { t: 'pagebreak' }
 export interface DocumentContent { meta: { title: string; date: string; author: string; docNo?: string }; blocks: DocBlock[] }
 export interface DashboardContent { filters?: string[]; tiles: { layout: string; slots: SlotValues; w: number }[] }
-export type ArtifactContent = SlidesContent | DocumentContent | DashboardContent
+/** The types a free-form artifact may be: those of the chat panel's pages (shared ArtifactType). */
+export const PAGE_TYPES = ['html', 'react', 'svg', 'mermaid', 'markdown', 'code'] as const
+export type PageType = (typeof PAGE_TYPES)[number]
+/** A free-form artifact's content: its source as the chat panel's page keeps it, and the language of a `code` page. */
+export interface PageContent { type: PageType; source: string; language?: string }
+export type ArtifactContent = SlidesContent | DocumentContent | DashboardContent | PageContent
 
 const slotsBag = z.record(z.string(), z.unknown())
 const D = LIMITS.document
@@ -205,6 +212,13 @@ export const SHAPE = {
     tiles: z.array(z.object({ layout: z.string().min(1).max(40), slots: slotsBag, w: z.number().int().min(1).max(4) }).strict())
       .min(1, 'at least one tile').max(LIMITS.dashboard.tiles, `at most ${LIMITS.dashboard.tiles} tiles`),
   }).strict(),
+  // free-form (§4.4): the source is the page itself, run only in the viewer's script sandbox; no slot, no layout. The
+  // whole file stays within ARTIFACT_MAX_BYTES (checked after the shape). A NUL never belongs in a page.
+  page: z.object({
+    type: z.enum(PAGE_TYPES),
+    source: z.string().min(1, 'empty').refine((s) => !s.includes('\u0000'), 'a NUL character: remove it'),
+    language: z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9+#._-]+$/, 'a language name such as "python" or "tsx"').optional(),
+  }).strict(),
 } as const
 
 /** The file: `{ format, kind, template, brandKit, title, content }` (§3.1). brandKit: the kit's id and version used to
@@ -220,7 +234,7 @@ export interface ArtifactFile {
 }
 export const ArtifactFileShape = z.object({
   format: z.literal(ARTIFACT_FORMAT),
-  kind: z.enum(['slides', 'document', 'dashboard']),
+  kind: z.enum(['slides', 'document', 'dashboard', 'page']),
   template: z.object({ id: z.string().min(1).max(60), version: z.number().int().min(1) }).strict(),
   brandKit: z.object({ id: z.string().min(1).max(60), version: z.number().int().min(1) }).strict().nullable(),
   title: z.string().min(1).max(120),

@@ -258,8 +258,14 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
-interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[] }
-interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; kind?: 'slides' | 'document' | 'dashboard'; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
+/** `free`: a free-form artifact's version (kind page, PR 13): its source and type, which the viewer runs in the sandbox */
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; free?: MockFree }
+type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'code'; source: string; language: string | null }
+/** the brand kit's base a free-form page gets (server/src/artifacts/page.ts brandVars): colours and the font */
+const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font': '"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif' }
+/** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
+const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
@@ -2840,6 +2846,21 @@ export class MockServer {
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       return
     }
+    if (/^\/tpage\b/.test(prompt)) {
+      // like artifact_doc with template "page" (server/src/artifacts/page.ts): a free-form artifact saved in My files ›
+      // Artifacts as a .tpage file, opened by the viewer in the sandbox frame
+      const title = prompt.replace(/^\/tpage\s*/, '').trim() || '대출 이자 계산기'
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'P1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create page · ${title}` })
+      put(s1)
+      await sleep(80)
+      const docPath = `users/${user.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${user.id}`, `users/${user.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId: user.id, title, path: docPath, createdAt: now(), kind: 'page', versions: [{ version: 1, messageId: assistant.id, askedBy: me, request: `${title} 템플릿 없이 만들어 줘`, restoredFrom: null, createdAt: now(), slides: [], free: { type: 'react', source: MOCK_FREE_PAGE, language: null } }] })
+      put({ ...s1, status: 'ok', endedAt: now() })
+    }
     if (/^\/tdeck\b/.test(prompt)) {
       // like the artifact_doc tool (server/src/artifacts/tool.ts): a deck from a template saved in My files › Artifacts,
       // three slides; a second "/tdeck" in the same chat saves version 2 of it
@@ -4646,22 +4667,41 @@ export class MockServer {
       return { items: keys.map((key) => ({ key, versions: this.artifacts.filter((a) => a.chatId === c.params.id && a.key === key).sort((a, b) => b.version - a.version).map(({ content, ...s }) => ({ ...s, size: content.length })) })) }
     },
     getArtifact: (c) => this.artifacts.find((a) => a.id === c.params.id) ?? fail('not_found', 404),
+    // Drive에 저장 (server/src/artifacts/chat-page.ts): this version of a chat page becomes a free-form artifact, v1; the
+    // same page again answers the one already made
+    saveArtifactToDrive: (c) => {
+      const a = this.artifacts.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      const source = `${a.chatId}/${a.key}`
+      const before = this.artifactDocs.find((d) => d.sourceArtifact === source && d.userId === c.user.id)
+      if (before) return { id: before.id, created: false }
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const title = a.title || a.key
+      const docPath = `users/${me.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: a.chatId, userId: me.id, title, path: docPath, createdAt: now(), kind: 'page', sourceArtifact: source, versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } }] })
+      return { id, created: true }
+    },
     // artifacts from templates (server/src/routes/artifact-docs.ts): the person who made one opens it, nobody else
     getArtifactDoc: (c) => {
       const d = this.mockDoc(c)
       const latest = d.versions.length
       const own = d.userId === c.user.id
-      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+      const page = d.kind === 'page'
+      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
     },
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
       // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
-      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id ? v.request : null, kept: true })) }
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, free: _f, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id ? v.request : null, kept: true })) }
     },
     getArtifactDocPages: (c) => {
       const d = this.mockDoc(c)
       const n = c.query.version ? Number(c.query.version) : d.versions.length
       const v = d.versions[n - 1] ?? fail('not_found', 404)
+      if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
       return { version: n, layout: 'fit' as const, pages: v.slides.map((html, i) => ({ label: `slide ${i + 1}`, html })) }
     },
     restoreArtifactDoc: (c) => {
@@ -4671,7 +4711,7 @@ export class MockServer {
       const old = d.versions[want - 1] ?? fail('not_found', 404)
       if (want === d.versions.length) fail('conflict', 409)
       const me = this.users.find((u) => u.id === c.user.id)
-      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides })
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides, ...(old.free ? { free: old.free } : {}) })
       return { version: d.versions.length, restoredFrom: want }
     },
     // 사본 만들기: the version into the caller's own My files › Artifacts, its own history from v1 (artifacts/http.ts)
@@ -4702,7 +4742,7 @@ export class MockServer {
     listChatArtifactDocs: (c) => {
       if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
       // one card per artifact and answer: the newest version that answer saved (server/src/artifacts/http.ts)
-      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: 'slides' as const, version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
+      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: d.kind ?? 'slides', version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
     },
     // a promo video's state (server/src/promo-video/render.ts): the mock never makes the MP4, so no button
     getPromoVideo: (c) => {
@@ -7486,12 +7526,12 @@ export class MockServer {
       const path = String(body.path)
       const parts = path.split('/')
       for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() }) }
-      const kind = (['slides', 'document', 'dashboard'] as const).find((k) => k === body.kind) ?? 'slides'
+      const kind = (['slides', 'document', 'dashboard', 'page'] as const).find((k) => k === body.kind) ?? 'slides'
       const title = String(body.title ?? parts[parts.length - 1]!.replace(/\.[^.]+$/, ''))
       this.putFile(path, JSON.stringify({ format: 1, kind, title }))
       const me = this.users.find((u) => u.username === String(body.username ?? 'olga')) ?? this.users[0]!
       const n = Math.max(1, Number(body.versions ?? 1))
-      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)) }))
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
       this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}) })
       return Response.json({ id })

@@ -35,7 +35,8 @@ import type { Item, Page } from './engine/display'
 import { extOf } from './engine/pptx'
 import { renderAvailable, renderSlidePngs } from './engine/raster'
 import { kindOfPath, type SlidesContent } from './model'
-import { openDoc, type DocRow } from './store'
+import { rowKind } from './page'
+import { asDocRow, openDoc, type DocRow } from './store'
 
 /** the cache: one folder per artifact (its link id) */
 export const ARTIFACT_THUMBS: ThumbPlace = { dir: 'artifact-thumbs', id: /^[A-Za-z0-9_-]{16,32}$/ }
@@ -52,7 +53,7 @@ const FRAME = '#E7E5E0'
 export function artifactAt(ctx: AppContext, rel: string, st: Pick<fs.Stats, 'ino' | 'dev'>): DocRow | null {
   if (!kindOfPath(rel)) return null
   const ci = ctx.files.fx.caseInsensitive
-  const row = ctx.db.query(`SELECT * FROM artifact_docs WHERE state = 'live' AND ${ci ? 'lower(path) = lower(?)' : 'path = ?'} LIMIT 1`).get(rel) as DocRow | null
+  const row = asDocRow(ctx.db.query(`SELECT * FROM artifact_docs WHERE state = 'live' AND ${ci ? 'lower(path) = lower(?)' : 'path = ?'} LIMIT 1`).get(rel) as DocRow | null)
   if (!row || Number(row.ino) !== Number(st.ino) || Number(row.dev) !== Number(st.dev)) return null
   return row
 }
@@ -68,14 +69,14 @@ export function artifactMarks(ctx: AppContext, entries: readonly { path: string;
   const byPath = new Map(want.map((p) => [key(p), p]))
   for (let i = 0; i < want.length; i += 200) {
     const part = want.slice(i, i + 200)
-    const rows = ctx.db.query(`SELECT d.id, d.path, d.ino, d.dev, d.kind, (SELECT MAX(version) FROM artifact_doc_versions v WHERE v.doc_id = d.id) AS version
-      FROM artifact_docs d WHERE d.state = 'live' AND ${ci ? 'lower(d.path)' : 'd.path'} IN (${part.map(() => (ci ? 'lower(?)' : '?')).join(',')})`).all(...part) as { id: string; path: string; ino: number | null; dev: number | null; kind: DocRow['kind']; version: number | null }[]
+    const rows = ctx.db.query(`SELECT d.id, d.path, d.ino, d.dev, d.kind, d.template_id, (SELECT MAX(version) FROM artifact_doc_versions v WHERE v.doc_id = d.id) AS version
+      FROM artifact_docs d WHERE d.state = 'live' AND ${ci ? 'lower(d.path)' : 'd.path'} IN (${part.map(() => (ci ? 'lower(?)' : '?')).join(',')})`).all(...part) as { id: string; path: string; ino: number | null; dev: number | null; kind: DocRow['kind']; template_id: string; version: number | null }[]
     for (const r of rows) {
       const p = byPath.get(key(r.path))
       if (!p || !r.version) continue
       const st = statOf(p)
       if (!st || Number(st.ino) !== Number(r.ino) || Number(st.dev) !== Number(r.dev)) continue
-      out.set(p, { id: r.id, kind: r.kind, version: r.version })
+      out.set(p, { id: r.id, kind: rowKind(r), version: r.version })
     }
   }
   return out

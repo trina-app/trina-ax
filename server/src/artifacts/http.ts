@@ -23,7 +23,9 @@ import { DECK_FONT_CSS } from '../intro-deck/theme'
 import { componentC } from '../team-files/component'
 import { artifactTemplate } from './catalogue'
 import { pageHtml } from './engine/html'
-import type { SlidesContent } from './model'
+import type { PageContent, SlidesContent } from './model'
+import { brandVars } from './page'
+import { brandState } from '../admin/brand'
 import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
 import { maskPictures } from './validate'
@@ -123,8 +125,23 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
     const out = t.engine.layout(content as SlidesContent)
     return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
   }
+  // a free-form page: its source for the sandbox frame (the web builds the frame's document, as the chat panel does);
+  // through a grant too, since this route is the viewer (raw download through the share stays refused)
+  if (o.file.kind === 'page') {
+    const c = o.file.content as PageContent
+    return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(ctx) } }
+  }
   if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title }) }] }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
+}
+
+/** The saved brand kit's base for a free-form page (page.ts brandVars); none while no kit is saved (the page keeps its
+ * own look, nothing is guessed from the company profile here). */
+function pageBrand(ctx: AppContext): Record<string, string> {
+  try {
+    const st = brandState(ctx.db, () => ({ profileColors: [], companyName: '', teamName: '', teamIcon: false }))
+    return st.saved ? brandVars(st.fields) : {}
+  } catch { return {} }
 }
 
 /** a team path the person can read by the folder rules (a picture of a shared artifact) */

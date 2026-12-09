@@ -72,7 +72,7 @@ export function gridSections<T>(items: readonly T[], kindOf: (item: T) => CardKi
 }
 
 /** An artifact's title on its card: the file name without its artifact extension. */
-export const artifactTitle = (name: string): string => name.replace(/\.(tslides|tdoc|tboard)$/i, '')
+export const artifactTitle = (name: string): string => name.replace(/\.(tslides|tdoc|tboard|tpage)$/i, '')
 
 /**
  * Where the arrow keys move between the cards of the grid's sections, from where each card is on screen (its top and

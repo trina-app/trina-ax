@@ -16,7 +16,7 @@ export function pageForKey(key: string, at: number, count: number): number | nul
   }
 }
 
-export const KIND_LABEL: Record<ArtifactDocKind, MessageKey> = { slides: 'artifactDoc.kind.slides', document: 'artifactDoc.kind.document', dashboard: 'artifactDoc.kind.dashboard' }
+export const KIND_LABEL: Record<ArtifactDocKind, MessageKey> = { slides: 'artifactDoc.kind.slides', document: 'artifactDoc.kind.document', dashboard: 'artifactDoc.kind.dashboard', page: 'artifactDoc.kind.page' }
 
 type Tr = (k: MessageKey, v?: Record<string, string | number>) => string
 /** A history row's line under the version: "김지민 · '표를 차트로'", "박서준 · v2로 되돌림", or just who. */
