@@ -47,9 +47,10 @@ describe('marks', () => {
     expect(projectsMark(['p1', 'p2'], [])).toEqual({ kind: 'count', n: 2 })
   })
 
-  test('활동: the notices that are not conversation rows', () => {
-    expect(activityMark(0)).toBeNull()
-    expect(activityMark(3)).toEqual({ kind: 'count', n: 3 })
+  test('알림: a number for the unread rows that call me (mentions, Trina\'s answers), else a dot for any unread row', () => {
+    expect(activityMark(0, 0)).toBeNull()
+    expect(activityMark(3, 5)).toEqual({ kind: 'count', n: 3 })
+    expect(activityMark(0, 4)).toEqual({ kind: 'dot' })
   })
 })
 

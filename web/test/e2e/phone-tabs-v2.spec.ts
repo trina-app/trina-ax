@@ -337,7 +337,8 @@ test('a stack kept from the old 나 tab (this browser tab, before the update) co
   await page.evaluate((user) => sessionStorage.setItem('mycel.tabStacks.v3', JSON.stringify({ user, stacks: { me: [{ k: 'a', p: '/settings' }, { k: 'b', p: '/activity' }, { k: 'c', p: '/activity?tab=mentions' }] } })), me)
   await tabs(page).getByTestId('tab-activity').click()
   await expect(page).toHaveURL(/\/activity\?tab=mentions$/)
-  await expect(page.getByTestId('activity-tab-mentions')).toHaveAttribute('aria-selected', 'true')
+  // (멘션 is 나를 부른 것 now: docs/decisions/20261209-simple-member-ui-2.md)
+  await expect(page.getByTestId('activity-tab-calls')).toHaveAttribute('aria-selected', 'true')
   await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
   // nothing of 나 was put back, and 활동 twice (one screen whatever its filter) is one entry: the latest
   const trail = await page.evaluate(() => (history.state as { scr?: { trail?: { p: string }[] } } | null)?.scr?.trail?.map((x) => x.p) ?? [])

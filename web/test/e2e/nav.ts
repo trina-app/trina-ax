@@ -290,17 +290,17 @@ export async function openNewConversation(page: Page) {
   await (await showPanel(page, 'chats')).getByTestId('rooms-new-dm').click()
 }
 
-/** Activity's mentions (the one Activity, docs/decisions/20261126-one-activity.md): 활동 and its 멘션 chip (a computer),
- * the 활동 tab and its Mentions tab (a phone). */
+/** 알림's 나를 부른 것 (the mentions of me and Trina's answers; docs/decisions/20261209-simple-member-ui-2.md): 알림 and its
+ * filter (a computer), the 알림 tab and its tab (a phone). */
 export async function openMentions(page: Page) {
   if (isPhone(page)) {
     await openTab(page, 'activity')
     await expect(page).toHaveURL(/\/activity/)
-    await page.getByTestId('activity-tab-mentions').click()
+    await page.getByTestId('activity-tab-calls').click()
     return
   }
   await page.getByTestId('rail-activity').click()
-  await page.getByTestId('activity-chip-mentions').click()
+  await page.getByTestId('activity-chip-calls').click()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -335,7 +335,7 @@ export async function openNotice(page: Page, text: string | RegExp): Promise<Loc
   return page.getByTestId('activity-opened').getByTestId('notification-item')
 }
 
-/** The 활동 count: the rail's 활동 mark; on a phone the 활동 tab's. */
+/** 알림's count (what calls me): the rail's 알림 mark; on a phone the 알림 tab's. */
 export const activityCount = (page: Page) => page.getByTestId(isPhone(page) ? 'tab-activity-unread' : 'rail-activity-mark')
 
 // ---------------------------------------------------------------------------------------------------------------------
