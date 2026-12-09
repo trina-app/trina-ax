@@ -56,15 +56,14 @@ En un ordenador, **Trina** en la barra de la izquierda abre su lista de chats de
 |---|---|
 | **Esperando su respuesta** | Solo aparece mientras un chat espera su respuesta, y lo abre |
 | **Fijado** | Los chats que ha fijado |
-| **Historial de Trina** | Todos sus demás chats, del más reciente al más antiguo. Un chat de un proyecto muestra el nombre del proyecto al final de su fila |
+| **Historial de Trina** | Todos sus demás chats, por fecha, del más reciente al más antiguo. Un chat de un proyecto muestra el nombre del proyecto al final de su fila |
 
 Una pequeña marca indica quién ve un chat: un candado antes del título si es un chat de un proyecto del equipo que solo ve usted, y el
 icono de personas si es un chat compartido. Un chat compartido en el que otras personas escribieron muestra en su lugar sus caras al final de la fila (hasta 3, 2 en
 un teléfono); pase el puntero por encima para ver sus nombres. Esto es igual en su historial, en la página de un proyecto y en la búsqueda.
 
 **Trina** en la barra también abre el chat que espera mientras muestra **?**. Los chats que eliminó están en **Historial eliminado**, en
-el menú **⋯** junto a **Historial de Trina**. El botón de filtro arriba de la lista puede mostrar solo algunos chats, por ejemplo los
-que están respondiendo o esperan su respuesta. Sus proyectos tienen su propio lugar: **Proyectos** en la barra.
+el menú **⋯** junto a **Historial de Trina**. Sus proyectos tienen su propio lugar: **Proyectos** en la barra.
 
 En un teléfono, la pestaña **Trina** se abre en Inicio. **☰** arriba abre su historial: **Buscar**, **Programadas**, **Habilidades
 del equipo**, luego **Historial de Trina** (primero sus chats fijados y después del más reciente al más antiguo, por fecha), y **Establecer su estado** y
@@ -435,7 +434,7 @@ nuevo para los dos, con su propia conversación. El mensaje directo queda como e
 
 Pulse ⌘K (Ctrl+K en Windows) o elija **Buscar** bajo **Preguntar a Trina** para encontrar chats, mensajes de sus conversaciones, proyectos, archivos, habilidades, tareas programadas y conexiones MCP. [Más información sobre la búsqueda y la configuración](settings-and-search.md).
 
-**Archivos que envió.** Escriba "Archivos que envió" en Buscar, o ábralo desde un aviso, para ver los archivos que envió en sus conversaciones, los más grandes primero, con el espacio que ocupan. Eliminar uno elimina el mensaje con el que se envió, para todos en la conversación.
+**Archivos que envió.** Ya no hay una página aparte para ellos. Para quitar un archivo que envió en una conversación, elimine el mensaje con el que lo envió: el archivo se elimina con él, para todos en la conversación (en un canal de departamento o una sala de proyecto, el archivo se queda en su carpeta). La dirección antigua, y el aviso de un administrador que pide limpiar archivos, abren **Drive**.
 
 ## Chats eliminados
 

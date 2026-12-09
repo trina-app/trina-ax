@@ -40,7 +40,7 @@ ditampilkan di halaman atau di gambar.
 - **Admin** (koneksi tim, untuk owner dan admin): pilih logo tim Anda di bagian atas bilah kiri, lalu **Admin**. Lihat
   [Admin](admin.md).
 
-![Menu di bawah foto Anda: nama dan peran Anda, Show me as away, Set your status, Settings, dan Sign out](../../images/settings/account-menu.webp "Menu di bawah foto Anda")
+![Menu di bawah foto Anda: nama dan peran Anda, Set your status, Settings, dan Sign out](../../images/settings/account-menu.webp "Menu di bawah foto Anda")
 
 ![Pengaturan › Konektor untuk anggota Acme: Discover (Jelajahi) mencantumkan Google Drive, Notion, Linear, dan aplikasi lain, masing-masing dengan tombol +, dan "Not listed? Ask an admin to add it." di bawah daftar](../../images/connect/member-connectors.webp "Pengaturan › Konektor")
 
