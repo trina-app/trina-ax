@@ -1,7 +1,7 @@
 # The Claude Code session lists show only sessions started in the CLI in a terminal
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: superseded by [20261209-remove-claude-code-sessions](20261209-remove-claude-code-sessions.md)
 - Supersedes: none (the plan [20261207-0954-continue-claude-session](../AGENTS/plan/20261207-0954-continue-claude-session.md) step "Label sessions that are not from the CLI")
 - Extends: [20261208-claude-session-home](20261208-claude-session-home.md), [20261207-continue-claude-session](20261207-continue-claude-session.md)
 - Branch: fix/local-claude-ui-fixes (plan: [docs/AGENTS/plan/20261208-1115-local-claude-ui-fixes.md](../AGENTS/plan/20261208-1115-local-claude-ui-fixes.md))

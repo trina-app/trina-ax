@@ -37,8 +37,6 @@
 // The owner who ended the welcome steps without files gets one line (docs/DECISIONS.md "M — One meeting note,
 // everyone's own tasks"): "회의록이 생기면 {팀} 폴더에 놓아 주세요". (The member's start from a link's files, "M", went
 // with 할 일 정리: docs/DECISIONS.md "DS3".)
-// The desktop app's recent Claude Code sessions (components/home/ClaudeSessionsHome.tsx) are in 더보기 (pages/More.tsx),
-// not here (docs/decisions/20261209-simple-member-ui.md).
 import clsx from 'clsx'
 import { useRealPath } from '../lib/realPath'
 import { isGuestMe } from '../lib/guests'

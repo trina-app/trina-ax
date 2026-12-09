@@ -1,17 +1,14 @@
 // 더보기's page (/more; components/panels/MorePanel.tsx has the rows and why they are here).
 // - A phone: the photo at the right of each tab's top bar opens it (components/MeButton.tsx), on top of the tab on show
 //   (no tab's, as Settings: lib/tabs.ts isMePath): who I am, 더보기's rows, then Settings and Sign out.
-// - A computer: the rows are the panel beside the rail, so the page is the desktop app's "Claude Code에서 이어하기"
-//   (the recent Claude Code sessions of this computer, which left Home: components/home/ClaudeSessionsHome.tsx), or a
-//   line that says to pick a row.
+// - A computer: the rows are the panel beside the rail, so the page is a line that says to pick a row.
 import { LogOut, Settings } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../i18n'
 import { useLogout } from '../lib/logout'
 import { Avatar } from '../components/Avatar'
-import { ClaudeSessionsHome } from '../components/home/ClaudeSessionsHome'
 import { ListRow } from '../components/list/List'
-import { claudeSessionsHere, MoreList } from '../components/panels/MorePanel'
+import { MoreList } from '../components/panels/MorePanel'
 import { settingsOpenedFrom } from '../components/settings/SettingsDialog'
 import { useMediaQuery } from '../components/ui'
 import { useFreeRoam } from '../store/demo'
@@ -24,7 +21,7 @@ export default function MorePage() {
     return (
       <div className="mx-auto w-full max-w-2xl px-6 pt-10 pb-8" data-testid="more-page">
         <h1 className="sr-only">{t('more.title')}</h1>
-        {claudeSessionsHere() ? <ClaudeSessionsHome always /> : <p className="pt-14 text-center text-sm text-muted" data-testid="more-pick">{t('more.pick')}</p>}
+        <p className="pt-14 text-center text-sm text-muted" data-testid="more-pick">{t('more.pick')}</p>
       </div>
     )
   return <PhoneMore />
