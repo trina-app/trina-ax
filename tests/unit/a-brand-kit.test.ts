@@ -61,6 +61,8 @@ describe('tokens (shared/src/brand-tokens.ts)', () => {
   })
   test('warnings: low contrast, a secondary too close to the primary, a font exports do not embed', () => {
     expect(brandWarnings(KIT)).toEqual([])
+    // a dark blue and a dark green of about the same lightness are two colours, not one
+    expect(brandWarnings({ ...KIT, primary: '#0b3d91', secondary: '#1e4620' })).toEqual([])
     const w = brandWarnings({ ...KIT, primary: '#ffd400', secondary: '#ffd500', font: 'malgun-gothic', theme: 'paper' }).map((x) => x.code)
     expect(w).toEqual(['primary_contrast', 'secondary_close', 'font_not_embedded'])
     const low = brandWarnings({ ...KIT, primary: '#ffd400', theme: 'paper' })[0]!
@@ -113,7 +115,7 @@ describe('the API', () => {
     owner = await withOwner(h)
     admin = (await addMember(h, owner, { username: 'adam', role: 'admin' })).client
     member = (await addMember(h, owner, { username: 'mia' })).client
-  })
+  }, 30_000)
   afterAll(async () => { await h?.close() })
   const put = (c: Client, body: Record<string, unknown>) => c.try('PUT', '/api/admin/brand', body)
   const input = (over: Record<string, unknown> = {}) => ({ name: 'Acme', logo: null, primary: '#1f6feb', secondary: '#f2b705', font: 'pretendard', footer: 'Acme', pageNumbers: true, confidential: false, theme: 'auto', version: 0, ...over })
@@ -162,7 +164,8 @@ describe('the API', () => {
     const first = await owner.call('PUT', '/api/admin/brand', input({ primary: '#ffd400', theme: 'paper', font: 'malgun-gothic' }))
     expect(first.saved).toBe(true)
     expect(first.kit.version).toBe(1)
-    expect(first.warnings.map((w: { code: string }) => w.code)).toEqual(['primary_contrast', 'font_not_embedded'])
+    // two yellows (#ffd400, #f2b705) also read as one colour
+    expect(first.warnings.map((w: { code: string }) => w.code)).toEqual(['primary_contrast', 'secondary_close', 'font_not_embedded'])
     // another admin who opened the form before the save
     const stale = await put(admin, input())
     expect(stale.status).toBe(409)

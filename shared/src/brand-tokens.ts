@@ -146,13 +146,20 @@ export function brandWarnings(k: BrandKitFields): BrandWarning[] {
   if (k.secondary) {
     const r2 = round2(contrast(k.secondary, t.colors.paper))
     if (r2 < 3 && t.look === 'ink') out.push({ code: 'secondary_contrast', ratio: r2, used: t.colors.brand2 })
-    if (contrast(k.secondary, k.primary) < 1.25) out.push({ code: 'secondary_close', ratio: round2(contrast(k.secondary, k.primary)) })
+    if (distance(k.secondary, k.primary) < CLOSE) out.push({ code: 'secondary_close' })
   }
   if (!BRAND_FONT_FACES[k.font].embed) out.push({ code: 'font_not_embedded' })
   if (k.theme === 'brand' && t.look !== 'brand') out.push({ code: 'brand_look_unfit', used: t.look })
   return out
 }
 const round2 = (n: number) => Math.round(n * 100) / 100
+/** Two colours closer than this (RGB distance, 0–441) read as one: a dark blue and a dark green of the same lightness
+ * do not, two near-identical yellows do. */
+const CLOSE = 48
+function distance(a: string, b: string): number {
+  const p = rgb(a), q = rgb(b)
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+}
 
 // ---------------- tokens ----------------
 export interface BrandTokens {

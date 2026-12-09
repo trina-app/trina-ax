@@ -15,8 +15,9 @@ const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: tr
 const rel = (p: string) => path.relative(SRC, p).split(path.sep).join('/')
 const sources = files(SRC).map((p) => ({ file: rel(p), text: fs.readFileSync(p, 'utf8') }))
 
-/** where a fixed size is the point: pictures drawn small (the install steps' phone and browser, aria-hidden) */
-const PICTURES = new Set(['components/settings/InstallPictures.tsx'])
+/** where a fixed size is the point: pictures drawn small (the install steps' phone and browser, Admin › Brand's
+ * slide and page preview; aria-hidden) */
+const PICTURES = new Set(['components/settings/InstallPictures.tsx', 'components/brand/BrandPreview.tsx'])
 /** a per-screen-size switch that stays, with its reason: the chat header's project is a chip on a phone and words
  * beside the title on a computer */
 const SWITCHES = new Set(['components/chat/ChatProject.tsx'])
