@@ -14,7 +14,6 @@
 import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from './api/browser-app'
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
-import type { ClaudeSessionInfo, ClaudeSessionSummary, RecentClaudeSession } from './claude-session'
 
 /** window[DESKTOP_BRIDGE_GLOBAL] inside the desktop app. */
 export const DESKTOP_BRIDGE_GLOBAL = 'mycelDesktop'
@@ -600,18 +599,6 @@ export interface DesktopBridge {
      * mode chosen (null: no answer); the page then saves it as the person's own value. `at`: the pill's box in the page's
      * CSS pixels, so the sheet opens beside it (an older app ignores it and places the sheet like a run card). */
     autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection'; at?: DesktopBox }): Promise<'ask' | 'auto' | null>
-    /** the local Claude Code sessions of the shown chat's linked folder (docs/decisions/20261207-continue-claude-session.md); folder null = the chat has no linked folder */
-    claudeSessions?(): Promise<{ folder: string | null; sessions: ClaudeSessionInfo[] }>
-    /** a deterministic summary of one of those sessions, or null */
-    claudeSummary?(id: string): Promise<ClaudeSessionSummary | null>
-    /** recent Claude Code sessions from any folder on this computer, for the Home list (docs/decisions/20261208-claude-session-home.md) */
-    recentClaudeSessions?(): Promise<RecentClaudeSession[]>
-    /** a summary of a session found by its id alone (the app finds its folder) */
-    claudeSummaryById?(id: string): Promise<ClaudeSessionSummary | null>
-    /** link this chat to the folder of that session (the app takes the folder from the session itself); true when linked */
-    linkClaudeSessionFolder?(chatId: string, id: string): Promise<boolean>
-    /** the folder panel asks the page to open the review of a session of the shown chat's folder */
-    onClaudeSessionOpen?(cb: (id: string) => void): () => void
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

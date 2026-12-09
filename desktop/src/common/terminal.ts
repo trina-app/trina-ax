@@ -198,9 +198,6 @@ export interface FolderPanelView {
   sync?: TermSyncView
   github?: TermGitHubView
   running: RunningView[]
-  /** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md), at most 5, newest first:
-   * the title or first prompt and when it changed; absent while not read yet or with no linked folder */
-  claude?: { id: string; title: string | null; updatedAt: string }[]
   /** opened from the app menu: every chat's programs */
   all: boolean
 }
