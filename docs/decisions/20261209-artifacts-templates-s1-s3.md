@@ -43,8 +43,8 @@
     (`slides[6].slots.table.rows[2][0]`), a chart label, a takeaway, a timeline label, points that run below the
     slide's area, or a status table with no status. `validateArtifact` stops the save on these, as on any layout
     problem.
-  - **Free-roam demo**: `artifact_doc` is on the refused list (`demo/guard.ts`) until the viewer (PR 5) can show a
-    visitor the result. The app map already names no artifacts in a demo.
+  - **Free-roam demo**: `artifact_doc` stays on the refused list (`demo/guard.ts`, put there by #1310) at least until
+    the viewer (PR 5) can show a visitor the result. The app map already names no artifacts in a demo.
 - **Left out:** §4.2's safe auto-fixes (split a list onto a new slide, cut a table into "계속" pages); a font file for
   Noto Serif KR; the visual diff test against a LibreOffice render in CI (the PNGs are made by hand for review here).
 - **Tests:** `tests/unit/artifacts-templates-s1s3.test.ts` covers every layout in Korean and English, with hashes of

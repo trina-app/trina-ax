@@ -21,7 +21,8 @@ import { teamTimeZone } from '../../admin/settings'
 import { roomsOf } from '../../rooms/service'
 import { APP_DATA_NOTE, findRoomFile, isRoomSearch, listRooms, localTime, readRoom, ROOM_EVERYONE_WORDS, roomKindLine, searchRooms, titleOf, type ReadResult } from '../../rooms/reader'
 import { canSee, memberRow, members, messageRow, roomOut, threadable } from '../../rooms/store'
-import { readRoomFileFor } from '../../chat/room-tools'
+import { readRoomFileFor, roomKeep, roomListOff } from '../../chat/room-tools'
+import { isProjectRoom } from '../../rooms/project-room'
 import { roomWidening, sourceKey, type ReadSource } from '../../chat/read-scope'
 import type { McpContent } from '../../turns'
 import type { WriteScope } from './upload'
@@ -110,7 +111,9 @@ export async function roomTool(ctx: AppContext, user: Principal, name: string, a
     const a = RoomsInput.safeParse(args ?? {})
     if (!a.success) return out(invalidInput(a.error, takes(RoomsInput)), true)
     const search = isRoomSearch(a.data)
-    const r = search ? searchRooms(db, userId, tz, a.data) : listRooms(db, userId, tz, a.data.room)
+    // while the team hides its general rooms and DMs (chat/room-tools.ts roomKeep): a project's own rooms only
+    const keep = roomKeep(db, userId)
+    const r = search ? searchRooms(db, userId, tz, a.data, keep) : listRooms(db, userId, tz, a.data.room, keep)
     return out(r.text, !r.ok, seenOf(r))
   }
   if (name === 'room_read') {
@@ -153,6 +156,9 @@ function shownMentions(db: Database, roomId: string, text: string): Set<string> 
   return out
 }
 
+/** room_send while the team hides its general rooms and DMs and the room is not a project's own room */
+export const TEAM_CHAT_HIDDEN_SEND = 'Not sent: this team keeps its chat rooms and direct messages off the screen; only a project\'s own chat room takes messages. The user can share the file or the text with the people instead.'
+
 function send(ctx: AppContext, userId: string, args: unknown, scope: WriteScope, tz: string): RoomToolOut {
   const db = ctx.db, sources = scope.sources
   const a = RoomSendInput.safeParse(args ?? {})
@@ -164,6 +170,8 @@ function send(ctx: AppContext, userId: string, args: unknown, scope: WriteScope,
   const rooms = roomsOf(ctx)
   let room, me
   try { ({ room, me } = rooms.mine(userId, roomId)) } catch { return out('No room with that room_id among the rooms the user is in now. Call rooms to see them.', true) }
+  // the team hides its general rooms and DMs (Admin › Team settings teamChat): only a project's own room takes a message
+  if (roomListOff(db, userId) && !isProjectRoom(db, roomId)) return out(TEAM_CHAT_HIDDEN_SEND, true)
   if (mentionsEveryone(text)) return out('"@everyone" cannot be sent through this connection: the user can send it in the app. Mention people one by one, or leave it out.', true)
   // people to notify: in the room now, never the user, and named in the text as the app writes them ("@<name>")
   const inRoom = new Set(members(db, roomId).map((m) => m.user_id))

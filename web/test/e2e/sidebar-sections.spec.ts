@@ -214,7 +214,7 @@ const projectRoom = (name: string, o: Record<string, unknown> = {}) => room(name
 test('a computer (1440): Projects between Channels and Direct messages, by name; a project room into a section and back out onto the Projects header', async ({ page }) => {
   await start(page, 1440, [room('디자인', { activityAt: ago(1) }), projectRoom('Website 10', { activityAt: ago(2) }), projectRoom('Website 2', { activityAt: ago(3) }), dm('Bob', { activityAt: ago(4) })])
   await page.getByTestId('rail-chats').click()
-  await expect.poll(() => cp(page).locator('[data-testid="chats-panel-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['team', 'project', 'dm'])
+  await expect.poll(() => cp(page).locator('[data-testid="chats-panel-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['project', 'team', 'dm'])
   const projects = panelSection(page, 'project')
   await expect(projects.getByTestId('panel-section-name')).toHaveText(t['rooms.section.project'])
   await expect(names(projects)).toHaveText(['Website 2', 'Website 10'])
@@ -240,7 +240,7 @@ test('a computer (1440): Projects between Channels and Direct messages, by name;
 test('a phone (390): the Conversations tab has Projects too, in the same place', async ({ page }) => {
   await start(page, 390, [room('디자인', { activityAt: ago(1) }), projectRoom('Website', { activityAt: ago(2) }), dm('Bob', { activityAt: ago(3) })])
   await page.goto('/rooms')
-  await expect.poll(() => page.getByTestId('rooms-page').locator('[data-testid="rooms-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['team', 'project', 'dm'])
+  await expect.poll(() => page.getByTestId('rooms-page').locator('[data-testid="rooms-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['project', 'team', 'dm'])
   await expect(phoneSection(page, 'project').getByTestId('rooms-row')).toHaveCount(1)
   await expect(phoneSection(page, 'project')).toContainText(t['rooms.section.project'])
 })

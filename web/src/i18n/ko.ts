@@ -2520,6 +2520,12 @@ export const ko = {
   "settings.chrome.historyDesc": "요청하면 AI가 이 프로필의 방문 기록에서 전에 본 페이지를 찾아요. 처음 한 번은 브라우저가 물어봐요.",
   "settings.chrome.usesBoth": "AI는 이 브라우저들과 이 앱 안 브라우저를 함께 써요. 단계마다 알맞은 걸 골라요. 정하고 싶으면 채팅에서 말하면 돼요(\"업무 Chrome에서\", \"앱 브라우저에서\").",
   "settings.chrome.connectedTitle": "연결된 브라우저",
+  "settings.chrome.onlyCount": "{n}개",
+  "settings.chrome.allowedCount": "{n}개",
+  "settings.chrome.onlyNone": "정한 사이트 없음 · 모두 막혀요",
+  "settings.chrome.connectedDesc": "AI가 새 사이트를 쓸 때 묻는 방식과 방문 기록 찾기를 프로필마다 정해요. 은행·결제 사이트는 늘 묻고, 팀 페이지와 이 컴퓨터 주소는 열지 않아요.",
+  "settings.chrome.everyOnNote": "지금 연결한 프로필과 앞으로 연결할 프로필 모두 묻지 않고 모든 사이트를 써요. 한 프로필만 좁히려면 그 프로필에서 '정한 사이트만'을 고르세요.",
+  "settings.chrome.modeAllEvery": "모든 사이트 허용 (전체 설정)",
   "settings.chrome.linkedByApp": "'{label}' 프로필을 연결했어요.",
   "settings.chrome.storeOpened": "열린 탭에서 'Chrome에 추가'를 누르면 {product}가 바로 연결돼요.",
   "settings.chrome.openFailed": "그 브라우저 프로필을 열지 못했어요.",
@@ -3841,7 +3847,6 @@ export const ko = {
   'system.jobFailed': '작업이 실패했어요.',
 
   // team skills (docs/DECISIONS.md "팀 스킬 관리")
-  'sidebar.skills': '팀 스킬',
   'skills.title': '팀 스킬',
   'skills.issues.title': '아래 스킬 파일은 동작하지 않아요. AI가 스킬로도, 팀 규칙으로도 쓰지 않아요.',
   'skills.issues.header': '--- 사이의 머리말이 깨졌어요. 각 줄을 "이름: 값"으로 쓰고 따옴표를 닫아 주세요.',
@@ -5797,7 +5802,7 @@ export const ko = {
   "marker.open": "열기",
   "marker.chats": "확인할 채팅 {n}개",
   "rooms.newMessage": "새 메시지가 왔어요",
-  "tabs.chats": "대화",
+  "tabs.chats": "대화방",
   "tabs.me": "나",
   "notifications.roomMessages": "다이렉트 메시지·비공개 채널 메시지와 나를 멘션한 메시지",
   "notifications.event.room.dm": "다이렉트 메시지나 비공개 채널에 새 메시지가 왔어요.",
@@ -8653,6 +8658,17 @@ export const ko = {
   "guest.picker.rule": "게스트는 비공개 채널이나 그룹 대화 하나에만 들어갈 수 있어요.",
   "guest.picker.doMember": "여기서는 빼거나, 관리자에게 팀 멤버로 바꿔 달라고 요청해 주세요.",
   "guest.picker.doAdmin": "여기서는 빼거나, 팀 멤버로 바꿔 주세요.",
+  "more.title": "더보기",
+  "more.rooms": "대화방·DM",
+  "more.skills": "스킬",
+  "more.roomsHint": "대화방과 DM은 여기 있어요.",
+  "more.pick": "목록에서 골라 주세요.",
+  "memberWelcome.allSetHintAi": "{ai}는 언제든 여기 있어요.",
+  "chromeGuide.copy": "Chrome에 {product} 설치를 부탁하는 메시지 복사하기",
+  "chromeGuide.copied": "복사했어요. 팀이 메시지를 보는 곳에 붙여 넣어 주세요.",
+  "chromeGuide.copyFailed": "복사하지 못했어요. 다시 해 주세요.",
+  "teamSettings.teamChat": "팀 대화방",
+  "teamSettings.row.teamChatDesc": "대화방과 DM을 메뉴에 보여 줘요. 끄면 더보기에만 있고, 아무것도 지워지지 않아요.",
 } as const
 
 export type MessageKey = keyof typeof ko

@@ -36,7 +36,7 @@ import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams,
 import { isUuid7, type RoomMember, type RoomMessage } from '@mycel/shared/api'
 import { isApiError } from '../lib/api'
 import { lookingAt, onWindowFocus } from '../lib/attention'
-import { isPrivateChannel, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
+import { isPrivateChannel, isProjectRoom, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
 import { roomColumns, roomSqueezed, useElementWidth } from '../lib/roomColumns'
 import { getSidePanel } from '../lib/sidePanel'
 import { panelAlwaysBothPx, useRailPanel } from '../components/rail/railPanel'
@@ -65,6 +65,7 @@ import { ThreadPanel } from '../components/rooms/ThreadPanel'
 import { handOffDone, handOffToThread, roomLeft, SideChatPanel, sideChatComesBack, threadClosedOn, type SideSeed, type SideThread } from '../components/rooms/SideChatPanel'
 import { RoomSideColumn } from '../components/rooms/RoomSideColumn'
 import { RoomFilesPanel } from '../components/rooms/RoomFilesPanel'
+import { useRoomsHidden } from '../lib/teamChat'
 import { RoomAskHint, useRoomAskHint } from '../components/rooms/RoomAskHint'
 import { AiMark } from '../components/rooms/AiFace'
 import { aiName } from '../lib/tabs'
@@ -145,7 +146,12 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // the timeline's own sends (a thread's are in its panel)
   const pending = useMemo(() => allPending.filter((p) => !p.threadRootId), [allPending])
   const roomMembers = useRooms((s) => s.members[roomId]) as RoomMember[] | undefined
+  // the ✦ side chat's entry points (the header's ✦, the one-time hint, "Ask Trina" on a message): not for a guest whose AI
+  // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from 더보기, the side chat
+  // does not start from it; a project's own room is never hidden and keeps it)
   const guestNoAi = useGuestAiOff()
+  const roomsHidden = useRoomsHidden()
+  const noSideChat = guestNoAi || (roomsHidden && !(room && isProjectRoom(room)))
   const members = useMemo(() => (roomMembers ?? []).map((m) => m.user), [roomMembers])
   const memberIds = useMemo(() => (roomMembers ?? []).map((m) => m.user.id), [roomMembers])
   // the header's count line is cut short on a phone: its full text stays on hover (QA TC-6127)
@@ -243,11 +249,11 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   const here = useRef(true)
   useEffect(() => { here.current = true; return () => { here.current = false } }, [])
   useEffect(() => {
-    if (!meId || !room || guestNoAi || askedBack.current) return
+    if (!meId || !room || noSideChat || askedBack.current) return
     askedBack.current = true
     const phone = typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 768px)').matches
     void sideChatComesBack(roomId, meId, phone).then((on) => { if (on && here.current && !useRooms.getState().side[roomId]) setSideOpen(true) })
-  }, [roomId, meId, room, guestNoAi, setSideOpen])
+  }, [roomId, meId, room, noSideChat, setSideOpen])
   // the one-time "✦ Ask Trina about this room" line under the header (components/rooms/RoomAskHint.tsx): gone for good
   // once closed or once ✦ was used
   const askHint = useRoomAskHint()
@@ -700,7 +706,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           </IconButton>
         )}
         {/* ✦: not for a guest whose invite gives them no AI (components/GuestView.tsx useGuestAiOff) */}
-        {room && !guestNoAi && (
+        {room && !noSideChat && (
           <IconButton tip label={t('sideChat.open', { name: aiName(t) })} className={clsx('touch-hit shrink-0', sideOpen && 'bg-hover')} aria-pressed={sideOpen}
             onClick={() => { if (sideOpen) closeSide(); else setSideOpen(true) }} data-testid="room-side-chat-button">
             <AiMark />
@@ -729,7 +735,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           </div>
         )}
       </div>
-      {room && askHint.show && !guestNoAi && <RoomAskHint onAsk={() => setSideOpen(true)} onClose={askHint.seen} />}
+      {room && askHint.show && !noSideChat && <RoomAskHint onAsk={() => setSideOpen(true)} onClose={askHint.seen} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="room-scroller">
         <div ref={content} className="mx-auto max-w-[780px] px-4 pt-2 pb-6">
@@ -750,7 +756,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           {timeline && !timeline.loading && !timeline.error && !messages.length && !pending.length && <p className="py-12 text-center text-sm text-muted">{t(roomEmptyKey(room))}</p>}
           {/* the timeline's pictures: ← → in the image viewer walks through these (the thread panel has its own) */}
           <ImageGroup>
-            <RoomMessages roomId={roomId} messages={messages} pending={pending} meId={meId} members={members} onThread={openThread} onAskTrina={guestNoAi ? undefined : askTrina} highlight={litInRoom} highlightKey={location.key} />
+            <RoomMessages roomId={roomId} messages={messages} pending={pending} meId={meId} members={members} onThread={openThread} onAskTrina={noSideChat ? undefined : askTrina} highlight={litInRoom} highlightKey={location.key} />
           </ImageGroup>
           {detached && timeline?.loading && <Loader2 size={16} className="mx-auto my-2 animate-spin text-faint" aria-label={t('common.loading')} />}
         </div>
@@ -797,7 +803,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     {threadId && (
       <RoomSideColumn label={t('rooms.thread')} testId="room-thread" divider={sheet || columns === 'pair' || columns === 'three' ? undefined : 'thread'} shared={columns === 'three'}
         className={pair ? PAIR_THREAD : sheet ? SHEET : undefined} modal={sheet && !pair} data-sheet={sheet || pair ? '' : undefined} inert={over}>
-        <ThreadPanel frame={false} key={threadId} roomId={roomId} rootId={threadId} roomTitle={room ? title(room) : ''} members={members} meId={meId} onClose={closeThread} onAskTrina={guestNoAi ? undefined : askTrina} focusBox={focusThread} highlight={target} covered={over} />
+        <ThreadPanel frame={false} key={threadId} roomId={roomId} rootId={threadId} roomTitle={room ? title(room) : ''} members={members} meId={meId} onClose={closeThread} onAskTrina={noSideChat ? undefined : askTrina} focusBox={focusThread} highlight={target} covered={over} />
       </RoomSideColumn>
     )}
     {filesOpen && (

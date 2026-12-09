@@ -23,6 +23,13 @@ export const isPrivateChannel = (room: Pick<Room, 'kind' | 'name'>): boolean => 
  * project's, and its files go to the project: no Add people, Remove, Rename, Leave or guest invites in it. */
 export const isProjectRoom = (room: Partial<Pick<Room, 'project' | 'projectRoom'>>): boolean => !!room.projectRoom || !!room.project?.room
 
+/** The rooms a picker offers (the "#" list, Send to room, the share sheet, Settings › Connectors' "Add to a
+ * conversation"): every one, or while the team hides its general rooms and DMs (lib/teamChat.ts) a project's own rooms
+ * only (docs/decisions/20261209-simple-member-ui.md). */
+export function roomsOffered<R extends Partial<Pick<Room, 'project' | 'projectRoom'>>>(rooms: readonly R[], roomsHidden: boolean): R[] {
+  return roomsHidden ? rooms.filter((r) => isProjectRoom(r)) : [...rooms]
+}
+
 /** The room's Files button in its header (docs/decisions/20261121-department-room-files.md): a room whose files go to a
  * team folder (a project's room, by projectRoom even for a member who cannot open the project; a department's team
  * room with a folder I can open) shows it only while it holds files of its own (Room.roomFiles); every other room

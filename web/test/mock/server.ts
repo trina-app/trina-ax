@@ -3293,6 +3293,7 @@ export class MockServer {
       if (c.body.allSites !== undefined) { l!.allSites = c.body.allSites; if (c.body.allSites) l!.onlyListed = false }
       if (c.body.addSite && !l!.sites.includes(c.body.addSite)) l!.sites = [...l!.sites, c.body.addSite].sort()
       if (c.body.removeSite) l!.sites = l!.sites.filter((x) => x !== c.body.removeSite)
+      if (c.body.history !== undefined) l!.history = c.body.history
       return l
     },
     // like server/src/routes/chrome.ts: only the person it is for, while open; another's, answered or expired: 404
@@ -7111,12 +7112,13 @@ export class MockServer {
     }
     if (p === '/__test/reset') this.reset({ setup: !!body.setup, teamLocale: Locale.safeParse(body.teamLocale).data, usersFollowTeam: !!body.usersFollowTeam, mustChange: typeof body.mustChange === 'string' ? body.mustChange : undefined, withAdmin: !!body.withAdmin })
     else if (p === '/__test/chrome') {
-      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?}]}: that person's (else everyone's)
+      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?, history?, available?, notConnected?}]}: that person's (else everyone's)
       // linked browser profiles
       // (appProfile: which profile of which computer, docs/decisions/20261201-device-facts-phase0.md)
-      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; appProfile?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean }[]
+      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; appProfile?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean; history?: boolean; available?: boolean; notConnected?: 'no_app' | 'old_app' | 'unknown' }[]
       for (const u of this.users.filter((x) => body.username === undefined || x.username === body.username)) {
-        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, ...(l.appProfile ? { appProfile: l.appProfile } : {}), createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true })))
+        // history / available / notConnected: as a newer server sends them (left out: as an older one)
+        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, ...(l.appProfile ? { appProfile: l.appProfile } : {}), createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true, ...(l.history !== undefined ? { history: l.history } : {}), ...(l.available !== undefined ? { available: l.available } : {}), ...(l.notConnected ? { notConnected: l.notConnected } : {}) })))
       }
     } else if (p === '/__test/browser-ask') {
       // {username?, id?, kind?, always?, url?, profile?, client?}: an open question for that person (else the first user)
