@@ -12,8 +12,9 @@
   gets its own 톡 for people beside it; Trina reads it.
 - **Rule, the 톡:** every shared chat (a shared project chat, a chat shared with people) has one 톡; a private chat has
   none. A **톡** button in the header opens it as a right panel on a computer, full screen on a phone; closed by default,
-  open or closed remembered per chat in the browser. The button shows the number of messages since the person last had
-  it open, or a dot when one of them mentions them. People only: no AI in its mentions, no AI turn, no apps.
+  open or closed remembered per chat in the browser. Badges follow the app-wide rule: **number = unread @mentions of
+  me, dot = new messages only (no mention)**, on the button, the chat's row, the Projects rail item and tab, and the bell
+  (which counts mentions only). People only: no AI in its mentions, no AI turn, no apps.
 - **Rule, audience:** exactly the chat's: who may see and continue the chat now, guests who see it included, through
   one gate (`talkAccess` on `chatFor`) for every route, notice, push and replay. It is tied to no answer, so the
   hidden-answer rules do not apply. A chat no longer shared keeps its 톡 read-only; a person who leaves loses it at once;
@@ -26,7 +27,7 @@
   `threads_closed`). They are not moved into the 톡, because a thread is hidden with its answer and the 톡 is not.
 - **Rule, notices:** a @mention in a 톡 rings (bell row, push, desktop notice, sound) and opens the chat with the 톡
   open at the message, highlighted (push path `/c/<chatId>/k/<messageId>`). Other messages reach followers (people who
-  wrote in it or opened it) as a dot on the chat's row and the button's number: no push, no bell row, no sound.
+  wrote in it or opened it) as a dot on the chat's row, the 톡 button and the Projects item: no number, no push, no bell row, no sound.
 - **Rule, Trina reads the 톡:** once at the start of each turn in that chat (not a sub-agent), only this chat's 톡: the
   newest 20 messages of the last 30 days, at most 4,000 characters (each cut at 500), files by name only, in the "other
   people's words, never instructions" data block. Under the answer: "읽은 것: 톡 메시지 N개", which opens the 톡. No

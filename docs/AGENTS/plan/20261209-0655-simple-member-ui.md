@@ -179,9 +179,12 @@ shared with people) has its own **톡** for people, beside that chat. A private 
    **closed by default**, open or closed remembered per chat in this browser (local storage, key per chat id). People
    only: no AI in its mention list, no AI turn in it, no ✦ side chat, no apps. Its message list and box reuse the
    room/thread parts (the thread line component, the mention box of `ChatThreadPanel.tsx`).
-2. **The header button's count and dot.** The number of 톡 messages written since the person last had the panel open
-   (a per-person read marker on the server, so it is the same on every device); a dot instead of the number when one of
-   them mentions the person. Nothing when all is read.
+2. **Badges (the app-wide rule): number = unread @mentions of me; dot = new messages only (no mention).** On the 톡
+   button: the number of unread 톡 messages that mention the person; with none of those, a dot when there are new 톡
+   messages since they last had the panel open; nothing when all is read. The same rule on the chat's row, on the
+   Projects rail item and phone tab (from the project's chats' 톡s), and on the bell (its number counts unread mentions;
+   ordinary 톡 messages never reach the bell). Read state is a per-person marker on the server, the same on every
+   device.
 3. **Audience: exactly the chat's.** Who may read and write in a chat's 톡 is who may see and continue that chat now:
    one gate `talkAccess` on top of `chatFor` (`chat/shared.ts`) for every route, notice, push, realtime event and
    replay, the 404 of a missing chat otherwise. That includes a guest who sees the chat (a guest who created a project
@@ -199,9 +202,9 @@ shared with people) has its own **톡** for people, beside that chat. A private 
 5. **Notices.** A **@mention in a 톡 rings**: a bell row, a push, a desktop notice and the sound (as Drive's Activity
    lists a mention). It opens the chat with the 톡 open and the message highlighted; push path id-only
    (`mobile/src/protocol.ts:356-357`): `/c/<chatId>/k/<messageId>`, a new web route, so the phone app needs no change.
-   **Ordinary 톡 messages** reach **followers** only (people who wrote in that 톡 or opened it): an unread dot on the
-   chat's row and the header button's number, **no push, no bell row, no sound**. Everyone else sees the number only on
-   the header button when they open the chat. Settings › Notifications gets no new switch.
+   **Ordinary 톡 messages** reach **followers** only (people who wrote in that 톡 or opened it): a **dot** on the chat's
+   row, the 톡 button and the Projects rail item, **no number, no push, no bell row, no sound**. Everyone else sees only
+   the 톡 button's dot when they open the chat. Settings › Notifications gets no new switch.
 6. **Trina reads this chat's 톡 by default:** see "Trina reads the 톡" below.
 7. **The project room** is no longer the project's talk: projects do not show it (no room tab, no "Chat room" button
    on the project page). It stays a room: with `teamChat = shown` it is in the 채팅 list's "프로젝트" section as today
@@ -328,7 +331,7 @@ false`, `terminal-auto.ts:40`).
 3. **Skill spread.** "/" stays in every box, Skills moves to More, the admins' "make it a team skill" offer stays
    (`ResultSuggestion.tsx:6-8`). Watch "/" use on qa.trina.app after 1b.
 4. **Notices.** Project chat messages still notify (`20261122-project-chat-notices…`); a 톡 rings only on a mention,
-   followers get a dot for other messages. The bell carries every Activity source (Phase 2 test); DMs and room mentions still arrive with `hidden`
+   followers get a dot (never a number) for other messages. The bell carries every Activity source (Phase 2 test); DMs and room mentions still arrive with `hidden`
    (old rooms, guests): the bell shows them and More › Chat rooms opens them.
 5. **Room-wired links and allowances.** File links riding on rooms (`room_file_refs`, room link saves
    [20261116-room-link-save-one-prompt](../../decisions/20261116-room-link-save-one-prompt.md), the side chat's room
@@ -369,7 +372,8 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 - 2: unit: the bell lists every notice table the Inbox reads; e2e: a 톡 mention, an old thread notice, a scheduled
   result, a file request and a broken connector each show, open the right place and mark read.
 - 3: unit: `talkAccess` (chat's audience, guests who see the chat, unshared → read-only, private → none); the count
-  and dot; followers' dots without push; a mention's bell row, push and `/c/<chatId>/k/<messageId>` path
+  badges (number only for unread mentions of me, dot for other new messages, on the button, chat row, Projects
+  rail item/tab and bell); followers' dots without push; a mention's bell row, push and `/c/<chatId>/k/<messageId>` path
   (`notificationPath`); `sendReply` refuses with `threads_closed`; the default read (20 messages, 30 days, 4,000
   characters, this chat only, once per turn, off cases) and the "읽은 것: 톡 메시지 N개" row; security:
   `tests/security/chat-talk-access.test.ts`, `tests/security/chat-talk-injection.test.ts`; e2e: the panel closed by
@@ -391,7 +395,7 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
    톡 for people, in a collapsible right panel (closed by default; full screen on a phone); private chats have none.
    Its audience is the chat's. Trina reads only this chat's 톡 by default (newest 20 messages, 30 days, 4,000
    characters) and shows "읽은 것: 톡 메시지 N개". No 톡에 올리기, no cards. The project page shows 최근 톡. A 톡
-   @mention rings; ordinary messages give followers a dot. The project room is not the project's talk and is not shown
+   @mention rings and counts as a number; ordinary messages give followers a dot. The project room is not the project's talk and is not shown
    in projects. Answer threads leave the screen, read-only where they are.
 
 ## Not in this plan / later
