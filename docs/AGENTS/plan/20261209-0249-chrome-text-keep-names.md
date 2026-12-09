@@ -5,8 +5,9 @@
 - Status: done
 - Where: chrome-extension/src/i18n.ts (the pages' one text lookup), panel.ts (the starter it sends). Why: only text the
   extension's own pages draw changes (docs/REPOSITORY-RULES.md)
-- Version impact: none for the extension number: 0.14.0 (dev) is not tagged yet, so this ships in it (no
-  `chrome:bump`); app none
+- Version impact: extension patch, 0.14.0 -> 0.14.1 (a fix). The ask was no bump because 0.14.0 is not tagged, but
+  `chrome:check` (check:prepush, CI) fails any PR whose zip fingerprint differs from the base's at a version not
+  above the base's, tagged or not; 0.14.0 was never tagged, so the bump removed its protocol file. App none
 
 ## Goal
 
