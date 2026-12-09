@@ -962,7 +962,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           {branchNote && <p className="pb-2 text-sm text-muted" role="status" data-testid="branch-files-note">{t('chat.branchNotice')}</p>}
           {/* one suggestion under the newest answer: the welcome invite on the first result, else schedule or PPT */}
           {/* (not for a guest: no team skills, schedules or welcome invite are theirs, and the server refuses it) */}
-          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} onSend={(text) => void onSend(text, [], APP).catch(fail)} />}
+          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} />}
           <Composer
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button

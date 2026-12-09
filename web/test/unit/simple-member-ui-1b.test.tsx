@@ -1,0 +1,136 @@
+// Phase 1b of docs/decisions/20261209-simple-member-ui.md (plan docs/AGENTS/plan/20261209-1742-simple-member-ui-1b.md):
+// the "자동" tag in a box without the AI picker (components/chat/AutoModePill.tsx `tag`), ⌘K without the MCP type
+// (SearchDialog.tsx searchTypes), Connectors' first cards (pages/Connectors.tsx firstDiscover) and who gets "Invite a
+// guest" outside Admin (lib/guests.ts mayInviteGuests). Settings' groups: browser-settings.test.tsx.
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import type { Me } from '@mycel/shared/api'
+import { translate, useLocaleStore } from '../../src/i18n'
+import { AutoModePill } from '../../src/components/chat/AutoModePill'
+import { searchTypes, SEARCH_TYPES } from '../../src/components/SearchDialog'
+import { firstDiscover } from '../../src/pages/Connectors'
+import { mayInviteGuests } from '../../src/lib/guests'
+import { useSession } from '../../src/store/session'
+import { useUi } from '../../src/store/ui'
+import { installDom, mount, removeDom } from './dom-host'
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const meOf = (o: { role?: string; teamAuto?: boolean; auto?: boolean } = {}) => ({
+  user: { id: 'mia', username: 'mia', name: '미아', role: o.role ?? 'member', locale: 'ko', prefs: {}, autoMode: o.auto ?? false, autoModeSet: true },
+  groups: [], team: { name: 'Acme', defaultLocale: 'ko', ...(o.teamAuto === false ? {} : { autoMode: 'allowed' }) }, server: {}, session: { id: 's1' },
+}) as unknown as Me
+let me = meOf()
+let puts: unknown[] = []
+const realFetch = globalThis.fetch
+const localeBefore = useLocaleStore.getState().locale
+const sessionBefore = useSession.getState().status
+const refreshBefore = useSession.getState().refreshMe
+beforeAll(() => {
+  // the account read again after a change: this file's me (the test sets it), not a full /api/me
+  useSession.setState({ refreshMe: async () => {} })
+  installDom()
+  useLocaleStore.setState({ locale: 'ko' })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0]
+    const key = `${init?.method ?? 'GET'} ${path}`
+    if (key === 'PUT /api/ai-allowances/auto-mode') {
+      const body = JSON.parse(String(init?.body)) as { on: boolean }
+      puts.push(body)
+      me = meOf({ auto: body.on })
+      return json(200, { available: true, on: body.on, team: 'allowed', recent: [] })
+    }
+    if (key === 'GET /api/me') return json(200, me)
+    return json(404, { error: { code: 'not_found', message: key } })
+  }) as unknown as typeof fetch
+})
+afterEach(() => {
+  puts = []
+  useUi.setState({ toasts: [] })
+})
+afterAll(() => {
+  globalThis.fetch = realFetch
+  removeDom()
+  useLocaleStore.setState({ locale: localeBefore })
+  useSession.setState({ status: sessionBefore, refreshMe: refreshBefore })
+})
+const signIn = (m: Me) => { me = m; useSession.setState({ status: { kind: 'signed-in', me: m } } as never) }
+
+describe('the 자동 tag (a box without the AI picker)', () => {
+  test('Auto off: no tag at all (no Ask/Auto pill in the row)', async () => {
+    signIn(meOf({ auto: false }))
+    const m = await mount(<AutoModePill tag />)
+    try {
+      expect(m.find('auto-mode-tag')).toBeNull()
+      expect(m.find('auto-mode-pill')).toBeNull()
+    } finally { await m.unmount() }
+  })
+
+  test('Auto on: a small 자동 tag; a tap turns Auto off (the same switch), the tag goes and a toast says where it comes back', async () => {
+    signIn(meOf({ auto: true }))
+    const m = await mount(<AutoModePill tag />)
+    try {
+      const tag = m.get('auto-mode-tag')
+      expect(tag.textContent).toBe(translate('ko', 'autoMode.pill.auto'))
+      expect(tag.getAttribute('aria-pressed')).toBe('true')
+      await m.click('auto-mode-tag')
+      await m.until(() => puts.length === 1, 'the switch saved')
+      expect(puts).toEqual([{ on: false, via: 'pill' }])
+      // the account read again says Auto is off: the tag goes
+      signIn(meOf({ auto: false }))
+      await m.until(() => !m.find('auto-mode-tag'), 'the tag gone')
+      const toast = useUi.getState().toasts.at(-1)
+      expect(toast?.text).toBe(translate('ko', 'autoMode.tag.offToast', { allowances: translate('ko', 'settings.allowances') }))
+      expect(toast?.text).toContain('고급')
+    } finally { await m.unmount() }
+  })
+
+  test('the team does not let this person use Auto: nothing, even with an old value on', async () => {
+    signIn(meOf({ teamAuto: false, auto: true }))
+    const m = await mount(<AutoModePill tag />)
+    try { expect(m.find('auto-mode-tag')).toBeNull() } finally { await m.unmount() }
+  })
+
+  test('the picker\'s footer keeps the full pill (묻기 / 자동)', async () => {
+    signIn(meOf({ auto: false }))
+    const m = await mount(<AutoModePill />)
+    try { expect(m.get('auto-mode-pill').textContent).toBe(translate('ko', 'autoMode.pill.ask')) } finally { await m.unmount() }
+  })
+
+  test('the toast\'s words in every language', () => {
+    for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
+      const text = translate(l, 'autoMode.tag.offToast', { allowances: 'X' })
+      expect(text).toContain(translate(l, 'settings.group.advanced'))
+      expect(text).toContain(translate(l, 'settings.title'))
+    }
+  })
+})
+
+describe('⌘K types', () => {
+  test('no MCP and no 예약 작업 type for anyone; 전체 still first', () => {
+    const member = searchTypes({ guest: false, guestHasProject: false, guestAiOff: false })
+    expect(member).not.toContain('mcp')
+    expect(member).not.toContain('scheduled')
+    expect(member[0]).toBe('all')
+    expect(member).toEqual(SEARCH_TYPES.filter((x) => x !== 'mcp' && x !== 'scheduled'))
+    expect(searchTypes({ guest: true, guestHasProject: true, guestAiOff: false })).toEqual(['all', 'rooms', 'chats', 'projects', 'files'])
+  })
+})
+
+describe('Connectors: Google first, the rest behind More services', () => {
+  test('without a search: Google\'s cards and what the team recommends; every other service waits behind the button', () => {
+    const cards = ['google-drive', 'gmail', 'notion', 'linear', 'calendar', 'figma'].map((id) => ({ id }))
+    expect(firstDiscover(cards, undefined).map((c) => c.id)).toEqual(['google-drive', 'gmail', 'calendar'])
+    expect(firstDiscover(cards, ['notion']).map((c) => c.id)).toEqual(['google-drive', 'gmail', 'notion', 'calendar'])
+    for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) expect(translate(l, 'connectors.moreServices', { count: 3 })).toContain('3')
+  })
+})
+
+describe('guest invites outside Admin', () => {
+  test('the owner and admins only (members ask an admin: Admin › Guests); never a guest, never a free-roam demo', () => {
+    expect(mayInviteGuests(meOf({ role: 'owner' }))).toBe(true)
+    expect(mayInviteGuests(meOf({ role: 'admin' }))).toBe(true)
+    expect(mayInviteGuests(meOf({ role: 'member' }))).toBe(false)
+    expect(mayInviteGuests(meOf({ role: 'guest' }))).toBe(false)
+    expect(mayInviteGuests(meOf({ role: 'owner' }), true)).toBe(false)
+    expect(mayInviteGuests(null)).toBe(false)
+  })
+})

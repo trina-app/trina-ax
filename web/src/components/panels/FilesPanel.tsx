@@ -3,8 +3,9 @@
 // 내 파일 (my own folder, where 파일 opens: docs/decisions/20261125-upload-destination.md), 최근 파일
 // (pages/RecentFiles.tsx), Shared with me (pages/SharedFiles.tsx: files people shared with me; always shown to
 // a member, also while empty), 팀 폴더 (the team folder's top folders I can see, in the order the Files screen
-// shows them: 전사 공유, 부서, then the others; 팀 스킬 is 트리나's page, not a place here), 프로젝트 폴더 (the projects I can
-// see, by name), then 휴지통. The owner's setup row is on top while it shows. The row of the
+// shows them: 전사 공유, 부서, then the others; 팀 스킬 is 트리나's page, not a place here; then the projects I can see, by
+// name, each with the project mark: they are inside 팀 폴더, no section of their own since
+// docs/decisions/20261209-simple-member-ui.md, Phase 1b), then 휴지통. The owner's setup row is on top while it shows. The row of the
 // place on screen is marked: the deepest place the open folder is in.
 // The same places are the root of a phone's 파일 tab (PhoneFilesHome below; docs/DECISIONS.md
 // "Phone tabs: 트리나 · 대화 · 파일 · 나"): its bar says 파일, with 🔍 for files; a place opens on its own screen.
@@ -145,14 +146,14 @@ function FilesPlaces({ phone = false }: { phone?: boolean }) {
         {row({ key: VIEW_KEY.recent, to: '/files?view=recent', label: t('filesPanel.recent'), icon: Clock, testId: 'files-panel-recent' })}
         {row({ key: VIEW_KEY.shared, to: '/files?view=shared', label: t('filesPanel.shared'), icon: Users, testId: 'files-panel-shared' })}
       </ul>
-      {top !== null && (
+      {(top !== null || projectRows.length > 0) && (
         // the label opens the team folder's top (files kept loose there, every top folder); a phone has no hover to show
         // it, so there it is a whole-width row with a ›, and the places are the computer's, no extra row
         <PanelSection
           id="files-panel-team"
           foldKey="files:team"
           label={t('filesPanel.team')}
-          count={team.length}
+          count={team.length + projectRows.length}
           labelTestId="files-panel-label"
           link={
             <Link to={phone ? TEAM_ROOT_ON_PHONE : '/files'} className={clsx('rounded hover:text-ink', phone ? 'flex min-h-11 w-full items-center gap-0.5' : 'hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center')} data-testid="files-panel-root">
@@ -161,12 +162,7 @@ function FilesPlaces({ phone = false }: { phone?: boolean }) {
             </Link>
           }
         >
-          <ul>{team.map(row)}</ul>
-        </PanelSection>
-      )}
-      {projectRows.length > 0 && (
-        <PanelSection id="files-panel-projects" foldKey="files:projects" label={t('filesPanel.projects')} count={projectRows.length} labelTestId="files-panel-label">
-          <ul>{projectRows.map(row)}</ul>
+          <ul>{team.map(row)}{projectRows.map(row)}</ul>
         </PanelSection>
       )}
       <ul className="mt-3 border-t border-line pt-2">

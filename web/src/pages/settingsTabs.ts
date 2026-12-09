@@ -1,18 +1,17 @@
-// The sections of the personal Settings dialog (components/settings/SettingsDialog.tsx, pages/Settings.tsx), in named
-// groups the dialog's list shows: Account (you and this device: profile, security, the in-app browser, your own usage,
-// what the AI remembers about you, a ZIP of your own chats (export), what you allowed it in advance (트리나에게 허용한 것: room folders for new files,
-// components/settings/AiAllowances.tsx); the whole team's usage is Admin › Usage) · Connections (Connectors: the AI
-// using other services with your accounts, pages/Connectors.tsx, for everyone, its pages under it at
-// /settings/connectors/<id>; AI providers: your own AI accounts, while the team lets members add their own or one is still
-// there; AI apps: outside AI apps such as Claude using this server) · App (notices, the apps to install, about).
-// The same groups as Admin's menu, which has no AI group either. Every section is just for you (Admin is the team's).
+// The sections of the personal Settings dialog (components/settings/SettingsDialog.tsx, pages/Settings.tsx), in two
+// groups (docs/decisions/20261209-simple-member-ui.md, Phase 1b): the main list (profile, security, notices, Connectors:
+// the AI using other services with your accounts, pages/Connectors.tsx, its pages under it at /settings/connectors/<id>;
+// AI providers: your own AI accounts, while the team lets members add their own or one is still there; what the AI
+// remembers about you, your own usage, the apps to install, about) and a folded **고급** (advanced) group: a ZIP of your
+// own chats (export), what you allowed the AI in advance (트리나에게 허용한 것, components/settings/AiAllowances.tsx, with
+// the Auto switch), the browser, AI apps (outside AI apps such as Claude using this server: Trina AX MCP) and "Dev
+// environment sites" (the sites the person allowed for her own dev-environment commands, and her Full internet switch;
+// there while the dev environment on srt is on for her). Every section is just for you (Admin is the team's).
 // "Browser" is there inside a desktop app that offers it (the AI has the browser only there, server/src/chat/turn.ts);
 // on the web and phones only while the person's own "Allow all websites" for the AI's web reads is on, so it can be
 // turned off again (Me.user.webAllowAll, while the team allows it: Me.team.webAllowAll). Old addresses: /settings/integrations
 // and /connectors (Connectors), /settings/drive (Connectors › Google Drive), /settings/credentials (AI providers,
-// /settings/providers), SettingsDialog.tsx and App.tsx. "Dev
-// environment sites" (the sites the person allowed for her own dev-environment commands, and her Full internet switch)
-// is there while the dev environment on srt is on for her.
+// /settings/providers), SettingsDialog.tsx and App.tsx.
 import { Bell, Bot, Brain, Cable, Download, FileArchive, Gauge, Globe, Info, KeyRound, Laptop, Network, ShieldCheck, User } from 'lucide-react'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
@@ -29,27 +28,28 @@ export interface SettingsTab {
   keywords?: string[]
 }
 
-export const SETTINGS_GROUPS = ['account', 'connections', 'app'] as const
+/** `main`: the list itself, no heading; `advanced`: the folded 고급 group at its end */
+export const SETTINGS_GROUPS = ['main', 'advanced'] as const
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 
 const TABS: SettingsTab[] = [
-  { id: 'profile', label: 'settings.profile', find: 'settings.find.profile', icon: User, group: 'account' },
-  { id: 'security', label: 'settings.security', find: 'settings.find.security', icon: Laptop, group: 'account' },
-  { id: 'browser', label: 'settings.browser', find: 'settings.find.browser', icon: Globe, group: 'account' },
-  { id: 'usage', label: 'settings.usage', find: 'settings.find.usage', icon: Gauge, group: 'account' },
-  { id: 'memory', label: 'settings.memory', find: 'settings.find.memory', icon: Brain, group: 'account' },
-  // a ZIP of the person's own AI chats (components/settings/MyExport.tsx; QA AP-038)
-  { id: 'export', label: 'settings.export', find: 'settings.find.export', icon: FileArchive, group: 'account' },
-  // named after the AI where the product is (트리나에게 허용한 것), else "AI에게 허용한 것"
-  { id: 'allowances', label: PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi', find: 'settings.find.allowances', icon: ShieldCheck, group: 'account' },
+  { id: 'profile', label: 'settings.profile', find: 'settings.find.profile', icon: User, group: 'main' },
+  { id: 'security', label: 'settings.security', find: 'settings.find.security', icon: Laptop, group: 'main' },
+  { id: 'notifications', label: 'notifications.title', find: 'settings.find.notifications', icon: Bell, group: 'main' },
   // the person's own connections (Google Drive, Gmail, Slack, MCP services): everyone's, with its pages under it
-  { id: 'connectors', label: 'integrations.title', find: 'settings.find.services', icon: Cable, group: 'connections', keywords: ['Google', 'Drive', 'Gmail', 'Slack', 'Notion', 'MCP'] },
-  { id: 'providers', label: 'settings.providers', find: 'settings.find.credentials', icon: KeyRound, group: 'connections', keywords: ['Claude', 'Codex', 'ChatGPT', 'AI'] },
-  { id: 'ai-apps', label: 'aiApps.title', find: 'settings.find.connectors', icon: Bot, group: 'connections', keywords: ['MCP', 'Claude', 'Claude Code'] },
-  { id: 'dev-env-sites', label: 'settings.devEnvSites', find: 'settings.find.devEnvSites', icon: Network, group: 'connections' },
-  { id: 'notifications', label: 'notifications.title', find: 'settings.find.notifications', icon: Bell, group: 'app' },
-  { id: 'apps', label: 'settings.apps', find: 'settings.find.apps', icon: Download, group: 'app' },
-  { id: 'about', label: 'settings.about', find: 'settings.find.about', icon: Info, group: 'app' },
+  { id: 'connectors', label: 'integrations.title', find: 'settings.find.services', icon: Cable, group: 'main', keywords: ['Google', 'Drive', 'Gmail', 'Slack', 'Notion', 'MCP'] },
+  { id: 'providers', label: 'settings.providers', find: 'settings.find.credentials', icon: KeyRound, group: 'main', keywords: ['Claude', 'Codex', 'ChatGPT', 'AI'] },
+  { id: 'memory', label: 'settings.memory', find: 'settings.find.memory', icon: Brain, group: 'main' },
+  { id: 'usage', label: 'settings.usage', find: 'settings.find.usage', icon: Gauge, group: 'main' },
+  { id: 'apps', label: 'settings.apps', find: 'settings.find.apps', icon: Download, group: 'main' },
+  { id: 'about', label: 'settings.about', find: 'settings.find.about', icon: Info, group: 'main' },
+  // 고급: a ZIP of the person's own AI chats (components/settings/MyExport.tsx; QA AP-038)
+  { id: 'export', label: 'settings.export', find: 'settings.find.export', icon: FileArchive, group: 'advanced' },
+  // named after the AI where the product is (트리나에게 허용한 것), else "AI에게 허용한 것"
+  { id: 'allowances', label: PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi', find: 'settings.find.allowances', icon: ShieldCheck, group: 'advanced' },
+  { id: 'browser', label: 'settings.browser', find: 'settings.find.browser', icon: Globe, group: 'advanced' },
+  { id: 'ai-apps', label: 'aiApps.title', find: 'settings.find.connectors', icon: Bot, group: 'advanced', keywords: ['MCP', 'Claude', 'Claude Code'] },
+  { id: 'dev-env-sites', label: 'settings.devEnvSites', find: 'settings.find.devEnvSites', icon: Network, group: 'advanced' },
 ]
 
 /** The tabs to show: "browser" when browserTabShown says so, none of a free-roam demo's hidden ones (lib/freeRoam.ts:

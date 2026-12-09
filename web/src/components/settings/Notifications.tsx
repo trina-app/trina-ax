@@ -373,8 +373,9 @@ export function noticeLink(item: InboxNotification): { to: string; testId: strin
   if (item.link === 'skills') return { to: skillsLink(item), testId: 'notification-skills-link' }
   // the disk filling: the storage card (a phone's System › Storage; a computer lands on the card)
   if (item.link === 'admin_storage') return { to: '/admin/system/storage', testId: 'notification-storage-link' }
-  // asked to tidy my files in conversations: Files you sent
-  if (item.link === 'sent_files') return { to: '/sent-files', testId: 'notification-sent-files-link' }
+  // asked to tidy my files in conversations: Drive (Files you sent left the screen in Phase 1b,
+  // docs/decisions/20261209-simple-member-ui.md)
+  if (item.link === 'sent_files') return { to: '/files', testId: 'notification-sent-files-link' }
   return null
 }
 

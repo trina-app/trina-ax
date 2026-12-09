@@ -31,12 +31,10 @@ test('the account menu opens above the profile line (beside the rail\'s photo), 
   // the rail's photo: the menu to its right
   expect(m.x).toBeGreaterThanOrEqual(b.x + b.width - 1)
   await expect(page.getByTestId('account-who')).toHaveText(/\S/)
-  // first, as in Slack: set yourself away (docs/DECISIONS.md "접속 상태")
-  // then my status message (docs/DECISIONS.md "상태 메시지"): "Set your status" while I have none; Usage is in Settings
-  // and Deleted history in the 트리나 list
-  await expect(menu.getByRole('menuitem')).toHaveText([t['presence.setAway'], t['status.set'], t['sidebar.settings'], t['auth.logout']])
-  await expect(menu.getByRole('menuitem', { name: t['presence.setAway'] })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
+  // first my status message (docs/DECISIONS.md "상태 메시지"): "Set your status" while I have none (no Away since
+  // docs/decisions/20261209-simple-member-ui.md); Usage is in Settings and Deleted history in the 트리나 list
+  await expect(menu.getByRole('menuitem')).toHaveText([t['status.set'], t['sidebar.settings'], t['auth.logout']])
+  await expect(page.getByTestId('account-away')).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: t['status.set'] })).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(menu.getByRole('menuitem', { name: t['sidebar.settings'] })).toBeFocused()

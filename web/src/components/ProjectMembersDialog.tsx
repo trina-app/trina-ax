@@ -45,7 +45,7 @@ import { freshDraft, useWideningDraft, type WideningDraft } from '../store/widen
 import { hasPeopleList, PeopleList, useProjectPeople } from './ProjectPeople'
 import { GuestInviteDialog, InviteGuestRow, OnePlaceNote, onePlaceOf, useGuestsElsewhere } from './GuestInvite'
 import { GuestLinks } from './GuestLinks'
-import { isGuestMe } from '../lib/guests'
+import { isGuestMe, mayInviteGuests } from '../lib/guests'
 import { isGuestNow } from './GuestTag'
 import { hasProjectRoom } from './rooms/ProjectRoomButton'
 import { AccessSummary, ParticipantPicker, participantKey, ruleKey, sameParticipants, useAccessCount, useParticipantOptions, widenLines, type ParticipantOption, type RuleRef } from './ProjectParticipants'
@@ -158,8 +158,9 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
   const [removing, setRemoving] = useState<RuleRef[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // "Invite a guest" (components/GuestInvite.tsx): for whoever changes the members (its creator, the owner, an admin);
-  // the dialog takes this one's place
+  // "Invite a guest" (components/GuestInvite.tsx): for the owner and admins among those who change the members
+  // (lib/guests.ts mayInviteGuests; a member creator invites guests through Admin since Phase 1b); the dialog takes this
+  // one's place
   const [guestInvite, setGuestInvite] = useState(false)
   const freeRoam = useFreeRoam()
   // a guest added here is in another place already (409 guest_one_place): said in the dialog, with Make team member
@@ -329,8 +330,7 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
         {manages && !access && !loadError && <Skeleton lines={4} />}
         {access && editable && (
           <div className="space-y-2">
-            {/* a free-roam demo: no guest invites (server/src/demo/guard.ts refuses them) */}
-            {!isGuestMe(me) && !freeRoam && (
+            {mayInviteGuests(me, freeRoam) && (
               <ul className="-mx-2 max-sm:-mx-1" data-testid="project-guest">
                 <InviteGuestRow place="project" onOpen={() => setGuestInvite(true)} />
               </ul>

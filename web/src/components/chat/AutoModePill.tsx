@@ -7,9 +7,13 @@
 // 자동 for the AI's commands too, chosen on the app's card (the page can never turn the computer's 자동 on); the mode chosen
 // there is saved as the person's value. The app itself asks each person once (the one-time question, just before the first
 // run card) while they have not chosen (Me.user.autoModeSet); the page never asks for it.
+// `tag` (docs/decisions/20261209-simple-member-ui.md): a box without the AI picker shows no Ask/Auto pill, only a small
+// "자동" tag while Auto is on, so Auto is never on unseen; the tag is the same switch (a tap turns Auto off, and a toast says
+// where it is turned on again: Settings › 고급 › 트리나에게 허용한 것). With the picker the pill is in the picker's footer.
 import clsx from 'clsx'
 import { Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import { desktop } from '../../lib/desktop'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
@@ -36,7 +40,7 @@ export function pillBox(el: Element | null): { at: { x: number; y: number; width
 
 /** `shared`: a shared or project chat, where the AI's commands never run in Auto (server chat/terminal-auto.ts
  * AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기 there, with why (Mac QA 12-06) */
-export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: boolean }) {
+export function AutoModePill({ hidden, shared, tag }: { hidden?: boolean; shared?: boolean; tag?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
@@ -76,6 +80,8 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
   // the desktop app: its commands never run in Auto in a shared or project chat, whatever the mode
   const sharedOff = !!sheet && !!shared
   const on = sharedOff ? false : sheet && appAuto !== null ? appAuto : saved
+  // the tag: only while Auto is on here
+  if (tag && !on) return null
   const change = async () => {
     if (busy) return
     if (sharedOff) { toast({ level: 'info', text: t('autoMode.pill.sharedOff') }); return }
@@ -108,6 +114,8 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
     try {
       await api.call(API.setAutoMode, { body: { on: !on, via: 'pill' } })
       await useSession.getState().refreshMe()
+      // the tag goes with Auto: say where it comes back
+      if (tag && on) toast({ level: 'info', text: t('autoMode.tag.offToast', { allowances: t(PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi') }) })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally { setBusy(false) }
@@ -121,11 +129,13 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
       aria-label={sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
       title={sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
       disabled={busy}
-      className={clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition',
-        on ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink', busy && 'opacity-60')}
-      data-testid="auto-mode-pill"
+      className={clsx(tag
+        ? 'touch-hit inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-accent/10 px-1.5 text-xs font-medium text-accent transition hover:bg-accent/15'
+        : clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition',
+          on ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink'), busy && 'opacity-60')}
+      data-testid={tag ? 'auto-mode-tag' : 'auto-mode-pill'}
     >
-      <Zap size={13} aria-hidden />
+      <Zap size={tag ? 12 : 13} aria-hidden />
       <span>{on ? t('autoMode.pill.auto') : t('autoMode.pill.ask')}</span>
     </button>
   )
