@@ -9,7 +9,7 @@ import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LocalExtFrame, LocalSiteSettings, protocolsMeet, type LocalClient, type LocalProfile } from '../../../shared/src/chrome-local'
+import { CHROME_LOCAL_FILE_CHUNK_B64, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, CHROME_UPLOAD_MAX_BYTES, LOCAL_RUN_PREFIX, LocalExtFrame, LocalSiteSettings, protocolsMeet, type LocalClient, type LocalProfile } from '../../../shared/src/chrome-local'
 import { findMark, listProfiles } from '../../../desktop/src/common/chrome-profiles'
 import { ConnectAll } from './connect-all'
 import { FrameReader, frame, LineReader } from './native-io'
@@ -31,18 +31,48 @@ const NAME_MAX = 80
 /** what one session may have waiting at once */
 const CALLS_PER_SESSION = 64
 
-interface Session { id: string; name: string | null; since: number; sock: net.Socket; calls: Set<string>; runs: Set<string>; histories: Set<string> }
+interface Session { id: string; name: string | null; since: number; sock: net.Socket; calls: Set<string>; runs: Set<string>; histories: Set<string>; files: Set<string> }
+
+const TICKET = /^[A-Za-z0-9_-]{43}$/
+/** the file tickets one session may have on their way at once (a call has up to 20 files) */
+const FILES_PER_SESSION = 40
+
+/** The file tickets a file_upload call names that the calling session did not send (pieces of its own, not yet taken
+ * by a call). Pure: tests/unit/chrome-local-upload.test.ts. */
+export function foreignTickets(call: unknown, s: object, files: Map<string, unknown> | undefined): string[] {
+  return ticketsOf(call).filter((t) => files?.get(t) !== s)
+}
+/** the tickets a file_upload call names */
+function ticketsOf(call: unknown): string[] {
+  const c = call as { tool?: unknown; args?: { files?: unknown } } | undefined
+  if (c?.tool !== 'file_upload' || !Array.isArray(c.args?.files)) return []
+  return c.args.files.map((f) => String((f as { ticket?: unknown } | null)?.ticket ?? ''))
+}
+export const FOREIGN_TICKET_TEXT = 'This file_upload names files this session did not send to the browser; nothing was attached. Call file_upload again with the paths.'
 
 /** A session's frame as it may reach the extension (null: dropped). Pure: tests/unit/chrome-local-host.test.ts. */
-export function admitFromSession(m: unknown, s: Pick<Session, 'calls' | 'runs' | 'histories'>, owners: { calls: Map<string, unknown>; histories?: Map<string, unknown> }): Record<string, unknown> | null {
+export function admitFromSession(m: unknown, s: Pick<Session, 'calls' | 'runs' | 'histories'> & { files?: Set<string> }, owners: { calls: Map<string, unknown>; histories?: Map<string, unknown>; files?: Map<string, unknown> }): Record<string, unknown> | null {
   if (!m || typeof m !== 'object') return null
   const o = m as Record<string, unknown>
   switch (o.type) {
+    case 'local.file': {
+      // a piece of a file the session's AI app read for its next file_upload (docs/decisions/20261209-chrome-local-file-upload.md):
+      // only the shape the extension takes, and a ticket no other session uses
+      const { ticket, size, offset, data } = o
+      if (typeof ticket !== 'string' || !TICKET.test(ticket) || typeof data !== 'string' || data.length > CHROME_LOCAL_FILE_CHUNK_B64) return null
+      if (!Number.isInteger(size) || !Number.isInteger(offset) || (size as number) < 0 || (size as number) > CHROME_UPLOAD_MAX_BYTES || (offset as number) < 0 || (offset as number) > (size as number)) return null
+      const owner = owners.files?.get(ticket)
+      if (owner !== undefined && owner !== s) return null
+      if (owner === undefined && (s.files?.size ?? 0) >= FILES_PER_SESSION) return null
+      return { type: 'local.file', ticket, size, offset, data }
+    }
     case 'browser.call': {
       const c = o.call as Record<string, unknown> | undefined
       const run = c?.run as Record<string, unknown> | undefined
       if (!c || typeof c.callId !== 'string' || !CALL_ID.test(c.callId) || owners.calls.has(c.callId) || s.calls.size >= CALLS_PER_SESSION) return null
       if (!run || typeof run.id !== 'string' || !run.id.startsWith(LOCAL_RUN_PREFIX) || run.id.length > 100) return null
+      // file_upload: only files this session sent (docs/decisions/20261209-chrome-local-file-upload.md)
+      if (foreignTickets(c, s, owners.files).length) return null
       // never a site list, "all sites" or the side panel's flags: the extension decides sites itself
       const { sites: _s, office: _o, anySite: _a, ...call } = c
       return { type: 'browser.call', call: { ...call, run: { id: run.id, title: String(run.title ?? '').slice(0, 80) } } }
@@ -122,12 +152,16 @@ export function runHost(d: HostDeps): void {
   const sessions = new Map<string, Session>()
   const callOwner = new Map<string, Session>()
   const historyOwner = new Map<string, Session>()
+  /** which session a file ticket is (its pieces and the call naming it come from that one only) */
+  const fileOwner = new Map<string, Session>()
   let profile: LocalProfile | null = null
   /** the person's own name for this profile (the extension's hello, then local.label) */
   let label = ''
   /** its person turned it off there: the extension only lets the AI apps know (no call goes through) */
   let off = false
   let extVersion = ''
+  /** the protocol the extension said it speaks (its hello) */
+  let extProtocol = 0
   /** the ready frame: the AI apps' state, this profile's skip, the all-profiles hint */
   const readyExtra = () => { const id = installId(d.paths); return { ...appsState(), ...(profile && readSkip(d.paths).includes(profile.key) ? { skipped: true } : {}), ...(allProfilesOn(d.paths) ? { allProfiles: true } : {}), ...(id ? { installId: id } : {}) } }
   let server: net.Server | null = null
@@ -268,6 +302,7 @@ export function runHost(d: HostDeps): void {
       return
     }
     extVersion = String(o.version ?? '').slice(0, 40)
+    extProtocol = theirs.protocol
     if (typeof o.label === 'string') label = o.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60)
     off = o.off === true
     if (!server) await listen()
@@ -370,9 +405,10 @@ export function runHost(d: HostDeps): void {
   }
 
   function accept(sock: net.Socket) {
-    const s: Session = { id: randomHex(6), name: null, since: Date.now(), sock, calls: new Set(), runs: new Set(), histories: new Set() }
+    const s: Session = { id: randomHex(6), name: null, since: Date.now(), sock, calls: new Set(), runs: new Set(), histories: new Set(), files: new Set() }
     sessions.set(s.id, s)
-    sock.write(`${JSON.stringify({ type: 'hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL, version: VERSION, extVersion, profile })}\n`)
+    // extProtocol: what the extension said it speaks (the MCP offers file_upload of local files only when it can take them)
+    sock.write(`${JSON.stringify({ type: 'hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL, version: VERSION, extVersion, extProtocol, profile })}\n`)
     const reader = new LineReader((m) => fromSession(s, m), () => sock.destroy(), 8 * 1024 * 1024)
     sock.on('data', (c) => reader.push(c))
     sock.on('error', () => {})
@@ -382,6 +418,9 @@ export function runHost(d: HostDeps): void {
       for (const id of s.calls) { toExt({ type: 'browser.cancel', callId: id }); callOwner.delete(id) }
       for (const r of s.runs) toExt({ type: 'run.end', runId: r, close: true })
       for (const h of s.histories) historyOwner.delete(h)
+      for (const t of s.files) fileOwner.delete(t)
+      // files it sent that no call took: the extension forgets them now, not at their expiry
+      if (s.files.size && !off) toExt({ type: 'local.fileDrop', tickets: [...s.files].slice(0, 100) })
       if (s.name) tellClients()
     })
   }
@@ -402,8 +441,16 @@ export function runHost(d: HostDeps): void {
       if (f.success && f.data.type === 'local.offer') toExt({ type: 'local.offer', from: f.data.from, settings: f.data.settings })
       return
     }
-    const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner })
+    // a file_upload naming files of another session (or none sent): answered at once, never left waiting
+    if (o?.type === 'browser.call' && foreignTickets(o.call, s, fileOwner).length) {
+      const callId = String((o.call as { callId?: unknown } | undefined)?.callId ?? '')
+      if (CALL_ID.test(callId)) sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId, ok: false, content: [{ type: 'text', text: FOREIGN_TICKET_TEXT }], error: 'not this session\'s files' } })}\n`)
+      return
+    }
+    const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner, files: fileOwner })
     if (!out) return
+    // a file_upload that passes: its tickets are the call's now (the extension takes each once)
+    if (out.type === 'browser.call') for (const t of ticketsOf(out.call)) { fileOwner.delete(t); s.files.delete(t) }
     // turned off by its person: nothing reaches this profile; the app is told why
     if (off) {
       if (out.type === 'browser.call') sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId: (out.call as { callId: string }).callId, ok: false, content: [{ type: 'text', text: OFF_TEXT }], error: 'turned off' } })}\n`)
@@ -424,6 +471,12 @@ export function runHost(d: HostDeps): void {
       s.runs.add(call.run.id)
     }
     if (out.type === 'history.search') { historyOwner.set(String(out.id), s); s.histories.add(String(out.id)) }
+    if (out.type === 'local.file') {
+      const t = String(out.ticket)
+      // kept as this session's until the call naming it passes (above)
+      fileOwner.set(t, s)
+      s.files.add(t)
+    }
     toExt(out)
   }
 
