@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 08:24
 - Branch: `fix/chrome-upload-cors`
-- Status: in progress
+- Status: done
 - Where: server/src/http (CORS for the extension). Why: a server answer the extension needs (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (a bug fix on the server; no new endpoint, no extension change)
 
@@ -41,8 +41,12 @@ own checks (link token, the person's single-use ticket, 404 for every failure).
 
 ## Tests
 
-`bun run typecheck`, `bun run check:prepush`, `tests/unit/chrome-link.test.ts`, `tests/unit/chrome-panel.test.ts`.
+`bun run typecheck`, `bun run check:prepush`, `tests/unit/chrome-link.test.ts`, `tests/unit/chrome-panel.test.ts`,
+`tests/e2e/chrome-extension.test.ts` (the real extension in Chromium, no host permission for the team).
 
 ## Result
 
-(filled in at the end)
+Built as planned. `chromeExtensionCors` answers the upload ticket path for the extension's own ids with a bearer only.
+The audit found no other gap (health, redeem, panel session and panel endpoints were answered; the WebSockets need no
+CORS). A new e2e case attaches a team file through the real extension with no host permission; without the fix it
+fails with the owner's exact error. PR: see the pull request of branch `fix/chrome-upload-cors`.
