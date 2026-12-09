@@ -6,7 +6,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
-import { openSearch, openTrinaRow, phoneHome, phoneTrinaHome, showChats } from './nav'
+import { openSearch, openTrinaRow, phoneHome, showChats } from './nav'
 import { ROOM_ID, routeRoom } from './rooms-mock'
 
 const SORA = { id: 'sora', name: '김소라' }
@@ -153,37 +153,6 @@ export function overlayBackCases() {
     }
     await back(page)
     await expect(page).not.toHaveURL(roomUrl)
-  })
-
-  // the 트리나 tab's filter: a sheet, its row's choices a second sheet
-  test('the 트리나 tab\'s filter: its row\'s choices (a second sheet) close with one Back, then the filter; a choice leaves no entry', async ({ page }) => {
-    await reset(page)
-    await signIn(page)
-    // the filter is in the history drawer (☰), itself an overlay with its own entry
-    await showChats(page)
-    const list = phoneTrinaHome(page)
-    await expect.poll(() => depth(page)).toBe(1)
-    const filter = list.getByTestId('recents-filter')
-    for (const close of ['back', 'choice'] as const) {
-      await filter.click()
-      await expect.poll(() => depth(page)).toBe(2)
-      await page.getByRole('menu').getByRole('menuitem').first().click()
-      const choices = page.getByRole('menuitemradio')
-      await expect(choices.first()).toBeVisible()
-      await expect.poll(() => depth(page)).toBe(2)
-      if (close === 'back') await back(page)
-      else await choices.first().click()
-      await expect(page.getByRole('menu')).toHaveCount(0)
-      // the drawer stays, with its one entry
-      await expect(list).toBeVisible()
-      await expect.poll(() => depth(page)).toBe(1)
-    }
-    // one more Back closes the drawer: Home, no overlay left
-    await back(page)
-    await expect(list).toHaveCount(0)
-    await settled(page)
-    await expect(page).toHaveURL(/\/$/)
-    expect(await depth(page)).toBe(0)
   })
 
   test('search\'s type picker: one Back closes the picker and search stays; a choice leaves no entry', async ({ page }) => {

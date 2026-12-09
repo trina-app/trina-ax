@@ -64,6 +64,11 @@ async function openConnectors(page: Page) {
   await expect(page).toHaveURL(/\/settings\/connectors$/)
   await expect(page.getByTestId('connector-discover')).toBeVisible()
 }
+/** Every listed service in sight: they wait behind "More services" (Phase 1b of docs/decisions/20261209-simple-member-ui.md) */
+async function moreServices(page: Page) {
+  await page.getByTestId('connector-show-all').tap()
+  await expect(page.locator('[data-testid="connector-card"][data-id="notion"]')).toBeVisible()
+}
 
 /** Every button and link on the page at least 44 px tall (and wide) on a phone */
 async function targets(root: Locator) {
@@ -90,6 +95,7 @@ export function connectorsCases() {
     })
 
     test('the line, the search and Add custom connector scroll away with the list; one scrolling page', async ({ page }) => {
+      await moreServices(page)
       // Settings' column scrolls the section
       const scroller = page.getByTestId('settings-content')
       const header = page.getByTestId('connectors-header')
@@ -131,6 +137,7 @@ export function connectorsCases() {
     })
 
     test('a + and "Add custom connector" show one line "connect on a computer" and Done, no form', async ({ page }) => {
+      await moreServices(page)
       const add = page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-add')
       const b = await box(add)
       expect(b.height).toBeGreaterThanOrEqual(44)

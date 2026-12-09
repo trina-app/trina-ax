@@ -83,7 +83,7 @@ describe('the places it names still exist', () => {
     has('web/src/components/menus/entityMenu.tsx', 'rooms.menu.notify')
     has('web/src/components/rooms/RoomMenu.tsx', 'roomApps.menuList')
     has('web/src/components/menus/entityMenu.tsx', 'chat.rename')
-    has('web/src/components/menus/entityMenu.tsx', 'sidebarSections.moveTo')
+    has('web/src/components/settings/SettingsDialog.tsx', 'settings.group.advanced')
     has('web/src/components/chat/Messages.tsx', 'chat.regenerate')
     has('web/src/components/chat/Messages.tsx', 'chat.edit')
     has('web/src/pages/admin/Members.tsx', 'handover.menu')
@@ -98,7 +98,6 @@ describe('the places it names still exist', () => {
     for (const k of ['chat.pin', 'chat.rename']) has('web/src/components/menus/entityMenu.tsx', k)
     has('web/src/components/rooms/RoomMenu.tsx', 'rooms.info.addPeople')
     has('web/src/components/nav/AccountMenu.tsx', 'status.set')
-    has('web/src/components/nav/AccountMenu.tsx', 'presence.setAway')
     for (const k of ['members.inviteToTeam', 'members.inviteMore', 'teamLink.title', 'members.resetLinkButton', 'members.reset']) has('web/src/pages/admin/Members.tsx', k)
     has('web/src/pages/admin/Integrations.tsx', 'integrations.requests.add')
     has('web/src/components/rail/Rail.tsx', 'inbox.title')
@@ -206,6 +205,15 @@ describe('who gets which map', () => {
     expect(appMapSection({ ...base, pickModel: true }, 'en')).toContain(`${profile}; own AI and model for new chats)`)
     expect(appMapSection({ ...base, view: 'shared' }, 'en')).toContain(`${profile}; own AI and model, if allowed)`)
   })
+  test('Phase 1b: no Away, no history sections; 고급 holds AI apps and the allowances', () => {
+    for (const view of ['staff', 'member', 'shared'] as const) {
+      const s = appMapSection({ ...base, view }, 'en')
+      expect(s).not.toContain('Show me as away')
+      expect(s).not.toContain('Move to section')
+      expect(s).toContain(`${DICTS.en['settings.title']} › ${DICTS.en['settings.group.advanced']} › `)
+      expect(s).toContain(`folded ${DICTS.en['settings.group.advanced']}: ${appLabel('aiApps.title', 'en')}`)
+    }
+  })
   test('the person\'s language: an English answer gets the English labels', () => {
     const en = appMapSection(base, 'en')
     expect(en).toContain(`Settings: ${DICTS.en['settings.profile']}`)
@@ -218,7 +226,7 @@ describe('the places people asked about (scenario catalog 2026-11-17)', () => {
     for (const view of ['staff', 'member', 'shared'] as const) {
       const s = appMapSection({ ...base, view }, 'ko')
       const want = [
-        `${DICTS.ko['settings.security']} (${DICTS.ko['auth.changePassword']}; ${DICTS.ko['settings.devices']}`, DICTS.ko['status.set'], DICTS.ko['presence.setAway'],
+        `${DICTS.ko['settings.security']} (${DICTS.ko['auth.changePassword']}; ${DICTS.ko['settings.devices']}`, DICTS.ko['status.set'],
         DICTS.ko['chat.rename'], DICTS.ko['rooms.info.addPeople'], DICTS.ko['rooms.react'], `${DICTS.ko['inbox.title']}.`, DICTS.ko['chat.pin'],
         DICTS.ko['integrations.title'], `${DICTS.ko['projects.title']} › ${DICTS.ko['projects.new']}`,
       ]

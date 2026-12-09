@@ -15,6 +15,10 @@ export type GuestPlaceOutView = GuestPlaceView & { out?: GuestPlaceOut }
 
 /** The signed-in person is a guest (Me.user.role). */
 export const isGuestMe = (me: Me | null | undefined): boolean => me?.user.role === 'guest'
+/** Who gets "Invite a guest" in a group chat's people list and a project's members: the owner and admins (guest invites
+ * moved to Admin for members, docs/decisions/20261209-simple-member-ui.md, Phase 1b; Admin › Guests as before). Never a
+ * free-roam demo (server/src/demo/guard.ts refuses them). */
+export const mayInviteGuests = (me: Me | null | undefined, freeRoam = false): boolean => !freeRoam && (me?.user.role === 'owner' || me?.user.role === 'admin')
 
 /** A person of the directory (GET /api/people) is a guest. */
 export const personIsGuest = (p: Pick<Person, 'guest'> | null | undefined): boolean => p?.guest === true

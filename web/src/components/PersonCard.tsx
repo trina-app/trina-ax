@@ -27,10 +27,10 @@ import { useMe } from '../store/session'
 import { useStatusOf } from '../store/statusMessages'
 import { toast } from '../store/ui'
 import { GuestTag } from './GuestTag'
-import { PresenceFace, PresenceText } from './Presence'
 import { MenuButton } from './rooms/MenuButton'
 import { useStatusWords } from './StatusMessage'
 import { Button } from './ui'
+import { Avatar } from './Avatar'
 
 /** Where the person shows: a photo, a name over a message, a name in a sentence (an @mention), or a list's row (the
  * whole row opens the card: the row's <li> must be `relative`). */
@@ -138,14 +138,13 @@ export function PersonCard({ person, close, onGo }: { person: Person; close: () 
   }
   return (
     <div className="flex flex-col gap-3 p-2 md:w-72 max-md:px-3 max-md:pt-2 max-md:pb-1" data-testid="person-card" data-person={person.id}>
-      <div className="flex items-center gap-3 [--presence-bg:var(--c-surface)]">
-        <PresenceFace user={person} size={56} />
+      <div className="flex items-center gap-3">
+        <Avatar user={person} size={56} />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-1.5 text-base">
             <span className="line-clamp-2 min-w-0 font-semibold break-words text-ink" data-testid="person-card-name">{person.name}</span>
             {personIsGuest(person) && <GuestTag />}
             {self && <span className="shrink-0 text-meta text-faint">{t('rooms.you')}</span>}
-            <PresenceText userId={person.id} offline />
           </p>
           {person.title && <p className="line-clamp-2 text-sm break-words text-muted" data-testid="person-card-title">{person.title}</p>}
           {status && <p className="truncate text-sm text-muted" data-testid="person-card-status">{status.text ? `${status.emoji} ${words(status)}` : words(status) === status.emoji ? status.emoji : `${status.emoji} ${words(status)}`}</p>}
