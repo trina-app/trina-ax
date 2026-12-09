@@ -116,13 +116,13 @@ describe('a Local Claude Code chat where it cannot run', () => {
 })
 
 describe('what the desktop app says', () => {
-  type Chip = { name: string | null; dot: boolean; running: number; canLink: boolean }
+  type Chip = { name: string | null; dot: boolean; running: number; canLink: boolean; linked?: boolean; chat?: string }
   let chipCb: ((c: Chip) => void) | null = null
   const install = (o: { chip: Chip; linked?: (id: string) => boolean }) => {
     g[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, terminalChat: { version: 1, chip: async () => o.chip, onChip: (cb: (c: Chip) => void) => { chipCb = cb; return () => { chipCb = null } }, ...(o.linked ? { projectLinked: async (id: string) => o.linked!(id) } : {}) } }
   }
   function Probe({ projectId }: { projectId: string | null }) {
-    const chat = useChatFolderLinked(true)
+    const chat = useChatFolderLinked(true, 'c1')
     const project = useProjectFolderLinked(projectId, true)
     const [, bump] = useState(0)
     return <p data-testid="probe" onClick={() => bump((n) => n + 1)}>{`${chat}:${project}`}</p>
@@ -135,6 +135,18 @@ describe('what the desktop app says', () => {
       expect(box.get('probe').textContent).toBe('false:true')
       await act(async () => { chipCb?.({ name: 'app', dot: false, running: 0, canLink: true }) })
       expect(box.get('probe').textContent).toBe('true:true')
+    } finally { await box.unmount() }
+  })
+  test('another chat\'s chip, or a folder that is gone: not a coding chat (review of #1286)', async () => {
+    install({ chip: { name: 'app', dot: false, running: 0, canLink: true, linked: true, chat: 'c0' } })
+    const box = await mount(<Probe projectId={null} />)
+    try {
+      await act(async () => {})
+      expect(box.get('probe').textContent).toBe('false:false')
+      await act(async () => { chipCb?.({ name: 'app', dot: true, running: 0, canLink: true, linked: false, chat: 'c1' }) })
+      expect(box.get('probe').textContent).toBe('false:false')
+      await act(async () => { chipCb?.({ name: 'app', dot: false, running: 0, canLink: true, linked: true, chat: 'c1' }) })
+      expect(box.get('probe').textContent).toBe('true:false')
     } finally { await box.unmount() }
   })
   test('an older app without projectLinked, or no desktop app: no', async () => {

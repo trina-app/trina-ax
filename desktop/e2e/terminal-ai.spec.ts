@@ -67,7 +67,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
     expect(await cardShown(app)).toBe(false)
     // the chip: no folder yet, but this chat can link one
-    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toEqual({ name: null, dot: false, running: 0, canLink: true, auto: false })
+    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toMatchObject({ name: null, dot: false, running: 0, canLink: true, auto: false, linked: false })
     await page.evaluate(() => { (window as any).chips = []; (window as any).mycelDesktop.terminalChat.onChip((c: unknown) => (window as any).chips.push(c)) })
 
     // read: no question, no folder needed
@@ -146,7 +146,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     expect(out.text).not.toMatch(/setopt|set \+H|\u001b/)
     expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.output('no-such-call'))).toBe(null)
     // the chip: the folder's name (never its path) and one program running; onChip heard it
-    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toEqual({ name: basename(folder), dot: false, running: 1, canLink: true, auto: false })
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toMatchObject({ name: basename(folder), dot: false, running: 1, canLink: true, auto: false, linked: true })
     await expect.poll(() => page.evaluate(() => (window as any).chips.some((c: { running: number }) => c.running === 1))).toBe(true)
 
     // another chat sees none of this chat's runs

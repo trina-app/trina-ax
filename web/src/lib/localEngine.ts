@@ -2,7 +2,7 @@
 // what a turn that could not run says. The server decides every turn (chat/dev-agent.ts devAgentOff); the page only
 // leaves it out where it cannot run, and puts the desktop app's reason into words with what to do.
 import { useEffect, useState } from 'react'
-import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
+import { TERMINAL_BRIDGE_VERSION_DEV_AGENT, type DesktopFolderChip } from '@mycel/shared'
 import type { ApiErrorBody, Chat, Effort, EngineId } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { desktop } from './desktop'
@@ -55,16 +55,20 @@ export function localEngineErrorKey(error: ApiErrorBody | null | undefined): Mes
 export const LOCAL: EngineId = 'local-claude'
 
 /** whether this computer's desktop app names a folder linked to the shown chat (its folder chip); false elsewhere */
-export function useChatFolderLinked(on: boolean): boolean {
+export function useChatFolderLinked(on: boolean, chatId: string): boolean {
   const [linked, setLinked] = useState(false)
   useEffect(() => {
     const bridge = on ? desktop()?.terminalChat : undefined
-    if (!bridge) { setLinked(false); return }
+    setLinked(false)
+    if (!bridge) return
     let live = true
-    void bridge.chip().then((c) => live && setLinked(!!c?.name), () => {})
-    const off = bridge.onChip((c) => setLinked(!!c?.name))
+    // only this chat's chip (the app may still send the last chat's for a moment) and a folder that is there; an older
+    // app's chip names neither: its name (review of #1286)
+    const of = (c: DesktopFolderChip | null | undefined) => !!c && (c.chat === undefined || c.chat === chatId) && (c.linked ?? !!c.name)
+    void bridge.chip().then((c) => live && setLinked(of(c)), () => {})
+    const off = bridge.onChip((c) => setLinked(of(c)))
     return () => { live = false; off() }
-  }, [on])
+  }, [on, chatId])
   return linked
 }
 

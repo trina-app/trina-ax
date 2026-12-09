@@ -296,6 +296,11 @@ export interface DesktopFolderChip {
   /** the app's folder panel is open (docked on the right of the page: docs/decisions/20261208-folder-side-panel.md); the
    * chip shows it pressed. Absent: closed, or an older app */
   open?: boolean
+  /** a folder is chosen for the chat and is there (not missing): a coding chat (docs/decisions/20261209-coding-chat-local-claude.md).
+   * Absent: an older app */
+  linked?: boolean
+  /** the chat this chip is for (the page checks it is the chat on screen). Absent: an older app */
+  chat?: string
 }
 
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form

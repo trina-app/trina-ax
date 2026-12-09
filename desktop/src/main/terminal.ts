@@ -1363,6 +1363,8 @@ export class TerminalHost {
       canLink: !!this.project,
       auto,
       ...(this.panelOpen ? { open: true } : {}),
+      linked: !!f.chosen && !!f.path && !f.missing,
+      chat: this.chat,
     }
   }
 

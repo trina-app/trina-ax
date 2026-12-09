@@ -253,7 +253,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // a coding chat (docs/decisions/20261209-coding-chat-local-claude.md): Local Claude Code runs here, is on for me and a
   // folder is linked on this computer. Its only Claude is Local Claude Code; a chat still on the server's Claude Code
   // shows it and becomes it on the next send (onSend)
-  const folderLinked = useChatFolderLinked(localHere && localEngines.length > 0)
+  const folderLinked = useChatFolderLinked(localHere && localEngines.length > 0, chatId)
   const coding = localHere && localEngines.includes(LOCAL) && folderLinked
   const engines = useMemo(() => chatEngines({ pickable, local: localEngines, localHere, coding }), [localHere, pickable, localEngines, coding])
   const chatChoice: EngineChoice = { engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }
@@ -580,7 +580,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
     // a coding chat still on the server's Claude Code: Local Claude Code from this message on (the model kept when it
     // has it, else its default; the level stays)
-    if (coding && chat && shownChoice.engine !== chat.engine) await onEngine(shownChoice)
+    // The switch refused or not sent (offline): nothing goes, the text and files stay in the box (the composer keeps
+    // them when this throws), so the server's Claude never answers a message shown as Local Claude Code (review of #1286)
+    if (coding && chat && shownChoice.engine !== chat.engine) {
+      const r = await onEngine(shownChoice)
+      if (r && !r.ok) throw r.error
+    }
     stick.current = true
     setBranchNote(false)
     const author = { id: me.user.id, name: me.user.name }
@@ -689,7 +694,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     type Pick = { engine: EngineId; model: string | null; effort: Effort | null; updatedAt: string }
     // the depth stays the chat's own when only the model changes (EngineChoice.effort undefined)
     const effort = e.effort !== undefined ? e.effort : chat.effort ?? null
-    await changeChat<Pick>({
+    return changeChat<Pick>({
       chat,
       field: 'engine',
       from: { engine: chat.engine, model: chat.model, effort: chat.effort ?? null, updatedAt: chat.updatedAt },
