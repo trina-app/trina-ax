@@ -4862,6 +4862,8 @@ export const ja: Record<MessageKey, string> = {
   'teamIcon.problem.too_large': "4096 × 4096ピクセル以下の画像を使ってください。",
   'audit.act.team_icon.set': "チームのロゴを変更",
   'audit.act.team_icon.remove': "チームのロゴを削除",
+  'audit.act.brand.update': "ブランドを変更",
+  'audit.act.brand.logo': "ブランドのロゴを変更",
   'audit.act.profile.update': "プロフィールを変更",
   'audit.act.profile.avatar_set': "プロフィール写真を変更",
   'audit.act.profile.avatar_remove': "プロフィール写真を削除",

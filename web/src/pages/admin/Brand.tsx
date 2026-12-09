@@ -18,7 +18,8 @@ import { api, API, errorText } from '../../lib/api'
 import { checkIconFile } from '../../lib/team-icon'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { toast } from '../../store/ui'
-import { Badge, Button, inputCls, Switch } from '../../components/ui'
+import { Badge, Button, inputCls, Switch, useMediaQuery } from '../../components/ui'
+import { PhonePickSheet, useDevicePick } from '../../components/DevicePick'
 import { AdminPageHeader, Card, Loadable, SettingRow, useLoad } from './common'
 import { BrandPreview } from '../../components/brand/BrandPreview'
 
@@ -105,6 +106,10 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
       setBusy(null)
     }
   }
+  // a phone: the upload button opens our sheet's device rows (components/DevicePick.tsx), never iOS's raw menu
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  const device = useDevicePick({ onFiles: (f) => { if (f[0]) void upload(f[0]) }, accept: BRAND_LOGO_TYPES.join(','), camera: false, testIds: 'brand-logo', off: busy !== null })
+  const [sheet, setSheet] = useState(0)
   const logoUrl = draft.logo === 'team-icon' && logos.teamIcon ? `/api/brand/logo?source=team-icon&v=${logos.teamIcon}`
     : draft.logo === 'upload' && logos.upload ? `/api/brand/logo?source=upload&v=${logos.upload}` : null
 
@@ -137,7 +142,7 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
                     </select>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => input.current?.click()} busy={busy === 'upload'} disabled={busy !== null} data-testid="brand-logo-upload">
+                    <Button size="sm" onClick={() => (phone ? setSheet((n) => n + 1) : input.current?.click())} busy={busy === 'upload'} disabled={busy !== null} data-testid="brand-logo-upload">
                       <Upload size={14} aria-hidden /> {t('brand.logo.upload')}
                     </Button>
                     {logos.upload && (
@@ -146,8 +151,10 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
                       </Button>
                     )}
                   </div>
-                  <input ref={input} type="file" hidden accept={BRAND_LOGO_TYPES.join(',')} data-testid="brand-logo-input"
-                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f) }} />
+                  {phone
+                    ? <PhonePickSheet pick={device} heading={t('brand.logo')} request={sheet} focusBack={() => document.querySelector<HTMLElement>('[data-testid="brand-logo-upload"]')?.focus()} testId="brand-logo-sheet" />
+                    : <input ref={input} type="file" hidden accept={BRAND_LOGO_TYPES.join(',')} data-testid="brand-logo-input"
+                        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f) }} />}
                 </div>
               )}
             />

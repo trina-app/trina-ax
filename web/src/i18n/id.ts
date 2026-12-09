@@ -4906,6 +4906,8 @@ export const id: Record<MessageKey, string> = {
   'teamIcon.problem.too_large': 'Pakai gambar paling besar 4096 × 4096 piksel.',
   'audit.act.team_icon.set': 'Mengganti logo tim',
   'audit.act.team_icon.remove': 'Menghapus logo tim',
+  'audit.act.brand.update': "Mengubah merek",
+  'audit.act.brand.logo': "Mengubah logo merek",
   'audit.act.profile.update': 'Mengubah profil',
   'audit.act.profile.avatar_set': 'Mengganti foto profil',
   'audit.act.profile.avatar_remove': 'Menghapus foto profil',

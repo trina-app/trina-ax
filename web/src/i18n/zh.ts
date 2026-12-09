@@ -4857,6 +4857,8 @@ export const zh: Record<MessageKey, string> = {
   "teamIcon.problem.too_large": "请使用最大 4096 × 4096 像素的图片。",
   "audit.act.team_icon.set": "更改了团队标志",
   "audit.act.team_icon.remove": "移除了团队标志",
+  'audit.act.brand.update': "更改了品牌",
+  'audit.act.brand.logo': "更改了品牌标志",
   "audit.act.profile.update": "更改了个人资料",
   "audit.act.profile.avatar_set": "更改了头像",
   "audit.act.profile.avatar_remove": "移除了头像",

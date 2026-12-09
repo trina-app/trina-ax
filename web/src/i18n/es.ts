@@ -4862,6 +4862,8 @@ export const es: Record<MessageKey, string> = {
   'teamIcon.problem.too_large': "Use una imagen de como máximo 4096 × 4096 píxeles.",
   'audit.act.team_icon.set': "Cambió el logo del equipo",
   'audit.act.team_icon.remove': "Eliminó el logo del equipo",
+  'audit.act.brand.update': "Cambió la marca",
+  'audit.act.brand.logo': "Cambió el logo de la marca",
   'audit.act.profile.update': "Cambió un perfil",
   'audit.act.profile.avatar_set': "Cambió una foto de perfil",
   'audit.act.profile.avatar_remove': "Eliminó una foto de perfil",

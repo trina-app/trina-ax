@@ -4908,6 +4908,8 @@ export const en: Record<MessageKey, string> = {
   'teamIcon.problem.too_large': 'Use an image at most 4096 × 4096 pixels.',
   'audit.act.team_icon.set': 'Changed the team logo',
   'audit.act.team_icon.remove': 'Removed the team logo',
+  'audit.act.brand.update': "Changed the brand kit",
+  'audit.act.brand.logo': "Changed the brand logo",
   'audit.act.profile.update': 'Changed a profile',
   'audit.act.profile.avatar_set': 'Changed a profile photo',
   'audit.act.profile.avatar_remove': 'Removed a profile photo',

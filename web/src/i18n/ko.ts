@@ -4907,6 +4907,8 @@ export const ko = {
   'teamIcon.problem.too_large': '가로와 세로가 4096px 이하인 이미지를 올려 주세요.',
   'audit.act.team_icon.set': '팀 로고 변경',
   'audit.act.team_icon.remove': '팀 로고 삭제',
+  'audit.act.brand.update': "브랜드 변경",
+  'audit.act.brand.logo': "브랜드 로고 변경",
   'audit.act.profile.update': '프로필 변경',
   'audit.act.profile.avatar_set': '프로필 사진 변경',
   'audit.act.profile.avatar_remove': '프로필 사진 삭제',
