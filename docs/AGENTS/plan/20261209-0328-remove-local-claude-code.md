@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 03:28
 - Branch: `chore/remove-local-claude-code`
-- Status: in progress
+- Status: done
 - Where: server/, web/, desktop/, shared/, docs/. Why: the owner dropped the feature on 2026-12-09 so the product stays
   simple and the team can focus on UI/UX (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a shipped engine (0.47.0) is removed and a migration cleans its data
@@ -58,4 +58,9 @@ tests, the picker e2e, the desktop terminal/folder panel e2e.
 
 ## Result
 
-Filled in at the end.
+Built as planned: the reverts of #1282, #1280, #1277, #1272, #1269 and #1268, then the rest of #1264 and the Local
+Claude Code parts of #1267 and #1271 by hand; migration 483; pane versions 7 and 8 retired (a guard in
+`tests/unit/e-browser-tools.test.ts`). The superseded decision and plan files are kept, with their Status lines pointing
+at `docs/decisions/20261209-remove-local-claude-code.md`. Not in the plan: the Chrome extension's shared inputs changed,
+so it is bumped to 0.14.1 (`bun run chrome:bump patch`), as #1264, #1271 and #1272 did; old answers' Claude Code tool
+steps keep their plain labels (`shared/src/step-labels.ts`) but show the generic step icon.
