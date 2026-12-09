@@ -33,5 +33,5 @@ export function trashHint(ctx: AppContext, userId: string, pattern: unknown, loc
   const hits = items.filter((t) => t.type !== 'folder' && test(t.originalPath.split('/').pop() ?? '')).slice(0, TRASH_HINT_MAX)
   if (!hits.length) return null
   const line = (t: (typeof hits)[number]) => `${t.originalPath} (deleted by ${t.deletedBy?.name ?? "someone"} at ${t.deletedAt.slice(0, 16).replace('T', ' ')} UTC, kept until ${t.purgeAt.slice(0, 10)})`
-  return `Nothing found outside the trash, but the trash holds: ${hits.map(line).join('; ')}. Tell the user it is in the trash, not that it does not exist; they can restore it on ${SCREEN.trash(locale)}.`
+  return `Nothing found outside the trash, but the trash holds: ${hits.map(line).join('; ')}. Tell the user it is in the trash, not that it does not exist; they can restore it in ${SCREEN.trash(locale)}.`
 }

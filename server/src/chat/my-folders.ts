@@ -110,7 +110,7 @@ export function myFoldersTool(exec: TurnExec): Tool {
       const a = MyFoldersInput.safeParse(args ?? {})
       if (!a.success) return text('Invalid input: my_folders takes no parameters. Call it with {}.', true)
       const off = myFoldersOff(exec)
-      if (off) return { ...text(`Not available here (${off}). Tell the user they can see the folders open to them in Files.`, true), summary: `${MY_FOLDERS_TOOL} -> refused: not here` }
+      if (off) return { ...text(`Not available here (${off}). Tell the user they can see the folders open to them in Drive.`, true), summary: `${MY_FOLDERS_TOOL} -> refused: not here` }
       const main = mainOnly(exec, files)
       if (main === 'sub-agent') return { ...text('Not available to a sub-agent. Report what you could not find; the main assistant answers the user.', true), summary: `${MY_FOLDERS_TOOL} -> refused: sub-agent` }
       if (main === 'disabled') return { ...text('Access denied: this account is disabled.', true), summary: `${MY_FOLDERS_TOOL} -> denied: account disabled` }

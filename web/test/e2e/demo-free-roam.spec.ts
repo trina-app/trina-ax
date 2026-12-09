@@ -109,7 +109,7 @@ for (const width of [1440, 390] as const) {
         await expect(page.getByTestId('free-roam-who')).toHaveText("You're Mina at Steepling, a made-up company.")
         // how much they can still ask, in questions: floor((300k - 1k) / 35k)
         await expect(page.getByTestId('free-roam-left')).toHaveText('About 8 questions left')
-        await expect(page.getByTestId('free-roam-practice')).toHaveText('Gmail, Drive, Higgsfield: practice only')
+        await expect(page.getByTestId('free-roam-practice')).toHaveText('Practice: Gmail, Google Drive, Higgsfield')
         // one quiet Start free, a link to the sign-up address in a new tab (owner, QA 2026-11-22 F8)
         const start = page.getByTestId('free-roam-bar-start-free')
         await expect(start).toHaveText('Start free')

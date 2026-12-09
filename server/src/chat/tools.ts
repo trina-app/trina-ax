@@ -1600,7 +1600,7 @@ function moveSkillTool(exec: TurnExec): Tool {
       const said = (e: unknown, other: string) => (e instanceof HttpError && e.message ? e.message : other).replace(/\.+$/, '')
       let plan: MovePlan
       try { plan = planMove(ctx, user, have, to, L, { copy, name: a.data.name }) } catch (e) {
-        if (e instanceof HttpError && e.extra.params?.reason === 'skill_too_large') return bad(`Not ${verb}: the skill folder is too large here (more than ${MOVE_MAX_FILES} files or ${MOVE_MAX_BYTES / 1024 / 1024} MB). Tell the user to ${copy ? 'copy' : 'move'} it on the Files screen.`, 'refused: too large')
+        if (e instanceof HttpError && e.extra.params?.reason === 'skill_too_large') return bad(`Not ${verb}: the skill folder is too large here (more than ${MOVE_MAX_FILES} files or ${MOVE_MAX_BYTES / 1024 / 1024} MB). Tell the user to ${copy ? 'copy' : 'move'} it in Drive.`, 'refused: too large')
         return bad(`Not ${verb}: ${said(e, 'the skill\'s files could not be read')}. Tell the user what is in the way.`, 'refused: files')
       }
       const en = (l: Level) => neutralizeTags(levelLabel(l, 'en'))

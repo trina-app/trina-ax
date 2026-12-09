@@ -175,7 +175,7 @@ describe('the Share step lists the files the chat made in my own folder', () => 
     expect(copiesOf(c.id).map((a) => a.name)).toEqual(['b.md'])
   })
 
-  test('a file saved on the Files screen after the step was shown: no longer the chat\'s file, the key no longer fits, asked again', async () => {
+  test('a file saved in Drive after the step was shown: no longer the chat\'s file, the key no longer fits, asked again', async () => {
     const c = await madeChat({ 'plan.md': 'v1' })
     await put('alice', c.id, [bob], { confirmKey: (await preview(c.id, [bob])).previewKey })
     const aud = await h.api('alice').call(API.getChatAudience, { params: { id: c.id } })

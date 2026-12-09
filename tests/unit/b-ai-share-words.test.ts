@@ -67,9 +67,9 @@ describe('the rules', () => {
 
   test('a refusal is passed on with its next step; folders and "already has access" are said truthfully', () => {
     expect(REFUSAL_NEXT_RULE).toContain('do not stop at "I can\'t": say why in one plain sentence and offer the next step its result names')
-    expect(REFUSAL_NEXT_RULE).toContain('A whole folder is not shared from here: a folder in the user\'s own files is shared with Share on the folder in Files, or offer to share the files in it')
+    expect(REFUSAL_NEXT_RULE).toContain('A whole folder is not shared from here: a folder in the user\'s own files is shared with Share on the folder in Drive, or offer to share the files in it')
     expect(REFUSAL_NEXT_RULE).not.toContain('yet')
-    expect(REFUSAL_NEXT_RULE).toContain('a team folder is shared by the team owner or an admin with Share on the folder in Files')
+    expect(REFUSAL_NEXT_RULE).toContain('a team folder is shared by the team owner or an admin with Share on the folder in Drive')
     expect(REFUSAL_NEXT_RULE).toContain('When the person already has access, say so: that is not a refusal.')
     expect(SHARE_WITH_PERSON_DESCRIPTION.endsWith(SHARE_FOLDER_DESCRIPTION)).toBe(true)
     expect(SHARE_FOLDER_DESCRIPTION).toContain('This tool shares files, not a whole folder')
@@ -181,9 +181,9 @@ describe('the refusals: why, then the next step', () => {
     expect(SHARE_NO.off('Quote.xlsx', 'en', false)).toContain('what was shared before still opens')
   })
 
-  test('a folder where share_folder is not offered: Share in Files or the files in it instead; never "yet"', () => {
+  test('a folder where share_folder is not offered: Share in Drive or the files in it instead; never "yet"', () => {
     const three = SHARE_NO.folder('My folder › QA-test', { files: ['users/u/QA-test/a.md', 'users/u/QA-test/b.md', 'users/u/QA-test/c.md'], more: 0, teamFolder: false, staff: false })
-    expect(three).toContain('they can share the whole folder (files added later included) with Share on the folder in Files')
+    expect(three).toContain('they can share the whole folder (files added later included) with Share on the folder in Drive')
     expect(three).toContain('offer to share the 3 files in it instead')
     expect(three).not.toContain('yet')
     // a guest cannot share a folder anywhere: no Share in Files line
@@ -195,7 +195,7 @@ describe('the refusals: why, then the next step', () => {
     expect(SHARE_NO.folder('X', { files: Array.from({ length: 10 }, (_, i) => `users/u/X/${i}.md`), more: 4, teamFolder: false, staff: false })).toContain('(and 4 more: list the folder for the rest)')
     expect(SHARE_NO.folder('X', { files: [], more: 0, teamFolder: false, staff: false })).toContain('There is no file right in it that the user can share')
     // a team folder: an owner or admin shares it on the Files screen (for an admin: they can do it themselves)
-    expect(SHARE_NO.folder('Shared › Sales', { files: [], more: 0, teamFolder: true, staff: false })).toContain('the team owner or an admin can share the whole folder with people or groups, with Share on the folder in Files')
+    expect(SHARE_NO.folder('Shared › Sales', { files: [], more: 0, teamFolder: true, staff: false })).toContain('the team owner or an admin can share the whole folder with people or groups, with Share on the folder in Drive')
     expect(SHARE_NO.folder('Shared › Sales', { files: [], more: 0, teamFolder: true, staff: true })).toContain('the user is the team owner or an admin: they can share the whole folder with people or groups themselves')
     // a shared chat: nothing of the folder is named
     expect(SHARE_NO.folder(null, { files: null, more: 0, teamFolder: false, staff: false })).toMatch(/^Nothing was shared: that is a folder/)

@@ -275,7 +275,7 @@ The Chats list has the same order on a computer and on a phone: **Pinned**, then
 ### A department's room and its folder
 
 Each department (a group in **Admin › Groups**) has its own channel. When the department has a folder you can open, the
-top of its channel shows a folder button with the department's name: it opens that folder in Files.
+top of its channel shows a folder button with the department's name: it opens that folder in Drive.
 
 - **A file you send there goes into the department folder's Chat attachments folder**, so the department's files are in
   one place. Under the file's name the chat says where it went, for example "Sales › Chat attachments".
@@ -283,8 +283,8 @@ top of its channel shows a folder button with the department's name: it opens th
   open the folder, when someone in the channel cannot open Chat attachments, or when you can only view the folder. The
   channel then also has **Files**, which lists those files.
 - **Deleting a message deletes only the message.** A file in the department folder stays there, and the confirm says
-  where; delete it in Files if you want it gone.
-- Admins can open every team folder, so they can open these files in Files too, even when they are not in the
+  where; delete it in Drive if you want it gone.
+- Admins can open every team folder, so they can open these files in Drive too, even when they are not in the
   department. They do not see the conversation.
 - People who join the department later can open every file already in its Chat attachments folder, but not the
   earlier messages, as in a project.
@@ -300,7 +300,7 @@ works once: send it to them yourself.
 
 ![Invite a guest: they'll see only the 'Launch email' group chat, a box for who it is for, and AI for them: No AI or Their own sign-in](../images/chats/invite-guest.webp "Invite a guest")
 
-- A guest sees only that place: no Files, no other conversations or projects, no team areas.
+- A guest sees only that place: no Drive, no other conversations or projects, no team areas.
 - Their AI is off unless you choose **Their own sign-in**, or an admin gives them a **Team AI** account with a monthly limit.
 - A **Guest** tag shows next to their name, and the header says **Includes 1 guest**.
 - Admins see every guest in **Admin › Members & invites › Guests** ([Admin](admin.md#guests)).
@@ -331,7 +331,7 @@ Start a chat from the project's page, or move a chat in with **Move to project**
 - Your projects are under **Projects**, on the bar on the left and on the phone's **Projects** tab: **Team projects**
   (others see them too) and **My projects** (only you). A project's name opens its page. A chat you open from a project
   goes back to that project; its chats are in **Trina history** in your Trina list too. The team folder and its trash are
-  under **Files**.
+  under **Drive**.
 - A project has members. At the top right of the project's page you see who they are (**Only me**, or their faces), and
   **Share** adds people. The faces open the list of everyone in it. When you share a project that is only yours, the
   dialog tells you that they can see and edit its files and instructions, that your chats so far stay yours, and that it
@@ -347,7 +347,7 @@ Start a chat from the project's page, or move a chat in with **Move to project**
 - **Move to trash** in a team project's menu puts it in the trash with its files. Its members keep its card, marked
   **In trash**: its page says who moved it there and when, and that an admin or its creator can restore it. Nobody
   opens its files, chats or instructions until then. An admin or its creator restores it on its page or in
-  **Files › Trash**, where it is one row with the project's name. **Delete for good** is for admins only.
+  **Drive › Trash**, where it is one row with the project's name. **Delete for good** is for admins only.
 - When you ask the AI to remember something, it keeps it, also a fact it read in project instructions, a file, a picture or a page. Every memory it keeps shows on its step with **Undo**.
 - **Chats in a team project are shared with its members.** A small chip after **+** in the project's message box says
   who will see the chat you're starting (for example **👥 3 people**). Press it to keep that chat to yourself (**🔒 Only
@@ -393,10 +393,10 @@ files, so there is one list of people and one place for files.
   history; taking someone out of the project takes them out of the room. The members dialog says so before you add
   anyone. To change who is in it, open the room's name at the top, then **Manage people** (for whoever may change the
   project's people). **Mute** keeps the room quiet; **Leave project** leaves the project and its room.
-- **A file you send there goes into the project's Chat attachments folder**, where the project's people find it on the
-  Files page. People who can only view the project can write messages, but can't add files.
+- **A file you send there goes into the project's Chat attachments folder**, where the project's people find it in
+  Drive. People who can only view the project can write messages, but can't add files.
 - **Deleting a message deletes only the message.** Its file stays in the project's Chat attachments; delete it there in
-  Files if you want it gone.
+  Drive if you want it gone.
 - Trina in the room's side chat saves new documents in the project's folder, and the project's AI chats can read the
   room. Both see the same people, so nothing is asked about who can see it.
 - The room's **✦** side chat stays private to you. When it is empty, it says so and links to the project's page, where the
