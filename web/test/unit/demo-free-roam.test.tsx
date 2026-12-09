@@ -181,7 +181,7 @@ describe('the bar', () => {
       await m.until(() => m.find('free-roam-bar'), 'the bar')
       expect(m.get('free-roam-who').textContent).toBe("You're Mina at Steepling, a made-up company.")
       expect(m.get('free-roam-left').textContent).toBe('About 8 questions left')
-      expect(m.get('free-roam-practice').textContent).toBe('Gmail, Drive, Higgsfield: practice only')
+      expect(m.get('free-roam-practice').textContent).toBe('Practice: Gmail, Google Drive, Higgsfield')
       // the chips moved under Home's box (owner, QA 2026-11-22 F9)
       expect(m.find('free-roam-chips')).toBeNull()
       expect(m.find('free-roam-chip')).toBeNull()
@@ -250,8 +250,8 @@ describe('the bar', () => {
       await m.click('free-roam-practice')
       expect(m.find('free-roam-practice-tip')).toBeNull()
     } finally { await m.unmount() }
-    expect(translate('en', 'demo.free.practice')).toBe('Gmail, Drive, Higgsfield: practice only')
-    expect(translate('ko', 'demo.free.practice')).toBe('Gmail·Drive·Higgsfield는 연습용')
+    expect(translate('en', 'demo.free.practice')).toBe('Practice: Gmail, Google Drive, Higgsfield')
+    expect(translate('ko', 'demo.free.practice')).toBe('Gmail·Google Drive·Higgsfield는 연습용')
     expect(translate('en', 'demo.free.practiceTip')).toBe('Gmail, Google Drive and Higgsfield here are practice copies: mail is never really sent, and new pictures come from a prepared set.')
     expect(translate('ko', 'demo.free.practiceTip')).toBe('여기 Gmail·Google Drive·Higgsfield는 연습용이에요. 메일은 실제로 보내지 않고, 새 사진은 준비된 사진 중에서 골라요.')
     for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {

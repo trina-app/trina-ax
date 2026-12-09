@@ -29,7 +29,7 @@ One permission function on the server decides every access. The OS stops the AI 
 
 A file sent in a department's channel goes into that group folder's **Chat attachments** folder (named in the team's
 language), as a project room's files go into the project's. Everyone who can open the group folder can open it there,
-and owners and admins can too, because they can always open team folders: they see the channel's new uploads in Files
+and owners and admins can too, because they can always open team folders: they see the channel's new uploads in Drive
 even when they are not in the department, though not the conversation. When the group folder is shared wider than the
 department, uploads stay in the channel instead, marked **Only in this conversation**. If a group folder is shared wider
 later, the files already in its Chat attachments follow the folder's new sharing. [Read about department
@@ -37,7 +37,7 @@ channels](chats-and-projects.md#a-departments-room-and-its-folder).
 
 ## Share a folder
 
-Owners and admins share a folder like in Google Drive: **Files › a folder's ⋯ › Share**, or **Admin › Folder permissions › Share**. Both open the same dialog.
+Owners and admins share a folder like in Google Drive: **Drive › a folder's ⋯ › Share**, or **Admin › Folder permissions › Share**. Both open the same dialog.
 
 :::steps
 #### Add people and groups
@@ -59,7 +59,7 @@ Access adds up, as in Google Drive: what a folder gives comes on top of what the
 Normally a folder lets in everyone the folder above it lets in. To keep a folder for fewer people (for example a
 `handbook` folder inside `Company-wide`), limit it:
 
-1. Open the folder's **Share** dialog (**Files**, then the folder's **⋯** › **Share**).
+1. Open the folder's **Share** dialog (**Drive**, then the folder's **⋯** › **Share**).
 2. At the bottom, under **Settings**, turn on the **Limit access** switch.
 3. Read the line above **Save**. It names who will no longer be able to open the folder, for example "Alex Kim, Dana
    Brooks, Jordan Lee and 3 others will no longer be able to open it". Nothing has changed yet.
@@ -98,13 +98,13 @@ After the update that made access add up, some folders list their people by name
 You can share a file you own with chosen people, without changing who can open its folder, like sharing one file from
 Google Drive. They can view the file and download it; they don't see the rest of the folder.
 
-1. Open **Files** and find the file.
+1. Open **Drive** and find the file.
 2. Point at its row and press **⋯** at the end of it (or right-click the row), then choose **Share**.
 3. Type a name in **Add people or groups** and pick the person or group. You can add several.
 4. Press **Share**. (Before you add anyone, the button reads **Done**.)
 
 The people you added now show under **People with access** with **Can view**. Each of them gets a notice in
-**Activity**, and the file shows in their **Files › Shared with me**.
+**Activity**, and the file shows in their **Drive › Shared with me**.
 
 ![A file's Share dialog: Add people or groups, People with access with the owner, a line that people who can open the folder can open this file too, Copy link and Done](../images/files/file-share.webp "Share one file")
 
@@ -142,14 +142,14 @@ Owners and admins can share any team file. In **Admin › Team settings**, **Mem
 
 ### Share a folder in My files
 
-You can share a folder in **My files** the same way, like a folder in Google Drive's My Drive: **Files › a folder's ⋯ ›
+You can share a folder in **My files** the same way, like a folder in Google Drive's My Drive: **Drive › a folder's ⋯ ›
 Share**. The people and groups you add can view everything in it, including files you add later, and cannot change
-anything. They find it in **Files › Shared with me** and open it like a folder, one level at a time: names, sizes and
+anything. They find it in **Drive › Shared with me** and open it like a folder, one level at a time: names, sizes and
 dates, and each file to view or download. They never see the folders above it.
 
 - The dialog says what the folder holds ("3 files, 1 folder"). **Everyone on the team** has its own line: everyone,
   also people who join later, will see everything in the folder and whatever is added to it. Guests never can.
-- In **Files**, a shared folder says **Shared**, and a file inside it says **Shared through Work** (in its own Share
+- In **Drive**, a shared folder says **Shared**, and a file inside it says **Shared through Work** (in its own Share
   dialog the folder's people show "Through Work").
 - **Stop sharing** takes everyone off at once. It first lists what stays shared on its own (files and folders inside
   that you shared separately). After it, **Undo** puts the people back for a few minutes. Taking people off and Stop
@@ -166,7 +166,7 @@ You can also ask Trina: "share the folder Work with Jun". Trina shows a card fir
 
 ### Files shared with you
 
-**Files › Shared with me** lists the files people shared with you, newest first, with who shared it and when. A file
+**Drive › Shared with me** lists the files people shared with you, newest first, with who shared it and when. A file
 you can already open in its folder shows here only when someone added you by name. Open a file there to view or
 download it; **‹ Shared with me** takes you back to the list. Opening a file also marks its notice in **Activity** as
 read. A file leaves the list when you lose access to it (its owner removed you, moved it to the trash or can no longer
@@ -190,13 +190,13 @@ is forgotten, and a confidential chat is never reported.
 
 ![Files on a phone: Recent files, Team folders, Project folders, My files and Trash](../images/files/files-phone.webp "Files on a phone")
 
-- **Upload** files or whole folders from the Files screen.
+- **Upload** files or whole folders from Drive.
 - **Download**: in the desktop app a file you download goes straight into your computer's Downloads folder, and a notice offers **Show in folder**. A file with the same name is kept: the new one is saved as "name (1)". In a browser, the browser decides where downloads go.
 - **History**: every change keeps a version you can open or restore, as in Google Docs' version history. To go back to an
   earlier version: on the file's row choose **⋯** › **Version history**, find the version you want, press **Restore** and
   confirm with **Restore**. A message says "Restored v3." (the version's number). The content you had before is kept as a
   new version, so you can always come back to it.
-- **Trash**: **Files › Trash** lists what you could restore, by name and the place it was in ("price-sheet.xlsx · Company-wide › Sales"). A file deleted more than once is one row with its copies: **Restore** brings back the latest, and opening the row restores any other copy. If the list has other people's deletes, **Deleted by me** shows only yours. Items are removed for good after the team's retention period (Admin › Team settings, 30 days by default); each row says when.
+- **Trash**: **Drive › Trash** lists what you could restore, by name and the place it was in ("price-sheet.xlsx · Company-wide › Sales"). A file deleted more than once is one row with its copies: **Restore** brings back the latest, and opening the row restores any other copy. If the list has other people's deletes, **Deleted by me** shows only yours. Items are removed for good after the team's retention period (Admin › Team settings, 30 days by default); each row says when.
 - **Formats**: the AI reads text from PDF, Office and HWP/HWPX files, and sees photos and scanned pages as images (admins can turn that off). Linux servers run no OCR.
 - **Confirmation**: when the AI would write restricted content somewhere more people can see, the server asks first.
 

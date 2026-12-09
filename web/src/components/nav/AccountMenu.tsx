@@ -72,7 +72,7 @@ export function AccountMenu() {
   return (
     <div ref={ref} className="relative flex justify-center px-1.5 py-2" onKeyDown={onKey}>
       {open && (
-        <div ref={menu} role="menu" aria-label={me.user.name} className="absolute bottom-2 left-full z-30 ml-2 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg" data-testid="account-dropdown">
+        <div ref={menu} role="menu" aria-label={me.user.name} className="absolute bottom-2 left-full z-30 ml-2 w-64 rounded-xl border border-line-soft bg-surface p-1.5 shadow-pop animate-pop-in" data-testid="account-dropdown">
           <div className="px-2.5 pt-1 pb-1.5" data-testid="account-who">
             <p className="truncate text-sm font-medium text-ink">{me.user.name}</p>
             <p className="truncate text-xs text-faint">{me.user.email || me.user.username}</p>

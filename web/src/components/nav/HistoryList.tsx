@@ -11,6 +11,7 @@ import type { Chat, HistoryViewChoice } from '@mycel/shared/api'
 import { dateBucket, type DateBucket } from '../../lib/format'
 import { useT, type MessageKey } from '../../i18n'
 import { aiName } from '../../lib/tabs'
+import { unscaledRect } from '../../lib/popoverFit'
 import { waitingOrRunning, type MarkerView } from '../../lib/sessionMarkers'
 import { useChats } from '../../store/chats'
 import { useMe, useSession } from '../../store/session'
@@ -520,7 +521,8 @@ function RecentsDropdown({ view, onChange, changed, confidential, base }: MenuPr
     }
     const size = (el: HTMLElement) => {
       at(el, 0, 0)
-      return el.getBoundingClientRect()
+      // (without the opening scale, index.css animate-pop-in)
+      return unscaledRect(el)
     }
     const b = button.current?.getBoundingClientRect()
     const m = menu.current, s = subMenu.current
@@ -535,7 +537,7 @@ function RecentsDropdown({ view, onChange, changed, confidential, base }: MenuPr
       const { x, y } = menuSpot(b, o, { width: vw, height: vh })
       return at(s, x, y)
     }
-    const r = m.getBoundingClientRect()
+    const r = unscaledRect(m)
     const right = r.right + 4, left = r.left - 4 - o.width
     const x = right + o.width <= vw - MENU_EDGE ? right : left >= MENU_EDGE ? left : null
     if (x === null) return setNarrow(true)

@@ -27,7 +27,7 @@ Una única función de permisos en el servidor decide cada acceso. El sistema op
 
 ## Compartir una carpeta
 
-Los propietarios y administradores comparten una carpeta como en Google Drive: **Archivos › ⋯ de una carpeta › Compartir**, o **Administración › Permisos de carpetas › Compartir**. Las dos opciones abren el mismo cuadro.
+Los propietarios y administradores comparten una carpeta como en Google Drive: **Drive › ⋯ de una carpeta › Compartir**, o **Administración › Permisos de carpetas › Compartir**. Las dos opciones abren el mismo cuadro.
 
 :::steps
 #### Añada personas y grupos
@@ -49,7 +49,7 @@ El acceso se suma, como en Google Drive: lo que da una carpeta se añade a lo qu
 Normalmente una carpeta deja entrar a todas las personas que deja entrar la carpeta superior. Para reservar una carpeta
 a menos personas (por ejemplo una carpeta `handbook` dentro de `Toda la empresa`), limítela:
 
-1. Abra el cuadro **Compartir** de la carpeta (**Archivos** y luego **⋯** › **Compartir** de la carpeta).
+1. Abra el cuadro **Compartir** de la carpeta (**Drive** y luego **⋯** › **Compartir** de la carpeta).
 2. Abajo, en **Configuración**, active el interruptor **Limitar el acceso**.
 3. Lea la línea encima de **Guardar**. Nombra a quien ya no podrá abrir la carpeta, por ejemplo "Se quitará el acceso a
    Alex Kim, Dana Brooks, Jordan Lee y 3 más". Todavía no ha cambiado nada.
@@ -71,7 +71,7 @@ Los propietarios y administradores también pueden pedírselo a Trina en un chat
 Después de la actualización que hizo que el acceso se sume, algunas carpetas muestran a sus personas por su nombre (con la etiqueta **Añadido cuando cambiaron las carpetas**), y Permisos de carpetas muestra una vez un aviso que las nombra. Las personas añadidas por su nombre conservan el acceso si más tarde dejan el grupo. **Administración › Grupos** y la página de la persona lo indican antes de guardar, con **Quitar ahora**.
 :::
 
-**Administración › Permisos de carpetas › Carpetas** muestra solo las carpetas que se comparten de forma distinta a la carpeta en la que están, con los mismos nombres que en Archivos, y **Limitada** en las que dejan fuera a personas. **Compartir** abre el cuadro Compartir de la carpeta. Las carpetas de proyectos son una sola línea: sus miembros se cambian en el proyecto.
+**Administración › Permisos de carpetas › Carpetas** muestra solo las carpetas que se comparten de forma distinta a la carpeta en la que están, con los mismos nombres que en Drive, y **Limitada** en las que dejan fuera a personas. **Compartir** abre el cuadro Compartir de la carpeta. Las carpetas de proyectos son una sola línea: sus miembros se cambian en el proyecto.
 
 ![Administración › Permisos de carpetas › Carpetas: las carpetas compartidas de forma distinta, cada una con quién y Compartir](../../images/files/folder-permissions.webp "Permisos de carpetas, carpetas")
 
@@ -88,13 +88,13 @@ Después de la actualización que hizo que el acceso se sume, algunas carpetas m
 Puede compartir un archivo suyo con las personas que elija, sin cambiar quién puede abrir su carpeta, como cuando
 comparte un solo archivo de Google Drive. Pueden ver el archivo y descargarlo; no ven el resto de la carpeta.
 
-1. Abra **Archivos** y busque el archivo.
+1. Abra **Drive** y busque el archivo.
 2. Pase el puntero sobre su fila y pulse **⋯** al final (o haga clic derecho en la fila), luego elija **Compartir**.
 3. Escriba un nombre en **Añadir personas o grupos** y elija la persona o el grupo. Puede añadir varios.
 4. Pulse **Compartir**. (Antes de añadir a nadie, el botón dice **Listo**).
 
 Las personas que añadió aparecen ahora en **Personas con acceso** con **Puede ver**. Cada una recibe un aviso en
-**Actividad**, y el archivo aparece en sus **Archivos › Compartidos conmigo**.
+**Actividad**, y el archivo aparece en sus **Drive › Compartidos conmigo**.
 
 ![El cuadro Compartir de un archivo: Añadir personas o grupos, Personas con acceso con el propietario, una línea que dice que quienes pueden abrir la carpeta también pueden abrir este archivo, Copiar enlace y Listo](../../images/files/file-share.webp "Compartir un solo archivo")
 
@@ -115,14 +115,14 @@ Los propietarios y administradores pueden compartir cualquier archivo del equipo
 ### Compartir una carpeta de Mis archivos
 
 También puede compartir una carpeta de **Mis archivos** de la misma forma, como una carpeta de Mi unidad en Google Drive:
-**Archivos › ⋯ de una carpeta › Compartir**. Las personas y los grupos que añada pueden ver todo lo que contiene, también
-los archivos que añada más adelante, y no pueden cambiar nada. La encuentran en **Archivos › Compartidos conmigo** y la
+**Drive › ⋯ de una carpeta › Compartir**. Las personas y los grupos que añada pueden ver todo lo que contiene, también
+los archivos que añada más adelante, y no pueden cambiar nada. La encuentran en **Drive › Compartidos conmigo** y la
 abren como una carpeta, un nivel cada vez: nombres, tamaños y fechas, y cada archivo para verlo o descargarlo. Nunca ven
 las carpetas que hay por encima.
 
 - El diálogo dice qué contiene la carpeta («3 archivos, 1 carpeta»). **Todo el equipo** tiene su propia línea: todo el
   equipo, también quienes se unan más adelante, verá todo lo que hay en la carpeta y lo que se añada. Los invitados nunca.
-- En **Archivos**, una carpeta compartida dice **Compartido** y un archivo de dentro dice **Compartido a través de Work**
+- En **Drive**, una carpeta compartida dice **Compartido** y un archivo de dentro dice **Compartido a través de Work**
   (en su propio diálogo, las personas de la carpeta aparecen «A través de Work»).
 - **Dejar de compartir** quita a todos a la vez. Antes indica lo que sigue compartido por separado (archivos y carpetas
   de dentro). Después, **Deshacer** vuelve a poner a las personas durante unos minutos. Quitar personas y dejar de
@@ -139,7 +139,7 @@ También puede pedírselo a Trina: «comparte la carpeta Work con Jun». Trina m
 
 ### Archivos compartidos con usted
 
-**Archivos › Compartidos conmigo** muestra los archivos que otras personas han compartido con usted, los más recientes primero, con quién lo compartió y cuándo. Un archivo que usted ya puede abrir en su carpeta aparece aquí solo cuando alguien le añadió por su nombre. Abra un archivo desde allí para verlo o descargarlo; **‹ Compartidos conmigo** le devuelve a la lista. Al abrir un archivo, su aviso en **Actividad** se marca como leído. Un archivo sale de la lista cuando usted pierde el acceso (su propietario le quitó, lo movió a la papelera o ya no puede editarlo).
+**Drive › Compartidos conmigo** muestra los archivos que otras personas han compartido con usted, los más recientes primero, con quién lo compartió y cuándo. Un archivo que usted ya puede abrir en su carpeta aparece aquí solo cuando alguien le añadió por su nombre. Abra un archivo desde allí para verlo o descargarlo; **‹ Compartidos conmigo** le devuelve a la lista. Al abrir un archivo, su aviso en **Actividad** se marca como leído. Un archivo sale de la lista cuando usted pierde el acceso (su propietario le quitó, lo movió a la papelera o ya no puede editarlo).
 
 Trina también puede usar estos archivos. Pida «resume el archivo que Mina compartió conmigo» y lo busca entre lo que se compartió con usted, también cuando un archivo de sus propias carpetas tiene el mismo nombre. En la página de un archivo compartido, **Preguntar a Trina** abre un chat nuevo con ese archivo ya en el cuadro de texto. Trina puede ver un archivo compartido, no modificarlo.
 
@@ -159,7 +159,7 @@ Cuando dice «resume esto» o «responde en ese hilo» sin dar un nombre, Trina 
   de Google Docs. Para volver a una versión anterior: en la fila del archivo elija **⋯** › **Historial de versiones**,
   busque la versión que quiere, pulse **Restaurar** y confirme con **Restaurar**. Un mensaje dice "Se restauró v3." (el
   número de la versión). El contenido que tenía antes se guarda como una versión nueva, así que siempre puede volver a él.
-- **Papelera**: **Archivos › Papelera** muestra lo que puede restaurar, por nombre y por el lugar en el que estaba ("price-sheet.xlsx · Toda la empresa › Sales"). Un archivo eliminado más de una vez es una sola fila con sus copias: **Restaurar** recupera la más reciente, y al abrir la fila puede restaurar cualquier otra copia. Si la lista incluye elementos eliminados por otras personas, **Eliminado por mí** muestra solo los suyos. Los elementos se eliminan definitivamente después del periodo de conservación del equipo (Administración › Configuración del equipo, 30 días de forma predeterminada); cada fila indica cuándo.
+- **Papelera**: **Drive › Papelera** muestra lo que puede restaurar, por nombre y por el lugar en el que estaba ("price-sheet.xlsx · Toda la empresa › Sales"). Un archivo eliminado más de una vez es una sola fila con sus copias: **Restaurar** recupera la más reciente, y al abrir la fila puede restaurar cualquier otra copia. Si la lista incluye elementos eliminados por otras personas, **Eliminado por mí** muestra solo los suyos. Los elementos se eliminan definitivamente después del periodo de conservación del equipo (Administración › Configuración del equipo, 30 días de forma predeterminada); cada fila indica cuándo.
 - **Formatos**: la IA lee el texto de archivos PDF, Office y HWP/HWPX, y ve las fotos y las páginas escaneadas como imágenes (los administradores pueden desactivarlo). Los servidores Linux no ejecutan OCR.
 - **Confirmación**: cuando la IA fuera a escribir contenido restringido en un lugar donde lo pueden ver más personas, el servidor pregunta antes.
 

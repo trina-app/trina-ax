@@ -140,7 +140,7 @@ function NewTaskMenu({ onTemplate, testId }: { onTemplate: () => void; testId: s
         {t('scheduled.newTask')} <ChevronDown size={14} aria-hidden />
       </Button>
       {open && (
-        <div role="menu" aria-label={t('scheduled.newTask')} className="absolute top-full right-0 z-30 mt-1 w-60 rounded-lg border border-line bg-surface p-1 text-left shadow-lg">
+        <div role="menu" aria-label={t('scheduled.newTask')} className="absolute top-full right-0 z-30 mt-1 w-60 rounded-lg border border-line-soft bg-surface p-1 text-left shadow-pop animate-pop-in">
           {items.map((it) => (
             <button key={it.id} role="menuitem" type="button" data-testid={`new-task-${it.id}`}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm -outline-offset-2 hover:bg-hover focus:bg-hover"

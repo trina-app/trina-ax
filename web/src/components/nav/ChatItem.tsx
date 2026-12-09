@@ -5,7 +5,7 @@
 // also has their faces at its end, and the people icon stays before the title (ChatFaces; the project is said after their names).
 import clsx from 'clsx'
 import { Pin } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useMatch } from 'react-router-dom'
 import type { Chat } from '@mycel/shared/api'
@@ -75,7 +75,7 @@ export function ChatItem({ chat, onNavigate, peek, onMove, projectTag = false, s
       rowRef={link}
       selected={selected}
       unread={needsMe(marker)}
-      li={{ ref, ...menu.row, ...drag, onMouseEnter: (e) => peek.soon(chat, e.currentTarget, 400), onMouseLeave: peek.hide, 'data-marker': marker?.kind, 'data-chat-id': chat.id, 'data-pinned': chat.pinnedAt ? '' : undefined,
+      li={{ ref, ...menu.row, ...drag, onMouseEnter: (e) => peek.soon(chat, e.currentTarget, 400), onMouseLeave: peek.hide, onPointerDown: (e: ReactPointerEvent<HTMLLIElement>) => { peek.hide(); (menu.row as { onPointerDown?: (e: ReactPointerEvent<HTMLLIElement>) => void }).onPointerDown?.(e) }, 'data-marker': marker?.kind, 'data-chat-id': chat.id, 'data-pinned': chat.pinnedAt ? '' : undefined,
         // a continuation's one level of indent and its "└" under the chat it came from (index.css .tree-row)
         ...(tree?.depth ? { className: 'tree-row', 'data-tree-depth': '1' } : {}), ...(tree?.under ? { 'data-forks': String(tree.under) } : {}) }}
       onClick={(e) => {
@@ -186,6 +186,8 @@ export function useChatPeek() {
     if (!canHover()) return
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => {
+      // the row's ··· menu is open: no preview card beside it (QA of #1299)
+      if (row.querySelector('[aria-expanded="true"]')) return
       const r = row.getBoundingClientRect()
       const side = row.closest('nav')?.getBoundingClientRect()
       setShown({ chat, top: Math.max(8, Math.min(r.top - 8, innerHeight - 200)), left: (side?.right ?? r.right) + 8 })
@@ -206,7 +208,7 @@ export function useChatPeek() {
   const d = shown && data?.id === shown.chat.id ? data : null
   const card = shown
     ? createPortal(
-        <div aria-hidden className="pointer-events-none fixed z-40 w-72 rounded-xl border border-line bg-surface p-3 shadow-lg" style={{ top: shown.top, left: shown.left }} data-testid="chat-peek">
+        <div aria-hidden className="pointer-events-none fixed z-40 w-72 rounded-xl border border-line-soft bg-surface p-3 shadow-pop animate-pop-in" style={{ top: shown.top, left: shown.left }} data-testid="chat-peek">
           <PeekReason chatId={shown.chat.id} fallback={shown.chat} />
           <div className="mb-2 min-h-12 rounded-lg bg-subtle p-2.5 text-xs text-muted" data-testid="chat-peek-preview">
             {!d ? (

@@ -8,6 +8,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
 import { openSettings, showChats } from './nav'
 
+
 const BOB = { username: 'bob', password: 'bob password 1' }
 const card = (page: Page, id: string) => page.locator(`[data-testid="connector-card"][data-id="${id}"]`)
 const control = (page: Page, path: string, body: object) => page.request.post(path, { data: body })
@@ -251,7 +252,8 @@ test('phone width: the ⋯ menu on a person\'s connected Gmail page opens fully 
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`the page, Gmail's page and its Settings have no serious accessibility problems (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme })
+    // reduced motion: axe reads colours right after a popup opens, before its fade would end (index.css animate-pop-in)
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await reset(page)
     await googleApps(page, { client: 'app' })
     await googleApps(page, { app: 'gmail', connect: { userId: 'olga' } })

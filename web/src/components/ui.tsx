@@ -392,7 +392,7 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
     // iOS Safari keeps the fixed layer's bottom under the keyboard), its footer's buttons in sight. The image
     // viewer's level (ImageViewer.tsx): of the two, the one opened last is on top (each goes to the end of <body>), so a
     // confirm or Share to room from the viewer's column is over the viewer, and a picture opened from a dialog over it
-    <div className="fixed inset-0 z-[55] flex items-end justify-center bg-black/40 max-sm:bottom-[var(--kb-inset,0px)] sm:items-center sm:p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[55] flex animate-scrim-in items-end justify-center bg-black/40 max-sm:bottom-[var(--kb-inset,0px)] sm:items-center sm:p-4" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
@@ -400,7 +400,7 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
         aria-labelledby={titleId}
         tabIndex={-1}
         // phones: below the status bar; without a footer the body keeps clear of the home indicator itself
-        className={clsx('flex max-h-[min(calc(var(--app-h,100dvh)*0.92),calc(var(--app-h,100dvh)-var(--safe-top)-0.5rem))] w-full flex-col rounded-t-2xl bg-surface text-ink shadow-xl outline-none [--sticky-bg:var(--c-surface)] sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl', !hasFooter && 'max-sm:pb-[var(--safe-bottom)]')}
+        className={clsx('flex max-h-[min(calc(var(--app-h,100dvh)*0.92),calc(var(--app-h,100dvh)-var(--safe-top)-0.5rem))] w-full flex-col rounded-t-2xl bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] sm:max-h-[calc(100dvh-2rem)] sm:animate-pop-in sm:rounded-2xl sm:border sm:border-line-soft', !hasFooter && 'max-sm:pb-[var(--safe-bottom)]')}
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -616,9 +616,9 @@ export function Toaster() {
           key={x.id}
           role={x.level === 'error' ? 'alert' : 'status'}
           className={clsx(
-            'pointer-events-auto flex w-full gap-2 rounded-xl border px-3 py-2.5 text-sm shadow-lg',
+            'pointer-events-auto flex w-full animate-toast-in gap-2 rounded-xl border px-3 py-2.5 text-sm shadow-pop',
             x.image || x.action?.primary ? 'items-center' : 'items-start',
-            x.level === 'error' ? 'border-danger/30 bg-danger-soft text-danger' : x.level === 'warn' ? 'border-warn/30 bg-warn-soft text-warn' : x.level === 'success' ? 'border-ok/30 bg-ok-soft text-ok' : 'border-line bg-surface text-ink',
+            x.level === 'error' ? 'border-danger/30 bg-danger-soft text-danger' : x.level === 'warn' ? 'border-warn/30 bg-warn-soft text-warn' : x.level === 'success' ? 'border-ok/30 bg-ok-soft text-ok' : 'border-line-soft bg-surface text-ink',
           )}
           data-testid="toast"
         >

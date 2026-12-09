@@ -273,7 +273,7 @@ Daftar Obrolan punya urutan yang sama di komputer dan di ponsel: **Disematkan**,
 ### Saluran departemen dan foldernya
 
 Setiap departemen (grup di **Admin › Grup**) punya salurannya sendiri. Jika departemen punya folder yang bisa Anda buka,
-bagian atas salurannya menampilkan tombol folder dengan nama departemen: tombol itu membuka folder tersebut di File.
+bagian atas salurannya menampilkan tombol folder dengan nama departemen: tombol itu membuka folder tersebut di Drive.
 
 - **File yang Anda kirim di sana masuk ke folder Lampiran obrolan di folder departemen**, jadi file departemen ada di
   satu tempat. Di samping file, obrolan menunjukkan ke mana file itu masuk, misalnya "Penjualan › Lampiran obrolan".
@@ -281,8 +281,8 @@ bagian atas salurannya menampilkan tombol folder dengan nama departemen: tombol 
   bisa membuka folder itu, jika seseorang di saluran tidak bisa membuka Lampiran obrolan, atau jika Anda hanya bisa
   melihat folder itu. Saluran lalu juga punya **File** yang mencantumkan file-file tersebut.
 - **Menghapus pesan hanya menghapus pesan.** File di folder departemen tetap di sana, dan konfirmasinya menyebut
-  tempatnya; hapus di File jika ingin menghilangkannya.
-- Admin bisa membuka semua folder tim, jadi mereka juga bisa membuka file ini di File meskipun tidak ada di departemen
+  tempatnya; hapus di Drive jika ingin menghilangkannya.
+- Admin bisa membuka semua folder tim, jadi mereka juga bisa membuka file ini di Drive meskipun tidak ada di departemen
   itu. Mereka tidak melihat percakapannya.
 - Orang yang bergabung ke departemen nanti bisa membuka semua file yang sudah ada di Lampiran obrolan-nya, tetapi tidak
   pesan-pesan sebelumnya, sama seperti proyek.
@@ -328,7 +328,7 @@ Mulai chat dari halaman proyek, atau pindahkan chat ke dalamnya dengan **Pindahk
 - Proyek Anda ada di **Proyek**, di bilah kiri dan di tab **Proyek** ponsel: **Proyek tim**
   (orang lain juga melihatnya) dan **Proyek saya** (hanya Anda). Nama proyek membuka halamannya. Chat yang Anda buka dari proyek
   kembali ke proyek itu; chat-chatnya juga ada di **Riwayat Trina** di daftar Trina Anda. Folder tim dan sampahnya ada
-  di **File**.
+  di **Drive**.
 - Proyek punya anggota. Di halaman proyek, **Anggota** menunjukkan siapa saja mereka, dan **Tambah orang** membagikan proyek
   yang selama ini hanya milik Anda. Sebelum menyimpan, aplikasi memberi tahu bahwa mereka bisa melihat dan mengedit file serta instruksinya, bahwa chat Anda
   sejauh ini tetap milik Anda, dan bahwa proyek tidak bisa kembali menjadi hanya milik Anda. Di beberapa tim, hanya owner dan admin yang boleh membagikan
@@ -345,7 +345,7 @@ Mulai chat dari halaman proyek, atau pindahkan chat ke dalamnya dengan **Pindahk
 - **Pindahkan ke sampah** di menu proyek tim memindahkan proyek beserta file-filenya ke sampah. Anggotanya tetap melihat kartunya, bertanda
   **di Sampah**: halamannya menyebutkan siapa yang memindahkannya dan kapan, serta bahwa admin atau pembuatnya bisa memulihkannya. Sampai saat itu, tidak ada yang
   bisa membuka file, chat, atau instruksinya. Admin atau pembuatnya memulihkannya di halamannya atau di
-  **File › Sampah**, tempat proyek itu tampil sebagai satu baris dengan nama proyeknya. **Hapus permanen** hanya untuk admin.
+  **Drive › Sampah**, tempat proyek itu tampil sebagai satu baris dengan nama proyeknya. **Hapus permanen** hanya untuk admin.
 - Instruksi yang tidak sepenuhnya Anda tulis sendiri dianggap konten dari luar. AI bertanya dulu sebelum mengingat apa pun setelah membacanya.
 - **Chat di proyek tim dibagikan ke anggotanya.** Chip kecil setelah **+** di kotak pesan proyek menunjukkan
   siapa yang akan melihat chat yang sedang Anda mulai (misalnya **👥 3 orang**). Tekan chip itu untuk menyimpan chat hanya untuk Anda (**🔒 Hanya
@@ -392,7 +392,7 @@ file proyek: satu daftar orang, satu tempat untuk file.
   mengubah orang-orang proyek). **Bisukan** mematikan notifikasinya; **Keluar dari proyek** keluar dari proyek dan percakapannya.
 - **File yang Anda kirim di sana masuk ke folder Lampiran obrolan proyek**, tempat orang-orang proyek menemukannya di
   halaman File. Orang yang hanya bisa melihat proyek bisa menulis pesan, tetapi tidak bisa menambahkan file.
-- **Menghapus pesan hanya menghapus pesan.** Filenya tetap di Lampiran obrolan proyek; hapus di File jika ingin
+- **Menghapus pesan hanya menghapus pesan.** Filenya tetap di Lampiran obrolan proyek; hapus di Drive jika ingin
   menghilangkannya.
 - Trina di obrolan samping percakapan menyimpan dokumen baru di folder proyek, dan chat AI proyek bisa membaca percakapan itu.
   Keduanya dilihat orang yang sama, jadi tidak ada pertanyaan soal siapa yang bisa melihat.

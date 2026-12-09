@@ -30,7 +30,7 @@ export function PanelFrame({ title, actions, top, children, bottom, onScroll, te
     <nav id={PANEL_ID} tabIndex={-1} aria-labelledby={id} className="relative flex h-full w-[var(--panel-w,clamp(240px,min(18rem,20vw),300px))] shrink-0 flex-col border-r border-line bg-subtle outline-none" data-testid={testId}>
       {/* a touch screen (a tablet across, a touch laptop): the header's buttons are 44 px to tap, as the rail's */}
       <div className="flex h-12 shrink-0 items-center gap-1 pr-2 pl-4 pointer-coarse:[&_:is(a,button)]:min-h-11 pointer-coarse:[&_:is(a,button)]:min-w-11">
-        <h2 id={id} className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight text-ink" data-testid="panel-title">
+        <h2 id={id} className="min-w-0 flex-1 truncate text-sm font-semibold text-ink" data-testid="panel-title">
           {title}
         </h2>
         {actions}
@@ -43,7 +43,7 @@ export function PanelFrame({ title, actions, top, children, bottom, onScroll, te
       {top && <div className="shrink-0 space-y-0.5 px-2 pb-2 empty:hidden">{top}</div>}
       {/* a touch screen: the list's rows (chats, rooms, folders: nav/ChatItem.tsx, nav/RoomsList.tsx) are 44 px to tap */}
       <div
-        className={clsx('scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pt-2 pb-2 pointer-coarse:[&_li>a]:min-h-11', scrolled ? 'border-line' : 'border-transparent')}
+        className={clsx('scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pt-2 pb-2 pointer-coarse:[&_li>a]:min-h-11 [&_ul>li+li:not(.tree-row)]:mt-0.5', scrolled ? 'border-line' : 'border-transparent')}
         onScroll={(e) => {
           onScroll?.()
           setScrolled(e.currentTarget.scrollTop > 0)
@@ -58,13 +58,14 @@ export function PanelFrame({ title, actions, top, children, bottom, onScroll, te
   )
 }
 
-/** a panel row's box with no size or colour (index.css "list panels"): a ListRow's height (rowBox: 30 px, 48 px on a
+/** a panel row's box with no size or colour (index.css "list panels"): a ListRow's height (rowBox: 32 px, 48 px on a
  * phone, 44 px or more on a touch screen), a 16 px icon, the words; for a row that sets its own (a quiet row in
  * `text-meta text-muted`, a place row read or open) */
 export const panelRowBox = `flex ${rowBox} w-full items-center gap-2.5 rounded-lg px-3 text-left hover:bg-hover focus-visible:-outline-offset-2`
-/** a row at the top of a panel (트리나에게 묻기, 검색, 예약 작업, 팀 스킬; 새 프로젝트): 15 px in ink, as the list's rows */
+/** a row at the top of a panel (트리나에게 묻기, 검색, 예약 작업, 팀 스킬; 새 프로젝트): 14 px in ink, as the list's rows; the
+ * open one medium */
 export const panelRow = `${panelRowBox} text-row text-ink`
-export const panelRowActive = ({ isActive }: { isActive: boolean }) => clsx(panelRow, isActive && 'bg-hover font-semibold')
+export const panelRowActive = ({ isActive }: { isActive: boolean }) => clsx(panelRow, isActive && 'bg-hover font-medium')
 /* The panels' three levels (docs/DECISIONS.md "Panels: three levels you can tell apart", "Panels: Slack-sized type"; the
  * owner, 2026-11-13: "위계가 안 보여", then "글자가 너무 작아"): a section's header (PanelSection: the rows' 15 px,
  * semibold in ink, space above it, a ▸ on its left that folds it, its rows indented under its words), a group's header
