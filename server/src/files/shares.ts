@@ -62,8 +62,9 @@ export function artifactAt(db: Database, rel: string): { id: string; confidentia
 }
 /** An artifact's file reached through a grant (a file share or a shared folder) is never served as its raw JSON, which
  * names the pictures of its owner's folders: it opens only in its viewer /a/<id>, which masks them (decision
- * docs/decisions/20261209-artifacts-share.md; review of #1323). For the routes: 409 artifact_use_viewer. */
-export const artifactViewerOnly = (id: string | null) => new HttpError('conflict', 'This is an artifact: open it in its viewer.', { params: { reason: 'artifact_use_viewer', ...(id ? { artifact: id } : {}) } })
+ * docs/decisions/20261209-artifacts-share.md; review of #1323). For the routes: 409 artifact_use_viewer, in the caller's
+ * language (HttpError's own words for a conflict; the app reads the reason). */
+export const artifactViewerOnly = (id: string | null) => new HttpError('conflict', undefined, { params: { reason: 'artifact_use_viewer', ...(id ? { artifact: id } : {}) } })
 /** The same for the AI's reads: the words it gets instead of the file. */
 export const artifactViewerOnlyTool = (name: string) => new ToolError(`'${name}' is an artifact shared with the user: it opens only in its viewer (the link the user was sent), not as a file. Its raw file is not readable through a share.`, 'artifact_use_viewer')
 export type Via = 'dialog' | 'ai' | 'request'
