@@ -109,7 +109,9 @@ test('the chip docks the folder panel on the right and the page gets narrower; a
     await expect(side.getByTestId('term-git-file')).toHaveCount(3)
     await expect(side.locator('[data-testid="term-git-file"][data-kind="D"]')).toContainText('old-banner.txt')
     await expect(side.locator('[data-testid="term-git-file"][data-kind="??"]')).toContainText('styles.css')
-    await expect(side.getByTestId('term-running-none')).toBeVisible()
+    // nothing runs: no Running section in a chat's panel (the owner, 12-09)
+    await expect(side.getByTestId('term-running-section')).toHaveCount(0)
+    await expect(side.getByTestId('term-folder-what')).toHaveCount(0)
 
     // pictures: dark, wide (docked) and narrow (the sheet)
     mkdirSync(OUT, { recursive: true })

@@ -59,6 +59,8 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect(side.getByTestId('term-link-ask')).toHaveAttribute('data-kind', 'sync-first')
     await expect(side.getByTestId('term-link-ask')).toContainText('1')
     await expect(side.getByTestId('term-link-ask')).not.toContainText('projects/')
+    // and who sees the files once sent, in one plain line
+    await expect(side.getByTestId('term-link-who')).toBeVisible()
     await expect(side.getByTestId('term-link-team')).toHaveCount(0)
     await side.getByTestId('term-link-yes').click()
     await expect.poll(async () => (await fake('/test/sync-state')).files['index.html']).toBe('<h1>Demo</h1>\n')

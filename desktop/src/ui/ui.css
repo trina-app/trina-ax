@@ -2265,8 +2265,12 @@ button.fp-row:disabled {
   font-family: inherit;
 }
 .fp-empty,
-.fp-note {
+.fp-note,
+.fp-what {
   padding: 4px 10px 2px;
+}
+.fp-what {
+  line-height: 1.45;
 }
 .fp-line {
   display: flex;
@@ -2311,7 +2315,8 @@ button.fp-row:disabled {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.fp-notice-more {
+.fp-notice-more,
+.fp-notice-who {
   padding-left: 14px;
 }
 .fp-notice-actions {
