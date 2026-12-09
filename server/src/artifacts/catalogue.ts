@@ -53,8 +53,9 @@ export function catalogueText(kind?: ArtifactKind): string {
 
 /** The template picker (docs/decisions/20261209-artifacts-template-picker.md; design §10.2): the AI's own ask_user card
  * whose options are template ids (two or more, each one in this catalogue, once) and at most a free-form option (value
- * ASK_TEMPLATE_FREE) gets each template's card, in the options' order, and the free-form option last (added when the AI
- * left it out, `freeLabel`). Anything else (a template id the server does not know, another value, several picks, a
+ * ASK_TEMPLATE_FREE) gets each template's card, in the options' order, and the free-form option last, always with the
+ * server's `freeLabel` (added when the AI left it out; the AI's own label is not kept), so the saved step, Slack's
+ * buttons and the web card read the same. Anything else (a template id the server does not know, another value, several picks, a
  * card of several questions): null, the card stays as the AI wrote it. */
 export function templatePicker(
   options: readonly { label: string; value: string }[] | undefined,
@@ -64,11 +65,10 @@ export function templatePicker(
   if (!options || options.length < 2 || options.length > 13) return null
   const seen = new Set<string>()
   const picked: ArtifactTemplate[] = []
-  let free: { label: string; value: string } | null = null
   for (const o of options) {
     if (seen.has(o.value)) return null
     seen.add(o.value)
-    if (o.value === ASK_TEMPLATE_FREE) { free = o; continue }
+    if (o.value === ASK_TEMPLATE_FREE) continue
     const t = artifactTemplate(o.value)
     if (!t) return null
     picked.push(t)
@@ -76,7 +76,7 @@ export function templatePicker(
   if (picked.length < 2) return null
   const nameOf = (t: ArtifactTemplate) => t.name[locale] ?? t.name.en
   return {
-    options: [...picked.map((t) => ({ label: nameOf(t), value: t.id })), free ?? { label: freeLabel, value: ASK_TEMPLATE_FREE }],
+    options: [...picked.map((t) => ({ label: nameOf(t), value: t.id })), { label: freeLabel, value: ASK_TEMPLATE_FREE }],
     templates: picked.map((t) => ({ id: t.id, kind: t.kind, name: nameOf(t), layouts: t.kind === 'document' ? [] : Object.keys(t.layouts).slice(0, 40) })),
   }
 }

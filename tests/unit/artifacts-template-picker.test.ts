@@ -30,10 +30,10 @@ describe('templatePicker', () => {
     expect(AskUserRequest.safeParse({ kind: 'ask_user', requestId: 'r', question: 'Which?', ...p }).success).toBe(true)
   })
 
-  test('the AI\'s own free-form option is kept, last, with its label', () => {
-    const p = templatePicker([{ label: '템플릿 없이', value: 'free' }, ...S1S3], 'en', FREE)!
+  test('the AI\'s own free-form option goes last with the server\'s label, never the AI\'s', () => {
+    const p = templatePicker([{ label: 'Make it a poster instead!', value: 'free' }, ...S1S3], 'en', FREE)!
     expect(p.options.map((o) => o.value)).toEqual(['S1', 'S3', 'free'])
-    expect(p.options[2]!.label).toBe('템플릿 없이')
+    expect(p.options[2]!.label).toBe(FREE)
     expect(p.options[0]!.label).toBe('Report / pitch deck')
   })
 
@@ -53,6 +53,7 @@ describe('the tool text', () => {
     expect(ARTIFACT_DOC_DESCRIPTION).toContain('Only when the request fits more than one, or the user asks which templates there are, ask with ask_user')
     expect(ARTIFACT_DOC_DESCRIPTION).toContain('the user\'s own words win ("템플릿 없이": the artifact tool')
     expect(ARTIFACT_DOC_DESCRIPTION).toContain('{label: "템플릿 없이", value: "free"}')
+    expect(ARTIFACT_DOC_DESCRIPTION).toContain('The answer is a template id, "free" for the artifact tool, or the user\'s own words.')
   })
 })
 
@@ -85,12 +86,13 @@ describe('in a chat', () => {
 
   test('the card shows the templates; picking S1 answers "S1"', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })
-    const r = await send(chat.id, ask(S1S3))
+    const r = await send(chat.id, ask([...S1S3, { label: 'free!!', value: 'free' }]))
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
     const req = card.data.request as { templates?: { id: string }[]; options?: { value: string }[]; allowText?: boolean }
     expect(req.templates?.map((t) => t.id)).toEqual(['S1', 'S3'])
     expect(req.options?.map((o) => o.value)).toEqual(['S1', 'S3', 'free'])
     expect(req.allowText).toBe(false)
+    expect((req.options as { label: string }[] | undefined)?.at(-1)?.label).toBe(FREE)
     await answer(r.turnId, card.data.request.requestId, 'S1')
     expect(JSON.parse((await doneOf(r.assistantMessage.id)).content)).toEqual({ answer: 'S1' })
   })

@@ -76,6 +76,8 @@ test('templates of several kinds are grouped under the kind; a plain question ke
   const m = await mount(<AskCard req={{ request: picker({ templates: [...picker().templates!, { id: 'D1', kind: 'document', name: 'Report', layouts: [] }] }) }} onAnswer={async () => {}} />)
   try {
     expect(m.html()).toContain('>Document<')
+    // a document has no preview file: no image is asked for, its kind's icon instead
+    expect([...m.container.querySelectorAll('[data-testid="template-preview"]')].map((i) => i.getAttribute('src'))).toEqual(['/artifact-templates/S1.png', '/artifact-templates/S3.png'])
   } finally {
     await m.unmount()
   }

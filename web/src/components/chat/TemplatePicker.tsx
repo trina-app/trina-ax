@@ -17,17 +17,18 @@ type Card = NonNullable<AskUser['templates']>[number]
 const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
 const KINDS: ArtifactDocKind[] = ['slides', 'document', 'dashboard']
 /** layout names the app has words for (the built-in templates'); any other shows as written */
-const LAYOUT_WORDS = new Set(['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing', 'update', 'status', 'timeline', 'kpi', 'list'])
+const LAYOUT_WORDS = new Set(['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing', 'update', 'status', 'timeline', 'kpi', 'list', 'trend', 'breakdown'])
 /** how many layout names a card lists before "+n" */
 const LAYOUTS_SHOWN = 4
 
-/** The static preview of a template, or its kind's icon (no preview file, or it failed to load). */
+/** The static preview of a slide template, or its kind's icon (documents and dashboards have no preview file yet, so
+ * none is asked for; a slide preview that fails to load shows the icon too). */
 function Preview({ card }: { card: Card }) {
   const [failed, setFailed] = useState(false)
   const Icon = ICON[card.kind]
   return (
     <span className="relative block aspect-video w-full overflow-hidden rounded-md border border-line-soft bg-subtle">
-      {!failed && /^[A-Za-z0-9_-]{1,60}$/.test(card.id) ? (
+      {card.kind === 'slides' && !failed && /^[A-Za-z0-9_-]{1,60}$/.test(card.id) ? (
         <img src={`/artifact-templates/${card.id}.png`} alt="" loading="lazy" draggable={false} className="size-full object-cover" onError={() => setFailed(true)} data-testid="template-preview" />
       ) : (
         <span className="flex size-full items-center justify-center text-faint"><Icon size={22} aria-hidden /></span>
@@ -51,8 +52,9 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
   const layoutWord = (l: string) => (LAYOUT_WORDS.has(l) ? t(`templatePicker.layout.${l}` as MessageKey) : l)
   return (
     <div className="my-3 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop animate-pop-in" role="group" aria-labelledby={titleId} data-testid="ask-card" data-origin="ai" data-kind="templates">
-      <div className="flex items-center gap-2 bg-subtle px-4 py-2.5 text-sm font-semibold">
-        <LayoutTemplate size={16} className="text-accent-text" aria-hidden /> {t('templatePicker.title')}
+      {/* a short label, not a second question: the AI's own question follows it */}
+      <div className="flex items-center gap-1.5 bg-subtle px-4 py-2 text-xs font-medium text-muted">
+        <LayoutTemplate size={14} className="text-accent-text" aria-hidden /> {t('templatePicker.title')}
       </div>
       <div className="space-y-3 px-4 pt-3 pb-3">
         <p id={titleId} className="whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">{r.question}</p>

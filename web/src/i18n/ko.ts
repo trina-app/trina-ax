@@ -8696,7 +8696,7 @@ export const ko = {
   "artifactDoc.trashedBody": "이 아티팩트의 파일이 휴지통으로 옮겨졌어요. 휴지통에서 복원하면 다시 열 수 있어요.",
   "artifactDoc.openTrash": "휴지통 열기",
   // the template picker in chat (components/chat/TemplatePicker.tsx, docs/decisions/20261209-artifacts-template-picker.md)
-  "templatePicker.title": "어떤 템플릿으로 만들까요?",
+  "templatePicker.title": "템플릿 고르기",
   "templatePicker.free": "템플릿 없이",
   "templatePicker.layout.cover": "표지",
   "templatePicker.layout.agenda": "목차",
@@ -8711,6 +8711,8 @@ export const ko = {
   "templatePicker.layout.timeline": "일정",
   "templatePicker.layout.kpi": "KPI",
   "templatePicker.layout.list": "목록",
+  "templatePicker.layout.trend": "추이",
+  "templatePicker.layout.breakdown": "구성",
   "more.title": "더보기",
   "more.rooms": "대화방·DM",
   "more.skills": "스킬",

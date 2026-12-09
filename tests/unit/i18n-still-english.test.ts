@@ -21,6 +21,9 @@ const VENDOR_SCREEN = /^(roomApps\.vendorLabel\.|roomApps\.kind\.|slack\.admin\.
 const SAME: Record<string, string> = {
   // the brand kit (Admin › Brand): "Logo", "Footer" and "formal" are the Indonesian and Spanish words too; the font's own name
   'web:brand.logo': 'id es',
+  // the template picker's layout names: "Agenda" is the Indonesian and Spanish word, "Status" the Indonesian one
+  'web:templatePicker.layout.agenda': 'id es',
+  'web:templatePicker.layout.status': 'id',
   'web:brand.group.footer': 'id',
   'web:brand.font.notoSerif': 'id es',
   // the stores' own names (the step-up's authenticator setup)
