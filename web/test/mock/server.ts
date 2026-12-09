@@ -4253,6 +4253,20 @@ export class MockServer {
       }
       return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-length': String(n!.data!.byteLength), 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
     },
+    // the Files grid's thumbnail (server/src/routes/files.ts thumb): the picture itself (the server makes a 640 px copy),
+    // after the read check; another kind 503 no_preview, a download-only file 503 quarantined, another site 403
+    thumb: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      const p = c.query.path!
+      const n = this.files.get(p)
+      if (!n || this.access(p, c.user) === 'none') fail('not_found', 404)
+      if (n!.type !== 'file') fail('validation', 400, '폴더예요.')
+      if (this.downloadOnly.has(p)) fail('unavailable', 503, undefined, undefined, { reason: 'quarantined' })
+      const type = mimeOf(p)
+      if (!type || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(type)) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
+      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': type!, 'content-length': String(n!.data!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+    },
     // "PDF로 저장" (server/src/team-files/html-pdf-save.ts): a one-page stand-in PDF next to the page, " (2)" when taken;
     // a folder the person cannot write: 403, and the panel downloads it instead
     saveHtmlPdf: (c) => {
@@ -10348,7 +10362,7 @@ export class MockServer {
 
 function mimeOf(path: string): string | null {
   const e = path.toLowerCase().split('.').pop() ?? ''
-  return ({ md: 'text/markdown', csv: 'text/csv', txt: 'text/plain', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', json: 'application/json' } as Record<string, string>)[e] ?? null
+  return ({ md: 'text/markdown', csv: 'text/csv', txt: 'text/plain', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', json: 'application/json' } as Record<string, string>)[e] ?? null
 }
 
 type MockIntegration = Omit<Integration, 'hasSecret' | 'canManage'> & { ownerId: string | null; checks: number; disabledTools: string[] }
