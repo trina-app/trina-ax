@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 17:59
 - Branch: `feat/shared-chat-people-3a`
-- Status: in progress
+- Status: done
 - Where: server (chat, notifications, accounts), shared API contract. Why: Phase 3a of
   [20261209-0655-simple-member-ui](20261209-0655-simple-member-ui.md), the owner's decisions
   [20261210-shared-chat-group-chat](../../decisions/20261210-shared-chat-group-chat.md) and
@@ -86,4 +86,25 @@ Bun 1.3.12. New: `tests/unit/b-chat-people-tree.test.ts`, `b-chat-people-message
 
 ## Result
 
-Filled in at the end.
+Built as planned (server and contract only; the web app is 3b). Where the code differed from the reviewed plan:
+
+- **Fork in 3a.** The plan lists 새 채팅으로's people-message copy under 3c; it is server-only, so it is here
+  (`copyPeopleToFork`). Static quotes need a column the plan did not name: `reply_quote` (JSON) on
+  `chat_people_messages` and `messages`, plus `chat_people_messages.fork_copy`; `chat_notify_levels.updated_at`.
+- **Notices at every level.** To give the bold row and "읽음 N" the room rules need, every message makes a notice for
+  everyone who sees the chat; the level only decides `quiet` (the ring) and the number. A mute used to make no notice at
+  all; now it makes quiet ones. Project chats therefore get quiet notices for every message (bold row), as rooms do.
+- **The room default "nothing" vs. a chat's own level.** `pushEventEnabled('chat.message')` used to stop every chat push
+  for "nothing"; the level now decides per notice (`chatMessageWanted`), so a chat set to 'all' still rings, as a room
+  with its own level does.
+- **Mentions get an Activity row** (the decision's "an 알림 row"): mention notices of both tables are listed in the Inbox
+  (`CHAT_MENTIONS`); every other chat notice stays push-only.
+- **`<since_your_last_answer>` was not in `BLOCK_TAGS`**: another person's text (a Trina-addressed message too, before
+  this phase) could close the block. It and `<quoted_message>` are neutralized now.
+- **Guests with AI off** were refused at the turn ("no AI connection" answer, the message saved); now the send is
+  refused before anything is saved (403 `guest_ai_off`), as the plan says.
+- **Slack card buttons do not exist yet** (Phase 5), so `shared-chat-card-owner` covers the routes, people messages,
+  replies and mentions only.
+- Queued Trina-addressed messages (`chat_queued_messages`) carry no `replyTo` / `mentions` yet (3b adds them to the queue
+  body if the web needs it).
+- The Chrome extension bundles `shared/src/api/entities.ts`, so its version is bumped (0.16.5, no change in its behavior).
