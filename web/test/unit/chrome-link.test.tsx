@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ChromeLinkSettings, ChromeLinkView, ChromeLocalRow, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
+import { ChromeLinkSettings, ChromeLinkView, ChromeLocalRow, linkName, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { ConnectChrome, ConnectChromeDone, browserProfileTag, chromeCancelHref, chromeDoneHref, PROFILE_TAG_KEY, readChallenge } from '../../src/pages/ConnectChrome'
 import { answerComputerAsk, linkedNotice } from '../../src/lib/chromeAppLink'
@@ -203,12 +203,19 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(html).not.toContain('data-testid="chrome-link-row"')
     expect(html).not.toContain('data-testid="chrome-target"')
   })
-  test('linked and online: its name, "Connected", Disconnect', () => {
+  test('linked and online: its name, "Connected", Disconnect behind the row\'s More (quiet, not a big button)', () => {
     const html = view({ links: [link()] })
     expect(html).toContain('Chrome on Mac')
     expect(html).toContain(translate('en', 'settings.chrome.online'))
-    expect(html).toContain('data-testid="chrome-link-disconnect"')
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="chrome-link-more"/)
+    expect(html).not.toContain('data-testid="chrome-link-disconnect"')
     expect(html).not.toContain('data-testid="chrome-link-how"')
+    // opened: Rename and Disconnect, the latter a quiet destructive button named with its profile
+    const open = view({ links: [link()] }, false, undefined, ['l1'])
+    expect(open).toMatch(/aria-expanded="true"[^>]*data-testid="chrome-link-more"/)
+    expect(open).toContain('data-testid="chrome-link-rename"')
+    expect(open).toMatch(/aria-label="Disconnect Chrome on Mac"[^>]*data-testid="chrome-link-disconnect"/)
+    expect(open).toMatch(/<button[^>]*data-testid="chrome-link-disconnect"[^>]*class="[^"]*text-danger/)
   })
   test('several profiles: one row each, the line on connecting another (each profile once, the store link)', () => {
     const html = view({ links: [link(), link({ id: 'l2', label: '업무 메일', online: false })] })
@@ -217,10 +224,41 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(html).toContain('data-testid="chrome-link-another"')
     expect(html).toContain(translate('en', 'settings.chrome.oneEach'))
     expect(html).toContain('data-testid="chrome-link-store"')
-    // one site choice per profile, no fold: the add field stays closed until asked for
+    // one site choice per profile; the sites are under the row's More, the add field closed until asked for
     expect(html.match(/data-testid="chrome-link-mode"/g)?.length).toBe(2)
     expect(html).not.toContain('data-testid="chrome-link-site-input"')
-    expect(html).toContain('data-testid="chrome-link-site-open"')
+    expect(html).not.toContain('data-testid="chrome-link-site-open"')
+    expect(view({ links: [link(), link({ id: 'l2', label: '업무 메일', online: false })] }, false, undefined, ['l2'])).toContain('data-testid="chrome-link-site-input"')
+  })
+  test('the explanations once above the rows, not per profile (owner 12-09: ten profiles on one screen)', () => {
+    const links = [link({ history: true }), link({ id: 'l2', label: 'Home', history: false }), link({ id: 'l3', label: 'Lab', history: true })]
+    const html = view({ links })
+    expect(html).toContain('data-testid="chrome-links-title"')
+    expect(html.split(inMarkup(translate('en', 'settings.chrome.connectedDesc'))).length - 1).toBe(1)
+    // the history switch is a short label on each row; its long words are for screen readers only
+    expect(html.match(/data-testid="chrome-link-history"/g)?.length).toBe(3)
+    expect(html.match(/>History</g)?.length).toBe(3)
+    for (const m of html.match(/<span id="chrome-history-[^"]+-desc" class="([^"]*)"/g) ?? []) expect(m).toContain('sr-only')
+    // the choice's line is shown only in an opened row
+    expect(html).not.toContain('data-testid="chrome-link-panel"')
+    expect(html.split(inMarkup(translate('en', 'settings.chrome.askEachOn'))).length - 1).toBe(3)
+    expect(html).toMatch(/<p id="chrome-mode-l1-desc" class="sr-only">/)
+  })
+  test('the name: the profile part of "Work (ann@x.com)", the account apart and muted once; any other label as it is', () => {
+    expect(linkName({ label: 'Work (ann@x.com)', email: 'ann@x.com' })).toBe('Work')
+    expect(linkName({ label: 'lab.example.edu (mina@lab.example.edu)', email: 'mina@lab.example.edu' })).toBe('lab.example.edu')
+    expect(linkName({ label: 'Work', email: 'ann@x.com' })).toBe('Work')
+    expect(linkName({ label: 'ann@x.com', email: 'ann@x.com' })).toBe('ann@x.com')
+    expect(linkName({ label: 'Lab (old)', email: null })).toBe('Lab (old)')
+    const html = view({ links: [link({ label: 'Personal (mina@example.com)', email: 'mina@example.com', browser: 'Chrome on Mac' })] })
+    expect(html).toMatch(/data-testid="chrome-link-label">Personal</)
+    expect(html).toContain('data-testid="chrome-link-account">mina@example.com · Chrome on Mac<')
+    // the account is the name: it shows once
+    expect(view({ links: [link({ label: 'ann@x.com', email: 'ann@x.com', browser: 'Chrome on Mac' })] })).toContain('data-testid="chrome-link-account">Chrome on Mac<')
+  })
+  test('only listed sites opens by itself (the list is the setting); none yet says so on the closed row too', () => {
+    expect(view({ links: [link({ onlyListed: true, sites: ['naver.com'] })] })).toContain('data-testid="chrome-link-panel"')
+    expect(view({ links: [link({ sites: ['naver.com'] })] })).not.toContain('data-testid="chrome-link-panel"')
   })
   test('"Only listed sites": removable chips, the field to add one, the hint, the line when none', () => {
     const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] })
@@ -233,7 +271,7 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(none).toContain(translate('en', 'settings.chrome.sitesNoneOnly'))
   })
   test('one choice per profile: ask (default), all sites (no list), only listed; the team off hides "all" with one line', () => {
-    const ask = view({ links: [link({ sites: ['naver.com'] })] })
+    const ask = view({ links: [link({ sites: ['naver.com'] })] }, false, undefined, ['l1'])
     expect(/<option value="ask" selected=""/.test(ask)).toBe(true)
     expect(ask).toContain(translate('en', 'settings.chrome.askEachOn'))
     expect(ask).toContain('data-testid="chrome-link-site"')
@@ -261,6 +299,10 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(on.match(/<option value="all" selected=""/g)?.length).toBe(1)
     expect(on.match(/<option value="listed" selected=""/g)?.length).toBe(1)
     expect(on).toContain('Follows &quot;Don&#x27;t ask for sites in any profile&quot; above.')
+    // the row's "all" says it is the setting for every profile (a profile still narrows to its list), with its note above
+    expect(on.match(/>Allow all sites \(all profiles\)</g)?.length).toBe(2)
+    expect(on).toContain('data-testid="chrome-all-profiles-note"')
+    expect(off).not.toContain('data-testid="chrome-all-profiles-note"')
     expect(siteModeOf({ onlyListed: false, allSites: false, allSitesOffered: true }, true)).toBe('all')
     expect(siteModeOf({ onlyListed: true, allSites: false, allSitesOffered: true }, true)).toBe('listed')
     expect(siteModePatch('all', true)).toEqual({ onlyListed: false })
@@ -436,6 +478,8 @@ describe('Settings › AI browser › Your Chrome', () => {
       const m = await mount(<ChromeLinkSettings />)
       try {
         await m.until(() => m.find('chrome-link-row'), 'the linked row')
+        await m.click('chrome-link-more')
+        await m.until(() => m.find('chrome-link-disconnect'), 'Disconnect under More')
         await m.click('chrome-link-disconnect')
         await m.until(() => m.find('chrome-link-how'), 'how to connect')
         expect(calls).toContain('DELETE /api/chrome/links/l1')
@@ -448,6 +492,8 @@ describe('Settings › AI browser › Your Chrome', () => {
       const m = await mount(<ChromeLinkSettings />)
       try {
         await m.until(() => m.find('chrome-link-row'), 'the linked row')
+        await m.click('chrome-link-more')
+        await m.until(() => m.find('chrome-link-site-open'), 'Add site under More')
         await m.click('chrome-link-site-open')
         await m.type('chrome-link-site-input', 'https://Mail.Google.com/mail')
         await m.click('chrome-link-site-add')

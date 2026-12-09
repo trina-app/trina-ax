@@ -3,6 +3,7 @@
 // Connect page /connect-chrome: a signed-out visitor signs in and comes back with the challenge, Connect moves the tab
 // to /connect-chrome/done with the code only after #, a page opened without a challenge offers nothing. The extension
 // itself is tests/e2e/chrome-extension.spec.ts.
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import { CHROME_CONNECT_DONE_PATH } from '@mycel/shared/api'
 import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
@@ -23,6 +24,9 @@ test('Settings › AI browser on a computer: how to connect, then the linked Chr
   await expect(section.getByTestId('chrome-link-state')).toHaveText('연결됨')
   // a browser, not the desktop app: no line about the app's own browser
   await expect(section.getByTestId('chrome-uses-both')).toHaveCount(0)
+  // Disconnect is a quiet action under the row's More, not a big button on the row
+  await expect(section.getByTestId('chrome-link-disconnect')).toHaveCount(0)
+  await section.getByTestId('chrome-link-more').click()
   await section.getByTestId('chrome-link-disconnect').click()
   await expect(section.getByTestId('chrome-link-how')).toBeVisible()
   await expect(section.getByTestId('chrome-link-row')).toHaveCount(0)
@@ -40,6 +44,8 @@ test('Settings › AI browser: several profiles, each renamed in place, with its
   await expect(page.getByTestId('chrome-link-another')).toBeVisible()
   // rename: the pencil, a new name, Enter
   const first = rows.first()
+  await first.getByTestId('chrome-link-more').click()
+  await expect(first.getByTestId('chrome-link-more')).toHaveAttribute('aria-expanded', 'true')
   await first.getByTestId('chrome-link-rename').click()
   await first.getByTestId('chrome-link-name').fill('업무 메일')
   await first.getByTestId('chrome-link-name').press('Enter')
@@ -53,6 +59,7 @@ test('Settings › AI browser: several profiles, each renamed in place, with its
   await expect(first.getByTestId('chrome-link-mode')).toHaveValue('listed')
   // the other profile keeps its own list; a chip's × removes its site
   const second = rows.nth(1)
+  await second.getByTestId('chrome-link-more').click()
   await second.getByTestId('chrome-link-site-remove').click()
   await expect(second.getByTestId('chrome-link-site')).toHaveCount(0)
   const saved = await (await page.request.get('/api/chrome/links')).json() as { links: { label: string; sites: string[]; onlyListed: boolean }[] }
@@ -76,6 +83,7 @@ test('Settings › AI browser: "모든 프로필에서 사이트 묻지 않기" 
   // every profile: all sites, and "ask" is not a choice there now
   for (const i of [0, 1]) {
     await expect(rows.nth(i).getByTestId('chrome-link-mode')).toHaveValue('all')
+    await expect(rows.nth(i).locator('option[value="all"]')).toHaveText('모든 사이트 허용 (전체 설정)')
     await expect(rows.nth(i).locator('option[value="ask"]')).toHaveCount(0)
   }
   // one profile narrows to its own list
@@ -85,6 +93,53 @@ test('Settings › AI browser: "모든 프로필에서 사이트 묻지 않기" 
   const saved = await (await page.request.get('/api/chrome/links')).json() as { links: { onlyListed: boolean; allSites?: boolean }[]; allProfiles: { on: boolean } }
   expect(saved.allProfiles.on).toBe(true)
   expect(saved.links.map((l) => [l.onlyListed, !!l.allSites])).toEqual([[false, false], [true, false]])
+  expect(realErrors(errors)).toEqual([])
+})
+
+// docs/decisions/20261209-browsers-list-rows.md: one compact row per profile (the owner has about ten), the explanations
+// once above them, the rest of a row behind its More
+test('Settings › AI browser: one compact row per profile in every state; More opens the rest; no serious axe finding', async ({ page }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  const ago = new Date(Date.now() - 3 * 3600_000).toISOString()
+  expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [
+    { label: 'Personal (mina@example.com)', email: 'mina@example.com', browser: 'Chrome on Mac', online: true, history: true, sites: ['naver.com'] },
+    { label: 'Lab (lab@example.com)', email: 'lab@example.com', browser: 'Chrome on Mac', online: true, allSites: true, history: true },
+    { label: 'team trina', browser: 'Edge on Mac', available: false, notConnected: 'no_app', lastSeenAt: ago, history: false },
+    { label: 'Only work', browser: 'Chrome on Mac', online: true, onlyListed: true, history: true },
+  ] } })).ok()).toBe(true)
+  await signIn(page)
+  await page.goto('/settings/browser')
+  const rows = page.getByTestId('chrome-link-row')
+  await expect(rows).toHaveCount(4)
+  // the explanations once, above the rows
+  await expect(page.getByTestId('chrome-links-desc')).toHaveCount(1)
+  // the name without the account in it; the account apart
+  await expect(rows.first().getByTestId('chrome-link-label')).toHaveText('Personal')
+  await expect(rows.first().getByTestId('chrome-link-account')).toHaveText('mina@example.com · Chrome on Mac')
+  // not connected: its words and what to do; connected: the dot (its word for screen readers)
+  await expect(rows.nth(2).getByTestId('chrome-link-state')).toHaveText('연결 안 됨 · 마지막 사용 3시간 전')
+  await expect(rows.nth(2).getByTestId('chrome-link-unreachable-hint')).toBeVisible()
+  // closed rows: no sites, no Disconnect; only listed sites is open by itself (the list is that setting)
+  await expect(page.getByTestId('chrome-link-panel')).toHaveCount(1)
+  await expect(rows.nth(3).getByTestId('chrome-link-panel')).toBeVisible()
+  await expect(rows.nth(3).getByTestId('chrome-link-site-input')).toBeVisible()
+  // More by keyboard: the row's choice line, its sites, Rename and Disconnect
+  const more = rows.first().getByTestId('chrome-link-more')
+  await more.focus()
+  await page.keyboard.press('Enter')
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await expect(rows.first().getByTestId('chrome-link-site')).toHaveText('naver.com')
+  await expect(rows.first().getByTestId('chrome-link-disconnect')).toBeVisible()
+  // the short History switch saves the profile's choice
+  await rows.nth(2).getByTestId('chrome-link-history-place').getByText('방문 기록', { exact: true }).click()
+  await expect(rows.nth(2).getByTestId('chrome-link-history')).toBeChecked()
+  await expect.poll(async () => ((await (await page.request.get('/api/chrome/links')).json()) as { links: { history?: boolean }[] }).links[2]!.history).toBe(true)
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    const r = await new AxeBuilder({ page }).include('[data-testid="chrome-link"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${scheme}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`)).toEqual([])
+  }
   expect(realErrors(errors)).toEqual([])
 })
 
