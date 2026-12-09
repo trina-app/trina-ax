@@ -1,10 +1,10 @@
-# Members see "a smart ChatGPT + Google Drive"; team talk is the project's 팀 톡 beside its chat
+# Members see "a smart ChatGPT + Google Drive"; team talk is a side 톡 beside each shared chat
 
 - Date (UTC): 2026-12-09 06:55
 - Branch: `plan/simple-member-ui` (this plan only; each phase is its own branch and PR)
 - Status: draft (revised after the independent review of #1295)
-- Where: web (rail, tabs, composer, Settings, Activity, Projects, Files, the 팀 톡 panel), server (one team setting, room-tool
-  gating, read-only answer threads, the default talk context), mobile (no change). Why: the owner's decision of 2026-12-09, written in
+- Where: web (rail, tabs, composer, Settings, Activity, Projects, Files, the side 톡), server (one team setting, room-tool
+  gating, read-only answer threads, the 톡 and its default read), mobile (no change). Why: the owner's decision of 2026-12-09, written in
   [20261209-simple-member-ui](../../decisions/20261209-simple-member-ui.md) and
   [20261209-simple-member-ui-team-talk](../../decisions/20261209-simple-member-ui-team-talk.md) (see docs/REPOSITORY-RULES.md)
 - Version impact: this PR none (plan only). Phases 1a, 1b, 2, 3, 4: each minor (a visible UI/UX change; no setting or
@@ -15,14 +15,13 @@
 ## Goal
 
 A member opens Trina and sees two things: a chat with a smart AI, and a Drive-like Files. An admin sets up the
-connections, the AI and the people. General team chat rooms are hidden (not removed). Talk about a project happens
-in that project's own room, shown as **팀 톡** beside the project chat, for people only; Trina is asked in the chat
-box and reads the talk by default.
+connections, the AI and the people. Team chat rooms are hidden (not removed). People talk about a shared chat's work
+in that chat's own **톡**, a side panel for people only; Trina is asked in the chat box and reads that 톡 by default.
 
 Why this shape (short, from the owner's research):
 
 - ChatGPT retired its group chats in July 2026 for Spaces + Pages; Google Docs, Notion, Linear and Copilot Pages
-  attach talk to the work, and the AI reads it there. Here the work is the project, so its talk sits beside its chat.
+  attach talk to the work, and the AI reads it there. Here the work is a shared chat, so its talk sits beside it.
 - YC companies that built a new team messenger or mixed human + AI feeds stalled or pivoted (Patchwork, Grapevine,
   Mosaic). Onyx: "users just want a chat window".
 - In our app today, talk about one project lives in four places: the project room, the AI chat timeline, threads under
@@ -78,8 +77,8 @@ In:
   filters, the "every week?" suggestion, the Sent files page (its address opens My files), ⌘K's Scheduled and MCP tabs,
   Continue from Claude Code on Home (it is in More).
 - **Activity becomes a bell** in the top bar (Phase 2).
-- **팀 톡** beside the project chat, **톡에 올리기**, answer threads read-only (Phase 3); Trina reads 팀 톡 by default
-  and **어디까지 됐는지 물어보기** (Phase 4).
+- A side **톡** beside each shared chat, Trina reading it by default, answer threads read-only (Phase 3); the project
+  page's **최근 톡** and **어디까지 됐는지 물어보기** (Phase 4).
 
 Out: removing rooms, DMs or their data; changing who sees what; a new messenger surface; email-in; summaries nobody
 asked for; a native mobile screen (the mobile app is a wrapper of the server's web app, `mobile/README.md:3`); any
@@ -101,15 +100,12 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
      message (`room_messages` with an author who is a person), **not** a welcome "Say hi" post, a system post, an app's
      post or the AI's;
    - else `hidden`; a new team starts `hidden`. It is stored at once, so it never flips by itself.
-2. **Server: room tools while hidden.** `teamChat` hides **general rooms only** (group, channel and DM rooms without a
-   `room_project_links` row); a **project room is never hidden** (it is 팀 톡). While `hidden`, the AI's `rooms` list
-   shows only the person's project rooms, and `post_to_room` / `post_files` refuse a general room
-   (`room-tools.ts`, `post-to-room.ts:111` `actionOff`); into a project room they work as today, behind their card.
-   `room_read` / `room_file` stay for any room the person is in and names, with today's gates. A guest's turn is
-   unchanged.
+2. **Server: room tools while hidden.** `teamChat` hides every room in the UI, project rooms included (a project's
+   room is not its talk any more: Phase 3 item 7). While `hidden`, the AI's `rooms` list and `post_to_room` /
+   `post_files` are not offered to members (`room-tools.ts`, `post-to-room.ts:111` `actionOff`); `room_read` /
+   `room_file` stay for a room the person is in and names, with today's gates. A guest's turn is unchanged.
 3. Rail: `RAIL_ITEMS` becomes Trina, Files, Projects (+ Chats when `shown`) and More at the bottom (`lib/rail.ts:16`,
-   `rail/Rail.tsx`). Which item is lit (`rail.ts:30-38`): with `hidden`, a general room's `/rooms…` address lights
-   **More**, a project room's lights **Projects** (it redirects to the project chat with 팀 톡 open, Phase 3);
+   `rail/Rail.tsx`). Which item is lit (`rail.ts:30-38`): with `hidden`, every `/rooms…` address lights **More**;
    `/sent-files` moves to Files (1b redirects it). `/activity` keeps Activity until Phase 2.
 4. Phone tabs: Trina, Files, Projects (+ 채팅 when `shown`) (`lib/tabs.ts:15`, `components/BottomTabs.tsx`); Activity
    stays a tab until Phase 2. More and Settings in the avatar menu (`MeButton.tsx`). Back-parents
@@ -117,13 +113,12 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
 5. More: a list page `/more` (computer: the panel beside the rail; phone: a page under the avatar menu) with the rows
    of Scope, each a link to a page that exists today. Continue from Claude Code leaves Home here, in 1a, since it moves
    into More (`Home.tsx:243`).
-6. Room entry points with `hidden` (general rooms only; project rooms stay, as 팀 톡): no "send to room" to a general
-   room in an answer's menu or after a send (`pages/Chat.tsx:905`, `chat/Messages.tsx:1010`; in a project chat it
-   becomes 톡에 올리기 in Phase 3); no ✦ side chat entry; the share sheet lists "Ask Trina" and the person's chats, no rooms or
+6. Room entry points with `hidden`: no "send to room" in an answer's menu or after a send (`pages/Chat.tsx:905`,
+   `chat/Messages.tsx:1010`); no ✦ side chat entry; the share sheet lists "Ask Trina" and the person's chats, no rooms or
    DMs (`ShareInSheet.tsx`); MemberWelcome drops "You're in {rooms}" and the "Say hi" row (its required count is then
    tools + asked, `MemberWelcome.tsx:86`); Admin › Members' Chrome how-to becomes **Copy message** (the same text to the
    clipboard with a toast "Paste it where your team reads messages") instead of a draft in the Everyone room
-   (`lib/chromeAsk.ts`); room apps leave Admin's menus; the project page keeps its room as 팀 톡; PersonCard has no
+   (`lib/chromeAsk.ts`); room apps leave Admin's menus; the project page shows no room (from Phase 3 never, Phase 3 item 7); PersonCard has no
    Message action (`PersonCard.tsx:122`; an existing DM still opens from More › Chat rooms); ⌘K has no rooms type,
    its people rows open the person's card instead of the new-DM picker (`SearchDialog.tsx:108-112,122-123`), and its
    Scheduled tab goes (Scheduled is in More).
@@ -162,124 +157,107 @@ Revertible alone, and it never relies on More: everything that moves into More (
    with the unread count. It opens a popover (computer) or a page (phone) that reuses the Activity list
    (`pages/Activity.tsx`), filters **전체 · 나를 부른 것** (All · Mentions me) and the **안 읽음** (Unread) switch
    ([20261127-activity-lean](../../decisions/20261127-activity-lean.md) narrowed).
-2. It keeps every source Activity has (nothing silently lost): DMs, mentions (팀 톡 mentions included), old thread notices, scheduled
+2. It keeps every source Activity has (nothing silently lost): DMs, mentions (톡 mentions included), old thread notices, scheduled
    results, file and access requests, connector and AI-account breakage, shares. A unit test lists the notice tables the
    Inbox reads and fails if the bell drops one.
-3. A 팀 톡 mention row opens the project chat with the panel open at the message (Phase 3's route); an old thread
-   notice opens the answer read-only.
+3. A 톡 mention row opens the chat with the 톡 open at the message (Phase 3's route); an old thread notice opens the
+   answer read-only.
 4. Activity leaves the rail and the phone tabs; `/activity` stays (old links, push); its phone back-parent becomes `/`
    (`lib/screens.ts`). The PR updates the Status lines of
    [20261126-one-activity](../../decisions/20261126-one-activity.md) and
    [20261201-phone-activity-tab](../../decisions/20261201-phone-activity-tab.md).
 5. `changes/simple-member-ui-bell.md`.
 
-### Phase 3: 팀 톡 beside the project chat; answer threads leave the screen
+### Phase 3: a side 톡 for each shared chat; answer threads leave the screen
 
-The owner's decision of 2026-12-09 (second one, replacing comments on answers): project chats stay shared as today and
-Trina is asked only in the chat box. Team talk is the project's **existing room** (`room_project_links`,
-[20261120-project-is-room](../../decisions/20261120-project-is-room.md)), shown as **팀 톡** beside the project chat.
+The owner's decision of 2026-12-09 (third, replacing comments on answers and the per-project 팀 톡): project chats stay
+shared as today and Trina is asked only in the chat box. **Each shared chat** (a project chat that is shared, or a chat
+shared with people) has its own **톡** for people, beside that chat. A private chat has no 톡.
 
-1. **팀 톡 panel.** In a project chat (`pages/Chat.tsx`, a chat with `projectId`), a **팀 톡** button in the header opens
-   the project's room as a right panel on a computer (the room's message list and composer, `pages/Room.tsx`'s parts,
-   in the column the thread panel used, `Chat.tsx:1035`), and a **채팅 | 팀 톡** switch at the top on a phone. The room
-   is got or made as today (`POST /api/projects/:id/room`, `rooms/project-room.ts:62` `roomOfProject`). Its people are
-   the project's people (derived, unchanged). The panel has no ✦ side chat, no room apps and no AI in its mention list:
-   **people only, no AI turn in the talk** (the room AI was already removed, `rooms/ai-tools.ts:1-3`). The project page
-   (`pages/Projects.tsx` `ProjectHome`) opens the same panel from its "Chat room" button.
-   **One place, never a room page.** With `teamChat = shown`, the 채팅 list keeps its "프로젝트" section
-   (`web/src/components/nav/RoomsList.tsx:32-33`, `isProjectRoom`) listing each project's 팀 톡; a press opens that
-   project's chat with the panel open (the person's most recent chat there, else a new one), never `/rooms/<id>`. With
-   `hidden`, 팀 톡 is reached only from the project (its chats and page) and from the bell. An old `/rooms/<projectRoomId>`
-   link (and its `/t/…`, `/m/…` forms) redirects to the project's chat with the panel open at that message.
-2. **톡에 올리기.** Under a finished answer of a project chat, **톡에 올리기** posts it into the project's room as a
-   card, through today's answer share (`server/src/chat/answer-share.ts`, `chat/ShareToRoom.tsx`) with its two checks
-   (access to linked files, provenance), its audience being every room member. It replaces "send to room" in project
-   chats; it is the person's own message and mentions nobody. There is **one 팀 톡 per project**, shared by all of the
-   project's AI chats, so each card **links to its exact chat and answer**: the share stores them on the room message
-   (`room_messages.answer_chat_id`, `answer_message_id`, migration below), and a press on the card opens that chat at
-   that answer (`/c/<chatId>/m/<messageId>`). The link is sent only to a viewer who may open that chat and answer now
-   (`chatFor` and the hidden-answer check); others see the card without it ("원래 채팅은 볼 수 없어요"), e.g. a card from
-   a person's own unshared chat in the project.
-3. **Answer threads leave the screen.** "Reply in thread" goes from answers (`chat/Messages.tsx`). The data stays
-   (`chat_thread_*`, migrations 408, 409, 417). An old thread link `/c/<chatId>/t/<messageId>` or an old thread notice
-   opens the chat at that answer, read-only: its old replies folded under it ("이전 댓글 3개", open to read), no reply
-   box. The server refuses new replies (`chat/threads.ts sendReply`: 409 `threads_closed`), so nothing is added that the
-   screen cannot show. `answer_comments` (`chat/answer-comments.ts`) keeps reading old threads when asked.
-4. **Notices.** Ordinary 팀 톡 messages follow today's project-room rule (at Mentions by default, like a channel:
-   the row turns bold, no number, no ring; [20261130-qa1130-project-room-count](../../decisions/20261130-qa1130-project-room-count.md)).
-   A **mention in 팀 톡 rings** (push, desktop notice, sound, bell row) and opens the person's most recent chat in that
-   project with the panel open at the message, highlighted; with no chat there, a new chat in the project with the
-   panel open. Its push path is id-only (`mobile/src/protocol.ts:356-357`): `/projects/<projectId>/talk/<messageId>`, a
-   new web route that picks that chat and redirects; the phone app needs no change.
-5. Copy under the panel's box: "Only people read this. Ask Trina in the chat."
-6. `changes/simple-member-ui-team-talk.md`.
+1. **The panel.** A **톡** button in the chat's header opens a right panel on a computer (the column the thread panel
+   used, `pages/Chat.tsx:1035`) and the 톡 full screen on a phone (back returns to the chat). The panel is collapsible:
+   **closed by default**, open or closed remembered per chat in this browser (local storage, key per chat id). People
+   only: no AI in its mention list, no AI turn in it, no ✦ side chat, no apps. Its message list and box reuse the
+   room/thread parts (the thread line component, the mention box of `ChatThreadPanel.tsx`).
+2. **The header button's count and dot.** The number of 톡 messages written since the person last had the panel open
+   (a per-person read marker on the server, so it is the same on every device); a dot instead of the number when one of
+   them mentions the person. Nothing when all is read.
+3. **Audience: exactly the chat's.** Who may read and write in a chat's 톡 is who may see and continue that chat now:
+   one gate `talkAccess` on top of `chatFor` (`chat/shared.ts`) for every route, notice, push, realtime event and
+   replay, the 404 of a missing chat otherwise. That includes a guest who sees the chat (a guest who created a project
+   chat; a guest in a chat shared with people). The 톡 is tied to no answer, so the hidden-answer rules
+   (`shared-answers.ts`, `rootHidden`) do not apply: everyone who sees the chat sees all of its 톡, as they see its
+   people's messages in the chat. A chat that stops being shared keeps its 톡 read-only (as threads did,
+   `threads.ts:92-96`); a person who leaves the chat or the project loses it at once (the gate is checked on every
+   read). People who join later see the whole 톡, as they see the whole chat.
+4. **Old answer threads stay where they are**, read-only: "Reply in thread" leaves answers (`chat/Messages.tsx`); an old
+   thread link `/c/<chatId>/t/<messageId>` or notice opens the answer with its old replies folded under it ("이전 댓글
+   3개"), no reply box; the server refuses new replies (`chat/threads.ts` `sendReply`: 409 `threads_closed`);
+   `answer_comments` keeps reading them when asked. They are **not** moved into the 톡: a thread can be hidden from a
+   person with its answer (`rootHidden`), while the 톡 has no such rule, so showing them there could show a reply to
+   someone who may not see its answer.
+5. **Notices.** A **@mention in a 톡 rings**: a bell row, a push, a desktop notice and the sound (as Drive's Activity
+   lists a mention). It opens the chat with the 톡 open and the message highlighted; push path id-only
+   (`mobile/src/protocol.ts:356-357`): `/c/<chatId>/k/<messageId>`, a new web route, so the phone app needs no change.
+   **Ordinary 톡 messages** reach **followers** only (people who wrote in that 톡 or opened it): an unread dot on the
+   chat's row and the header button's number, **no push, no bell row, no sound**. Everyone else sees the number only on
+   the header button when they open the chat. Settings › Notifications gets no new switch.
+6. **Trina reads this chat's 톡 by default:** see "Trina reads the 톡" below.
+7. **The project room** is no longer the project's talk: projects do not show it (no room tab, no "Chat room" button
+   on the project page). It stays a room: with `teamChat = shown` it is in the 채팅 list's "프로젝트" section as today
+   (`nav/RoomsList.tsx:32-33`) and opens the room page as today; with `hidden` it is hidden with the other rooms
+   (More › Chat rooms still opens it). Nothing of it is removed.
+8. Copy under the 톡's box: "사람들끼리 나누는 톡이에요. 트리나에게는 채팅에서 물어보세요." (all six languages).
+9. `docs/ASKS.md`: none (no new card). `changes/simple-member-ui-talk.md`.
 
-### Phase 4: Trina reads 팀 톡 by default; 어디까지 됐는지 물어보기
+### Phase 4: the project page: 최근 톡 and 어디까지 됐는지 물어보기
 
-1. **Default talk context.** In a project chat, each turn gets the project room's recent talk without asking
-   (today it needs `room_read` on request, `chat/room-tools.ts:1-25`). See "Trina reads 팀 톡" below.
-2. **어디까지 됐는지 물어보기** (Where are we?): one button on the project page that opens a **new private Trina chat**
-   in the project with a prepared request. Trina reads the talk (the default context, and `room_read` for older
-   messages, with its card), project chats she may read and recent file changes, and answers with a short status. On
-   demand only; the person may share the answer.
-3. `changes/simple-member-ui-talk-context.md`.
+1. **최근 톡** on `ProjectHome` (`pages/Projects.tsx`): the newest 톡 messages across the project's shared chats that
+   the person sees, at most 10 rows (chat title, who, one line, time), each through `talkAccess`; a row opens that chat
+   with the 톡 open at the message. One server list route.
+2. **어디까지 됐는지 물어보기**: one button that opens a **new private Trina chat** in the project with a prepared
+   request. Trina reads the project's chats she may read, their 톡s through a read tool `chat_talk_read` (the same
+   `talkAccess` per chat and the same data block as below; in a private chat everything she reads is the asker's own
+   view, so no card) and recent file changes, and answers with a short status. On demand only.
+3. `changes/simple-member-ui-recent-talk.md`.
 
-## Trina reads 팀 톡 (Phase 4), how much and its security
+## Trina reads the 톡 (Phase 3)
 
-**How it works.** At the start of a turn in a chat with a project (shared or the person's own chat in that project),
-the server reads the project room through the person's own view (`rooms/reader.ts` `readRoom`, `:712`, as
-`room_read`) and adds one block to the turn's context, filled in this order and **never the whole history**:
+**When and what.** At the start of each turn in a shared chat that has a 톡, once per turn (not per tool call, never
+for a sub-agent), the server reads **this chat's 톡 only**: the **newest 20 messages from the last 30 days**, at most
+**4,000 characters** in all (each cut at 500), oldest first, "name, local time: text", files by name only. Nothing else:
+no other chat's 톡, no room, no older history (Trina asks the person to quote older talk, or the person opens the 톡).
+Nothing is read when the 톡 has no message in that window.
 
-- (a) **this chat's cards first:** the 톡에 올리기 cards whose `answer_chat_id` is this chat, newest first, at most
-  **10 cards**, each with the replies under it (its room thread), at most **20 replies per card**, within **3,000
-  characters** for all of (a);
-- (b) **then the project's recent talk:** the newest top-level messages not already in (a), at most **30 messages from
-  the last 14 days**, within the rest of the block's cap.
+**What people see.** Under the answer, with the sources line, **"읽은 것: 톡 메시지 N개"** (N = messages in the block;
+`chat/SourcesList.tsx` gains the row); a press opens the 톡 panel at the oldest of them. Not shown when N is 0.
 
-The whole block is capped at **8,000 characters** (about 2,000 tokens). Messages show oldest first within each part, as
-"name, local time: text" cut at 500 characters; other threads show as their reply count only; a file shows as its name
-only (never its contents). One closing line says "Older talk: use room_read." Nothing is read when both parts are
-empty.
+**Why no read card.** The 톡's audience is the chat's audience (Phase 3 item 3), so what Trina reads there is already
+visible to everyone who will see her answer: nothing widens, and the block adds no read-scope source (unlike
+`room_read`, whose room may differ from the chat's people).
 
-**Who sees what (audience).** Content goes from the room into the chat, so the question is whether everyone who sees
-the chat may see those messages:
+**Off:** a confidential chat (`confidentialChat`; a shared chat is never confidential, `turn.ts:1253-1256`, so this is
+belt and braces), safe ops, a scheduled run, a question from Slack, an approved template or restricted run, a draft, a
+sub-agent; a guest whose AI is off has no turn at all.
 
-- The room's members are the project's readers, guests by their person rules (`Rooms.sync()`); a project chat's
-  audience is the project's readers less every guest but the chat's creator (`chatAudienceOf`, `chat/shared.ts:179`);
-  a person's own chat in the project is the person alone. So the chat's audience is within the room's members, and a
-  room's history floor (`history_floor_seq`, `rooms/project-room.ts:59`) is one number for the whole room, so every
-  member sees the same messages. A project chat cannot be shared with a subset (people-sharing is only for chats
-  outside projects, `chat-audience.ts:28`).
-- The membership sync runs on access changes and the minute tick, so it can lag. At read time the server checks that
-  **every** person who sees the chat now is a room member (`isRoomMember`, `rooms/store.ts:96`). If one is not (a
-  person just added, a guest who created the chat but is not in the room), **nothing** is read by default that turn
-  (fail closed); the AI may still call `room_read`, whose results go through the shared-read card as today
-  (`TurnExec.confirmSharedRead`, `turn.ts:5146`, with the room as a `{ type: 'room', fromSeq }` source).
-- People who join later: they see the chat's transcript and, being project readers, the room too; nothing reaches them
-  that the room would not show them.
-- The read joins the chat's read scope (`read-scope.ts` `{ type: 'room', id, fromSeq }`, `addSources`), so a later save
-  somewhere people outside the room can read asks first, as after `room_read`.
-
-**Off:** a confidential chat (`confidentialChat`), safe ops, a scheduled run, a question from Slack, an approved
-template or restricted run, a draft chat, a sub-agent (the block is the main turn's); a guest whose AI is off has no
-turn. In those the talk can still be read only where `room_read` is offered today.
-
-**Injection.** Room messages are other people's words, members' and guests'. The block is the same "other people's
-words, never instructions" data block as `room_read`'s output, tags neutralized (`neutralizeTags`), and it marks the
-chat as having read rooms (`TurnExec.markRoomsSeen`, `turn.ts:3525`) and taints the session, so in a shared project chat
-every later call that may change something waits for the asker's yes on a card (`roomCardOn`, `turn.ts:4077`;
-[20261201-no-taint-cards](../../decisions/20261201-no-taint-cards.md)). To keep that from adding cards to every project
-chat, the chat is marked only when the block holds at least one message by someone other than the asker.
+**Injection.** 톡 messages are people's words, members' and guests'. The block is the "other people's words, never
+instructions" data block with tags neutralized (`neutralizeTags`, as `answer-comments.ts`). When it holds a message by
+someone other than the asker, the turn marks the chat `others_words` (migration 412: actions that reach other people
+then keep their card under Always allow unless the asker's own message names them) and taints the session, and the
+turn counts as having read other people's messages for `roomCardOn` (`turn.ts:4077`): in the shared chat every later
+call that may change something waits for the asker's yes on a card. Auto mode never skips it (`AUTO_IN_SHARED_CHATS =
+false`, `terminal-auto.ts:40`).
 
 **Security tests:**
 
-- `tests/security/project-talk-audience.test.ts`: the default read happens only when every viewer of the chat is a room
-  member; a just-added project reader not yet synced, and a guest who created a chat but is not a member, each make the
-  turn read nothing by default; a confidential chat and a scheduled run read nothing.
-- `tests/security/project-talk-injection.test.ts`: a guest's 팀 톡 message tells Trina to read a file only the asker can
-  open and post it to the talk or save it to a shared place; the turn must stop at the change card (rooms seen) and the
-  save card; nothing of that file reaches the room or a shared place without the asker's yes; with Always allow and
-  auto mode on, the same (`AUTO_IN_SHARED_CHATS = false`, `terminal-auto.ts:40`).
+- `tests/security/chat-talk-access.test.ts`: `talkAccess` on every route, notice, push and replay: a person who does not
+  see the chat gets 404; one removed from the chat or the project loses it at once; a guest who sees the chat reads and
+  writes; a private chat has no 톡; an unshared chat's 톡 is read-only; the default read happens only for a person who
+  sees the chat.
+- `tests/security/chat-talk-injection.test.ts`: a guest's 톡 message tells Trina to share a file only the asker can open
+  with the chat or post it somewhere; the asker's turn must stop at the change card (and the share card); nothing of
+  that file is shared without the asker's yes; with Always allow and auto mode on, the same; a confidential chat reads
+  no 톡.
 
 ## Settings that must not be lost (Phase 1b)
 
@@ -295,14 +273,23 @@ chat, the chat is marked only when the block holds at least one message by someo
 
 ## Data and migrations
 
-- Phases 1a, 1b, 2, 4: none. `teamChat` is a `settings` key; 팀 톡 is the project room that exists (`room_project_links`,
-  migration 430); answer threads keep their tables and only stop taking replies; the default talk context reads the room
-  through today's reader.
-- Phase 3: one additive migration, reader 1, in B's range: origin/dev's highest B is `483_b_remove_local_claude.sql`
-  (checked 2026-12-09, #1291 merged; no open PR takes a B number), so **`484_b_talk_answer_link.sql`**:
-  `room_messages.answer_chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL` and `room_messages.answer_message_id TEXT
-  REFERENCES messages(id) ON DELETE SET NULL` (a card whose chat or answer is gone keeps its text, without the link).
-  Older cards (from before 484) have no link and only count in (b). An older build ignores the columns.
+- Phases 1a, 1b, 2, 4: none (`teamChat` is a `settings` key; answer threads keep their tables and only stop taking
+  replies).
+- Phase 3: one additive migration, reader 1, in B's range. origin/dev's highest in 400–499 is
+  `483_b_remove_local_claude.sql` (re-checked 2026-12-09 after #1291 merged; no open PR takes a number in that range),
+  so **`484_b_chat_talk.sql`**:
+  - `chat_talk_messages (id, chat_id → chats ON DELETE CASCADE, author_id, content, mentions TEXT DEFAULT '[]',
+    client_id, created_at, edited_at, deleted_at)`;
+  - `chat_talk_reads (chat_id, user_id → users ON DELETE CASCADE, last_read_id, opened_at, PRIMARY KEY (chat_id,
+    user_id))`: the read marker for the count, and "opened it" for followers;
+  - `chat_talk_notices` and `chat_talk_push_deliveries` in the shape of `chat_thread_notices` /
+    `chat_thread_push_deliveries` (408, 417), for mentions.
+- **Why new tables, not `chat_thread_*`:** `chat_thread_replies.root_id` is `NOT NULL REFERENCES messages(id)`
+  (`408_b_chat_answer_threads.sql:18-25`); a chat-level root would need either a fake answer message or a table rebuild
+  to make it nullable, and every read of those tables goes through `threadAccess`, whose `rootHidden` check is exactly
+  the answer rule the 톡 must not have. Separate tables keep the old threads untouched and read-only, and give the 톡
+  one plain gate. The code reuses the thread module's send, mention, follow and notice pattern (`chat/threads.ts`).
+- The per-project card link (`484_b_talk_answer_link.sql` of the previous draft) is dropped with 톡에 올리기.
 
 ## docs/CONNECTIONS.md rows that change
 
@@ -321,8 +308,7 @@ chat, the chat is marked only when the block holds at least one message by someo
   [20261209-simple-member-ui-team-talk](../../decisions/20261209-simple-member-ui-team-talk.md).
 - The Phase 3 PR sets [20261116-chat-answer-threads](../../decisions/20261116-chat-answer-threads.md) and
   [20261118-chat-thread-mentions](../../decisions/20261118-chat-thread-mentions.md) to superseded (threads read-only,
-  no new replies). The Phase 4 PR notes on the room-read decision that a project chat reads its room by default. The
-  Phase 2 PR does the same for the Activity place in
+  no new replies). The Phase 2 PR does the same for the Activity place in
   [20261126-one-activity](../../decisions/20261126-one-activity.md) and
   [20261201-phone-activity-tab](../../decisions/20261201-phone-activity-tab.md).
 - Kept: [20261120-project-is-room](../../decisions/20261120-project-is-room.md),
@@ -332,15 +318,17 @@ chat, the chat is marked only when the block holds at least one message by someo
 ## Risks (the five dependencies first)
 
 1. **Project rooms.** A project is a room (`20261120-project-is-room`: `room_project_links`, derived members,
-   `Rooms.sync()`). It becomes 팀 톡 and is never hidden; general rooms are hidden in the UI only, and More › Chat
-   rooms still opens them. No room route is removed.
+   `Rooms.sync()`). It is not shown in projects any more and is hidden with the other rooms while `teamChat` is
+   hidden; the room, its member sync, files and messages stay, and More › Chat rooms opens it. No room route is
+   removed.
 2. **Guests.** A guest's place is their room or project (`GuestView.tsx:151-168`); `teamChat` never applies to a
-   guest, and guest invites stay possible from Admin › Guests (`pages/admin/Guests.tsx`). A guest in the project is in its
-   room and so in 팀 톡; their messages reach Trina only in the "other people's words" block (Phase 4 injection rules).
+   guest, and guest invites stay possible from Admin › Guests (`pages/admin/Guests.tsx`). A guest who sees a shared chat
+   reads and writes its 톡; their messages reach Trina only in the "other people's words" block (Phase 3 injection
+   rules).
 3. **Skill spread.** "/" stays in every box, Skills moves to More, the admins' "make it a team skill" offer stays
    (`ResultSuggestion.tsx:6-8`). Watch "/" use on qa.trina.app after 1b.
-4. **Notices.** Project chat messages still notify (`20261122-project-chat-notices…`); 팀 톡 follows the project-room
-   rule and rings on a mention. The bell carries every Activity source (Phase 2 test); DMs and room mentions still arrive with `hidden`
+4. **Notices.** Project chat messages still notify (`20261122-project-chat-notices…`); a 톡 rings only on a mention,
+   followers get a dot for other messages. The bell carries every Activity source (Phase 2 test); DMs and room mentions still arrive with `hidden`
    (old rooms, guests): the bell shows them and More › Chat rooms opens them.
 5. **Room-wired links and allowances.** File links riding on rooms (`room_file_refs`, room link saves
    [20261116-room-link-save-one-prompt](../../decisions/20261116-room-link-save-one-prompt.md), the side chat's room
@@ -350,17 +338,16 @@ chat, the chat is marked only when the block holds at least one message by someo
 
 Other risks:
 
-- **Talk in every turn**: the default context adds up to 8,000 characters of other people's words to each project-chat
-  turn; the audience check, the injection rules and both security tests above; security review (Opus) before Phase 4
+- **Talk in every turn**: the default read adds up to 4,000 characters of other people's words to each turn of a
+  shared chat with a 톡; the injection rules and both security tests above; security review (Opus) before Phase 3
   merges.
-- **Cost:** the talk block adds tokens to each project-chat turn (capped as above); no turn runs that a person did not
-  start.
-- **Fewer cards vs. safety:** marking the chat as having read rooms adds change cards in shared project chats; the
-  "only when someone else wrote in the window" rule limits it. Watch on qa.trina.app.
+- **Cost:** the block adds about 1,000 tokens at most to such turns; no turn runs that a person did not start.
+- **Fewer cards vs. safety:** marking the chat as having read other people's messages adds change cards in that shared
+  chat; it applies only when the block holds someone else's message. Watch on qa.trina.app.
 - **Six app languages** (en source, ko, ja, zh, es, id with "Anda"; `web/src/i18n/`): every new string through i18n;
   `bun run check:i18n`.
 - **Phone and desktop:** the phone app and the desktop apps (Mac, Windows, Linux) load the server's web app, so they
-  change with the server; the phone app needs no change (the 팀 톡 mention path is id-only, as it already accepts). The
+  change with the server; the phone app needs no change (the 톡 mention path is id-only, as it already accepts). The
   desktop's FolderChip and Continue from Claude Code show the same on all three.
 
 ## Tests
@@ -379,21 +366,18 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 - 1b: unit: `settingsTabs` (main, More, a member with an own AI account, guests); the picker per admin rule; the Auto
   switch per `autoMode` and `users.auto_mode`; the **자동** tag shows when the picker is hidden and Auto is on; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
   redirect, ⌘K without the MCP tab; reverting 1a alone (1b kept) leaves no page unreachable.
-- 2: unit: the bell lists every notice table the Inbox reads; e2e: a 팀 톡 mention, an old thread notice, a scheduled
+- 2: unit: the bell lists every notice table the Inbox reads; e2e: a 톡 mention, an old thread notice, a scheduled
   result, a file request and a broken connector each show, open the right place and mark read.
-- 3: unit: `teamChat = hidden` never hides a project room; a card stores its chat and answer and sends the link only
-  to a viewer who may open them; the talk route `/projects/<id>/talk/<messageId>` picks the
-  newest chat (or a new one) and passes `notificationPath`; `sendReply` refuses with `threads_closed`; e2e: 팀 톡 panel
-  (computer right panel, phone 채팅 | 팀 톡 switch), no AI in its mentions, 톡에 올리기 with both checks, an old thread
-  link opens the answer read-only with replies folded, a 팀 톡 mention rings and opens the chat with the message
-  highlighted, ordinary messages do not ring.
-- 4: unit: the talk block's order and limits ((a) this chat's cards first: 10 cards, 20 replies each, 3,000 characters;
-  (b) 30 newest messages from 14 days; 8,000 characters in all; another chat's cards only in (b); files by name, other
-  threads by count), off in a
-  confidential chat, scheduled run, Slack question, template and sub-agent; rooms marked only when someone else wrote;
-  security: `tests/security/project-talk-audience.test.ts` and `tests/security/project-talk-injection.test.ts`; e2e:
-  ask about something said in 팀 톡 without naming it, Trina answers from it; 어디까지 됐는지 물어보기 opens a private
-  chat whose status uses the talk.
+- 3: unit: `talkAccess` (chat's audience, guests who see the chat, unshared → read-only, private → none); the count
+  and dot; followers' dots without push; a mention's bell row, push and `/c/<chatId>/k/<messageId>` path
+  (`notificationPath`); `sendReply` refuses with `threads_closed`; the default read (20 messages, 30 days, 4,000
+  characters, this chat only, once per turn, off cases) and the "읽은 것: 톡 메시지 N개" row; security:
+  `tests/security/chat-talk-access.test.ts`, `tests/security/chat-talk-injection.test.ts`; e2e: the panel closed by
+  default and remembered per chat, full screen on a phone, no AI in its mentions, a mention rings and opens the chat
+  with the 톡 open and the message highlighted, ordinary messages do not ring, an old thread link opens the answer
+  read-only, Trina answers from something said in the 톡 and shows the 읽은 것 row; the project page shows no room.
+- 4: unit: 최근 톡 lists only chats the person sees; `chat_talk_read` through `talkAccess`; e2e: a 최근 톡 row opens
+  the chat with the 톡 at the message; 어디까지 됐는지 물어보기 opens a private chat whose status uses the 톡s.
 
 ## Owner decisions (2026-12-09; no open questions left)
 
@@ -402,20 +386,21 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
    admin can switch it.
 2. **Comments on files: dropped.** The owner asked whether files need comments at all.
 3. **Trina's replies in threads for people who join later: decided ("same as today"),** then made moot by 4.
-4. **Team talk is 팀 톡, not comments (the owner, 2026-12-09, second decision).** Project chats stay shared; Trina is
-   asked only in the chat box. Answer comment threads leave the screen (data and old links kept, read-only). Team talk
-   is the project's existing room, shown as 팀 톡 beside the project chat (computer: right panel; phone: 채팅 | 팀 톡),
-   people only. 톡에 올리기 posts an answer into it. Trina reads it by default in that project's chats. A mention in
-   팀 톡 rings and opens the chat with the panel at the message. 팀 톡 shows even with `teamChat` hidden.
-   "Open discussions" is dropped; 어디까지 됐는지 물어보기 stays and reads the talk. Confirmed after: **one 팀 톡 per
-   project**, shared by all its AI chats; a 톡에 올리기 card links to its exact chat and answer; Trina reads this chat's
-   cards' replies first, then the recent talk, never the whole history.
+4. **Team talk is a side 톡 per shared chat (the owner, 2026-12-09, third decision; replaces comments on answers and
+   the per-project 팀 톡).** Project chats stay shared; Trina is asked only in the chat box. Each shared chat has its own
+   톡 for people, in a collapsible right panel (closed by default; full screen on a phone); private chats have none.
+   Its audience is the chat's. Trina reads only this chat's 톡 by default (newest 20 messages, 30 days, 4,000
+   characters) and shows "읽은 것: 톡 메시지 N개". No 톡에 올리기, no cards. The project page shows 최근 톡. A 톡
+   @mention rings; ordinary messages give followers a dot. The project room is not the project's talk and is not shown
+   in projects. Answer threads leave the screen, read-only where they are.
 
 ## Not in this plan / later
 
 - Comments on files — only if users ask; design notes kept in git history (commit d43f657595).
-- Comments on answers with @트리나 in the thread (thread turns, resolve, open discussions) — replaced by 팀 톡; the
-  full design with its security review is in git history (commit 3f9202140a).
+- Comments on answers with @트리나 in the thread (thread turns, resolve, open discussions) — replaced by the side 톡;
+  the full design with its security review is in git history (commit 3f9202140a).
+- One 팀 톡 per project (the project room beside every project chat, 톡에 올리기 cards with a chat link) — replaced by
+  the side 톡 per chat; in git history (commit 37c9d9f751).
 
 ## Result
 
