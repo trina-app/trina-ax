@@ -16,7 +16,7 @@ import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { browserTabShown, chromeLinkHere, settingsTabs } from '../../src/pages/settingsTabs'
 import AskCard from '../../src/components/chat/AskCard'
 import { useSession } from '../../src/store/session'
-import { installDom, mount, removeDom } from './dom-host'
+import { installDom, mount, removeDom, type FakeElement } from './dom-host'
 
 const noop = () => {}
 /** a text as React writes it in markup ("team's" → "team&#x27;s") */
@@ -262,18 +262,48 @@ describe('Settings › AI browser › Your Chrome', () => {
     // the account is the name: it shows once
     expect(view({ links: [link({ label: 'ann@x.com', email: 'ann@x.com', browser: 'Chrome on Mac' })] })).toContain('data-testid="chrome-link-account">Chrome on Mac<')
   })
-  test('only listed sites opens by itself (the list is the setting); none yet says so on the closed row too', () => {
-    expect(view({ links: [link({ onlyListed: true, sites: ['naver.com'] })] })).toContain('data-testid="chrome-link-panel"')
-    expect(view({ links: [link({ sites: ['naver.com'] })] })).not.toContain('data-testid="chrome-link-panel"')
+  test('only listed sites: closed like every row, its line says how many (none: everything is blocked there)', () => {
+    const one = view({ links: [link({ onlyListed: true, sites: ['naver.com'], email: 'ann@x.com' })] })
+    expect(one).not.toContain('data-testid="chrome-link-panel"')
+    expect(one).toMatch(/data-testid="chrome-link-only-count">1 site only</)
+    expect(one).toContain('data-testid="chrome-link-account">· ann@x.com<')
+    expect(view({ links: [link({ onlyListed: true, sites: ['a.com', 'b.com'] })] })).toMatch(/data-testid="chrome-link-only-count">2 sites only</)
+    const none = view({ links: [link({ onlyListed: true })] })
+    expect(none).toMatch(/class="[^"]*text-warn[^"]*" data-testid="chrome-link-only-count">No sites yet · all blocked</)
+    expect(translate('ko', 'settings.chrome.onlyOne', { n: 1 })).toBe('사이트 1개만')
+    expect(translate('ko', 'settings.chrome.onlyNone')).toBe('아직 정한 사이트 없음 · 모두 막혀요')
+    // other modes: no count
+    expect(view({ links: [link({ sites: ['naver.com'] })] })).not.toContain('chrome-link-only-count')
+  })
+  test('one row open at a time: opening one closes the other (owner 12-09)', async () => {
+    installDom()
+    const m = await mount(<ChromeLinkView data={{ links: [link({ onlyListed: true }), link({ id: 'l2', label: 'Home' })] }} inApp={false} host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} />)
+    try {
+      const mores = () => (m.container as unknown as FakeElement).querySelectorAll('[data-testid="chrome-link-more"]')
+      const panels = () => (m.container as unknown as FakeElement).querySelectorAll('[data-testid="chrome-link-panel"]').length
+      expect(panels()).toBe(0)
+      await m.click(mores()[0]!)
+      expect(panels()).toBe(1)
+      await m.click(mores()[1]!)
+      expect(mores()[1]!.getAttribute('aria-expanded')).toBe('true')
+      expect(mores()[0]!.getAttribute('aria-expanded')).toBe('false')
+      expect(panels()).toBe(1)
+      // pressing it again closes it: none open
+      await m.click(mores()[1]!)
+      expect(panels()).toBe(0)
+    } finally {
+      await m.unmount()
+      removeDom()
+    }
   })
   test('"Only listed sites": removable chips, the field to add one, the hint, the line when none', () => {
-    const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] })
+    const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] }, false, undefined, ['l1'])
     expect(html.match(/data-testid="chrome-link-site"/g)?.length).toBe(2)
     expect(html.match(/data-testid="chrome-link-site-remove"/g)?.length).toBe(2)
     expect(html).toContain('data-testid="chrome-link-site-input"')
     expect(/<option value="listed" selected=""/.test(html)).toBe(true)
     expect(html).toContain(translate('en', 'settings.chrome.onlyListedHint'))
-    const none = view({ links: [link({ onlyListed: true })] })
+    const none = view({ links: [link({ onlyListed: true })] }, false, undefined, ['l1'])
     expect(none).toContain(translate('en', 'settings.chrome.sitesNoneOnly'))
   })
   test('one choice per profile: ask (default), all sites (no list), only listed; the team off hides "all" with one line', () => {

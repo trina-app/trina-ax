@@ -19,9 +19,11 @@
     search is not important enough for every row).
   - More opens the rest **under the row** (a disclosure, `aria-expanded`), not a floating menu: the choice's one line,
     the sites with Add site, "Search browsing history" as a labeled switch with its line, Rename, and Disconnect as a
-    quiet destructive button. A menu cannot hold the site field and
-    its chips, and a list hidden in a menu is worse than today. "Only listed sites" opens by itself (the list is that
-    setting); with none yet, the closed row says that every site is blocked.
+    quiet destructive button. A menu cannot hold the site field and its chips, and a list hidden in a menu is worse
+    than today.
+  - One row is open at a time, none at first (owner, after the walk: two open rows read oddly). An "Only listed
+    sites" row does not open by itself; its closed line says how many sites it allows ("1 site only"), and with none
+    "No sites yet · all blocked" in the warning colour.
   - While "any profile" is on, a row's "all" reads "Allow all sites (all profiles)". It is **not** locked: narrowing one
     profile to its list stays possible, as [20261130-browser-all-profiles](20261130-browser-all-profiles.md) decided.
     A note above the rows says so.

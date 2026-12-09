@@ -68,7 +68,7 @@ export interface ChromeLinkViewProps {
   onDisconnect(link: ChromeLink): void
   /** resolves true when the change was kept */
   onPatch(link: ChromeLink, patch: ChromeLinkPatch): Promise<boolean>
-  /** rows whose "Add site" field starts open (tests, screenshots) */
+  /** the row that starts open, its "Add site" field open too (tests, screenshots; the first one: one row is open at a time) */
   openIds?: string[]
   now?: number
   /** inside a desktop app that links profiles itself: this computer's browser profiles (null while read), else undefined */
@@ -110,6 +110,8 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
   const t = useT()
   const product = PRODUCT.displayName
   const appLinks = profiles !== undefined
+  // one row open at a time (owner 12-09: two open rows read oddly); none open at first
+  const [openId, setOpenId] = useState<string | null>(openIds[0] ?? null)
   // "Don't ask for sites in any profile": shown while the team allows it (or while it is on, to turn it off)
   const every = data?.allProfiles
   const everyOn = !!every?.on && every.offered
@@ -128,7 +130,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
         appLinks ? null : (
           <div data-testid="chrome-link-how">
             <p className="text-sm text-muted">{t('settings.chrome.how', { product, host })}</p>
-            <a className="mt-2 inline-block text-sm text-accent underline" href={chromeStoreUrl('chrome')} target="_blank" rel="noreferrer" data-testid="chrome-link-store">{t('settings.chrome.store')}</a>
+            <a className="mt-2 inline-block text-sm text-accent-text underline" href={chromeStoreUrl('chrome')} target="_blank" rel="noreferrer" data-testid="chrome-link-store">{t('settings.chrome.store')}</a>
             <p className="mt-2 text-sm text-muted">{t('settings.chrome.oneEach')}</p>
           </div>
         )
@@ -161,14 +163,14 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
               // only a link the app made knows its profile for sure (review: a name or an account may be another
               // computer's, and the app's Connect would not renew an icon-made link)
               const own = l.appProfile ? profiles?.find((p) => p.key === l.appProfile) : undefined
-              return <LinkRow key={l.id} link={l} every={everyOn} computers={computers} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
+              return <LinkRow key={l.id} link={l} every={everyOn} computers={computers} busy={busy} startOpen={openIds.includes(l.id)} open={openId === l.id} onOpen={(v) => setOpenId(v ? l.id : null)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
                 {...(own && onConnectProfile ? { profile: own, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
             })}
           </ul>
           {!appLinks && (
             <p className="mt-3 text-sm text-muted" data-testid="chrome-link-another">
               {t('settings.chrome.another', { product, host })} {t('settings.chrome.oneEach')}{' '}
-              <a className="text-accent underline" href={chromeStoreUrl('chrome')} target="_blank" rel="noreferrer" data-testid="chrome-link-store">{t('settings.chrome.store')}</a>
+              <a className="text-accent-text underline" href={chromeStoreUrl('chrome')} target="_blank" rel="noreferrer" data-testid="chrome-link-store">{t('settings.chrome.store')}</a>
             </p>
           )}
           {inApp && <p className="mt-3 text-sm text-muted" data-testid="chrome-uses-both">{t('settings.chrome.usesBoth')}</p>}
@@ -342,12 +344,10 @@ export function linkName(l: Pick<ChromeLink, 'label' | 'email'>): string {
  * connected), its name, the account apart and muted, its one site choice, and a button that opens the rest under the
  * row: the choice's one line, the sites with Add site, History search (a labeled switch), Rename and Disconnect. In a
  * narrow column the choice goes to a second line (container query). The explanations are once, above the rows. */
-function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen, computers = false }: { link: ChromeLink; every?: boolean; computers?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
+function LinkRow({ link: l, every = false, busy, startOpen, open, onOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen, computers = false }: { link: ChromeLink; every?: boolean; computers?: boolean; busy: string | null; startOpen: boolean; open: boolean; onOpen(open: boolean): void; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
   const t = useT()
   const locale = useLocale()
   const mode = siteModeOf(l, every)
-  // the rest of the row opens by itself where the list is the whole setting: only listed sites (startOpen: tests)
-  const [open, setOpen] = useState(startOpen || mode === 'listed')
   const [adding, setAdding] = useState(startOpen)
   const [name, setName] = useState<string | null>(null)
   const [site, setSite] = useState('')
@@ -422,10 +422,16 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
                 />
               </form>
             )}
-            {(!connected || extras.length > 0) && (
+            {(!connected || extras.length > 0 || mode === 'listed') && (
               <div className="flex min-w-0 items-center gap-1 text-meta text-muted">
                 {!connected && <span className="shrink-0 whitespace-nowrap" data-testid="chrome-link-state">{state}</span>}
-                {extras.length > 0 && <span className="min-w-0 truncate" title={extras.join(' · ')} data-testid="chrome-link-account">{!connected ? '· ' : ''}{extras.join(' · ')}</span>}
+                {/* only listed sites: how many, on the closed row too (none: every site is blocked there) */}
+                {mode === 'listed' && (
+                  <span className={l.sites.length ? 'shrink-0 whitespace-nowrap' : 'shrink-0 whitespace-nowrap text-warn'} data-testid="chrome-link-only-count">
+                    {!connected ? '· ' : ''}{l.sites.length ? t(l.sites.length === 1 ? 'settings.chrome.onlyOne' : 'settings.chrome.onlyMany', { n: l.sites.length }) : t('settings.chrome.onlyNone')}
+                  </span>
+                )}
+                {extras.length > 0 && <span className="min-w-0 truncate" title={extras.join(' · ')} data-testid="chrome-link-account">{!connected || mode === 'listed' ? '· ' : ''}{extras.join(' · ')}</span>}
               </div>
             )}
           </div>
@@ -433,13 +439,13 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
         {/* the one site choice; while "every profile" is on, "all" says it is that setting's (a profile still narrows to its list) */}
         <div className="flex min-w-0 items-center gap-4 [grid-area:ctl] @max-2xl:ps-[1.125rem]">
           <select id={modeId} aria-label={`${t('settings.chrome.siteMode')}: ${shown}`} aria-describedby={`${modeId}-desc`} className={`${inputCls} h-9 min-w-0 flex-1 py-1 @2xl:flex-none ${every ? '@2xl:w-68' : '@2xl:w-52'}`} value={mode} disabled={saving}
-            onChange={(e) => { const m = e.target.value as SiteMode; if (m === 'listed') setOpen(true); void onPatch(l, siteModePatch(m, every)) }} data-testid="chrome-link-mode">
+            onChange={(e) => { const m = e.target.value as SiteMode; if (m === 'listed') onOpen(true); void onPatch(l, siteModePatch(m, every)) }} data-testid="chrome-link-mode">
             {!every && <option value="ask">{t('settings.chrome.askEach')}</option>}
             {(allOffered || mode === 'all') && <option value="all">{t(every ? 'settings.chrome.modeAllEvery' : 'settings.chrome.modeAll')}</option>}
             <option value="listed">{t('settings.chrome.modeListed')}</option>
           </select>
         </div>
-        <IconButton label={t('settings.chrome.more', { name: shown })} aria-expanded={open} aria-controls={panelId} className="[grid-area:more]" onClick={() => setOpen(!open)} data-testid="chrome-link-more">
+        <IconButton label={t('settings.chrome.more', { name: shown })} aria-expanded={open} aria-controls={panelId} className="[grid-area:more]" onClick={() => onOpen(!open)} data-testid="chrome-link-more">
           <ChevronDown size={16} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} aria-hidden />
         </IconButton>
       </div>
@@ -458,7 +464,6 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
         </div>
       )}
       {/* only listed and none yet: everything is blocked there, said on the row even while it is closed */}
-      {mode === 'listed' && !l.sites.length && !open && <p className="mt-1.5 ps-[1.125rem] text-meta break-keep text-muted">{t('settings.chrome.sitesNoneOnly')}</p>}
       {open && (
         <div id={panelId} className="mt-2.5 mb-1 space-y-2.5 ps-[1.125rem]" data-testid="chrome-link-panel">
           <p className="text-meta break-keep text-muted">{hint}</p>

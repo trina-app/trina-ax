@@ -58,7 +58,7 @@ must stay keyboard- and screen-reader reachable with its profile's name.
 
 Built as planned, with three changes after the review against the house rules:
 - More opens the rest **under the row** (a disclosure) instead of a floating "⋯" menu: the site list has a text field
-  and chips, which do not belong in a menu. "Only listed sites" opens by itself.
+  and chips, which do not belong in a menu. One row open at a time; an "Only listed sites" row says on its closed line how many sites (none: all blocked).
 - While "any profile" is on, the row's choice reads "Allow all sites (all profiles)" but is **not locked**: narrowing one
   profile to its list is a decided feature (20261130-browser-all-profiles).
 - Connected is a filled dot (its word for screen readers and on hover); Not connected keeps its words, so the state is

@@ -120,10 +120,9 @@ test('Settings › AI browser: one compact row per profile in every state; More 
   // not connected: its words and what to do; connected: the dot (its word for screen readers)
   await expect(rows.nth(2).getByTestId('chrome-link-state')).toHaveText('연결 안 됨 · 마지막 사용 3시간 전')
   await expect(rows.nth(2).getByTestId('chrome-link-unreachable-hint')).toBeVisible()
-  // closed rows: no sites, no Disconnect; only listed sites is open by itself (the list is that setting)
-  await expect(page.getByTestId('chrome-link-panel')).toHaveCount(1)
-  await expect(rows.nth(3).getByTestId('chrome-link-panel')).toBeVisible()
-  await expect(rows.nth(3).getByTestId('chrome-link-site-input')).toBeVisible()
+  // every row closed at first; only listed sites with none says so on its closed row
+  await expect(page.getByTestId('chrome-link-panel')).toHaveCount(0)
+  await expect(rows.nth(3).getByTestId('chrome-link-only-count')).toHaveText('아직 정한 사이트 없음 · 모두 막혀요')
   // More by keyboard: the row's choice line, its sites, Rename and Disconnect
   const more = rows.first().getByTestId('chrome-link-more')
   await more.focus()
@@ -131,6 +130,11 @@ test('Settings › AI browser: one compact row per profile in every state; More 
   await expect(more).toHaveAttribute('aria-expanded', 'true')
   await expect(rows.first().getByTestId('chrome-link-site')).toHaveText('naver.com')
   await expect(rows.first().getByTestId('chrome-link-disconnect')).toBeVisible()
+  // one row open at a time: opening another closes this one
+  await rows.nth(3).getByTestId('chrome-link-more').click()
+  await expect(rows.nth(3).getByTestId('chrome-link-site-input')).toBeVisible()
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByTestId('chrome-link-panel')).toHaveCount(1)
   // history search is not on the closed row: under More, a labeled switch that saves the profile's choice
   await expect(rows.nth(2).getByTestId('chrome-link-history')).toHaveCount(0)
   await rows.nth(2).getByTestId('chrome-link-more').click()
