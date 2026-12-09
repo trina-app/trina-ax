@@ -17,14 +17,14 @@ shows a doubled name ("lab.example.edu (mina@lab.example.edu)"), a big Disconnec
 
 In:
 - "Connected browsers" header with the explanations once, the "any profile" switch beside it.
-- One row per profile: status dot, the name (the profile part of the label, the account apart and muted when it
-  differs), the site choice, and a disclosure button that opens the rest inline: the mode's one-line hint, the site
-  list with Add site, the history search switch with its line, Rename and Disconnect (owner, after the first walk: the
-  history switch is not on the closed row).
-- While the "any profile" switch is on, the row's choice reads "All sites (all profiles)" (narrowing to listed sites
+- List → detail (owner, after three walks): one row per profile, the whole row a button: status dot, the name (the
+  profile part of the label), the account and browser muted, the setting in words, "›". A row opens the profile's page
+  in place of the list: back, name with Rename, state, the site choice with its line, the sites, history search,
+  Disconnect.
+- While the "any profile" switch is on, a profile's "all" reads "All sites (all profiles)" (narrowing to listed sites
   stays possible, as today).
-- Rows wrap to two lines in a narrow column (container query).
-- Unit and e2e tests updated for the new disclosure.
+- In a narrow column a row's setting goes under the name (container query).
+- Unit and e2e tests updated.
 
 Out:
 - Storing the Chrome profile's own display name (the one in Chrome's profile menu, e.g. a GAIA given name) apart from
@@ -56,13 +56,11 @@ must stay keyboard- and screen-reader reachable with its profile's name.
 
 ## Result
 
-Built as planned, with three changes after the review against the house rules:
-- More opens the rest **under the row** (a disclosure) instead of a floating "⋯" menu: the site list has a text field
-  and chips, which do not belong in a menu. One row open at a time; an "Only listed sites" row says on its closed line how many sites (none: all blocked).
-- While "any profile" is on, the row's choice reads "Allow all sites (all profiles)" but is **not locked**: narrowing one
-  profile to its list is a decided feature (20261130-browser-all-profiles).
-- Connected is a filled dot (its word for screen readers and on hover); Not connected keeps its words, so the state is
-  not colour alone.
+Built after four rounds with the owner: a select on each row, then a "⋯" disclosure, then an accordion, then the
+standard list → detail (Chrome's Site settings) that shipped. From the first review against the house rules:
+- While "any profile" is on, a profile's "all" reads "Allow all sites (all profiles)" but is **not locked**: narrowing
+  one profile to its list is a decided feature (20261130-browser-all-profiles).
+- Connected is a filled dot; Not connected is a ring and its words, so the state is not colour alone.
 
 Phones (under 768 px) do not show this section at all (`chromeLinkHere`); the two-line wrap is for narrow windows
 (container query) and was checked at 820 px. Follow-up: store the Chrome profile's own display name apart from the label.
