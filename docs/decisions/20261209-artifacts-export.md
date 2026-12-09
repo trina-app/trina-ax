@@ -39,7 +39,11 @@
   - **Pictures** are looked at with the requester's own rights (the export is theirs alone): the read check, a plain file
     up to 20 MiB, not on the download-only list. They are read only inside the build, by their full signature
     (`engine/pptx.ts extOf`), and only while they are still the file that was looked at. A picture the requester
-    cannot read is drawn as an empty dashed frame, and a logo they cannot read is left out. A WebP is not used in
+    cannot read is drawn as an empty dashed frame, and a logo they cannot read is left out. Before any renderer sees the
+    content, such a picture loses its path (`maskContentPictures`; its alt text stays), so no path, folder or file name
+    of it can reach the PowerPoint file, the PDF or a Word writer's file, and no error body names a picture. Grant readers
+    of the share PR (#1323, `openDoc` via `'grant'`) get exactly this, as the viewer's `maskPictures` does for `/pages`;
+    their own test comes with #1323 (TODO in `export.ts` and the export test). A WebP is not used in
     PowerPoint, because Apple's renderers show it as an empty box.
   - **Cache:** `<data>/artifact-exports/<doc id>/<version>-<key>.<ext>` (0700 / 0600, outside the team folder). The key
     is a hash of the version's bytes, the template and its version, the format, the language and, for each picture

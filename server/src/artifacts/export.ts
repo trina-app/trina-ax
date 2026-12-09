@@ -144,6 +144,24 @@ export function contentPictures(content: unknown): string[] {
   return [...out].sort()
 }
 
+/** The content as the renderers see it: every picture value the requester may not use (`views` says null, or names no
+ * such path) loses its path (an empty one: drawn as an empty frame), so no renderer can put the name of a file or folder
+ * they cannot read into the file (an alt text, a description, a source line). Its own alt text stays: that is the
+ * artifact's words, which they can read. Nothing else changes.
+ * TODO(#1323): grant readers (openDoc via 'grant') reach an artifact through a share; this masking is what keeps the
+ * owner's folder and file names out of their downloads (as the viewer's maskPictures does for /pages). Add the grant
+ * reader test to tests/unit/artifacts-export-api.test.ts when #1323 is on dev. */
+export function maskContentPictures<T>(content: T, views: ReadonlyMap<string, { id: string } | null>): T {
+  const walk = (v: unknown, depth: number): unknown => {
+    if (depth > 12 || !v || typeof v !== 'object') return v
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1))
+    const o = v as Record<string, unknown>
+    if (typeof o.path === 'string' && Object.keys(o).every((k) => k === 'path' || k === 'alt')) return views.get(o.path) ? o : { ...o, path: '' }
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, walk(x, depth + 1)]))
+  }
+  return walk(content, 0) as T
+}
+
 /** The laid-out pages with every picture the requester cannot read as an empty frame (a logo: left out). */
 export function framePictures(out: Rendered, read: (src: string) => Uint8Array | null): Rendered {
   const frame = (it: ImageItem): Item[] => it.logo ? [] : [{ t: 'rect', x: it.x, y: it.y, w: it.w, h: it.h, radius: it.radius, fill: { solid: '#8a8a8a1f' }, stroke: { color: '#8a8a8a73', width: 2, dash: [10, 8] } }]
@@ -308,8 +326,10 @@ export async function exportArtifactDoc(ctx: AppContext, user: Principal, opened
     const started = Date.now()
     const created = versionsOf(ctx.db, again.doc.id).find((v) => v.version === again.version)?.created_at ?? again.doc.created_at
     const read = pictureReader(plan.views, { webp: format !== 'pptx' })
+    // the renderers see the content without the paths of pictures the requester may not use (maskContentPictures)
+    const shown: Opened = { ...again, file: { ...again.file, content: maskContentPictures(again.file.content, plan.views) } }
     let bytes: Uint8Array
-    try { bytes = await builder(t, format)({ ctx, opened: again, template: t, read, lang: o.lang, created, signal: o.signal }) } catch (e) { throw queueError(e) }
+    try { bytes = await builder(t, format)({ ctx, opened: shown, template: t, read, lang: o.lang, created, signal: o.signal }) } catch (e) { throw queueError(e) }
     fs.mkdirSync(path.dirname(plan.file), { recursive: true, mode: 0o700 })
     const part = `${plan.file}.${crypto.randomBytes(6).toString('hex')}.part`
     fs.writeFileSync(part, bytes, { flag: 'wx', mode: 0o600 })

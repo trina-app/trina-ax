@@ -48,10 +48,10 @@ const BOARD_PDF: ArtifactTemplate = {
   },
 }
 /** A document with a Word writer: it records what it was given. */
-const wordCalls: { title: string; created?: string; lang: string; read: boolean }[] = []
+const wordCalls: { title: string; created?: string; lang: string; read: boolean; content?: string }[] = []
 const DOC_WORD: ArtifactTemplate = {
   id: 'TDW', version: 1, kind: 'document', name: { en: 'Word doc', ko: '워드 문서' }, use: 'tests only', layouts: {},
-  word: { docx: (_c, o) => { wordCalls.push({ title: o.title, created: o.created, lang: o.lang, read: typeof o.read === 'function' }); return new TextEncoder().encode('PK fake docx') } },
+  word: { docx: (c, o) => { wordCalls.push({ title: o.title, created: o.created, lang: o.lang, read: typeof o.read === 'function', content: JSON.stringify(c) }); return new TextEncoder().encode('PK fake docx') } },
 }
 
 let A: CApp
@@ -197,7 +197,7 @@ describe('documents and dashboards', () => {
     expect(res.headers.get('content-type')).toContain('wordprocessingml')
     expect(filename(res)).toBe('주간 보고서 v1.docx')
     const created = (A.ctx.db.query('SELECT created_at FROM artifact_doc_versions WHERE doc_id = ? AND version = 1').get(id) as { created_at: string }).created_at
-    expect(wordCalls.at(-1)).toEqual({ title: '주간 보고서', created, lang: 'en', read: true })
+    expect(wordCalls.at(-1)).toMatchObject({ title: '주간 보고서', created, lang: 'en', read: true })
     // no PDF without a typst source: the headless print is never used for an artifact
     expect((await dl(id, 'pdf', 'alice')).res.status).toBe(404)
   })
@@ -265,6 +265,37 @@ describe('versions and the history rule', () => {
 })
 
 describe('pictures', () => {
+  // The names of pictures the requester cannot read never reach their file (export.ts maskContentPictures; the share's
+  // grant readers of #1323 rely on it, as the viewer's maskPictures does for /pages).
+  // TODO(#1323): the same with a grant reader (a person the artifact is shared with, openDoc via 'grant') once it is on dev.
+  test("no path or name of a picture the requester cannot read is anywhere in their PowerPoint, PDF or Word file", async () => {
+    put('users/alice/photo.png', logoPng())
+    // (the artifact's own title, "Falcon photos", is theirs to read: only the picture's path and file name are hidden)
+    const hidden = ['users/alice', 'photo.png']
+    const b = await dl(pics, 'pptx', 'bob')
+    expect(b.res.status).toBe(200)
+    const all = readZip(b.bytes).map((e) => Buffer.from(e.data).toString('latin1')).join('\n')
+    for (const h of hidden) expect(all).not.toContain(h)
+    if (renderAvailable()) {
+      const p = await dl(pics, 'pdf', 'bob')
+      expect(p.res.status).toBe(200)
+      for (const h of hidden) expect(Buffer.from(p.bytes).toString('latin1')).not.toContain(h)
+    }
+    // a Word writer gets the content without the path; alice, who can read it, gets it as it is
+    const chatW = projectChat('alice', 'p-falcon')
+    const wd = (await createDoc(A.ctx, A.toolCtx('alice', A.turn('alice', chatW)), { template: DOC_WORD, title: 'Falcon memo', content: { meta: { title: 'Falcon memo' }, blocks: [{ t: 'image', image: { path: 'users/alice/photo.png', alt: '제품 사진' } }] } as never, chatId: chatW })).doc.id
+    expect((await dl(wd, 'docx', 'bob')).res.status).toBe(200)
+    const bobSaw = wordCalls.at(-1)!.content!
+    for (const h of hidden) expect(bobSaw).not.toContain(h)
+    expect(bobSaw).toContain('제품 사진')
+    expect((await dl(wd, 'docx', 'alice')).res.status).toBe(200)
+    expect(wordCalls.at(-1)!.content).toContain('users/alice/photo.png')
+    // and a refusal says nothing of it either
+    const gone = await dl(wd, 'docx', 'bob', { version: 7 })
+    expect(gone.res.status).toBe(404)
+    for (const h of hidden) expect(Buffer.from(gone.bytes).toString()).not.toContain(h)
+  })
+
   test('a picture the requester can read is in their file; one they cannot is an empty frame, in a file of its own', async () => {
     const a = await dl(pics, 'pptx', 'alice')
     expect(a.res.status).toBe(200)
