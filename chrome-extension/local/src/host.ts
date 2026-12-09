@@ -339,7 +339,7 @@ export function runHost(d: HostDeps): void {
     // never found: no AI app can use a helper without its profile (they wait for its name, then pass it by), so it is
     // taken off the list (Windows QA 2026-12-09: a second helper left unnamed made every call wait 10 s). Its port
     // stays for the extension's own frames (set up the AI apps, Connect all, uninstall).
-    if (!profile && !ended) unlist()
+    if (mark && !profile && !ended) unlist()
   }
 
   /** stop taking AI app sessions: the endpoint goes, the sessions close */
