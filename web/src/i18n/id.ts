@@ -3847,7 +3847,6 @@ export const id: Record<MessageKey, string> = {
   'system.jobFailed': 'Pekerjaan gagal.',
 
   // team skills
-  'sidebar.skills': 'Skill tim',
   'skills.title': 'Skill tim',
   'skills.issues.title': 'Berkas skill ini tidak berfungsi. AI tidak memakainya sebagai skill atau aturan tim.',
   'skills.issues.header': 'Header di antara baris --- rusak. Tulis setiap baris sebagai "kunci: nilai" dan tutup setiap tanda kutip.',
@@ -8693,4 +8692,15 @@ export const id: Record<MessageKey, string> = {
   "artifactDoc.trashedTitle": "Ada di tempat sampah",
   "artifactDoc.trashedBody": "File artefak ini dipindahkan ke tempat sampah. Pulihkan dari tempat sampah untuk membukanya lagi.",
   "artifactDoc.openTrash": "Buka tempat sampah",
+  "more.title": "Lainnya",
+  "more.rooms": "Ruang obrolan dan DM",
+  "more.skills": "Skill",
+  "more.roomsHint": "Ruang obrolan dan DM ada di sini.",
+  "more.pick": "Pilih sesuatu dari daftar.",
+  "memberWelcome.allSetHintAi": "{ai} ada di sini kapan pun Anda butuhkan.",
+  "chromeGuide.copy": "Salin pesan yang meminta semua orang menyiapkan {product} di Chrome",
+  "chromeGuide.copied": "Disalin. Tempel di tempat tim Anda membaca pesan.",
+  "chromeGuide.copyFailed": "Tidak dapat menyalin. Coba lagi.",
+  "teamSettings.teamChat": "Obrolan tim",
+  "teamSettings.row.teamChatDesc": "Menampilkan ruang obrolan dan DM di menu. Jika dimatikan, semuanya tetap ada di Lainnya dan tidak ada yang dihapus.",
 }

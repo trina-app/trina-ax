@@ -1227,6 +1227,10 @@ export const ANSWER_STEP_LIMIT_MIN = 10
 export const ANSWER_STEP_LIMIT_MAX = 2000
 
 /** settings (team-level, key/value json in the DB). */
+/** Whether the team shows its chat rooms (TeamSettings.teamChat). */
+export const TeamChat = z.enum(['shown', 'hidden'])
+export type TeamChat = z.infer<typeof TeamChat>
+
 export const TeamSettings = z.object({
   /** 1-100 characters on a self-installed server. A hosted server takes only a name the hosting service takes
    * (cloud-protocol/team-name.ts teamNameProblem: 1-60 characters, no hidden characters), checked by the server when
@@ -1340,5 +1344,10 @@ export const TeamSettings = z.object({
    * works only when Google's `hd` claim (the Workspace domain Google vouches for) is one of these, never by the e-mail
    * address's suffix. Lower case, at most GOOGLE_SIGN_IN_DOMAINS_MAX. Older servers omit it. */
   googleSignInDomains: z.array(GoogleDomain).max(GOOGLE_SIGN_IN_DOMAINS_MAX).optional(),
+  /** "Team chat" (Admin › Team settings › General; docs/decisions/20261209-simple-member-ui.md): `shown` puts 채팅
+   * (rooms and DMs) in the rail and the phone's tabs; `hidden` keeps rooms in More only and takes every other room entry
+   * point off the screen (the server keeps every room, message and address). Written once at the first start of a
+   * server with this build (server/src/admin/team-chat.ts); never flips by itself. Older servers omit it (shown). */
+  teamChat: TeamChat.optional(),
 })
 export type TeamSettings = z.infer<typeof TeamSettings>

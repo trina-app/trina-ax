@@ -1,7 +1,8 @@
 // The phone tab bar (below 768 px; Layout.tsx, and the Settings dialog; docs/decisions/20261201-phone-activity-tab.md,
-// as Slack's Home · DMs · Activity): 트리나 (the AI: its list first, a new chat behind its button), 대화 (rooms, DMs and
-// group chats), 프로젝트 (every project, panels/ProjectsPanel.tsx), 파일 (the team folder's places) and 활동 (every
-// notice, pages/Activity.tsx): the computer rail's five places in its order (lib/rail.ts). 나 is no tab: the person's
+// docs/decisions/20261209-simple-member-ui.md): 트리나 (the AI: its list first, a new chat behind its button), 파일 (the
+// team folder's places), 프로젝트 (every project, panels/ProjectsPanel.tsx), 대화방 (rooms, DMs and group chats; only while
+// the team shows its rooms, lib/teamChat.ts) and 활동 (every notice, pages/Activity.tsx): the computer rail's places in
+// its order (lib/rail.ts). 더보기 and Settings open from the photo (MeButton.tsx, pages/More.tsx). 나 is no tab: the person's
 // photo at the right of each tab's own top bar opens it (MeButton.tsx). lib/tabs.ts says which tab an address belongs
 // to and which one the app opens on. A hairline above, no frame; the tab on show in ink and medium weight. Each label
 // takes at most two lines (a long word may break), cut with "…" after the second when a language's words do not fit a
@@ -29,6 +30,7 @@ import { Link } from 'react-router-dom'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { useRealPath } from '../lib/realPath'
+import { useRoomsHidden } from '../lib/teamChat'
 import { badgeText } from '../lib/rooms'
 import { settleOpened, stackNow, switchTab } from '../lib/screenHistory'
 import { aiName, hidesTabs, tabOf, TAB_ROOT, type Tab } from '../lib/tabs'
@@ -66,6 +68,8 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
   const attention = useAttention()
   // a guest: no 파일, no 프로젝트 without one, no 대화 for a guest in a project with none (components/GuestView.tsx)
   const guestHidden = useGuestHidden()
+  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 tab; rooms and DMs are in 더보기 (the photo's page)
+  const roomsHidden = useRoomsHidden()
   // 트리나's mark counts the AI chats of the chat list: read it whichever tab opens first, as the rail does
   const chatsLoaded = useChats((s) => s.chatsLoaded)
   useEffect(() => {
@@ -97,17 +101,17 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
           ))}
       </TabLink>
       )}
-      {!guestHidden.has('chats') && (
-      <TabLink to={TAB_ROOT.chats} active={current === 'chats'} icon={<MessageCircle size={22} aria-hidden />} label={t('tabs.chats')} testId="tab-chats" onClick={go('chats')}>
-        {chats?.kind === 'count' && <Count n={chats.n} label={t('rail.unreadRooms', { n: chats.n })} testId="tab-chats-unread" />}
-      </TabLink>
-      )}
+      {!guestHidden.has('files') && <TabLink to={TAB_ROOT.files} active={current === 'files'} icon={<FolderOpen size={22} aria-hidden />} label={t('sidebar.files')} testId="tab-files" onClick={go('files')} />}
       {!guestHidden.has('projects') && (
       <TabLink to={TAB_ROOT.projects} active={current === 'projects'} icon={<SquareKanban size={22} aria-hidden />} label={t('projects.title')} testId="tab-projects" onClick={go('projects')}>
         {projects?.kind === 'count' && <Count n={projects.n} label={t('rail.unreadProjects', { n: projects.n })} testId="tab-projects-unread" />}
       </TabLink>
       )}
-      {!guestHidden.has('files') && <TabLink to={TAB_ROOT.files} active={current === 'files'} icon={<FolderOpen size={22} aria-hidden />} label={t('sidebar.files')} testId="tab-files" onClick={go('files')} />}
+      {!guestHidden.has('chats') && !roomsHidden && (
+      <TabLink to={TAB_ROOT.chats} active={current === 'chats'} icon={<MessageCircle size={22} aria-hidden />} label={t('tabs.chats')} testId="tab-chats" onClick={go('chats')}>
+        {chats?.kind === 'count' && <Count n={chats.n} label={t('rail.unreadRooms', { n: chats.n })} testId="tab-chats-unread" />}
+      </TabLink>
+      )}
       <TabLink to={TAB_ROOT.activity} active={current === 'activity'} icon={<Bell size={22} aria-hidden />} label={t('inbox.title')} testId="tab-activity" onClick={go('activity')}>
         {inbox > 0 && <Count n={inbox} label={t('notifications.unread', { count: inbox })} testId="tab-activity-unread" />}
       </TabLink>

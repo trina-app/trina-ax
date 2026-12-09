@@ -3849,7 +3849,6 @@ export const en: Record<MessageKey, string> = {
   'system.jobFailed': 'The job failed.',
 
   // team skills
-  'sidebar.skills': 'Team skills',
   'skills.title': 'Team skills',
   'skills.issues.title': 'These skill files do not work. The AI does not use them as skills or as team rules.',
   'skills.issues.header': 'The header between the --- lines is broken. Write each line as "key: value" and close every quote.',
@@ -8698,4 +8697,15 @@ export const en: Record<MessageKey, string> = {
   "artifactDoc.trashedTitle": "It is in the trash",
   "artifactDoc.trashedBody": "This artifact's file was moved to the trash. Restore it from the trash to open it again.",
   "artifactDoc.openTrash": "Open the trash",
+  "more.title": "More",
+  "more.rooms": "Chat rooms and DMs",
+  "more.skills": "Skills",
+  "more.roomsHint": "Chat rooms and DMs are here.",
+  "more.pick": "Pick something from the list.",
+  "memberWelcome.allSetHintAi": "{ai} is here whenever you need it.",
+  "chromeGuide.copy": "Copy a message asking everyone to set up {product} in Chrome",
+  "chromeGuide.copied": "Copied. Paste it where your team reads messages.",
+  "chromeGuide.copyFailed": "Couldn't copy it. Try again.",
+  "teamSettings.teamChat": "Team chat",
+  "teamSettings.row.teamChatDesc": "Shows chat rooms and DMs in the menu. When it's off, they stay in More and nothing is deleted.",
 }

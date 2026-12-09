@@ -29,7 +29,8 @@ const TONES: Partial<Record<FileIconKind, { bg: string; fg: string }>> = {
 }
 const PLAIN = { bg: 'bg-hover', fg: 'text-muted' }
 
-/** The two-button switch between the list and the grid (aria-pressed; each button its tooltip). */
+/** The two-button switch between the list and the grid (aria-pressed; each button its tooltip); on a phone each takes
+ * taps from a 44 px box (touch-hit), the size of every phone target, 4 px apart so neither box covers the other. */
 export function ViewToggle({ value, onChange, className }: { value: FilesLayout; onChange: (v: FilesLayout) => void; className?: string }) {
   const t = useT()
   const one = (v: FilesLayout, label: string, Icon: typeof List) => (
@@ -39,7 +40,7 @@ export function ViewToggle({ value, onChange, className }: { value: FilesLayout;
         aria-label={label}
         aria-pressed={value === v}
         onClick={() => onChange(v)}
-        className={clsx('inline-flex size-7 items-center justify-center rounded-md transition max-md:size-10', value === v ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
+        className={clsx('touch-hit inline-flex size-7 items-center justify-center rounded-md transition max-md:size-10', value === v ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
         data-testid={`files-layout-${v}`}
       >
         <Icon size={15} aria-hidden />
@@ -47,7 +48,7 @@ export function ViewToggle({ value, onChange, className }: { value: FilesLayout;
     </Tooltip>
   )
   return (
-    <div role="group" aria-label={t('files.layout')} className={clsx('inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5', className)} data-testid="files-layout">
+    <div role="group" aria-label={t('files.layout')} className={clsx('inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5 max-md:gap-1', className)} data-testid="files-layout">
       {one('list', t('files.layoutList'), List)}
       {one('grid', t('files.layoutGrid'), LayoutGrid)}
     </div>

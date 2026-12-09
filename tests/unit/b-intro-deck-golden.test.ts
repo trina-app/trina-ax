@@ -15,6 +15,12 @@ describe('the intro deck draws the same bytes (golden)', () => {
     for (const c of cases) expect(c.out.problems, c.name).toEqual([])
     expect(cases.length).toBe(14)
   })
+  // the same deck gives the same display list whatever this process drew before (an icon group counter shared by the
+  // process changed the v2 hashes in a CI shard where an earlier file drew decks: intro-deck/draw.ts Canvas.groupSeq)
+  test('laid out again in the same process, a deck gives the same display list', () => {
+    const again = goldenCases()
+    for (const [i, c] of cases.entries()) expect(goldenHashes(again[i]!, { fonts: false }).display, c.name).toBe(goldenHashes(c, { fonts: false }).display)
+  })
   for (const c of cases) {
     test(c.name, () => {
       // the fonts embedded in one case only: each embedding is a few MB of work

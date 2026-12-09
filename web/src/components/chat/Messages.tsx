@@ -70,6 +70,9 @@ import { SecretWarning, useSecretHold } from './SecretWarning'
 import SuggestSkillDialog from '../SuggestSkillDialog'
 import ProblemReportSheet, { type ReportedAnswer } from '../ProblemReportSheet'
 import ShareToRoom from './ShareToRoom'
+import { isProjectRoom } from '../../lib/rooms'
+import { useRooms } from '../../store/rooms'
+import { roomsHiddenFor } from '../../lib/teamChat'
 import { SendHere, SendHereNote, type SentHere } from '../rooms/SendHere'
 import { ActionIcon, MessageActions, MessageActionSheet, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { keepThreadRef, shownQuestion, type SendTarget } from '../../lib/sideChatSend'
@@ -797,6 +800,9 @@ export function AssistantMessage({
   const canRetry = !(m.status === 'error' && isLast) && !limitNow && canRegenerate
   const finished = !!m.content && m.status === 'done'
   // an answer that only says something failed is never offered for a room (QA TC-v2f-A3; the server refuses it too)
+  // (while the team hides its general rooms and DMs, lib/teamChat.ts: only to a project's own room, so only for someone
+  // who is in one; a room's side chat keeps its own one-click send, SendHere)
+  const noRoomToSend = useRooms((st) => roomsHiddenFor(meNow) && !st.rooms.some((r) => isProjectRoom(r)))
   const sendable = finished && !(answerEndsInFailure(m.steps ?? []) && !m.files)
   const sendHereOn = !!sendHere && shareable && sendable
   // an answer that can have a thread: finished (done or stopped), not hidden from me
@@ -814,7 +820,7 @@ export function AssistantMessage({
   const threadAction: MessageAction[] = threadable ? [{ id: 'thread', label: t('rooms.replyInThread'), run: () => onThread!(true), testId: 'reply-in-thread', menuTestId: 'answer-sheet-thread' }] : []
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
-  const shareAction: MessageAction[] = shareable && sendable && !sendHere ? [{ id: 'sendToChat', label: t('chat.shareToRoom'), run: () => setSharing(true), testId: 'share-to-room', menuTestId: 'answer-sheet-share' }] : []
+  const shareAction: MessageAction[] = shareable && sendable && !sendHere && !noRoomToSend ? [{ id: 'sendToChat', label: t('chat.shareToRoom'), run: () => setSharing(true), testId: 'share-to-room', menuTestId: 'answer-sheet-share' }] : []
   // the newest failed answer has "Try again" in its error box: one control for one action
   const retryAction: MessageAction[] = canRetry ? [{ id: 'regenerate', label: t('chat.regenerate'), run: () => onRegenerate(m), disabled: busy, testId: 'regenerate', menuTestId: 'side-answer-regenerate' }] : []
   // a guest has no skills (docs/DECISIONS.md "Guests: only what they were invited to")

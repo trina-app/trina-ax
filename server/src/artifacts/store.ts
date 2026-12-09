@@ -24,7 +24,7 @@ import { confidentialChat } from '../safe-ops/confidential'
 import { ARTIFACT_FORMAT, ARTIFACT_MAX_BYTES, ARTIFACT_REQUEST_MAX, ArtifactFileShape, KIND_EXT, type ArtifactContent, type ArtifactFile, type ArtifactTemplate } from './model'
 
 export interface DocRow {
-  id: string; path: string; ino: number | null; dev: number | null
+  id: string; path: string; ino: number | null; dev: number | null; birth_ms: number | null
   kind: ArtifactFile['kind']; template_id: string; template_version: number
   created_by: string; source_chat_id: string | null; confidential: number
   share_id: string | null; thumb_version: number | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null
@@ -84,10 +84,20 @@ function freeName(ctx: AppContext, c: ToolCtx, folder: string, title: string, ex
   throw new ToolError(`too many artifacts named "${base}" in ${folder}: pick another title`)
 }
 
+/** A file's birth time in ms, or null where the file system keeps none (it then reads as 0 or the epoch). */
+const birthOf = (st: { birthtimeMs?: number }) => (st.birthtimeMs && st.birthtimeMs > 0 ? Math.round(st.birthtimeMs * 1000) / 1000 : null)
+/** Is the file at the path the one this row was last pinned to? Same inode and device, and the same birth time when
+ * both sides know one (an inode number the file system reused after a delete has a new birth). */
+const samePin = (doc: Pick<DocRow, 'ino' | 'dev' | 'birth_ms'>, st: { ino: number; dev: number; birthtimeMs?: number }) => {
+  if (Number(st.ino) !== Number(doc.ino) || Number(st.dev) !== Number(doc.dev)) return false
+  const b = birthOf(st)
+  return doc.birth_ms === null || b === null || Math.abs(b - doc.birth_ms) < 1
+}
+
 export const fileBytes = (f: ArtifactFile) => Buffer.from(JSON.stringify(f), 'utf8')
 
 /** Write the file through the team-files path; `expect`: the hash of the content it replaces (null: a new file). */
-function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expect: string | null): { rel: string; ino: number; dev: number } {
+function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expect: string | null): { rel: string; ino: number; dev: number; birth: number | null } {
   if (data.length > ARTIFACT_MAX_BYTES) throw new ToolError(`the artifact is ${data.length} bytes, at most ${ARTIFACT_MAX_BYTES}`)
   const seen = new Map<string, string>()
   if (expect) seen.set(rel, expect)
@@ -96,7 +106,7 @@ function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expec
   const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'read')
   // a change between our read and the write makes writeBytes keep both files: the artifact is then not saved
   if (sha(readRegular(r.abs, undefined, r.st).bytes) !== sha(data)) throw new ToolError('the file changed while it was being saved: read it again and repeat the change', 'stale')
-  return { rel: r.rel, ino: r.st!.ino, dev: r.st!.dev }
+  return { rel: r.rel, ino: r.st!.ino, dev: r.st!.dev, birth: birthOf(r.st!) }
 }
 
 export interface CreateInput { template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string }
@@ -110,8 +120,8 @@ export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Pr
   const id = newDocId(), at = now()
   const confidential = o.chatId ? confidentialChat(ctx.db, o.chatId) : false
   ctx.db.transaction(() => {
-    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(id, w.rel, w.ino, w.dev, file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at)
+    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, birth_ms, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, w.rel, w.ino, w.dev, w.birth, file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at)
     addVersion(ctx.db, id, 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, o.chatId), turnId: c.turnId, at })
   })()
   return { doc: docRow(ctx.db, id)!, version: latestOf(ctx.db, id)! }
@@ -153,9 +163,9 @@ export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: numbe
   // pinned to its file (review of #1310): another file at the path (the old one deleted, a new one written there) is
   // not this artifact. A file restored from the trash as a copy has a new inode but this artifact's newest content:
   // pinned again to it.
-  if (Number(r.st!.ino) !== Number(doc.ino) || Number(r.st!.dev) !== Number(doc.dev)) {
+  if (!samePin(doc, r.st!)) {
     if (outside) throw NO_DOC(id)
-    ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ? WHERE id = ?').run(r.st!.ino, r.st!.dev, id)
+    ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, birth_ms = ? WHERE id = ?').run(r.st!.ino, r.st!.dev, birthOf(r.st!), id)
   }
   // a change (edit, restore) to a file changed outside the tool: refused before its content is even parsed, so a file
   // broken outside the app gets this refusal too
@@ -196,7 +206,7 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
   const w = writeFile(ctx, c, cur.doc.path, data, sha(cur.raw))
   const at = now()
   ctx.db.transaction(() => {
-    ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, at, id)
+    ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, birth_ms = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, w.birth, at, id)
     addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
   })()
   return latestOf(ctx.db, id)!
