@@ -1,6 +1,6 @@
-// Activity's "Mark all as read" (QA TC-457). At 390 wide, the page (web/src/pages/Activity.tsx): a quiet button at the
-// end of the tools row while the open tab has something unread. At 1440, 활동's list beside the rail
-// (panels/ActivityPanel.tsx), the one Activity: the button in its header under the chip picked; one click reads that tab (POST /api/notifications/read)
+// 알림's "Mark all as read" (QA TC-457; docs/decisions/20261209-simple-member-ui-2.md). At 390 wide, the page
+// (web/src/pages/Activity.tsx): a quiet button at the end of the tools row while the open tab has something unread. At
+// 1440, 알림's list beside the rail (panels/ActivityPanel.tsx): the button in its header under the filter picked; one click reads that tab (POST /api/notifications/read)
 // and only that tab, its dot goes, the button goes; the row of tools never scrolls the page sideways. With SHOTS=1 it
 // saves each step, light and dark, into $SHOTS_DIR (default test-results/activity-mark-all-read).
 import { expect, test, type Page } from '@playwright/test'
@@ -23,13 +23,13 @@ const inTab = (x: Item, tab: string) => {
   const r = x.room
   if (!r) return false
   if (tab === 'dms') return r.kind === 'dm' || r.kind === 'group'
-  if (tab === 'mentions') return x.code === 'room.mention' || r.reason === 'mention' || r.reason === 'everyone'
+  if (tab === 'mentions' || tab === 'calls') return x.code === 'room.mention' || r.reason === 'mention' || r.reason === 'everyone'
   return !!r.thread
 }
 async function routeInbox(page: Page) {
   let items = inbox()
   const sent: unknown[] = []
-  await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { items, nextCursor: null, unreadCount: items.filter((x) => !x.readAt).length, roomUnreadCount: items.filter((x) => !x.readAt).length } }))
+  await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { items, nextCursor: null, unreadCount: items.filter((x) => !x.readAt).length, callsUnreadCount: items.filter((x) => !x.readAt && inTab(x, 'calls')).length, roomUnreadCount: items.filter((x) => !x.readAt).length } }))
   await page.route('**/api/notifications/read', async (route) => {
     const body = route.request().postDataJSON() as { tab: string }
     sent.push(body)
@@ -51,7 +51,7 @@ for (const [name, viewport, mobile] of SIZES) {
     await reset(page)
     await signIn(page)
     const sent = await routeInbox(page)
-    await page.goto('/activity?tab=threads')
+    await page.goto('/activity?tab=calls')
     const button = page.getByTestId('activity-mark-all-read')
     await expect(button).toBeVisible()
     await expect(button).toHaveText('모두 읽음 표시')
@@ -69,14 +69,13 @@ for (const [name, viewport, mobile] of SIZES) {
     }
     await page.emulateMedia({ colorScheme: 'light' })
     await button.click()
-    await expect(page.getByTestId('activity-tab-threads-unread')).toHaveCount(0)
+    await expect(page.getByTestId('activity-tab-calls-unread')).toHaveCount(0)
     await expect(button).toHaveCount(0)
-    expect(sent).toEqual([{ tab: 'threads' }])
-    // the other tabs keep theirs: Mentions still has two unread, All its button
-    await expect(page.getByTestId('activity-tab-mentions-unread')).toHaveCount(1)
+    expect(sent).toEqual([{ tab: 'calls' }])
+    // 전체 keeps the rest: the reply in a thread, and its button
     await page.getByTestId('activity-tab-all').click()
     await expect(button).toBeVisible()
-    await expect(page.locator('[data-testid="notification-room-row"][data-unread]')).toHaveCount(2)
+    await expect(page.locator('[data-testid="notification-room-row"][data-unread]')).toHaveCount(1)
     if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme })
       // the tabs' colours move with a transition: let it end before the picture
@@ -86,7 +85,7 @@ for (const [name, viewport, mobile] of SIZES) {
     await button.click()
     await expect(page.locator('[data-testid="notification-room-row"][data-unread]')).toHaveCount(0)
     await expect(button).toHaveCount(0)
-    expect(sent).toEqual([{ tab: 'threads' }, { tab: 'all' }])
+    expect(sent).toEqual([{ tab: 'calls' }, { tab: 'all' }])
     if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme })
       // the tabs' colours move with a transition: let it end before the picture
@@ -99,18 +98,18 @@ for (const [name, viewport, mobile] of SIZES) {
   })
 }
 
-test('1440 wide, 활동\'s list: "Mark all as read" reads the chip\'s tab only, then 전체 the rest; light and dark', async ({ browser }) => {
+test('1440 wide, 알림\'s list: "Mark all as read" reads 나를 부른 것 only, then 전체 the rest; light and dark', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' })
   const page = await ctx.newPage()
   await reset(page)
   await navRail(page)
   await signIn(page)
   const sent = await routeInbox(page)
-  await page.goto('/activity?tab=threads')
+  await page.goto('/activity?tab=calls')
   const panel = page.getByTestId('activity-panel')
   const button = panel.getByTestId('activity-panel-mark-all')
-  await expect(panel.getByTestId('activity-chip-threads')).toHaveAttribute('aria-pressed', 'true')
-  await expect(panel.getByTestId('activity-panel-row')).toHaveCount(1)
+  await expect(panel.getByTestId('activity-chip-calls')).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.getByTestId('activity-panel-row')).toHaveCount(2)
   await expect(button).toBeVisible()
   if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
@@ -120,12 +119,12 @@ test('1440 wide, 활동\'s list: "Mark all as read" reads the chip\'s tab only, 
   await page.emulateMedia({ colorScheme: 'light' })
   await button.click()
   await expect(button).toHaveCount(0)
-  expect(sent).toEqual([{ tab: 'threads' }])
+  expect(sent).toEqual([{ tab: 'calls' }])
   await panel.getByTestId('activity-chip-all').click()
-  await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(2)
+  await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(1)
   await button.click()
   await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(0)
-  expect(sent).toEqual([{ tab: 'threads' }, { tab: 'all' }])
+  expect(sent).toEqual([{ tab: 'calls' }, { tab: 'all' }])
   if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
     await page.waitForTimeout(300)

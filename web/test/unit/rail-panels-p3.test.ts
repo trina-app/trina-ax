@@ -1,71 +1,64 @@
 // Phase P3 of the new navigation (docs/AGENTS/plan/20261112-1839-nav-rail.md): the rules under 활동's and 대화's lists
-// beside the rail. 활동's chips sort every notice, the one Activity (lib/activityKinds.ts), unread first; 대화
+// beside the rail. 알림's two filters (lib/activityKinds.ts), its rows by day; 대화
 // lists every room by kind (panels/RoomsByKind.tsx) and draws long lists in budgets.
 import { describe, expect, test } from 'bun:test'
-import { chipOf, chipOfParam, chipsFor, fitChips, inChip, isServerChip, MORE_CHIPS, newestFirst, VISIBLE_CHIPS } from '../../src/lib/activityKinds'
+import { ACTIVITY_CHIPS, byDay, callsCount, chipOf, chipOfParam, inChip, newestFirst } from '../../src/lib/activityKinds'
 import { ROOMS_BUDGET, roomsByKind, rowsToDraw } from '../../src/components/panels/RoomsByKind'
 import type { Room } from '@mycel/shared/api'
 
-describe('활동: 전체 · DM · 멘션 · 스레드 · 트리나 · 요청', () => {
-  test("트리나 is the AI's own work, 요청 what waits for an answer, the rest is under 전체 only", () => {
+describe('알림: 전체 · 나를 부른 것 (docs/decisions/20261209-simple-member-ui-2.md)', () => {
+  test("a notice's kind for its icon: Trina's answer to my ask, something that waits for me, or neither", () => {
     expect(chipOf({ code: 'schedule.success' })).toBe('trina')
     expect(chipOf({ code: 'schedule.failure' })).toBe('trina')
     expect(chipOf({ code: 'skill.suggested' })).toBe('requests')
     expect(chipOf({ code: 'connection.reconnect' })).toBe('requests')
-    // a team template no longer for me: nothing to do, under 전체 only (QA TC-2980)
+    // a team template no longer for me: nothing to do (QA TC-2980)
     expect(chipOf({ code: 'integration.template_reconnect' })).toBe('requests')
     expect(chipOf({ code: 'integration.template_reconnect', templateLeft: true })).toBeNull()
     expect(chipOf({ code: 'service.request' })).toBe('requests')
     expect(chipOf({ code: 'team.joined' })).toBeNull()
-    expect(inChip({ code: 'team.joined' }, 'all')).toBe(true)
-    expect(inChip({ code: 'team.joined' }, 'trina')).toBe(false)
   })
-  test('요청 is for the owner and admins only (and a member while an ask of theirs is listed)', () => {
-    expect(chipsFor(true)).toEqual(['all', 'dms', 'mentions', 'threads', 'trina', 'requests'])
-    expect(chipsFor(false)).toEqual(['all', 'dms', 'mentions', 'threads', 'trina'])
-    expect(chipsFor(false, [{ code: 'file.access_requested' }])).toEqual(['all', 'dms', 'mentions', 'threads', 'trina', 'requests'])
-  })
-  test("the conversation chips follow the server's tab rule; Mark all as read only where the server reads the tab", () => {
+  test('two filters; 나를 부른 것 follows the server\'s rule: mentions of me and Trina\'s answers, nothing else', () => {
+    expect(ACTIVITY_CHIPS).toEqual(['all', 'calls'])
     const at = (kind: 'team' | 'dm' | 'group', o: object = {}) => ({ id: 'r', kind, reason: 'mention', ...o }) as never
     const mention = { code: 'room.mention', room: at('team') } as const
     const dmMention = { code: 'room.mention', room: at('dm') } as const
     const threadReply = { code: 'room.dm', room: at('team', { reason: 'reply', thread: 'm1' }) } as const
     const chatReply = { code: 'chat.thread_reply', chatThread: { mention: false } as never } as const
-    expect(inChip(mention, 'mentions')).toBe(true)
-    expect(inChip(mention, 'dms')).toBe(false)
-    expect(inChip(dmMention, 'dms')).toBe(true)
-    expect(inChip(threadReply, 'threads')).toBe(true)
-    expect(inChip(threadReply, 'mentions')).toBe(false)
-    expect(inChip(chatReply, 'threads')).toBe(true)
-    // the app's own notice is under 전체 and its own chip, never a conversation chip
-    expect(inChip({ code: 'schedule.success' }, 'mentions')).toBe(false)
-    expect(inChip({ code: 'schedule.success' }, 'trina')).toBe(true)
-    expect(inChip(mention, 'trina')).toBe(false)
-    expect(['all', 'dms', 'mentions', 'threads'].every((c) => isServerChip(c as never))).toBe(true)
-    expect(isServerChip('trina')).toBe(false)
-    expect(isServerChip('requests')).toBe(false)
-    expect(chipOfParam('mentions')).toBe('mentions')
+    const chatMention = { code: 'chat.thread_reply', chatThread: { mention: true } as never } as const
+    expect(inChip(mention, 'calls')).toBe(true)
+    expect(inChip(dmMention, 'calls')).toBe(true)
+    expect(inChip(chatMention, 'calls')).toBe(true)
+    expect(inChip({ code: 'schedule.success' }, 'calls')).toBe(true)
+    expect(inChip({ code: 'dev_env.job' }, 'calls')).toBe(true)
+    expect(inChip(threadReply, 'calls')).toBe(false)
+    expect(inChip(chatReply, 'calls')).toBe(false)
+    expect(inChip({ code: 'team.joined' }, 'calls')).toBe(false)
+    expect(inChip({ code: 'connection.reconnect' }, 'calls')).toBe(false)
+    for (const x of [mention, threadReply, chatReply, { code: 'team.joined' }] as never[]) expect(inChip(x, 'all')).toBe(true)
+  })
+  test('a link picks a filter: ?tab=calls and an old ?tab=mentions open 나를 부른 것, any other old tab 전체', () => {
+    expect(chipOfParam('calls')).toBe('calls')
+    expect(chipOfParam('mentions')).toBe('calls')
+    for (const old of ['all', 'dms', 'threads', 'trina', 'requests']) expect(chipOfParam(old)).toBe('all')
     expect(chipOfParam('nope')).toBeNull()
     expect(chipOfParam(null)).toBeNull()
   })
-  test('newest first, read and unread together', () => {
-    const n = (id: string, at: string, read: boolean) => ({ id, createdAt: at, readAt: read ? at : null })
-    expect(newestFirst([n('a', '2026-11-01', true), n('b', '2026-11-03', false), n('c', '2026-11-02', false), n('d', '2026-11-04', true)]).map((x) => x.id)).toEqual(['d', 'b', 'c', 'a'])
+  test("the number: the server's callsUnreadCount; an older server that does not say counts every unread row", () => {
+    expect(callsCount({ unreadCount: 5, callsUnreadCount: 2 })).toBe(2)
+    expect(callsCount({ unreadCount: 5, callsUnreadCount: 0 })).toBe(0)
+    expect(callsCount({ unreadCount: 5 })).toBe(5)
   })
-  test('one line: 전체 · 멘션 · 스레드 on it, DM · 트리나 · 요청 in "⋯"; a chip with no room moves in, 스레드 first; 전체 and the picked one never', () => {
-    expect(VISIBLE_CHIPS).toEqual(['all', 'mentions', 'threads'])
-    expect(MORE_CHIPS).toEqual(['dms', 'trina', 'requests'])
-    const w = (c: string) => ({ all: 40, mentions: 60, threads: 60, requests: 90 })[c] ?? 50
-    const line = ['all', 'mentions', 'threads'] as const
-    expect(fitChips(line, w as never, 168, 4, 'all')).toEqual(['all', 'mentions', 'threads'])
-    expect(fitChips(line, w as never, 167, 4, 'all')).toEqual(['all', 'mentions'])
-    expect(fitChips(line, w as never, 100, 4, 'all')).toEqual(['all'])
-    expect(fitChips(line, w as never, 10, 4, 'all')).toEqual(['all'])
-    // a picked menu filter is kept, the others make room for it
-    expect(fitChips([...line, 'requests'], w as never, 200, 4, 'requests')).toEqual(['all', 'mentions', 'requests'])
-    expect(fitChips([...line, 'requests'], w as never, 140, 4, 'requests')).toEqual(['all', 'requests'])
-    // the picked 스레드 stays; 멘션 goes
-    expect(fitChips(line, w as never, 110, 4, 'threads')).toEqual(['all', 'threads'])
+  test('newest first, read and unread together; a conversation by its newest message', () => {
+    const n = (id: string, at: string, read: boolean, room?: { at: string }) => ({ id, createdAt: at, readAt: read ? at : null, ...(room ? { room } : {}) })
+    expect(newestFirst([n('a', '2026-11-01', true), n('b', '2026-11-03', false), n('c', '2026-11-02', false), n('d', '2026-11-04', true)]).map((x) => x.id)).toEqual(['d', 'b', 'c', 'a'])
+    expect(newestFirst([n('a', '2026-11-02', true), n('r', '2026-11-01', false, { at: '2026-11-05' })]).map((x) => x.id)).toEqual(['r', 'a'])
+  })
+  test('grouped by day (오늘, 어제, a date), newest first, the order within a day kept', () => {
+    const rows = [{ id: '1', t: '2026-12-10T09:00' }, { id: '2', t: '2026-12-10T08:00' }, { id: '3', t: '2026-12-09T23:00' }, { id: '4', t: '2026-12-01T10:00' }, { id: '5', t: '2026-12-01T09:00' }]
+    const days = byDay(rows, (x) => x.t, (iso) => iso.slice(0, 10))
+    expect(days.map((d) => [d.day, d.items.map((x) => x.id)])).toEqual([['2026-12-10', ['1', '2']], ['2026-12-09', ['3']], ['2026-12-01', ['4', '5']]])
+    expect(byDay([], (x: { t: string }) => x.t, (iso) => iso)).toEqual([])
   })
 })
 

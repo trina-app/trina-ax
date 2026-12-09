@@ -42,7 +42,7 @@ beforeAll(() => {
       const only = url.searchParams.get('only')
       const items = only === 'rooms' ? inbox.filter(conversation) : only === 'notices' ? inbox.filter((x) => !conversation(x)) : inbox
       const unread = inbox.filter((x) => !x.readAt)
-      return json({ items, nextCursor: null, unreadCount: unread.length, roomUnreadCount: unread.filter(conversation).length, noticeUnreadCount: unread.filter((x) => !conversation(x)).length })
+      return json({ items, nextCursor: null, unreadCount: unread.length, callsUnreadCount: unread.filter((x) => activityTabHas(x, 'calls')).length, roomUnreadCount: unread.filter(conversation).length, noticeUnreadCount: unread.filter((x) => !conversation(x)).length })
     }
     if (method === 'POST' && url.pathname === '/api/notifications/read') {
       const body = JSON.parse(String(init?.body)) as { tab: ActivityTab; only?: 'rooms' }
@@ -103,21 +103,19 @@ test('Activity: the mention is a row with who and the chat that opens the thread
     expect(plain!.querySelector('[data-testid="notification-text"]')!.textContent).toBe('스레드에 답글을 달았어요.')
     expect(plain!.getAttribute('href')).toBe(`/c/${CHAT}/t/${ROOT2}`)
     expect(m.container.ownerDocument!.body.querySelectorAll('[data-testid="notification-item"]')).toHaveLength(3)
-    // both tabs have their dot
-    expect(m.find('activity-tab-mentions-unread')).not.toBeNull()
-    expect(m.find('activity-tab-threads-unread')).not.toBeNull()
+    // the mention calls me: 나를 부른 것 has its dot
+    expect(m.find('activity-tab-calls-unread')).not.toBeNull()
   } finally { await m.unmount() }
 })
 
-test('Mentions: only the mention; "Mark all as read" there reads it and leaves the plain reply', async () => {
+test('나를 부른 것 (an old ?tab=mentions link): only the mention; "Mark all as read" there reads it and leaves the plain reply', async () => {
   inbox = [threadRow(1, ROOT, true), threadRow(2, ROOT2, false), appNotice()]
   const m = await open('?tab=mentions')
   try {
     expect(rows(m).map((a) => a.getAttribute('href'))).toEqual([`/c/${CHAT}/t/${ROOT}`])
     await m.click('activity-mark-all-read')
-    await m.until(() => !m.find('activity-tab-mentions-unread'), 'the Mentions dot gone')
-    expect(sent).toEqual([{ tab: 'mentions' }])
+    await m.until(() => !m.find('activity-tab-calls-unread'), 'the dot gone')
+    expect(sent).toEqual([{ tab: 'calls' }])
     expect(inbox.filter((x) => !x.readAt).map((x) => x.chatThread?.rootId ?? x.code)).toEqual([ROOT2, 'connection.reconnect'])
-    expect(m.find('activity-tab-threads-unread')).not.toBeNull()
   } finally { await m.unmount() }
 })

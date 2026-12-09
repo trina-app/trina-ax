@@ -1,6 +1,6 @@
-// Activity's "Mark all as read" (pages/Activity.tsx, QA TC-457): shown only while the open tab has something unread,
-// one call for the tab (POST /api/notifications/read), the tab's rows and
-// dots read at once, the other tabs' left as they are.
+// 알림's "Mark all as read" (pages/Activity.tsx, QA TC-457; docs/decisions/20261209-simple-member-ui-2.md): shown only
+// while the open tab (전체 or 나를 부른 것) has something unread, one call for the tab (POST /api/notifications/read),
+// the tab's rows and dot read at once, the rest left as it is.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { activityTabHas, InboxNotification, uuidv7, type ActivityTab, type Me } from '@mycel/shared/api'
@@ -42,7 +42,7 @@ beforeAll(() => {
     if (method === 'GET' && url.pathname === '/api/notifications') {
       const items = url.searchParams.get('only') === 'rooms' ? inbox.filter((x) => x.room) : inbox
       const unread = inbox.filter((x) => !x.readAt)
-      return json({ items, nextCursor: null, unreadCount: unread.length, roomUnreadCount: unread.filter((x) => x.room).length })
+      return json({ items, nextCursor: null, unreadCount: unread.length, callsUnreadCount: unread.filter((x) => activityTabHas(x, 'calls')).length, roomUnreadCount: unread.filter((x) => x.room).length })
     }
     if (method === 'POST' && url.pathname === '/api/notifications/read') {
       const body = JSON.parse(String(init?.body)) as { tab: ActivityTab; only?: 'rooms' }
@@ -78,37 +78,32 @@ async function open(search: string): Promise<Mounted> {
 }
 const unreadRows = (m: Mounted) => m.container.ownerDocument!.body.querySelectorAll('[data-unread]').length
 
-test('Mentions: one call for the tab; its row and dot read at once, the thread reply and the app\'s notice stay; gone when nothing is left', async () => {
+test('나를 부른 것 (an old ?tab=mentions link picks it): one call for the tab; its row and dot read at once, the thread reply and the app\'s notice stay; gone when nothing is left', async () => {
   inbox = fresh()
   const m = await open('?tab=mentions')
   try {
-    expect(m.find('activity-tab-mentions-unread')).not.toBeNull()
+    expect(m.get('activity-tab-calls').getAttribute('aria-selected')).toBe('true')
+    expect(m.find('activity-tab-calls-unread')).not.toBeNull()
     await m.click('activity-mark-all-read')
-    await m.until(() => !m.find('activity-tab-mentions-unread'), 'the Mentions dot gone')
-    expect(sent).toEqual([{ tab: 'mentions' }])
+    await m.until(() => !m.find('activity-tab-calls-unread'), 'the dot gone')
+    expect(sent).toEqual([{ tab: 'calls' }])
     expect(m.find('activity-mark-all-read')).toBeNull()
-    // the other tabs keep theirs
-    expect(m.find('activity-tab-all-unread')).not.toBeNull()
-    expect(m.find('activity-tab-threads-unread')).not.toBeNull()
     expect(inbox.filter((x) => !x.readAt)).toHaveLength(2)
   } finally { await m.unmount() }
 })
 
-test('DMs: one call for the tab; the DM\'s row reads (its thread reply under Threads too), the team room\'s mention stays', async () => {
-  inbox = fresh()
-  const m = await open('?tab=dms')
-  try {
-    expect(m.find('activity-tab-dms-unread')).not.toBeNull()
-    await m.click('activity-mark-all-read')
-    await m.until(() => !m.find('activity-tab-dms-unread'), 'the DMs dot gone')
-    expect(sent).toEqual([{ tab: 'dms' }])
-    expect(m.find('activity-mark-all-read')).toBeNull()
-    // the DM's row was the Threads tab's only one; Mentions and All keep theirs
-    expect(m.find('activity-tab-threads-unread')).toBeNull()
-    expect(m.find('activity-tab-mentions-unread')).not.toBeNull()
-    expect(m.find('activity-tab-all-unread')).not.toBeNull()
-    expect(inbox.filter((x) => !x.readAt).map((x) => x.code)).toEqual(['room.mention', 'connection.reconnect'])
-  } finally { await m.unmount() }
+test('two tabs only: 전체 · 나를 부른 것; an old ?tab=dms or ?tab=threads opens 전체 with every row; no 안 읽음 switch', async () => {
+  for (const old of ['dms', 'threads']) {
+    inbox = fresh()
+    const m = await open(`?tab=${old}`)
+    try {
+      const tabs = [...m.get('activity-tabs').querySelectorAll('[role="tab"]')].map((x) => x.getAttribute('data-testid'))
+      expect(tabs).toEqual(['activity-tab-all', 'activity-tab-calls'])
+      expect(m.get('activity-tab-all').getAttribute('aria-selected')).toBe('true')
+      expect(unreadRows(m)).toBe(3)
+      expect(m.find('activity-unreads')).toBeNull()
+    } finally { await m.unmount() }
+  }
 })
 
 test('All: every unread notice, the app\'s own too; no button once all is read', async () => {
@@ -120,7 +115,7 @@ test('All: every unread notice, the app\'s own too; no button once all is read',
     await m.until(() => unreadRows(m) === 0, 'every row read')
     expect(sent).toEqual([{ tab: 'all' }])
     expect(m.find('activity-mark-all-read')).toBeNull()
-    for (const tab of ['all', 'dms', 'mentions', 'threads']) expect(m.find(`activity-tab-${tab}-unread`)).toBeNull()
+    for (const tab of ['all', 'calls']) expect(m.find(`activity-tab-${tab}-unread`)).toBeNull()
     expect(inbox.every((x) => x.readAt)).toBe(true)
   } finally { await m.unmount() }
 })

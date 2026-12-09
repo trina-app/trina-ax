@@ -7,8 +7,9 @@
 //   once a message mentions me, in a thread too; plain messages there only make its row bold), not how many messages.
 //   A followed thread's reply without a mention counts nowhere here (docs/decisions/20261119-room-unread-after-read.md):
 //   it is a notice in 활동.
-// - 활동: every unread notice (store/inbox.ts useActivityUnread), mentions and thread replies too: the one Activity
-//   (docs/decisions/20261126-one-activity.md), the same number as the phone's 나 tab.
+// - 알림 (활동 before): the unread rows that call me, 나를 부른 것 (mentions of me, Trina's answers to my asks;
+//   store/inbox.ts useActivityCounts), as a number; with none of those but other unread notices, a dot. The same mark
+//   as the phone's 알림 tab (docs/decisions/20261209-simple-member-ui-2.md).
 // - 프로젝트: how many projects have something for me, as 대화 counts conversations (not messages): an unread thread
 //   mention of me in one of its chats (store/chatMentions.ts byProject: the number on the project's row in the 프로젝트
 //   list), or a chat of it with unread messages for me that I did not mute (Chat.unreadCount, summed by the chat's
@@ -37,9 +38,10 @@ export function chatsMark(rooms: readonly CountedRoom[]): RailMark {
   return n > 0 ? { kind: 'count', n } : null
 }
 
-/** 활동's mark: every unread notice */
-export function activityMark(notices: number): RailMark {
-  return notices > 0 ? { kind: 'count', n: notices } : null
+/** 알림's mark: the number of unread rows that call me (`calls`), else a dot while anything is unread (`unread`) */
+export function activityMark(calls: number, unread: number): RailMark {
+  if (calls > 0) return { kind: 'count', n: calls }
+  return unread > 0 ? { kind: 'dot' } : null
 }
 
 /** the chat fields 프로젝트's mark reads (a chat shared with people: its unread messages, its mute) */
