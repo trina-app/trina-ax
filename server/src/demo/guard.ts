@@ -208,6 +208,9 @@ export const FREE_ROAM_REFUSED_TOOLS: Readonly<Record<string, string>> = {
   search_chats: 'other visitors\' past chats on the shared demo team',
   // (docs/decisions/20261206-terminal-auto-mode.md) a file on the computer of the person who asks, in Auto mode only
   terminal_write: 'it writes on the computer of the person who asks',
+  // (docs/decisions/20261209-artifacts-content-model.md) new and not reviewed for a public visitor yet: every artifact is
+  // a file of the shared demo team, kept with its history, and the viewer and sharing are later releases
+  artifact_doc: 'artifacts are not reviewed for the public demo yet (each one stays as a file of the shared demo team)',
 }
 /**
  * The turn tools a free-roam demo may offer: an allow-list, so a tool added later is closed here until someone decides
