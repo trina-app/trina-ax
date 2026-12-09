@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 17:43
 - Branch: `feat/simple-member-ui-2`
-- Status: in progress
+- Status: done
 - Where: web (rail, phone tabs, the 알림 list beside the rail and its phone page), shared (the Activity tab rule and the
   list's counts), server (the count of unread rows that call me, "Mark all as read" for that filter). Why: Phase 2 of
   [20261209-0655-simple-member-ui](20261209-0655-simple-member-ui.md) (see docs/REPOSITORY-RULES.md)
@@ -60,4 +60,7 @@ the activity/rail/phone e2e specs; a walk on a local dev server with a fictional
 
 ## Result
 
-Filled in at the end.
+Built as planned. 나를 부른 것 = mentions of me + Trina's answers to my asks (`ANSWER_CODES`); the number counts those
+only, any other unread notice makes a dot. Phone: 알림 stays a bottom tab in 활동's place (the brief for this phase; the
+umbrella plan's "bell at the top right" is not built). No delivery dispatcher (Phase 5). Walked on a local dev server
+with a fictional team at 1440 and 390, light and dark.
