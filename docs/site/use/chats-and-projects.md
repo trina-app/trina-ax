@@ -433,9 +433,9 @@ of you, with its own chat room. The direct message stays as it is.
 
 ## Find anything
 
-Press ⌘K (Ctrl+K on Windows) or choose **Search** under **Ask Trina** to find chats, messages in your conversations, projects, files, skills, scheduled tasks and MCP connections. [Read about search and settings](settings-and-search.md).
+Press ⌘K (Ctrl+K on Windows) or choose **Search** under **Ask Trina** to find chats, messages in your conversations, projects, files, skills and scheduled tasks. [Read about search and settings](settings-and-search.md).
 
-**Files you sent.** There is no separate page for them any more. To remove a file you sent in a conversation, delete the message it was sent with: the file goes with it, for everyone in the conversation (in a department channel or a project room, the file stays in its folder). The old address, and an admin's notice asking people to clean up, open Drive.
+**Files you sent.** Open **Settings › Usage**, and under **Storage** choose **Clean up files you sent**, to see the files you sent in your conversations, largest first, with the space they take. An admin's notice asking people to clean up, and the message that the team's storage is full, open it too. Deleting one deletes the message it was sent with, for everyone in the conversation.
 
 ## Deleted chats
 

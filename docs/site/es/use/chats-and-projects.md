@@ -432,9 +432,9 @@ nuevo para los dos, con su propia conversación. El mensaje directo queda como e
 
 ## Encontrar cualquier cosa
 
-Pulse ⌘K (Ctrl+K en Windows) o elija **Buscar** bajo **Preguntar a Trina** para encontrar chats, mensajes de sus conversaciones, proyectos, archivos, habilidades, tareas programadas y conexiones MCP. [Más información sobre la búsqueda y la configuración](settings-and-search.md).
+Pulse ⌘K (Ctrl+K en Windows) o elija **Buscar** bajo **Preguntar a Trina** para encontrar chats, mensajes de sus conversaciones, proyectos, archivos, habilidades y tareas programadas. [Más información sobre la búsqueda y la configuración](settings-and-search.md).
 
-**Archivos que envió.** Ya no hay una página aparte para ellos. Para quitar un archivo que envió en una conversación, elimine el mensaje con el que lo envió: el archivo se elimina con él, para todos en la conversación (en un canal de departamento o una sala de proyecto, el archivo se queda en su carpeta). La dirección antigua, y el aviso de un administrador que pide limpiar archivos, abren **Drive**.
+**Archivos que envió.** Abra **Configuración › Uso** y, en **Almacenamiento**, elija **Ordenar los archivos que envió** para ver los archivos que envió en sus conversaciones, los más grandes primero, con el espacio que ocupan. El aviso de un administrador que pide liberar espacio y el mensaje de que el almacenamiento del equipo está lleno también lo abren. Eliminar uno elimina el mensaje con el que se envió, para todos en la conversación.
 
 ## Chats eliminados
 

@@ -430,9 +430,9 @@ berdua, dengan percakapannya sendiri. Pesan langsungnya tetap seperti semula.
 
 ## Menemukan apa saja
 
-Tekan ⌘K (Ctrl+K di Windows) atau pilih **Cari** di bawah **Tanya Trina** untuk menemukan chat, pesan di percakapan Anda, proyek, file, skill, tugas terjadwal, dan koneksi MCP. [Baca tentang pencarian dan pengaturan](settings-and-search.md).
+Tekan ⌘K (Ctrl+K di Windows) atau pilih **Cari** di bawah **Tanya Trina** untuk menemukan chat, pesan di percakapan Anda, proyek, file, skill, dan tugas terjadwal. [Baca tentang pencarian dan pengaturan](settings-and-search.md).
 
-**Berkas yang Anda kirim.** Kini tidak ada lagi halaman tersendiri untuk berkas itu. Untuk menghapus berkas yang Anda kirim di percakapan, hapus pesan yang dikirim bersamanya: berkasnya ikut terhapus, untuk semua orang di percakapan (di saluran departemen atau ruang proyek, berkasnya tetap ada di foldernya). Alamat lama, dan pemberitahuan admin yang meminta orang merapikan berkas, membuka **Drive**.
+**Berkas yang Anda kirim.** Buka **Pengaturan › Penggunaan**, lalu di **Penyimpanan** pilih **Rapikan berkas yang Anda kirim**, untuk melihat berkas yang Anda kirim di percakapan Anda, yang terbesar lebih dulu, beserta ruang yang dipakainya. Pemberitahuan admin yang meminta orang merapikan berkas, dan pesan bahwa penyimpanan tim penuh, juga membukanya. Menghapus satu berkas juga menghapus pesan yang dikirim bersamanya, untuk semua orang di percakapan.
 
 ## Chat yang dihapus
 
