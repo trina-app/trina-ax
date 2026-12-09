@@ -101,11 +101,11 @@ describe('the one-time default', () => {
     say(r, 'alice', 'a', 1)
     say(r, 'bob', 'b', 1)
     expect(ensureTeamChat(h.ctx.db, NOW)).toBe('shown')
-    expect(getSetting(h.ctx.db, TEAM_CHAT_KEY)).toBe('shown')
+    expect(getSetting<string>(h.ctx.db, TEAM_CHAT_KEY)).toBe('shown')
     // the rooms go quiet: the next start keeps what was stored
     h.ctx.db.query('DELETE FROM room_messages').run()
     expect(ensureTeamChat(h.ctx.db, NOW + 60 * DAY)).toBeNull()
-    expect(getSetting(h.ctx.db, TEAM_CHAT_KEY)).toBe('shown')
+    expect(getSetting<string>(h.ctx.db, TEAM_CHAT_KEY)).toBe('shown')
   })
 })
 

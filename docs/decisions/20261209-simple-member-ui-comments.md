@@ -1,7 +1,7 @@
 # Comments on AI answers; @트리나 answers inside the thread with the asker's access
 
 - Date: 2026-12-09
-- Status: proposed (accepted when Phase 1a of the plan merges; that PR changes this line)
+- Status: accepted (with Phase 1a; its own work is Phases 3 and 4 of the plan)
 - Supersedes: none yet. When Phase 3 ships, that PR supersedes
   [20261118-thread-no-send-to-trina](20261118-thread-no-send-to-trina.md) and the "the AI never takes part" line of
   [20261116-chat-answer-threads](20261116-chat-answer-threads.md) (the rest of it, the one gate `threadAccess` and its
