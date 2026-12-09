@@ -22,7 +22,8 @@ import { ROOM_CATEGORY_SPECS } from './room-categories-cases'
 import { SLACK_SPECS } from './slack-cases'
 import { PROMO_VIDEO_SPECS } from './promo-video-cases'
 import { INTRO_DECK_SPECS } from './intro-deck-cases'
-import { ARTIFACT_DOC_SPECS } from './artifact-docs-cases'
+import { ARTIFACT_DOC_SPECS, thumbOfAliceDoc } from './artifact-docs-cases'
+import { renderAvailable } from '../../../server/src/artifacts/engine/raster'
 import { SKILL_SHARE_SPECS } from './skill-share-cases'
 import { ONBOARDING_FILES_SPECS } from './onboarding-files-cases'
 import { FILE_LIST_SPECS } from './file-list-cases'
@@ -645,13 +646,19 @@ export const SPECS: Record<string, Spec> = {
       if (r.status !== status || r.json?.error?.code !== code) throw new Error(`${who} preview response must be ${status} ${code}`)
       if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('text-file preview must report no_preview')
     } },
-  // the Files grid's thumbnail (routes/files.ts thumb): nobody but alice gets anything of users/alice; her text file has
-  // no thumbnail (503 no_preview)
-  thumb: { build: (c) => c.get('/api/files/thumb?path=users%2Falice%2Ftodo.md'), scope: 'users-alice',
+  // the Files grid's thumbnail (routes/files.ts thumb), here of alice's artifact (artifacts/thumb.ts: the first page of
+  // its newest version): nobody but alice gets anything of users/alice; alice gets a PNG where typst is installed, else
+  // 503 no_preview. Her text file's case (no thumbnail for a text file) is in tests/unit/c-files-thumb.test.ts.
+  thumb: { build: (c, w) => thumbOfAliceDoc(c, w), scope: 'users-alice',
     check: (r, _w, who) => {
-      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : who === 'memberIn' ? 503 : 404
+      if (who === 'memberIn') {
+        if (renderAvailable()) { if (r.status !== 200 || r.headers.get('content-type') !== 'image/png') throw new Error(`alice's artifact thumbnail: ${r.status}`) }
+        else if (r.status !== 503 || r.json?.error?.params?.reason !== 'no_preview') throw new Error(`alice's artifact thumbnail without typst: ${r.status}`)
+        return
+      }
+      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : 404
       if (r.status !== status) throw new Error(`${who} thumb status: ${r.status}`)
-      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('a text file\'s thumbnail must report no_preview')
+      if (r.text.includes(C.aliceArtifact)) throw new Error(`${who} learned of alice's artifact through its thumbnail`)
     } },
   // "PDF로 저장" (team-files/html-pdf-save.ts): nobody but alice learns or prints anything of users/alice; alice's text
   // file is no HTML page (400), so nothing is printed or saved
