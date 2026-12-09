@@ -258,6 +258,10 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[] }
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[] }
+/** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
+const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
 type MockQueued = QueuedMessage & { attachmentIds: string[]; after?: string }
 interface MockQueue { chatId: string; userId: string; items: MockQueued[]; paused: QueuePause | null; error: string | null; since: number; editingUntil: number | null; stopAnswer: string | null }
@@ -516,6 +520,9 @@ export class MockServer {
   widening: WideningAnswer[] | null = null
   messages: Message[] = []
   artifacts: Artifact[] = []
+  /** artifacts made from templates (Drive files; server/src/artifacts/): "/tdeck <title>" makes one, the viewer /a/<id>
+   * reads them (GET /api/artifact-docs/:id …), Restore adds a version */
+  artifactDocs: MockArtifactDoc[] = []
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
@@ -869,6 +876,7 @@ export class MockServer {
     this.sources.clear()
     this.messages = []
     this.artifacts = []
+    this.artifactDocs = []
     this.deckBuilds = []
     this.deckPaceMs = 40
     this.deckThumbs = true
@@ -1888,6 +1896,12 @@ export class MockServer {
     void sid
   }
 
+  /** an artifact from a template the caller made (the team server opens it for whoever can read its file) */
+  mockDoc(c: Ctx): MockArtifactDoc {
+    const d = this.artifactDocs.find((x) => x.id === c.params.id)
+    if (!d || d.userId !== c.user.id) return fail('not_found', 404)
+    return d
+  }
   stubDownload(id: string, key: string, ext: string, type: string) {
     const a = this.artifacts.find((x) => x.id === id && x.key === key) ?? fail('not_found', 404)
     return new Response(`mock ${ext}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${a.title ?? key}.${ext}`)}` } })
@@ -2824,6 +2838,24 @@ export class MockServer {
       pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status: 'done', message: this.view(assistant) } })
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       return
+    }
+    if (/^\/tdeck\b/.test(prompt)) {
+      // like the artifact_doc tool (server/src/artifacts/tool.ts): a deck from a template saved in My files › Artifacts,
+      // three slides; a second "/tdeck" in the same chat saves version 2 of it
+      const title = prompt.replace(/^\/tdeck\s*/, '').trim() || '주간 영업 보고'
+      const userId = user.id
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'D1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create · ${title}` })
+      put(s1)
+      await sleep(80)
+      const found = this.artifactDocs.find((d) => d.chatId === chatId && d.title === title)
+      const v = (found?.versions.length ?? 0) + 1
+      const slides = [title, v > 1 ? `이번 주 요약 (v${v})` : '이번 주 요약', '다음 주 계획'].map((x, i) => mockSlidePage(title, x, i))
+      const ver = { version: v, messageId: assistant.id, askedBy: me, request: v > 1 ? '요약 제목 고쳐 줘' : `${title} 만들어 줘`, restoredFrom: null, createdAt: now(), slides }
+      if (found) found.versions.push(ver)
+      else this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: `users/${userId}/Artifacts/${title}.tslides`, createdAt: now(), versions: [ver] })
+      put({ ...s1, status: 'ok', endedAt: now() })
     }
     if (/artifact|react/i.test(prompt)) {
       const react = /react/i.test(prompt)
@@ -4600,6 +4632,36 @@ export class MockServer {
       return { items: keys.map((key) => ({ key, versions: this.artifacts.filter((a) => a.chatId === c.params.id && a.key === key).sort((a, b) => b.version - a.version).map(({ content, ...s }) => ({ ...s, size: content.length })) })) }
     },
     getArtifact: (c) => this.artifacts.find((a) => a.id === c.params.id) ?? fail('not_found', 404),
+    // artifacts from templates (server/src/routes/artifact-docs.ts): the person who made one opens it, nobody else
+    getArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const latest = d.versions.length
+      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: d.path, canEdit: true, confidential: false, outside: false, sourceChatId: d.chatId, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+    },
+    listArtifactDocVersions: (c) => {
+      const d = this.mockDoc(c)
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, kept: true })) }
+    },
+    getArtifactDocPages: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      return { version: n, layout: 'fit' as const, pages: v.slides.map((html, i) => ({ label: `slide ${i + 1}`, html })) }
+    },
+    restoreArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const want = Number(c.body.version)
+      const old = d.versions[want - 1] ?? fail('not_found', 404)
+      if (want === d.versions.length) fail('conflict', 409)
+      const me = this.users.find((u) => u.id === c.user.id)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides })
+      return { version: d.versions.length, restoredFrom: want }
+    },
+    listChatArtifactDocs: (c) => {
+      if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
+      // one card per artifact and answer: the newest version that answer saved (server/src/artifacts/http.ts)
+      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: 'slides' as const, version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
+    },
     // a promo video's state (server/src/promo-video/render.ts): the mock never makes the MP4, so no button
     getPromoVideo: (c) => {
       const a = this.artifacts.find((x) => x.id === c.params.id && x.key === PROMO_ARTIFACT_KEY) ?? fail('not_found', 404)

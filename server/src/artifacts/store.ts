@@ -30,7 +30,8 @@ export interface DocRow {
   share_id: string | null; thumb_version: number | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null
   created_at: string; updated_at: string
 }
-export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string }
+export type RequestScope = 'asker' | 'creator' | 'all'
+export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null }
 
 /** The folder for new artifacts, under My files or a project folder (a plain folder people may rename or move). */
 export const ARTIFACTS_FOLDER = 'Artifacts'
@@ -121,14 +122,25 @@ export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Pr
   ctx.db.transaction(() => {
     ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, birth_ms, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(id, w.rel, w.ino, w.dev, w.birth, file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at)
-    addVersion(ctx.db, id, 1, data, { askedBy: c.user.id, request: o.request, turnId: c.turnId, at })
+    addVersion(ctx.db, id, 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, o.chatId), turnId: c.turnId, at })
   })()
   return { doc: docRow(ctx.db, id)!, version: latestOf(ctx.db, id)! }
 }
 
-function addVersion(db: Database, id: string, version: number, data: Buffer, o: { askedBy: string; request?: string; restoredFrom?: number; turnId: string | null; at: string }) {
-  db.query('INSERT INTO artifact_doc_versions (doc_id, version, sha256, size, asked_by, request, restored_from, turn_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(id, version, sha(data), data.length, o.askedBy, o.request ? o.request.trim().slice(0, ARTIFACT_REQUEST_MAX) : null, o.restoredFrom ?? null, o.turnId, o.at)
+function addVersion(db: Database, id: string, version: number, data: Buffer, o: { askedBy: string; request?: string; scope: RequestScope; restoredFrom?: number; turnId: string | null; at: string }) {
+  db.query('INSERT INTO artifact_doc_versions (doc_id, version, sha256, size, asked_by, request, restored_from, turn_id, created_at, request_scope) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(id, version, sha(data), data.length, o.askedBy, o.request ? o.request.trim().slice(0, ARTIFACT_REQUEST_MAX) : null, o.restoredFrom ?? null, o.turnId, o.at, o.scope)
+}
+
+/** Who may read a request's words, decided as the version is saved from the chat of the turn that asked (§6.4, §6.3,
+ * §7.3): a confidential chat, or no chat to tell, is the asker's; the artifact's source chat is the asker's and its
+ * creator's; any other chat is everyone's who can open the artifact. Stored (migration 371), so nothing that happens to
+ * the chat later (a purge, a confidential chat's record going) can widen it. */
+export function requestScopeAt(db: Database, turnId: string | null, sourceChatId: string | null): RequestScope {
+  const chat = turnId ? (db.query('SELECT chat_id FROM turns WHERE id = ?').get(turnId) as { chat_id: string } | null)?.chat_id ?? null : null
+  if (!chat || confidentialChat(db, chat)) return 'asker'
+  if (sourceChatId && chat === sourceChatId) return 'creator'
+  return 'all'
 }
 
 export interface Opened { doc: DocRow; file: ArtifactFile; version: number; latest: number; /** the file was changed outside artifact_doc since its newest version */ outside: boolean; raw: Buffer }
@@ -195,7 +207,26 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
   const at = now()
   ctx.db.transaction(() => {
     ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, birth_ms = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, w.birth, at, id)
-    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, restoredFrom: o.restoredFrom, turnId: c.turnId, at })
+    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
   })()
   return latestOf(ctx.db, id)!
+}
+
+/** Whether `viewer` may read a version's request words (docs/design/artifacts.md §6.4, §6.3, §7.3). Who asked and when
+ * are shown to everyone who can open the artifact; the words follow the scope stored when the version was saved
+ * (requestScopeAt): 'all' everyone, 'creator' the asker and the artifact's creator, 'asker' or none (an older row) the
+ * asker only. Nothing is looked up again here, so it never fails open. The tool's `read` and the viewer's history both go
+ * through this, so an editor's AI never reads the creator's chat. */
+export function requestVisible(doc: DocRow, v: VersionRow, viewerId: string): boolean {
+  if (!v.request) return false
+  if (v.asked_by && v.asked_by === viewerId) return true
+  if (v.request_scope === 'all') return true
+  if (v.request_scope === 'creator') return viewerId === doc.created_by
+  return false
+}
+
+/** Whether version `v`'s bytes are still kept: the newest is the file; an older one needs its file_versions row. */
+export function versionKept(db: Database, doc: DocRow, v: VersionRow, latest: number): boolean {
+  if (v.version === latest) return true
+  return !!db.query('SELECT 1 FROM file_versions WHERE path = ? AND sha256 = ? AND storage_path IS NOT NULL LIMIT 1').get(doc.path, v.sha256)
 }
