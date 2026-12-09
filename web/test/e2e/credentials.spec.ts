@@ -242,7 +242,7 @@ test('personal connections are available by default, prefer subscriptions, and p
   // Settings' main list: Connectors (everyone has it), then AI providers (one's own accounts, by provider; Phase 1b)
   const main = page.getByTestId('settings-group-main').getByRole('link')
   await expect(main.filter({ hasText: 'AI 제공사' })).toHaveCount(1)
-  const names = await main.allTextContents()
+  const names = (await main.allTextContents()).map((x) => x.trim())
   expect(names.indexOf('AI 제공사')).toBe(names.indexOf('커넥터') + 1)
   await page.getByTestId('settings-group-main').getByRole('link', { name: 'AI 제공사', exact: true }).click()
   await page.getByTestId('my-credential-add-codex').click()
