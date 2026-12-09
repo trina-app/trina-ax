@@ -106,3 +106,18 @@ describe('a project\'s own room is never hidden (owner, 2026-12-09)', () => {
     expect(railOf(`/rooms/${general.id}`)).toBe('chats')
   })
 })
+
+describe('the 대화방 list starts with 프로젝트 (owner, 2026-12-09)', () => {
+  test('ROOM_SECTIONS, the computer\'s panel and the phone\'s tab: 프로젝트 · 채널 · DM; 프로젝트 only while one is listed', async () => {
+    const { ROOM_SECTIONS } = await import('../../src/components/nav/RoomsList')
+    const { roomsByKind, withKinds } = await import('../../src/components/panels/RoomsByKind')
+    expect([...ROOM_SECTIONS]).toEqual(['project', 'team', 'dm'])
+    const team = room({ name: 'random' })
+    const dm = room({ kind: 'dm', name: null, groupId: null, memberCount: 2 })
+    const proj = room({ kind: 'group', name: 'Launch', projectRoom: true } as never)
+    const title = (r: { name?: string | null }) => r.name ?? ''
+    // (the phone's 대화방 tab, pages/Rooms.tsx, lists withKinds(roomsByKind(…)) as the panel does)
+    expect(withKinds(roomsByKind([team, dm, proj], title, 'en')).map((s) => s.key)).toEqual(['project', 'team', 'dm'])
+    expect(withKinds(roomsByKind([team, dm], title, 'en')).map((s) => s.key)).toEqual(['team', 'dm'])
+  })
+})
