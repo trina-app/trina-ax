@@ -204,9 +204,9 @@
      the global rule below makes each 0.01ms. `scale` (not `transform`): a popup that places itself with translate or a
      transform keeps it. */
   --ease-out-soft: cubic-bezier(.32, .72, 0, 1);
-  --animate-pop-in: pop-in 150ms var(--ease-out-soft) both;
-  --animate-scrim-in: scrim-in 150ms ease-out both;
-  --animate-toast-in: toast-in 200ms var(--ease-out-soft) both;
+  --animate-pop-in: pop-in 150ms var(--ease-out-soft) backwards;
+  --animate-scrim-in: scrim-in 150ms ease-out backwards;
+  --animate-toast-in: toast-in 200ms var(--ease-out-soft) backwards;
   @keyframes pop-in { from { opacity: 0; scale: .98; } to { opacity: 1; scale: 1; } }
   @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }

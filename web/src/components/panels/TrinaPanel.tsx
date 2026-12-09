@@ -28,8 +28,8 @@ import { PanelFrame, panelRow, panelRowActive } from './PanelFrame'
 
 const onMac = () => platform() === 'mac' || platform() === 'ios'
 // the shortcut's keys: only while the pointer is on the row or the keyboard is on it (docs/decisions/20261209-ui-polish-t3-chrome.md);
-// the row's own aria-keyshortcuts tells a screen reader either way
-const kbd = 'ml-auto hidden font-sans text-micro text-faint opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-visible/row:opacity-100 motion-reduce:transition-none lg:inline'
+// always on a touch screen (an iPad in landscape is lg too); the hidden text stays in the button's name for a screen reader
+const kbd = 'ml-auto hidden font-sans text-micro text-faint opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-visible/row:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none lg:inline'
 
 export function TrinaPanel() {
   const t = useT()

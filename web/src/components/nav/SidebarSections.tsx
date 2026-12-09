@@ -327,7 +327,7 @@ export function SectionMenu({ section, className, buttonClassName, open }: { sec
 export function SectionEmpty({ section, className, addOnPhone = true, quiet = false }: { section: NavFolder; className?: string; addOnPhone?: boolean; quiet?: boolean }) {
   const t = useT()
   return (
-    <div className={clsx('flex flex-col items-start gap-1 px-3 py-1.5', quiet && 'md:pointer-fine:hidden md:pointer-fine:group-focus-within/section:flex', className)} data-testid="section-empty">
+    <div className={clsx('flex flex-col items-start gap-1 px-3 py-1.5', quiet && 'md:pointer-fine:hidden md:pointer-fine:group-has-[:focus-visible]/section:flex', className)} data-testid="section-empty">
       <p className="text-meta text-muted">
         <span className="max-md:hidden pointer-coarse:hidden">{t(WORDS[section.kind].emptyComputer)}</span>
         <span className="md:pointer-fine:hidden">{t('sidebarSections.emptyPhone')}</span>

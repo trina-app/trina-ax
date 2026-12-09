@@ -43,7 +43,7 @@ export function PanelFrame({ title, actions, top, children, bottom, onScroll, te
       {top && <div className="shrink-0 space-y-0.5 px-2 pb-2 empty:hidden">{top}</div>}
       {/* a touch screen: the list's rows (chats, rooms, folders: nav/ChatItem.tsx, nav/RoomsList.tsx) are 44 px to tap */}
       <div
-        className={clsx('scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pt-2 pb-2 pointer-coarse:[&_li>a]:min-h-11 [&_ul>li+li]:mt-0.5', scrolled ? 'border-line' : 'border-transparent')}
+        className={clsx('scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pt-2 pb-2 pointer-coarse:[&_li>a]:min-h-11 [&_ul>li+li:not(.tree-row)]:mt-0.5', scrolled ? 'border-line' : 'border-transparent')}
         onScroll={(e) => {
           onScroll?.()
           setScrolled(e.currentTarget.scrollTop > 0)
