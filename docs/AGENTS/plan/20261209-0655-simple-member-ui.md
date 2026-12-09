@@ -291,6 +291,23 @@ and that marks the chat `others_words`.
     project room has; 끄기 is `quiet` (grey, no totals, `shared/src/api/attention.ts:64`); a stored mute is 끄기.
     Trina's answers never ring anyone but the asker ("answer ready"). A people message rings at 모든 메시지; a mention
     at 모든 메시지 and 멘션만, as in rooms (`chat_message_notices` already has `mention`, migration 436).
+    - **Project chats ring again by level.** `chatMessageWanted` refuses every project chat today
+      (`chat/message-notices.ts:170-174`, `isConversationRow`, since 20261126-project-chat-mention-only); 3a changes
+      it to the level rule, so in a project chat a **mention rings at 멘션만** (and a plain message only for someone who
+      chose 모든 메시지). `isConversationRow` callers that only decide the unread number keep the bold-row rule.
+    - **Notices for people messages.** `chat_message_notices.source_id` is `NOT NULL REFERENCES messages(id) ON DELETE
+      CASCADE` (`436_b:17`), so it cannot point at a people message. Both single-table fixes (a `source_kind` beside
+      that foreign key, or a nullable `people_source_id` with a CHECK) need a rebuild of a live table and of
+      `chat_message_push_deliveries`, which references it (SQLite cannot drop an FK or a NOT NULL in place). 484
+      instead adds a sibling table **`chat_people_notices`** (the same columns, `source_id → chat_people_messages(id) ON
+      DELETE CASCADE`, so a deleted people message takes its notices with it) with **`chat_people_push_deliveries`**,
+      and a view **`chat_notices_all`** (`UNION ALL` of both, with `source_kind` 'answer' | 'people') that every reader
+      uses. No rebuild, no change for an older build (it reads only the old table). The readers move to the view:
+      `unreadOf` (`message-notices.ts:67`), `chatMessageWanted` (`:170`), `chatMessageLabel` (`:197`, the preview
+      from the people message, with the reply quote rendered per reader), `chatMessagePath` / `chatMessageLink`
+      (`:178-189`; the link `/c/<chat>/m/<id>` and the chat page's jump resolve a people message id as well as an
+      answer's), the Inbox (`notifications/service.ts`), push (`notifications/push-service.ts` SOURCES gets the new
+      deliveries table, `push-events.ts`), `routes/chats.ts` (mark read), and account cleanup and removal.
 11. **Read receipts:** "읽음 N" under my latest people message, from the notices' `read_at` (the people who opened
     it), only in chats seen by 20 people or fewer, as Teams and KakaoTalk do.
 12. **Accounts.** `chat_notify_levels.user_id` joins `account-cleanup.ts:24-32`'s list;
@@ -301,7 +318,9 @@ and that marks the chat `others_words`.
     messages; safe ops make people messages read-only too. **Run chats** of scheduled tasks are never shared
     (`fork.ts:58`), so they have none. **Turns from Slack** stay Trina-addressed until Phase 5 (a Slack question is a
     `messages` row as today).
-14. **Old answer threads** stay readable, read-only (`chat/threads.ts sendReply`: 409 `threads_closed`); no new threads.
+14. **Chat order.** A people message calls `touchChat` (`chat/store.ts:404`) like any send, so the chat moves to the
+    top of everyone's list who sees it.
+14b. **Old answer threads** stay readable, read-only (`chat/threads.ts sendReply`: 409 `threads_closed`); no new threads.
 15. Docs: `docs/ASKS.md` ("typing is a no" is for Trina-addressed sends); `docs/CONNECTIONS.md` (the shared-chat line).
     `changes/simple-member-ui-shared-chat.md`.
 
@@ -497,6 +516,9 @@ notices, sharing, project link, files) updated in the PR that changes each.
   - `chat_notify_levels (chat_id → chats ON DELETE CASCADE, user_id → users ON DELETE CASCADE, level CHECK IN
     ('all','mentions','off'), PRIMARY KEY (chat_id, user_id))`, filled from `chat_mutes` as 'off' (436; that table stays
     for an older build). `chat_message_notices.mention` exists already (436) and is reused.
+  - `chat_people_notices` (the columns of `chat_message_notices`, `source_id → chat_people_messages(id) ON DELETE
+    CASCADE`), `chat_people_push_deliveries` (those of `chat_message_push_deliveries`), and the view
+    `chat_notices_all` (both, with `source_kind`); why a sibling table and not a rebuilt one: Phase 3a item 10.
   After a rollback an older build does not read `chat_people_messages` or the new columns: people messages are not shown
   there and start nothing, and the conversation is as before; `tests/unit/b-chat-people-messages-migration.test.ts`
   checks that an older reader's queries over `messages` return the same rows before and after the migration.
@@ -604,7 +626,10 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
   queue only for Trina-addressed sends and "N명 대기 중"; mentions kept only for people who see the chat, the sender
   hint for others; levels (my room default first, then the kind's; mute → 끄기; `quiet`) and which ring; "읽음 N" only
   in chats of 20 or fewer; account cleanup and removal cover the new table and mention ids; a guest's Trina send
-  refused with AI off; old threads 409 `threads_closed`. Security:
+  refused with AI off; old threads 409 `threads_closed`; a people message moves the chat to the top (`touchChat`);
+  `chat_notices_all` feeds `unreadOf`, `chatMessageWanted`, `chatMessageLabel` and the `/c/<chat>/m/<id>` link for a
+  people message as for an answer, and deleting a people message deletes its notices; in a project chat a mention
+  rings at 멘션만 and a plain message does not (모든 메시지 rings it). Security:
   `tests/security/shared-chat-people-messages.test.ts` (a member's or guest's people message, or a quoted one, telling
   Trina to share a file or change something reaches the next asker's turn only as data in the people-words block,
   never as typed content; the chat is `others_words`; the share keeps its card under Always allow unless the asker's

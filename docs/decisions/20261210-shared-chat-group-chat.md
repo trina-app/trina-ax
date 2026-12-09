@@ -39,7 +39,8 @@
 - **Rule, notices: the 대화방 room rules.** A per-person level 모든 메시지 / 멘션만 / 끄기 in the chat's ⋯ (replacing
   Mute; a stored mute is 끄기; 끄기 is quiet). My own level for the chat, else my room default, else the kind's: a chat shared with people is like a group chat, 모든 메시지; a
   project's chat is like the project's room, 멘션만, so project chats keep their mention-only rule (because rooms do
-  the same for a project), now with the bold row a project room has. Trina's answers never ring anyone but the asker.
+  the same for a project), now with the bold row a project room has, and a mention there rings again (the push
+  that 2026-11-26 turned off for project chats follows the level). Trina's answers never ring anyone but the asker.
 - **Rule, actions:** under an answer 복사 · 답장 · ⋯ (좋아요, 싫어요, 새 채팅으로). **새 채팅으로** forks into a private
   chat by default (`chat/fork.ts`) with the branch and the people messages up to that answer as that person sees them,
   quotes made static, copied mentions that never ring, the marks kept; shareable afterwards.
@@ -50,7 +51,9 @@
   Confidential chats and scheduled run chats are never shared, so they have neither. Turns from Slack stay
   Trina-addressed until the Slack phase.
 - **Data:** `484_b_chat_people_messages.sql`, additive: `chat_people_messages`; `messages.reply_kind`, `reply_id`,
-  `mentions`; `chat_notify_levels` (the existing `chat_message_notices.mention` is reused). Account cleanup and removal
+  `mentions`; `chat_notify_levels`; `chat_people_notices` and `chat_people_push_deliveries` beside the answer notices (whose
+  `source_id` must stay a `messages` row), read together through the view `chat_notices_all` (the existing
+  `chat_message_notices.mention` is reused). A people message moves the chat up the list. Account cleanup and removal
   cover the new table and the mention ids.
 - **Dropped:** the comments panel, 동료 대화, comment tables, quote-to-comment.
 - **Tests:** `tests/security/shared-chat-people-messages.test.ts`, `tests/security/shared-chat-card-owner.test.ts`,
