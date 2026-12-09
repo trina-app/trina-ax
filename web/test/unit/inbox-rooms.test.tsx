@@ -150,7 +150,8 @@ test('Activity\'s tabs never move the page: the scroll bar\'s room is kept, a ta
     // the tab list scrolls sideways and cuts what is drawn outside it: the ring is inside the tab, keyboard focus only
     // (index.css draws it for :focus-visible, never on a mouse click)
     const tabs = [...body.querySelectorAll('[role="tab"]')]
-    expect(tabs).toHaveLength(4)
+    // 전체 · 나를 부른 것 (docs/decisions/20261209-simple-member-ui-2.md)
+    expect(tabs).toHaveLength(2)
     for (const tab of tabs) {
       expect(tab.className).toContain('focus-visible:-outline-offset-2')
       expect(tab.className).not.toMatch(/(^|\s)(focus:|outline-offset-2)/)
@@ -163,6 +164,6 @@ test('Activity\'s tabs never move the page: the scroll bar\'s room is kept, a ta
       expect(cell.children[0]!.textContent).toBe(cell.children[1]!.textContent)
     }
     // the copy is hidden from screen readers: each label is heard once
-    expect([...tabs[2]!.querySelectorAll('[aria-hidden="true"]')].map((x) => x.textContent)).toContain(ko('feed.tab.mentions'))
+    expect([...tabs[1]!.querySelectorAll('[aria-hidden="true"]')].map((x) => x.textContent)).toContain(ko('feed.tab.calls'))
   } finally { await m.unmount() }
 })
