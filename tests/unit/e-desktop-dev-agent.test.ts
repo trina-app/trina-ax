@@ -484,6 +484,61 @@ describe('the runner (fake claude, fake team)', () => {
     expect(JSON.parse(fs.readFileSync(record, 'utf8')).msg).toBe('and then this')
   })
 
+  // review of #1284: a Stop of the waiting call's turn is kept; the message after it runs, the stopped one never starts
+  const THIRD = '01900000-0000-7000-8000-0000000000ee'
+  test.skipIf(process.platform === 'win32')('Stop of a message while it waits: it never starts, and the next one waiting with it runs', async () => {
+    const { agent, folder, record } = setup()
+    let free = () => {}
+    const held = new Promise<void>((ok) => { free = ok })
+    const team = fakeTeam({ holdDone: () => held })
+    expect((await agent.run('c', runArgs(), { http: team.http, folder: { folder } })).ok).toBe(true)
+    await until(() => !!doneOf(team.events))
+    const b = fakeTeam()
+    const second = agent.run('c2', nextArgs(), { http: b.http, folder: { folder } })
+    await sleep(50)
+    expect(agent.stop(NEXT)).toBe(true)
+    const c = fakeTeam()
+    const third = agent.run('c3', nextArgs({ turnId: THIRD, message: 'the third', eventsPath: `/api/dev-agent/turns/${THIRD}/events`, askPath: `/api/dev-agent/turns/${THIRD}/ask` }), { http: c.http, folder: { folder } })
+    await sleep(50)
+    free()
+    expect((await second).error).toStartWith('stopped')
+    expect((await third).ok).toBe(true)
+    await until(() => !!doneOf(c.events))
+    expect(JSON.parse(fs.readFileSync(record, 'utf8')).msg).toBe('the third')
+    expect(b.events.length).toBe(0)
+    await until(() => agent.running === 0)
+  })
+
+  test.skipIf(process.platform === 'win32')('two messages woken by one end: one runs, the other is busy (never two CLIs in a chat)', async () => {
+    const { agent, folder } = setup()
+    let free = () => {}
+    const held = new Promise<void>((ok) => { free = ok })
+    const team = fakeTeam({ holdDone: () => held })
+    expect((await agent.run('c', runArgs(), { http: team.http, folder: { folder } })).ok).toBe(true)
+    await until(() => !!doneOf(team.events))
+    const one = agent.run('c2', nextArgs({ message: 'SLEEP' }), { http: fakeTeam().http, folder: { folder } })
+    const two = agent.run('c3', nextArgs({ turnId: THIRD, message: 'SLEEP', eventsPath: `/api/dev-agent/turns/${THIRD}/events`, askPath: `/api/dev-agent/turns/${THIRD}/ask` }), { http: fakeTeam().http, folder: { folder } })
+    await sleep(50)
+    free()
+    const rs = await Promise.all([one, two])
+    expect(rs.filter((r) => r.ok).length).toBe(1)
+    expect(rs.find((r) => !r.ok)!.error).toStartWith('busy')
+    expect(agent.running).toBe(1)
+    agent.stopAll()
+  })
+
+  test.skipIf(process.platform === 'win32')('the app quits while a message waits: it starts nothing', async () => {
+    const { agent, folder } = setup()
+    const team = fakeTeam({ holdDone: () => new Promise<void>(() => {}) })
+    expect((await agent.run('c', runArgs(), { http: team.http, folder: { folder } })).ok).toBe(true)
+    await until(() => !!doneOf(team.events))
+    const next = agent.run('c2', nextArgs(), { http: fakeTeam().http, folder: { folder } })
+    await sleep(50)
+    agent.stopAll()
+    expect((await next).error).toStartWith('stopped')
+    expect(agent.running).toBe(0)
+  })
+
   test.skipIf(process.platform === 'win32')('a run whose end never comes: busy after the wait, never two at once', async () => {
     const { agent, folder } = setup()
     ;(agent as unknown as { d: { endingWaitMs: number } }).d.endingWaitMs = 300

@@ -21,6 +21,9 @@
   - The desktop app frees the chat once the CLI has exited and the turn's "after" checkpoint is written. A run call for
     a chat whose last run is ending (its CLI exited, or Stop or the team ended it) waits up to 15 seconds for that end
     instead of answering `busy`. A run that still works is `busy`, as before, so there are never two at once.
+  - A call that waits is known by its turn (review of #1284): a Stop of that turn during the wait is kept, and it then
+    starts nothing (`stopped`); the app quitting starts nothing either. Two calls woken by one end: the chat is looked at
+    again with no wait before its slot is taken, so one runs and the other is `busy`.
   - Nothing is written into a running CLI: stdin carries the one message and closes, as before.
   - **Undo:** each queued message is a turn of its own, with its own checkpoints (the next one's "before" is taken
     after the last one's "after") and its own Undo. Undo of a turn undoes it and every later turn, the queued ones

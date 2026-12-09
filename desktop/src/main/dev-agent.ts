@@ -104,6 +104,10 @@ const NO = {
 
 export class DevAgent {
   private runs = new Map<string, Run>()
+  /** calls waiting for the chat's ending run (chatFree), by turn: a Stop during the wait marks them (review of #1284) */
+  private waiting = new Map<string, { stopped: string | null }>()
+  /** the app quits: a waiting call starts nothing */
+  private quitting = false
   /** Windows: no process groups; the program's PID tree is ended (local-engines endTree) */
   private helpCache = new Map<string, { effort: boolean; appendFile: boolean }>()
   constructor(private d: DevAgentDeps) { this.sweep() }
@@ -130,9 +134,17 @@ export class DevAgent {
     if (!p.success) return fail('bad_call: Malformed Local Claude Code call.')
     let a = p.data
     if (!turnPathOk(a.eventsPath, a.turnId, 'events') || !turnPathOk(a.askPath, a.turnId, 'ask') || (a.tokenPath !== undefined && !turnPathOk(a.tokenPath, a.turnId, 'token')) || (a.mcpPath !== undefined && !turnPathOk(a.mcpPath, a.turnId, 'mcp'))) return fail('bad_call: Unexpected paths.')
-    if (this.runs.has(a.turnId)) return fail(NO.busy)
-    // the chat's last run still ending (a message that waited during it goes now): its end first; one still working: busy
-    if (!await this.chatFree(a.chatId)) return fail(NO.busy)
+    if (this.runs.has(a.turnId) || this.waiting.has(a.turnId)) return fail(NO.busy)
+    if (this.quitting) return fail('stopped: Stopped.')
+    // the chat's last run still ending (a message that waited during it goes now): its end first; one still working: busy.
+    // The call is known while it waits, so a Stop of its turn is not lost (stop() marks it)
+    const wait = { stopped: null as string | null }
+    this.waiting.set(a.turnId, wait)
+    let free: boolean
+    try { free = await this.chatFree(a.chatId) } finally { this.waiting.delete(a.turnId) }
+    if (wait.stopped || this.quitting) return fail('stopped: Stopped.')
+    // looked at again with no await before the slot is taken: two calls woken by one end never both start
+    if (!free || [...this.runs.values()].some((r) => r.chatId === a.chatId)) return fail(NO.busy)
     let release = () => {}
     const gone = new Promise<void>((ok) => { release = ok })
     const run: Run = { turnId: a.turnId, chatId: a.chatId, folder: '', token: a.token, child: null, server: null, mcpFile: null, contextFile: null, aborts: new Set(), stopped: null, ended: false, timer: null, beat: null, renew: null, closed: false, gone, release }
@@ -218,6 +230,8 @@ export class DevAgent {
 
   /** DEVAGENT_STOP_CALL: end the run's process group (its end still goes to the team). false: no such run. */
   stop(turnId: string, why = 'stopped'): boolean {
+    const w = this.waiting.get(turnId)
+    if (w) { w.stopped ??= why; return true }
     const run = this.runs.get(turnId)
     if (!run) return false
     if (!run.stopped) run.stopped = why
@@ -227,6 +241,8 @@ export class DevAgent {
 
   /** the app quits: every run ends at once */
   stopAll() {
+    this.quitting = true
+    for (const w of this.waiting.values()) w.stopped ??= 'app quit'
     for (const run of [...this.runs.values()]) {
       run.stopped ??= 'app quit'
       if (run.child) this.d.engines.endTree(run.child, true)
