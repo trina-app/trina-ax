@@ -8,24 +8,26 @@
 - Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). #1291 (Local Claude Code removed) merged 2026-12-09.
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
-  General team chat rooms and DMs are hidden; each project keeps its room as 프로젝트 채팅. People talk about a shared
-  chat's work in that chat's own side 채팅
+  General team chat rooms and DMs are hidden; each project keeps its room as 프로젝트 대화. People talk about a shared
+  chat's work in that chat's own 동료 대화
   ([20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
-  avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
+  avatar menu, with Settings). 대화방 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 대화방 only when
   rooms are shown. Activity becomes **알림** in the same rail slot (its list in the panel beside the rail; on a phone a
   bell at the top right of each tab's top bar, no new top bar), with every notice it has today, filters 전체 · 나를 부른
-  것 and an 안 읽음 switch. Badges everywhere: number = unread @mentions of me, dot = new things without a mention.
+  것 (no 안 읽음 switch). Badges: number = unread @mentions of me (on 알림, chat rows, the 동료 대화 button), dot = new
+  things without a mention (and always a dot on the 트리나 and 프로젝트 rail items); on a phone the number on the
+  button and a dot on the bell.
 - **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
   AI engines "팀원이 엔진 고르기 허용" lets pick (effort follows the same rule); the Auto switch in the picker's footer and only when the team's `autoMode` is `allowed` (each
   person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there; without the picker a small
   **자동** tag in the box shows while Auto is on and opens the same switch. The folder chip stays as it is on the desktop app; there is no
   "developer mode".
 - **Rule, Settings:** Profile, Security, Notifications, Connectors (Google first, the rest behind "More services"),
-  Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded "More"
+  Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded **고급**
   group: Export, Allowances, Browser, AI apps (Trina AX MCP).
 - **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
-  Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 채팅 rail item and phone tab
+  Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 대화방 rail item and phone tab
   cover both rooms and DMs, and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
   there.
@@ -33,7 +35,7 @@
   and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page (its
   address opens My files), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
 - **Rule, rooms:** general rooms and DMs are hidden in the UI only. **Project rooms are not hidden**: each shows on its
-  project page as 프로젝트 채팅 (people only) whatever `teamChat` says. The server keeps rooms, because a project is a room
+  project page as 프로젝트 대화 (people only) whatever `teamChat` says. The server keeps rooms, because a project is a room
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
   allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in

@@ -1,10 +1,10 @@
-# Members see "a smart ChatGPT + Google Drive"; team talk is a side 채팅 beside each shared chat
+# Members see "a smart ChatGPT + Google Drive"; team talk is a 동료 대화 beside each shared chat
 
 - Date (UTC): 2026-12-09 06:55
 - Branch: `plan/simple-member-ui` (this plan only; each phase is its own branch and PR)
 - Status: draft (revised after the independent review of #1295)
-- Where: web (rail, tabs, composer, Settings, Activity, Projects, Files, the side 채팅), server (one team setting, room-tool
-  gating, read-only answer threads, the 채팅 and its default read), mobile (no change). Why: the owner's decision of 2026-12-09, written in
+- Where: web (rail, tabs, composer, Settings, Activity, Projects, Files, the 동료 대화), server (one team setting, room-tool
+  gating, read-only answer threads, the 동료 대화 and its default read), mobile (no change). Why: the owner's decision of 2026-12-09, written in
   [20261209-simple-member-ui](../../decisions/20261209-simple-member-ui.md) and
   [20261209-simple-member-ui-team-talk](../../decisions/20261209-simple-member-ui-team-talk.md) (see docs/REPOSITORY-RULES.md)
 - Version impact: this PR none (plan only). Phases 1a, 1b, 2, 3, 4: each minor (a visible UI/UX change; no setting or
@@ -16,7 +16,7 @@
 
 A member opens Trina and sees two things: a chat with a smart AI, and a Drive-like Files. An admin sets up the
 connections, the AI and the people. Team chat rooms are hidden (not removed). People talk about a shared chat's work
-in that chat's own **채팅**, a side panel for people only; Trina is asked in the chat box and reads that 채팅 by default.
+in that chat's own **동료 대화**, a side panel for people only; Trina is asked in the chat box and reads that 동료 대화 by default.
 
 Why this shape (short, from the owner's research):
 
@@ -67,9 +67,9 @@ In:
   allows members' own accounts (as today).
 - **One "More" place** (computer: a rail item at the bottom; phone: a row in the avatar menu) holds: Chat rooms and DMs
   (only while rooms are hidden), 예약 작업 (Scheduled), 스킬 (Skills; "/" stays in the box) and, on the desktop app,
-  Continue from Claude Code. **With rooms shown**, the 채팅 rail item and phone tab cover both rooms and DMs, and More
+  Continue from Claude Code. **With rooms shown**, the 대화방 rail item and phone tab cover both rooms and DMs, and More
   holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
-  Settings keeps Export, Allowances, Browser and AI apps (Trina AX MCP) in a folded "More" group at the end of its list.
+  Settings keeps Export, Allowances, Browser and AI apps (Trina AX MCP) in a folded **고급** group at the end of its list.
 - **Hidden with rooms:** every room entry point listed above (Phase 1a).
 - **Moved to Admin:** the team's Ask/Auto default (already there; members keep only the switch the admin allows), AI
   providers for the team, dev env sites, guest invites, room apps.
@@ -77,8 +77,8 @@ In:
   filters, the "every week?" suggestion, the Sent files page (its address opens My files), ⌘K's Scheduled and MCP tabs,
   Continue from Claude Code on Home (it is in More).
 - **Activity becomes 알림** in the same rail slot; on a phone a bell at the top right (Phase 2).
-- A side **채팅** beside each shared chat, Trina reading it by default, answer threads read-only (Phase 3); the project
-  page's one **채팅** list (프로젝트 채팅 and the chats' side 채팅s) and **어디까지 됐는지 물어보기** (Phase 4).
+- A side **동료 대화** beside each shared chat, Trina reading it by default, answer threads read-only (Phase 3); the project
+  page's **프로젝트 대화** block and its Trina chats with 동료 대화 badges and **어디까지 됐는지 물어보기** (Phase 4).
 
 Out: removing rooms, DMs or their data; changing who sees what; a new messenger surface; email-in; summaries nobody
 asked for; a native mobile screen (the mobile app is a wrapper of the server's web app, `mobile/README.md:3`); any
@@ -101,10 +101,10 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
      post or the AI's;
    - else `hidden`; a new team starts `hidden`. It is stored at once, so it never flips by itself.
    - The count leaves project rooms out on purpose: **project rooms stay visible from their project either way**
-     (프로젝트 채팅, Phase 3 item 7); `teamChat` decides only general rooms and DMs.
+     (프로젝트 대화, Phase 3 item 7); `teamChat` decides only general rooms and DMs.
 2. **Server: rooms while hidden.** `teamChat = hidden` hides **general rooms and DMs** (group, channel and DM rooms
    without a `room_project_links` row). **Project rooms are not hidden**: each is reached from its project as
-   프로젝트 채팅 (Phase 3 item 7). While `hidden`, the AI's `rooms` list shows only the person's project rooms, and
+   프로젝트 대화 (Phase 3 item 7). While `hidden`, the AI's `rooms` list shows only the person's project rooms, and
    `post_to_room` / `post_files` refuse a general room or DM (`room-tools.ts`, `post-to-room.ts:111` `actionOff`); into a
    project room they work as today, behind their card. `room_read` / `room_file` stay for any room the person is in and
    names, with today's gates. A guest's turn is unchanged.
@@ -112,7 +112,7 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
    `rail/Rail.tsx`). Which item is lit (`rail.ts:30-38`): with `hidden`, a general room's or DM's `/rooms…` address
    lights **More**, a project room's lights **Projects**;
    `/sent-files` moves to Files (1b redirects it). `/activity` keeps Activity until Phase 2.
-4. Phone tabs: Trina, Files, Projects (+ 채팅 when `shown`) (`lib/tabs.ts:15`, `components/BottomTabs.tsx`); Activity
+4. Phone tabs: Trina, Files, Projects (+ 대화방 when `shown`) (`lib/tabs.ts:15`, `components/BottomTabs.tsx`); Activity
    stays a tab until Phase 2. More and Settings in the avatar menu (`MeButton.tsx`). Back-parents
    (`lib/screens.ts:99,109`): with `hidden`, a general room's parent is `/more` (not `/rooms`); a project room's parent
    is its project, either way.
@@ -124,7 +124,7 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
    DMs (`ShareInSheet.tsx`); MemberWelcome drops "You're in {rooms}" and the "Say hi" row (its required count is then
    tools + asked, `MemberWelcome.tsx:86`); Admin › Members' Chrome how-to becomes **Copy message** (the same text to the
    clipboard with a toast "Paste it where your team reads messages") instead of a draft in the Everyone room
-   (`lib/chromeAsk.ts`); general rooms' apps leave Admin's menus; the project page keeps its room (프로젝트 채팅); PersonCard has no
+   (`lib/chromeAsk.ts`); general rooms' apps leave Admin's menus; the project page keeps its room (프로젝트 대화); PersonCard has no
    Message action (`PersonCard.tsx:122`; an existing DM still opens from More › Chat rooms); ⌘K has no rooms type,
    its people rows open the person's card instead of the new-DM picker (`SearchDialog.tsx:108-112,122-123`), and its
    Scheduled tab goes (Scheduled is in More).
@@ -146,16 +146,16 @@ Revertible alone, and it never relies on More: everything that moves into More (
    there is no separate effort permission. Without the picker, the pill in the row (`Composer.tsx:452-454`) becomes a
    small **자동** tag, shown only while Auto is on for the person: it opens the same switch, so Auto is never on unseen. FolderChip unchanged (desktop app only). WhoSees, attach, mic and "/" stay.
 2. Settings (`pages/settingsTabs.ts:59`): main list Profile, Security, Notifications, Connectors, Memory, Usage, Apps,
-   About, and AI providers under today's rule (`withCredentials`). Folded "More": Export, Allowances, Browser, AI apps
+   About, and AI providers under today's rule (`withCredentials`). Folded **고급**: Export, Allowances, Browser, AI apps
    (Trina AX MCP). Dev env sites leave members' Settings (Admin › `DevEnvTeam.tsx`). Connectors: Google first, the
    rest behind "More services".
 3. Remove from the screen: Away in `AccountMenu.tsx` and the presence dots (`Presence.tsx` callers); `HistorySections`
    and the history filter (`panels/TrinaList.tsx:146`, `phone/TrinaDrawer.tsx:139`, `nav/HistoryList.tsx:311`: a flat
-   pinned + by-date list); `/sent-files` → redirect to `/files`; `SEARCH_TABS` without `mcp` (AI apps are in Settings › More, also 1b).
+   pinned + by-date list); `/sent-files` → redirect to `/files`; `SEARCH_TABS` without `mcp` (AI apps are in Settings › 고급, also 1b).
 4. **Server:** `server/src/onboarding/suggestions.ts` stops picking the "every week at this time?" suggestion; its
    branch in `ResultSuggestion.tsx` goes. The "make it a team skill" offer for admins stays.
 5. Files: project folders inside Team folders (`panels/FilesPanel.tsx:39,168`, `pages/Files.tsx`). This changes only
-   where project folders are listed in the Files panel; the list/grid view of #1292 (merged; list the default, the
+   where project folders are listed in the Files panel; the list/grid view of #1292 (merged; **the list stays the default**, per that PR, the
    choice kept per place, a project's folder shown with the project mark) works the same in Team folders and inside a
    project folder, and nothing in this plan changes the grid.
 6. Docs: `docs/CONNECTIONS.md` rows below. `changes/simple-member-ui-screens.md`.
@@ -166,117 +166,124 @@ No new top bar (the owner, 2026-12-09).
 
 1. **알림** takes 활동's place in the rail (the same slot, a bell icon, `lib/rail.ts:16`); a press opens its list in the
    panel beside the rail, as 활동 does today, reusing the Activity list (`pages/Activity.tsx`), filters **전체 · 나를
-   부른 것** (All · Mentions me) and the **안 읽음** (Unread) switch ([20261127-activity-lean](../../decisions/20261127-activity-lean.md)
+   부른 것** (All · Mentions me) only: **no 안 읽음 switch** ([20261127-activity-lean](../../decisions/20261127-activity-lean.md)
    narrowed). On a phone, 알림 is a bell at the **top right** of each tab's top bar (`PhoneTopBar.tsx`), not a tab; it
    opens the list as a page.
-2. Badges follow the app-wide rule: **number = unread @mentions of me; dot = new things without a mention**.
-3. It keeps every source Activity has (nothing silently lost): DMs, mentions (side-채팅 and 프로젝트 채팅 mentions
+2. Badges: 알림 carries a **number** (unread @mentions of me) on a computer; on a phone the bell shows a **dot** (the
+   number is on the 동료 대화 button). A 동료 대화 mention row reads **"'<chat title>' 동료 대화에서 나를 불렀어요"**.
+3. It keeps every source Activity has (nothing silently lost): DMs, mentions (동료 대화 and 프로젝트 대화 mentions
    included), old thread notices, scheduled results, file and access requests, connector and AI-account breakage,
    shares. A unit test lists the notice tables the Inbox reads and fails if 알림 drops one.
-4. A side-채팅 mention row opens the chat with the side 채팅 open at the message (Phase 3's route); a 프로젝트 채팅
+4. A 동료 대화 mention row opens the chat with the 동료 대화 open at the message (Phase 3's route); a 프로젝트 대화
    mention opens it as today; an old thread notice opens the answer read-only.
-5. The phone's Activity tab goes (the tabs are Trina, Files, Projects, + 채팅 when rooms are shown); `/activity` stays
+5. The phone's Activity tab goes (the tabs are Trina, Files, Projects, + 대화방 when rooms are shown); `/activity` stays
    (old links, push) and is 알림's address; its phone back-parent becomes `/` (`lib/screens.ts`). The PR updates the
    Status lines of [20261126-one-activity](../../decisions/20261126-one-activity.md) and
    [20261201-phone-activity-tab](../../decisions/20261201-phone-activity-tab.md).
 6. `changes/simple-member-ui-notices.md`.
 
-### Phase 3: a side 채팅 for each shared chat; answer threads leave the screen
+### Phase 3: a 동료 대화 for each shared chat; answer threads leave the screen
 
 The owner's decision of 2026-12-09 (third, replacing comments on answers and the per-project 팀 톡): project chats stay
 shared as today and Trina is asked only in the chat box. **Each shared chat** (a project chat that is shared, or a chat
-shared with people) has its own **채팅** for people, beside that chat. A private chat has no 채팅.
+shared with people) has its own **동료 대화** for people, beside that chat. A private chat has no 동료 대화.
 
-**Names (the owner, 2026-12-09):** on screen it is **채팅**, with a people icon (lucide `Users`); in this plan "side
-채팅" when it could be confused with the 채팅 rail item (rooms, only while `teamChat = shown`) or the project's
-**프로젝트 채팅** (item 7). Internal names stay (`chat_talk_*`, `talkAccess`, `chat_talk_read`).
+**Names (the owner, 2026-12-09): 채팅 is with Trina, 대화 is between people.** The side panel and its button are
+**동료 대화** (people icon, lucide `Users`); the project's room on the project page is **프로젝트 대화** (item 7); the
+rooms rail item, when `teamChat = shown`, is **대화방**; a Trina chat stays **채팅**. Internal names stay
+(`chat_talk_*`, `talkAccess`, `chat_talk_read`).
 
-1. **The panel.** A **채팅** button (people icon) in the chat's header opens a right panel on a computer (the column the thread panel
-   used, `pages/Chat.tsx:1035`) and the 채팅 full screen on a phone (back returns to the chat). The panel is collapsible:
+1. **The panel.** A **동료 대화** button (people icon) in the chat's header opens a right panel on a computer (the column the thread panel
+   used, `pages/Chat.tsx:1035`) and the 동료 대화 full screen on a phone (back returns to the chat). The panel is collapsible:
    **closed by default**, open or closed remembered per chat in this browser (local storage, key per chat id). People
    only: no AI in its mention list, no AI turn in it, no ✦ side chat, no apps. Its message list and box reuse the
    room/thread parts (the thread line component, the mention box of `ChatThreadPanel.tsx`).
-2. **Badges (the app-wide rule): number = unread @mentions of me; dot = new messages only (no mention).** On the 채팅
-   button: the number of unread 채팅 messages that mention the person; with none of those, a dot when there are new 채팅
-   messages since they last had the panel open; nothing when all is read. The same rule on the chat's row, on the
-   Projects rail item and phone tab (from the project's chats' 채팅s and its 프로젝트 채팅), and on 알림 (its
-   number counts unread mentions; ordinary 채팅 messages never reach 알림). Read state is a per-person marker on the server, the same on every
+2. **Badges: number = unread @mentions of me; dot = new messages only (no mention).** Where each shows:
+   - **number** (mentions) on **알림**, on the **chat's row** (Trina chat lists, the project page) and on the **동료
+     대화 button**; with no unread mention, those show a dot for new messages, nothing when all is read;
+   - **dot only** on the **트리나** and **프로젝트** rail items (anything unread under them, mention or not);
+   - **phone:** the **number on the 동료 대화 button**, a **dot on the bell** (알림, top right).
+   Ordinary 동료 대화 messages never reach 알림. Read state is a per-person marker on the server, the same on every
    device.
-3. **Audience: exactly the chat's.** Who may read and write in a chat's 채팅 is who may see and continue that chat now:
+3. **Audience: exactly the chat's.** Who may read and write in a chat's 동료 대화 is who may see and continue that chat now:
    one gate `talkAccess` on top of `chatFor` (`chat/shared.ts`) for every route, notice, push, realtime event and
    replay, the 404 of a missing chat otherwise. That includes a guest who sees the chat (a guest who created a project
-   chat; a guest in a chat shared with people). The 채팅 is tied to no answer, so the hidden-answer rules
-   (`shared-answers.ts`, `rootHidden`) do not apply: everyone who sees the chat sees all of its 채팅, as they see its
-   people's messages in the chat. A chat that stops being shared keeps its 채팅 read-only (as threads did,
+   chat; a guest in a chat shared with people). The 동료 대화 is tied to no answer, so the hidden-answer rules
+   (`shared-answers.ts`, `rootHidden`) do not apply: everyone who sees the chat sees all of its 동료 대화, as they see its
+   people's messages in the chat. A chat that stops being shared keeps its 동료 대화 read-only (as threads did,
    `threads.ts:92-96`); a person who leaves the chat or the project loses it at once (the gate is checked on every
-   read). People who join later see the whole 채팅, as they see the whole chat.
+   read). People who join later see the whole 동료 대화, as they see the whole chat.
 4. **Old answer threads stay where they are**, read-only: "Reply in thread" leaves answers (`chat/Messages.tsx`); an old
    thread link `/c/<chatId>/t/<messageId>` or notice opens the answer with its old replies folded under it ("이전 댓글
    3개"), no reply box; the server refuses new replies (`chat/threads.ts` `sendReply`: 409 `threads_closed`);
-   `answer_comments` keeps reading them when asked. They are **not** moved into the 채팅: a thread can be hidden from a
-   person with its answer (`rootHidden`), while the 채팅 has no such rule, so showing them there could show a reply to
+   `answer_comments` keeps reading them when asked. They are **not** moved into the 동료 대화: a thread can be hidden from a
+   person with its answer (`rootHidden`), while the 동료 대화 has no such rule, so showing them there could show a reply to
    someone who may not see its answer.
-5. **Notices.** A **@mention in a side 채팅 rings**: an 알림 row, a push, a desktop notice and the sound (as Drive's Activity
-   lists a mention). It opens the chat with the 채팅 open and the message highlighted; push path id-only
+5. **Notices.** A **@mention in a 동료 대화 rings**: an 알림 row ("'<chat title>' 동료 대화에서 나를 불렀어요"), a
+   push, a desktop notice and the sound (as Drive's Activity
+   lists a mention). It opens the chat with the 동료 대화 open and the message highlighted; push path id-only
    (`mobile/src/protocol.ts:356-357`): `/c/<chatId>/k/<messageId>`, a new web route, so the phone app needs no change.
-   **Ordinary 채팅 messages** reach **followers** only (people who wrote in that 채팅 or opened it): a **dot** on the chat's
-   row, the 채팅 button and the Projects rail item, **no number, no push, no 알림 row, no sound**. Everyone else sees only
-   the 채팅 button's dot when they open the chat. Settings › Notifications gets no new switch.
-6. **Trina reads this chat's 채팅 by default:** see "Trina reads the 채팅" below.
-7. **프로젝트 채팅 (the project room) stays.** The project's room (`room_project_links`,
+   **Ordinary 동료 대화 messages** reach **followers** only (people who wrote in that 동료 대화 or opened it): a **dot** on the chat's
+   row, the 동료 대화 button and the 프로젝트 rail item, **no number, no push, no 알림 row, no sound**. Everyone else sees only
+   the 동료 대화 button's dot when they open the chat. Settings › Notifications gets no new switch.
+6. **Trina reads this chat's 동료 대화 by default:** see "Trina reads the 동료 대화" below.
+7. **프로젝트 대화 (the project room) stays.** The project's room (`room_project_links`,
    [20261120-project-is-room](../../decisions/20261120-project-is-room.md)) is shown on the project page as
-   **프로젝트 채팅**, for general project talk, **people only** (no AI in its mentions, no ✦ side chat entry), and it
+   **프로젝트 대화**, for general project talk, **people only** (no AI in its mentions, no ✦ side chat entry), and it
    shows **whatever `teamChat` says**. It opens the room page as today (`/rooms/:id`, lit as Projects, its phone
-   back-parent the project). With `teamChat = shown` it is also in the 채팅 rail list's "프로젝트" section as today
+   back-parent the project). With `teamChat = shown` it is also in the 대화방 rail list's "프로젝트" section as today
    (`nav/RoomsList.tsx:32-33`). Its notices follow today's project-room rule (Mentions by default:
    [20261130-qa1130-project-room-count](../../decisions/20261130-qa1130-project-room-count.md)), with the badge rule of
-   item 2. **Trina does not read it by default**; only a chat's own side 채팅 is read by default (`room_read` on request
+   item 2. **Trina does not read it by default**; only a chat's own 동료 대화 is read by default (`room_read` on request
    stays, with its card). Its apps: see the CONNECTIONS row below.
-8. Copy under the side 채팅's box: "사람들끼리 나누는 채팅이에요. 트리나에게는 왼쪽 대화창에서 물어보세요." (all six languages).
+8. Copy under the 동료 대화's box: "사람들끼리 나누는 대화예요. 트리나에게는 왼쪽 채팅에서 물어보세요." (all six languages).
 9. `docs/ASKS.md`: none (no new card). `changes/simple-member-ui-talk.md`.
 
-### Phase 4: the project page: one 채팅 list and 어디까지 됐는지 물어보기
+### Phase 4: the project page: 프로젝트 대화 and 어디까지 됐는지 물어보기
 
-1. **One list, 채팅**, on `ProjectHome` (`pages/Projects.tsx`): the **프로젝트 채팅** row first, then each of the
-   project's shared chats whose side 채팅 has messages the person sees, **one row per place, never twice** (a chat
-   appears once, with its newest side-채팅 message; the project room appears once, with its newest message), newest
-   first, at most 10 rows (title, who, one line, time, badge by the item 2 rule). A chat row opens that chat with its
-   side 채팅 open at that message; the 프로젝트 채팅 row opens the room. Every chat row passes `talkAccess`; the room row
-   the room's own membership. One server list route.
+1. `ProjectHome` (`pages/Projects.tsx`) gets two separate parts, **no merged list**:
+   - **프로젝트 대화**: its own block with the room's newest messages and a **full view** (the room in full: its list,
+     box and files), people only (item 7 of Phase 3), with its badge (number for mentions of me, else a dot).
+   - **The project's Trina chats** (as today): each row shows its **동료 대화** activity as a badge, a number for unread
+     mentions of me, else a dot for new messages; a press opens the chat (its 동료 대화 open when the badge was a
+     mention, at that message). Every row passes `talkAccess`.
+   - **Guests get the project page**: a guest in a project (their place, `GuestView.tsx:151-168`) sees it with
+     프로젝트 대화 and the project's chats they can see; a guest whose place is a room has no project.
 2. **어디까지 됐는지 물어보기**: one button that opens a **new private Trina chat** in the project with a prepared
-   request. Trina reads the project's chats she may read, their side 채팅s through a read tool `chat_talk_read` (the
+   request. Trina reads the project's chats she may read, their 동료 대화 through a read tool `chat_talk_read` (the
    same `talkAccess` per chat and the same data block as below; in a private chat everything she reads is the asker's
-   own view, so no card) and recent file changes, and answers with a short status. On demand only. **Each
+   own view, so no card) and recent file changes, and answers with a short status, which ends with the line
+   **"프로젝트 대화는 읽지 않았어요."** (it is read only when the person asks, through `room_read`). On demand only. **Each
    `chat_talk_read` is recorded with `addSources`** (`chat/read-scope.ts:151`) as a new read source
    `{ type: 'talk', id: <chatId> }`, a new member of the `ReadSource` union (`read-scope.ts:70`) (its readers: that chat's audience, through `talkAccess`), so if this private chat
    is shared later, the widening list (`chat/widening.ts`) and the shared-read checks see that its answer used that
-   chat's side 채팅. 프로젝트 채팅 is read only through `room_read`, as today.
-3. `changes/simple-member-ui-recent-talk.md`.
+   chat's 동료 대화. 프로젝트 대화 is read only through `room_read`, as today.
+3. `changes/simple-member-ui-project-page.md`.
 
-## Trina reads the side 채팅 (Phase 3)
+## Trina reads the 동료 대화 (Phase 3)
 
-**When and what.** At the start of each turn in a shared chat that has a 채팅, once per turn (not per tool call, never
-for a sub-agent), the server reads **this chat's 채팅 only**: the **newest 20 messages from the last 30 days**, at most
+**When and what.** At the start of each turn in a shared chat that has a 동료 대화, once per turn (not per tool call, never
+for a sub-agent), the server reads **this chat's 동료 대화 only**: the **newest 20 messages from the last 30 days**, at most
 **4,000 characters** in all (each cut at 500), oldest first, "name, local time: text", files by name only. Nothing else:
-no other chat's 채팅, no room, no older history (Trina asks the person to quote older talk, or the person opens the 채팅).
-Nothing is read when the 채팅 has no message in that window.
+no other chat's 동료 대화, no room, no older history (Trina asks the person to quote older talk, or the person opens the 동료 대화).
+Nothing is read when the 동료 대화 has no message in that window.
 
-**What people see.** Under the answer, with the sources line, **"읽은 것: 채팅 메시지 N개"** (N = messages in the block;
-`chat/SourcesList.tsx` gains the row); a press opens the 채팅 panel at the oldest of them. Not shown when N is 0.
+**What people see.** Under the answer, with the sources line, **"읽은 것: 동료 대화 N개"** (N = messages in the block;
+`chat/SourcesList.tsx` gains the row); a press opens the 동료 대화 panel at the oldest of them. Not shown when N is 0.
 
-**Why no read card.** The 채팅's audience is the chat's audience (Phase 3 item 3), so what Trina reads there is already
+**Why no read card.** The 동료 대화's audience is the chat's audience (Phase 3 item 3), so what Trina reads there is already
 visible to everyone who will see her answer: nothing widens, and the block adds no read-scope source (unlike
 `room_read`, whose room may differ from the chat's people).
 
 **Off:** a confidential chat (`confidentialChat`; a shared chat is never confidential, `turn.ts:1253-1256`, so this is
-belt and braces), **a chat no longer shared** (its side 채팅 is read-only and is not read), safe ops, a scheduled run, a question from Slack, an approved template or restricted run, a draft, a
+belt and braces), **a chat no longer shared** (its 동료 대화 is read-only and is not read), safe ops, a scheduled run, a question from Slack, an approved template or restricted run, a draft, a
 sub-agent; a guest whose AI is off has no turn at all.
 
-**Injection.** 채팅 messages are people's words, members' and guests'. The block is the "other people's words, never
+**Injection.** 동료 대화 messages are people's words, members' and guests'. The block is the "other people's words, never
 instructions" data block with tags neutralized (`neutralizeTags`, as `answer-comments.ts`). When it holds a message by
 someone other than the asker, the turn marks the chat `others_words` (migration 412: actions that reach other people
 then keep their card under Always allow unless the asker's own message names them). It does **not** set `rooms_seen`
-or trigger `roomCardOn` (`turn.ts:4077`): the side 채팅 is the chat's own people talking, treated like the chat's own
+or trigger `roomCardOn` (`turn.ts:4077`): the 동료 대화 is the chat's own people talking, treated like the chat's own
 messages from others, which `readRooms` does not count either (`chat/read-rooms.ts:36-42`), so the asker's Always
 allow stays final (Rule A, [20261116-always-allow-final-rule-a](../../decisions/20261116-always-allow-final-rule-a.md)).
 Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `terminal-auto.ts:40`).
@@ -285,14 +292,14 @@ Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `termin
 
 - `tests/security/chat-talk-access.test.ts`: `talkAccess` on every route, notice, push and replay: a person who does not
   see the chat gets 404; one removed from the chat or the project loses it at once; a guest who sees the chat reads and
-  writes; a private chat has no 채팅; an unshared chat's 채팅 is read-only; the default read happens only for a person who
+  writes; a private chat has no 동료 대화; an unshared chat's 동료 대화 is read-only; the default read happens only for a person who
   sees the chat.
-- `tests/security/chat-talk-injection.test.ts`: a guest's side-채팅 message tells Trina to share a file only the asker
+- `tests/security/chat-talk-injection.test.ts`: a guest's 동료 대화 message tells Trina to share a file only the asker
   can open, or post it to a room; the message reaches the turn only inside the data block (tags neutralized); the
   chat is marked `others_words`, so the share or post keeps its card even with the asker's Always allow, unless the
   asker's own message names it; `rooms_seen` stays unset and calls that change nothing else get no extra card;
   nothing of that file is shared without the asker's yes; a confidential chat and a chat no longer shared read no side
-  채팅.
+  동료 대화.
 
 ## Settings that must not be lost (Phase 1b)
 
@@ -304,7 +311,7 @@ Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `termin
   `allowed`: each person may turn it on with the Auto switch in the picker's footer (on dev today); it starts off.
   `default`: it starts on for everyone who did not choose. A person whose `users.auto_mode` is already 1
   (migration 461) sees the footer switch on and turns it off there; with the picker hidden they see the **자동** tag in
-  the composer, which opens the same switch (and Settings › More › Allowances has it too). `off`: no switch, and `users.auto_mode` is ignored (as today).
+  the composer, which opens the same switch (and Settings › 고급 › Allowances has it too). `off`: no switch, and `users.auto_mode` is ignored (as today).
 
 ## Data and migrations
 
@@ -322,7 +329,7 @@ Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `termin
 - **Why new tables, not `chat_thread_*`:** `chat_thread_replies.root_id` is `NOT NULL REFERENCES messages(id)`
   (`408_b_chat_answer_threads.sql:18-25`); a chat-level root would need either a fake answer message or a table rebuild
   to make it nullable, and every read of those tables goes through `threadAccess`, whose `rootHidden` check is exactly
-  the answer rule the 채팅 must not have. Separate tables keep the old threads untouched and read-only, and give the 채팅
+  the answer rule the 동료 대화 must not have. Separate tables keep the old threads untouched and read-only, and give the 동료 대화
   one plain gate. The code reuses the thread module's send, mention, follow and notice pattern (`chat/threads.ts`).
 - The per-project card link (`484_b_talk_answer_link.sql` of the previous draft) is dropped with 톡에 올리기.
 
@@ -330,9 +337,9 @@ Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `termin
 
 | Row | Change | Phase |
 |---|---|---|
-| Room apps ("Per project, by its members", `:31`) | Rewritten for the restored project room: a project's room is shown on the project page as 프로젝트 채팅 whatever `teamChat` says, and its apps are managed there by **any non-guest member of the project** (the room is a `group` room: `mayManageApps`, `server/src/rooms/store.ts:613-616`, unchanged); a team room's apps by its owners and admins who are in it, offered only while `teamChat = shown` | 1a |
+| Room apps ("Per project, by its members", `:31`) | Rewritten for the restored project room: a project's room is shown on the project page as 프로젝트 대화 whatever `teamChat` says, and its apps are managed there by **any non-guest member of the project** (the room is a `group` room: `mayManageApps`, `server/src/rooms/store.ts:613-616`, unchanged); a team room's apps by its owners and admins who are in it, offered only while `teamChat = shown` | 1a |
 | AI providers, Personal column (`:28`) | Offered where: member Settings › AI providers only while the team allows own accounts (unchanged rule, new place in the shorter list) | 1b |
-| AI apps using this server (`:30`) | Offered where: Settings › More › Trina AX MCP | 1b |
+| AI apps using this server (`:30`) | Offered where: Settings › 고급 › Trina AX MCP | 1b |
 | Every other listed service (`:23`) and Google rows (`:15-16`) | Settings › Connectors: Google first, the rest behind "More services" | 1b |
 | Local Claude Code engine | already removed by #1291 (merged), nothing here | — |
 
@@ -353,16 +360,16 @@ Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `termin
 ## Risks (the five dependencies first)
 
 1. **Project rooms.** A project is a room (`20261120-project-is-room`: `room_project_links`, derived members,
-   `Rooms.sync()`). It stays visible on the project page as 프로젝트 채팅 whatever `teamChat` says; Trina does not read
+   `Rooms.sync()`). It stays visible on the project page as 프로젝트 대화 whatever `teamChat` says; Trina does not read
    it by default. General rooms and DMs are hidden in the UI only (More › Chat rooms opens them). No room route is
    removed.
 2. **Guests.** A guest's place is their room or project (`GuestView.tsx:151-168`); `teamChat` never applies to a
    guest, and guest invites stay possible from Admin › Guests (`pages/admin/Guests.tsx`). A guest who sees a shared chat
-   reads and writes its 채팅; their messages reach Trina only in the "other people's words" block (Phase 3 injection
+   reads and writes its 동료 대화; their messages reach Trina only in the "other people's words" block (Phase 3 injection
    rules).
 3. **Skill spread.** "/" stays in every box, Skills moves to More, the admins' "make it a team skill" offer stays
    (`ResultSuggestion.tsx:6-8`). Watch "/" use on qa.trina.app after 1b.
-4. **Notices.** Project chat messages still notify (`20261122-project-chat-notices…`); a 채팅 rings only on a mention,
+4. **Notices.** Project chat messages still notify (`20261122-project-chat-notices…`); a 동료 대화 rings only on a mention,
    followers get a dot (never a number) for other messages. 알림 carries every Activity source (Phase 2 test); DMs and room mentions still arrive with `hidden`
    (old rooms, guests): 알림 shows them and More › Chat rooms opens them.
 5. **Room-wired links and allowances.** File links riding on rooms (`room_file_refs`, room link saves
@@ -374,7 +381,7 @@ Auto mode is off in shared chats anyway (`AUTO_IN_SHARED_CHATS = false`, `termin
 Other risks:
 
 - **Talk in every turn**: the default read adds up to 4,000 characters of other people's words to each turn of a
-  shared chat with a 채팅; the injection rules and both security tests above; security review (Opus) before Phase 3
+  shared chat with a 동료 대화; the injection rules and both security tests above; security review (Opus) before Phase 3
   merges.
 - **Cost:** the block adds about 1,000 tokens at most to such turns; no turn runs that a person did not start.
 - **Fewer cards vs. safety:** marking the chat as having read other people's messages adds change cards in that shared
@@ -382,7 +389,7 @@ Other risks:
 - **Six app languages** (en source, ko, ja, zh, es, id with "Anda"; `web/src/i18n/`): every new string through i18n;
   `bun run check:i18n`.
 - **Phone and desktop:** the phone app and the desktop apps (Mac, Windows, Linux) load the server's web app, so they
-  change with the server; the phone app needs no change (the 채팅 mention path is id-only, as it already accepts). The
+  change with the server; the phone app needs no change (the 동료 대화 mention path is id-only, as it already accepts). The
   desktop's FolderChip and Continue from Claude Code show the same on all three.
 
 ## Tests
@@ -398,25 +405,27 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
   share sheet, MemberWelcome, Admin › Members' Copy message, PersonCard without Message, ⌘K without rooms type and
   Scheduled tab, Continue from Claude Code in More; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
   guest lands in their room.
-- 1b: unit: `settingsTabs` (main, More, a member with an own AI account, guests); the picker per admin rule; the Auto
+- 1b: unit: `settingsTabs` (main, 고급, a member with an own AI account, guests); the picker per admin rule; the Auto
   switch per `autoMode` and `users.auto_mode`; the **자동** tag shows when the picker is hidden and Auto is on; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
   redirect, ⌘K without the MCP tab; reverting 1a alone (1b kept) leaves no page unreachable.
-- 2: unit: 알림 lists every notice table the Inbox reads; it sits in 활동's rail slot and at the phone's top right; e2e: a 채팅 mention, an old thread notice, a scheduled
+- 2: unit: 알림 lists every notice table the Inbox reads; it sits in 활동's rail slot and at the phone's top right; e2e: a 동료 대화 mention, an old thread notice, a scheduled
   result, a file request and a broken connector each show, open the right place and mark read.
 - 3: unit: `talkAccess` (chat's audience, guests who see the chat, unshared → read-only, private → none); the count
   badges (number only for unread mentions of me, dot for other new messages, on the button, chat row, Projects
-  rail item/tab and 알림); followers' dots without push; a mention's 알림 row, push and `/c/<chatId>/k/<messageId>` path
+  rail items (dot) and 알림 (number; phone: number on the button, dot on the bell); no 안 읽음 switch; the mention row text); followers' dots without push; a mention's 알림 row, push and `/c/<chatId>/k/<messageId>` path
   (`notificationPath`); `sendReply` refuses with `threads_closed`; the default read (20 messages, 30 days, 4,000
-  characters, this chat only, once per turn, off cases) and the "읽은 것: 채팅 메시지 N개" row; security:
+  characters, this chat only, once per turn, off cases) and the "읽은 것: 동료 대화 N개" row; security:
   `tests/security/chat-talk-access.test.ts`, `tests/security/chat-talk-injection.test.ts`; e2e: the panel closed by
   default and remembered per chat, full screen on a phone, no AI in its mentions, a mention rings and opens the chat
-  with the 채팅 open and the message highlighted, ordinary messages do not ring, an old thread link opens the answer
-  read-only, Trina answers from something said in the side 채팅 and shows the 읽은 것 row and does not read
-  프로젝트 채팅; 프로젝트 채팅 shows on the project page with `teamChat` hidden and shown, people only.
-- 4: unit: the project's 채팅 list has each place once (프로젝트 채팅 first, then chats), only chats the person sees;
+  with the 동료 대화 open and the message highlighted, ordinary messages do not ring, an old thread link opens the answer
+  read-only, Trina answers from something said in the 동료 대화 and shows the 읽은 것 row and does not read
+  프로젝트 대화; 프로젝트 대화 shows on the project page with `teamChat` hidden and shown, people only.
+- 4: unit: 프로젝트 대화 is its own block with a full view; the project's chat rows carry 동료 대화 badges (number for
+  mentions, else dot) and only chats the person sees; a guest in a project gets the page; the summary ends with
+  "프로젝트 대화는 읽지 않았어요.";
   `chat_talk_read` through `talkAccess` and recorded with `addSources` (`{ type: 'talk' }`), seen by `widening.ts` when
   the chat is shared later; e2e: a chat row opens
-  the chat with the 채팅 at the message; 어디까지 됐는지 물어보기 opens a private chat whose status uses the 채팅s.
+  the chat with the 동료 대화 at the message; 어디까지 됐는지 물어보기 opens a private chat whose status uses the 동료 대화.
 
 ## Owner decisions (2026-12-09; no open questions left)
 
@@ -425,26 +434,32 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
    admin can switch it.
 2. **Comments on files: dropped.** The owner asked whether files need comments at all.
 3. **Trina's replies in threads for people who join later: decided ("same as today"),** then made moot by 4.
-4. **Team talk is a side 채팅 per shared chat (the owner, 2026-12-09, third decision; replaces comments on answers and
+4. **Team talk is a 동료 대화 per shared chat (the owner, 2026-12-09, third decision; replaces comments on answers and
    the per-project 팀 톡).** Project chats stay shared; Trina is asked only in the chat box. Each shared chat has its own
-   채팅 for people, in a collapsible right panel (closed by default; full screen on a phone); private chats have none.
-   Its audience is the chat's. Trina reads only this chat's 채팅 by default (newest 20 messages, 30 days, 4,000
-   characters) and shows "읽은 것: 채팅 메시지 N개". No 톡에 올리기, no cards. The project page lists the side 채팅s (with 프로젝트 채팅, item 5). A 채팅
+   동료 대화 for people, in a collapsible right panel (closed by default; full screen on a phone); private chats have none.
+   Its audience is the chat's. Trina reads only this chat's 동료 대화 by default (newest 20 messages, 30 days, 4,000
+   characters) and shows "읽은 것: 동료 대화 N개". No 톡에 올리기, no cards. The project page lists the 동료 대화 (with 프로젝트 대화, item 5). A 동료 대화
    @mention rings and counts as a number; ordinary messages give followers a dot. Answer threads leave the screen,
    read-only where they are.
-5. **Names, 알림, 프로젝트 채팅 (the owner, 2026-12-09, fourth).** The side panel is called **채팅** on screen, with a
+5. **Names, 알림, 프로젝트 대화 (the owner, 2026-12-09, fourth).** The side panel is called **동료 대화** on screen, with a
    people icon. 알림 goes back in the rail where 활동 is, its list in the side panel; on a phone it stays at the top
-   right; no new top bar. The project room stays on the project page as **프로젝트 채팅**, people only, shown even
-   with `teamChat` hidden; Trina does not read it by default. The project page lists 프로젝트 채팅 and the chats' side
-   채팅s as one list, each place once. Files' grid view (#1292) stands.
+   right; no new top bar. The project room stays on the project page as **프로젝트 대화**, people only, shown even
+   with `teamChat` hidden; Trina does not read it by default. Files' grid view (#1292) stands.
+6. **Naming and UX review (the owner, 2026-12-09, fifth).** 채팅 is with Trina, 대화 is between people: 동료 대화 (side
+   panel and button), 프로젝트 대화 (project room), 대화방 (rooms rail item when shown), "읽은 것: 동료 대화 N개", the
+   알림 row "'<chat>' 동료 대화에서 나를 불렀어요". The project page shows 프로젝트 대화 as its own block with a full view
+   and 동료 대화 activity as badges on its Trina chat rows (no merged list); numbers on 알림, chat rows and the 동료
+   대화 button, dots on the 트리나 and 프로젝트 rail items, on a phone the number on the button and a dot on the bell;
+   no 안 읽음 switch; Settings' group is 고급; Files' list stays the default; the 어디까지 summary says "프로젝트 대화는
+   읽지 않았어요."; guests get the project page.
 
 ## Not in this plan / later
 
 - Comments on files — only if users ask; design notes kept in git history (commit d43f657595).
-- Comments on answers with @트리나 in the thread (thread turns, resolve, open discussions) — replaced by the side 채팅;
+- Comments on answers with @트리나 in the thread (thread turns, resolve, open discussions) — replaced by the 동료 대화;
   the full design with its security review is in git history (commit 3f9202140a).
 - One 팀 톡 per project (the project room beside every project chat, 톡에 올리기 cards with a chat link) — replaced by
-  the side 채팅 per chat; in git history (commit 37c9d9f751).
+  the 동료 대화 per chat; in git history (commit 37c9d9f751).
 
 ## Result
 
