@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
-import { chatFilterClear, navChatList, navChatRow, navRoomLinks, openChatFilter, openNewChat, phoneAiMark, showChats, showRooms, tabMark } from './nav'
+import { navChatList, navChatRow, navRoomLinks, openNewChat, phoneAiMark, showChats, showRooms, tabMark } from './nav'
 
 /** the chat's row in the AI's history on screen (the sidebar or the 트리나 panel; on a phone the drawer or the 트리나 tab) */
 const rowOf = (page: Page, id: string) => navChatRow(page, { id })
@@ -88,15 +88,6 @@ test('"?" for a card and for a failed answer; the filter shows them and the runn
   await expect(page).toHaveTitle(/^\(3\) /)
   await hide(page, false)
   await expect(page).toHaveTitle(/^[^(]/)
-  // "답변 중이거나 내 답을 기다림"
-  await openChatFilter(page)
-  await page.getByTestId('recents-view-status').click()
-  await page.getByTestId('recents-status-waiting').click()
-  await page.keyboard.press('Escape')
-  await expect(rowOf(page, asked)).toHaveCount(1)
-  await expect(rowOf(page, failed)).toHaveCount(1)
-  await expect(rowOf(page, done)).toHaveCount(0)
-  await chatFilterClear(page).click()
   // the failed one opened: its "?" goes (a card's would stay)
   await rowOf(page, failed).getByRole('link').click()
   await expect(rowOf(page, failed).getByTestId('chat-marker')).toHaveCount(0)

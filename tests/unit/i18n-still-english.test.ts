@@ -62,8 +62,6 @@ const SAME: Record<string, string> = {
   'web:integrations.status.error': 'es',
   'web:md.diagram': 'id',
   'web:plan.title': 'es',
-  'web:presence.offline': 'id',
-  'web:presence.online': 'id',
   'web:preview.kind.sheet': 'id',
   'web:problemReport.kind.web': 'id es',
   'web:projects.ruleInside': 'id',

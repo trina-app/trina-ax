@@ -28,11 +28,10 @@ test('Settings opens Connectors: Discover lists the Google ones first (QA TC-138
   // the Google apps arrive with their own read: wait for them before reading the order
   await expect(card(page, 'gmail')).toBeVisible()
   const ids = await page.getByTestId('connector-list').getByTestId('connector-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))
-  // the Google ones first, in their order, also when not set up yet; then the listed services
-  expect(ids).toHaveLength(10)
-  expect(ids.slice(0, 6)).toEqual(['google-drive', 'gmail', 'calendar', 'docs', 'sheets', 'notion'])
+  // the Google ones first, in their order, also when not set up yet; the listed services behind "More services" (Phase 1b)
+  expect(ids).toEqual(['google-drive', 'gmail', 'calendar', 'docs', 'sheets'])
   await page.getByTestId('connector-show-all').click()
-  await expect(page.getByTestId('connector-list').getByTestId('connector-card')).not.toHaveCount(10)
+  await expect(card(page, 'notion')).toBeVisible()
   // the owner gets the way to set them up instead of a +
   await expect(card(page, 'gmail').getByTestId('connector-set-up')).toHaveAttribute('href', '/admin/connectors')
   await expect(card(page, 'gmail').getByTestId('connector-add')).toHaveCount(0)

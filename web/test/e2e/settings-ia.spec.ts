@@ -16,12 +16,8 @@ const ADMIN: [MessageKey, MessageKey[]][] = [
   ['admin.group.activity', ['admin.usage', 'admin.audit']],
   ['admin.group.team', ['admin.settings', 'admin.system']],
 ]
-const SETTINGS: [string, MessageKey[]][] = [
-  ['account', ['settings.profile', 'settings.security', 'settings.usage', 'settings.memory', 'settings.allowances']],
-  // Connectors first (QA TC-400: it left the main sidebar for Settings)
-  ['connections', ['integrations.title', 'settings.providers', 'aiApps.title']],
-  ['app', ['notifications.title', 'settings.apps', 'settings.about']],
-]
+/** Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): one main list, then a folded 고급 */
+const SETTINGS_MAIN: MessageKey[] = ['settings.profile', 'settings.security', 'notifications.title', 'integrations.title', 'settings.providers', 'settings.memory', 'settings.usage', 'settings.apps', 'settings.about']
 
 async function start(page: Page) {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
@@ -94,16 +90,22 @@ test('old addresses: AI engines and AI connections open AI providers (with the p
   await expect(page.getByTestId('my-providers')).toBeVisible()
 })
 
-test('Settings: named groups Account, Connections, App (Connectors, then AI providers in Connections); every section says it is just for you', async ({ page }) => {
+test('Settings: the main list (Connectors, then AI providers), then 고급 folded with the allowances and AI apps; every section says it is just for you', async ({ page }) => {
   await start(page)
   await page.goto('/settings/profile')
   const list = page.getByTestId('settings-menu')
-  for (const [group, items] of SETTINGS) {
-    const g = list.getByTestId(`settings-group-${group}`)
-    await expect(g.getByText(t[`settings.group.${group}` as MessageKey], { exact: true })).toBeVisible()
-    await expect(g.getByRole('link')).toHaveText(items.map((k) => translate('en', k)))
-  }
-  // no AI group any more: AI providers is under Connections, Memory under Account
+  await expect(list.getByTestId('settings-group-main').getByRole('link')).toHaveText(SETTINGS_MAIN.map((k) => translate('en', k)))
+  const advanced = list.getByTestId('settings-group-advanced')
+  await expect(advanced.getByTestId('settings-advanced-toggle')).toHaveText(t['settings.group.advanced'])
+  await expect(advanced.getByTestId('settings-advanced-toggle')).toHaveAttribute('aria-expanded', 'false')
+  await expect(advanced.getByRole('link')).toHaveCount(0)
+  await advanced.getByTestId('settings-advanced-toggle').click()
+  await expect(advanced.getByRole('link', { name: translate('en', 'settings.allowances') })).toBeVisible()
+  await expect(advanced.getByRole('link', { name: translate('en', 'aiApps.title') })).toBeVisible()
+  // a section of 고급 opened by its address: the group is open
+  await page.goto('/settings/ai-apps')
+  await expect(page.getByTestId('settings-advanced-toggle')).toHaveAttribute('aria-expanded', 'true')
+  // no AI group any more
   await expect(list.getByTestId('settings-group-ai')).toHaveCount(0)
   for (const path of ['/settings/profile', '/settings/providers']) {
     await page.goto(path)
@@ -124,7 +126,7 @@ test('phone width: the Admin list and the Settings list keep every item without 
   await expect(page.getByTestId('admin-row-providers')).toBeAttached()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.goto('/settings')
-  await expect(page.getByTestId('settings-group-connections')).toBeVisible()
+  await expect(page.getByTestId('settings-group-main')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 

@@ -4,8 +4,7 @@
 // 더보기: panels/MorePanel.tsx, docs/decisions/20261209-simple-member-ui.md), then
 // the owner's setup row while it shows (onboarding/SetupRow.tsx, on every panel: docs/DECISIONS.md W5). Under them, in
 // its own scroll, the Trina list (panels/TrinaList.tsx: 답을 기다려요 · 고정 · 최근 기록; 삭제한 기록 is in 최근 기록's
-// "⋯", rarely needed). The filter (status, last activity, group by, sort) is on the 트리나 기록 header, above the list it
-// controls (docs/decisions/20261123-history-filter-place.md); TrinaList shows the filtered history there.
+// "⋯", rarely needed). No filter and no sections of my own (docs/decisions/20261209-simple-member-ui.md, Phase 1b).
 import { Search } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../../i18n'
@@ -13,7 +12,6 @@ import { platform } from '../../lib/pwa'
 import { aiName } from '../../lib/tabs'
 import { useUi } from '../../store/ui'
 import { useChatPeek } from '../nav/ChatItem'
-import { useRecentsView } from '../nav/HistoryList'
 import { TrinaList } from './TrinaList'
 import { SetupRow } from '../onboarding/SetupRow'
 import { AiMark } from '../rooms/AiFace'
@@ -29,7 +27,6 @@ export function TrinaPanel() {
   const navigate = useNavigate()
   const setSearchOpen = useUi((s) => s.setSearchOpen)
   const peek = useChatPeek()
-  const view = useRecentsView()
   return (
     <PanelFrame
       title={aiName(t)}
@@ -49,7 +46,7 @@ export function TrinaPanel() {
         </>
       }
     >
-      <TrinaList peek={peek} viewState={view} />
+      <TrinaList peek={peek} />
       {peek.card}
     </PanelFrame>
   )
