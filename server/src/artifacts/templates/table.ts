@@ -26,7 +26,10 @@ export interface TableOpts {
   status?: boolean
   /** smaller type, insets and rows for a narrow box (the dashboard's tiles, artifacts PR 10); off for the slides */
   compact?: boolean
+  /** a cell's chip (its word and colours) instead of the four statuses (B2's task states, artifacts PR 12) */
+  chip?: (v: unknown) => Chip | null
 }
+export interface Chip { word: string; fill: string; text: string }
 const COMPACT = {
   cell: { size: 24, min: 22, weight: 400, tracking: -0.01, lh: 1.35 },
   cellHead: { size: 20, min: 20, weight: 700, tracking: 0, lh: 1.3 },
@@ -39,11 +42,16 @@ export function layoutTable(d: Deck, v: TableValue, box: { x: number; y: number;
   const cellRole = o.compact ? COMPACT.cell : R.cell, headRole = o.compact ? COMPACT.cellHead : R.cellHead
   const PAD = o.compact ? 14 : PAD_WIDE, minCol = o.compact ? 90 : 140
   const numeric = v.columns.map((_, c) => v.rows.length > 0 && v.rows.every((r) => isNumeric(r[c])))
-  const status = v.columns.map((_, c) => !!o.status && v.rows.some((r) => statusOf(r[c])))
+  const chipOf = (val: unknown): Chip | null => {
+    if (o.chip) return o.chip(val)
+    const st = statusOf(val)
+    return st ? { word: WORDS[d.lang].status[st], fill: p.status[st].fill, text: p.status[st].text } : null
+  }
+  const status = v.columns.map((_, c) => (!!o.status || !!o.chip) && v.rows.some((r) => chipOf(r[c])))
   // natural widths: the widest one-line text in each column, with its insets
   const nat = v.columns.map((h, c) => Math.max(
     width(h, headRole.size, 700, headRole.tracking),
-    ...v.rows.map((r) => width(status[c] && statusOf(r[c]) ? WORDS[d.lang].status[statusOf(r[c])!] : cellText(r[c]), cellRole.size, status[c] ? 700 : 400, cellRole.tracking)),
+    ...v.rows.map((r) => width(status[c] && chipOf(r[c]) ? chipOf(r[c])!.word : cellText(r[c]), cellRole.size, status[c] ? 700 : 400, cellRole.tracking)),
   ) * 1.1 + PAD * 2)
   const sum = nat.reduce((a, b) => a + b, 0)
   let cols = nat.map((n) => Math.max(minCol, (n / sum) * box.w))
@@ -59,10 +67,10 @@ export function layoutTable(d: Deck, v: TableValue, box: { x: number; y: number;
     const headRow = r === 0
     const role = headRow ? headRole : cellRole
     const placed = row.map((val, c) => {
-      const st = !headRow && status[c] ? statusOf(val) : null
-      const txt = st ? WORDS[d.lang].status[st] : cellText(val)
+      const st = !headRow && status[c] ? chipOf(val) : null
+      const txt = st ? st.word : cellText(val)
       if (!txt.trim()) return null
-      const color = headRow ? p.ink : st ? p.status[st].text : p.ink
+      const color = headRow ? p.ink : st ? st.text : p.ink
       const x = box.x + cols.slice(0, c).reduce((a, b) => a + b, 0)
       const align = st || (headRow && status[c]) ? 'c' : numeric[c] ? 'r' : 'l'
       const path = headRow ? `${at}.columns[${c}]` : `${at}.rows[${r - 1}][${c}]`
@@ -75,7 +83,7 @@ export function layoutTable(d: Deck, v: TableValue, box: { x: number; y: number;
     cells.push(placed.map((q, c) => {
       const x = box.x + cols.slice(0, c).reduce((a, b) => a + b, 0)
       if (q) q.t.item.y = Math.round(y + (h - q.t.h) / 2)
-      const fill = headRow ? p.panel : q?.st ? p.status[q.st].fill : undefined
+      const fill = headRow ? p.panel : q?.st ? q.st.fill : undefined
       return { x, y, w: cols[c]!, h, ...(fill ? { fill } : {}), text: q?.t.item ?? null }
     }))
     rows.push(h)

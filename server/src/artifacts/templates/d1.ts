@@ -15,8 +15,8 @@ import type { ChartItem } from '../engine/display'
 import { css, esc } from '../engine/html'
 import type { BrandTokens, LayoutProblem } from '../engine/template'
 import { fitText, marked, perLine, width, type Role } from '../engine/text'
-import { LIMITS, type ArtifactTemplate, type ChartValue, type DocxWriter, type DocumentContent, type PrintOptions, type PrintRenderer } from '../model'
-import { drawChart, fmt } from './chart'
+import { CHART_VALUE_MAX, LIMITS, type ActionStatus, type ArtifactTemplate, type ChartValue, type DocxWriter, type DocumentContent, type PrintOptions, type PrintRenderer, type StatusValue } from '../model'
+import { bound, drawChart, fmt, round2 } from './chart'
 import { Deck, WORDS, type Lang } from './kit'
 import { chartSvg, fontCssOf, langOfDoc, picSrc, PRINT_WORDS } from './print'
 import { alpha, paletteOf, type Palette } from './theme'
@@ -33,6 +33,24 @@ export const CHART_BOX = { x: 0, y: 0, w: 1200, h: 560 } as const
 const CHART_H = Math.round(COL * CHART_BOX.h / CHART_BOX.w)
 const CELL_PAD = 10
 const NUM_W = 34
+// the blocks of D2–D4 (artifacts PR 12): a facts block's label column, a timeline's date and status columns, the indent
+// of numbered decisions and steps, a RACI role column at least, the head of a memo's first page
+export const FACT_W = 132
+export const WHEN_W = 116
+export const TL_GAP = 28
+export const CHIP_W = 84
+export const DEC_IND = 34
+export const STEP_IND = 44
+const RACI_MIN = 64
+const MEMO_HEAD_H = 150
+/** an action item's state as a chip: its words and its tone */
+export const ACTION_WORDS: Record<Lang, Record<ActionStatus, string>> = {
+  ko: { todo: '예정', doing: '진행 중', done: '완료', late: '지연' },
+  en: { todo: 'To do', doing: 'In progress', done: 'Done', late: 'Late' },
+}
+export const ACTION_TONE: Record<ActionStatus, Tone> = { todo: 'todo', doing: 'on-track', done: 'done', late: 'late' }
+/** a tone's colours on the page: the status colours, and the panel with muted text for "todo" */
+export const toneOf = (p: Palette, t: Tone) => (t === 'todo' ? { fill: p.panel, text: p.muted, dot: p.muted } : p.status[t])
 
 /** the type of the page, in CSS px (no step down: a document flows, so a long text takes more lines, never a smaller size) */
 export const DR = {
@@ -44,6 +62,8 @@ export const DR = {
   cell: { size: 12.5, min: 12.5, weight: 400, tracking: 0, lh: 1.5 },
   cellHead: { size: 12, min: 12, weight: 700, tracking: 0, lh: 1.45 },
   caption: { size: 12, min: 12, weight: 700, tracking: 0, lh: 1.5 },
+  /** the title at the top of a memo's first page (D3) */
+  memo: { size: 26, min: 26, weight: 800, tracking: -0.03, lh: 1.3 },
 } satisfies Record<string, Role>
 const HEAD: Record<1 | 2 | 3, Role> = { 1: DR.h1, 2: DR.h2, 3: DR.h3 }
 
@@ -56,6 +76,48 @@ export type PlannedBlock =
   | { t: 'callout'; text: string; tone: 'info' | 'warn' }
   | { t: 'signature'; names: string[] }
   | { t: 'pagebreak' }
+  // the blocks of D2, D3 and D4 (artifacts PR 12)
+  | { t: 'facts'; rows: { label: string; value: string }[] }
+  | { t: 'timeline'; caption?: string; items: { when: string; what: string; status?: StatusValue }[] }
+  | { t: 'decisions'; items: string[] }
+  | { t: 'steps'; items: { text: string; note?: string; warn?: string }[] }
+  | GridBlock
+
+/** A status chip's tone: the four status colours, and a neutral one for work not started. */
+export type Tone = StatusValue | 'todo'
+/** a cell of a table-like block: its text, and how it is marked */
+export interface GridCell { text: string; chip?: Tone; raci?: 'A' | 'R' | 'CI'; strong?: boolean }
+/** The table-like blocks, laid out as one table: a budget (with its computed total row), action items (status chips),
+ * a RACI matrix (the letters marked), the revision history. */
+export interface GridBlock {
+  t: 'grid'
+  kind: 'budget' | 'actions' | 'raci' | 'revisions'
+  /** a budget is numbered with the tables ("표 n.") */
+  no?: number
+  caption?: string
+  unit?: string
+  columns: string[]
+  rows: GridCell[][]
+  widths: number[]
+  align: ('l' | 'r' | 'c')[]
+  /** a budget's total row (computed here from the number cells) */
+  total?: GridCell[]
+  /** a RACI matrix's legend */
+  legend?: string
+}
+
+/** What sets a document template's pages apart (D1 보고서, D2 제안서, D3 회의록, D4 SOP; artifacts PR 12): the cover
+ * kind, a table of contents or not, and the noun of its page-limit problem. */
+export interface DocStyle {
+  /** report: D1's cover sheet; proposal: a sheet with a band in the cover colour; sop: a document-control sheet; memo:
+   * no cover sheet, the first page starts with the title and the meeting's facts */
+  cover: 'report' | 'proposal' | 'sop' | 'memo'
+  toc: boolean
+  /** "a report holds" … "two reports" */
+  noun: string
+  many: string
+}
+export const D1_STYLE: DocStyle = { cover: 'report', toc: true, noun: 'a report holds', many: 'reports' }
 
 export interface DocPlan {
   pal: Palette
@@ -65,6 +127,7 @@ export interface DocPlan {
   pages: number
   blocks: PlannedBlock[]
   toc: { level: 1 | 2; num: string; id: string; text: string }[]
+  style: DocStyle
 }
 
 const isNumeric = (v: unknown) => typeof v === 'number' || (typeof v === 'string' && /^[-+]?[\d,.]+\s*(%|x|×)?$/.test(v.trim()) && /\d/.test(v))
@@ -85,8 +148,62 @@ export function columnWidths(columns: readonly string[], rows: readonly (readonl
   return px.map((v) => Math.round((v / COL) * 10000) / 10000)
 }
 
+/** A table-like block's column widths (parts of the column): its texts' natural widths; `wide` columns take what is left
+ * over (a task, a change), the others at most their natural width. */
+function gridWidths(columns: readonly string[], rows: readonly GridCell[][], wide: number[]): number[] {
+  // the fitter keeps 10 % room in a line (text.ts SLACK): a column 20 % wider than its widest text always fits it
+  const nat = columns.map((h, c) => Math.max(40, Math.max(width(h, DR.cellHead.size, 700, 0), ...rows.map((r) => width(r[c]?.text ?? '', r[c]?.chip || r[c]?.strong ? DR.cellHead.size : DR.cell.size, r[c]?.chip || r[c]?.strong ? 700 : 400, 0))) * 1.2 + CELL_PAD * 2 + (rows.some((r) => r[c]?.chip) ? 12 : 0)))
+  const fixed = nat.map((n, c) => (wide.includes(c) ? 0 : Math.min(n, COL * 0.3)))
+  const left = Math.max(COL * 0.3, COL - fixed.reduce((a, b) => a + b, 0))
+  const wideNat = wide.reduce((a, c) => a + nat[c]!, 0) || 1
+  const px = nat.map((n, c) => (wide.includes(c) ? (left * n) / wideNat : fixed[c]!))
+  const sum = px.reduce((a, b) => a + b, 0)
+  return px.map((v) => Math.round((v / sum) * 10000) / 10000)
+}
+
+/** A table-like block's rows measured at its widths, each cell that does not fit with its path (`pathOf(-1, k)` the
+ * header). */
+function measureGrid(g: GridBlock, at: string, d: Deck, add: (h: number) => void, pathOf: (r: number, k: number) => string): void {
+  add(g.caption || g.no ? 28 : 6)
+  const rowH = (cells: readonly GridCell[], head: boolean, r: number) => {
+    let h = 0
+    cells.forEach((cell, k) => {
+      if (!cell.text.trim()) return
+      const role = head || cell.strong || cell.chip ? DR.cellHead : DR.cell
+      const w = g.widths[k]! * COL - CELL_PAD * 2 - (cell.chip ? 12 : 0)
+      const lines = linesOf(cell.text, role, w, head ? 3 : cell.chip ? 1 : 6)
+      if (lines === null) d.problem(pathOf(r, k), `does not fit its column in ${head ? 3 : cell.chip ? 1 : 6} line${cell.chip ? '' : 's'} (about ${perLine(role, w)} characters a line): shorten it, or use fewer columns`)
+      h = Math.max(h, (lines ?? 2) * role.size * role.lh + (cell.chip ? 6 : 0))
+    })
+    return h + 14
+  }
+  add(rowH(g.columns.map((text) => ({ text })), true, -1))
+  g.rows.forEach((r, ri) => add(rowH(r, false, ri)))
+  if (g.total) add(rowH(g.total, false, -2))
+  add(16)
+}
+
+/** A budget: a table whose number columns get a total row the server adds up (never the AI's own sum). A column of
+ * numbers with a number written as text in it is a problem at that cell, so every total adds up what it shows. */
+function planBudget(b: Extract<DocumentContent['blocks'][number], { t: 'budget' }>, at: string, no: number, lang: Lang, d: Deck): GridBlock {
+  const nums = b.columns.map((_, k) => b.rows.some((r) => typeof r[k] === 'number'))
+  b.rows.forEach((r, ri) => r.forEach((v, k) => {
+    if (nums[k] && typeof v === 'string' && v.trim()) d.problem(`${at}.rows[${ri}][${k}]`, `write the amount as a number (1200000, not "1,200,000"), so the total row adds it up; leave the cell "" when there is none`)
+  }))
+  if (!nums.some(Boolean)) d.problem(`${at}.rows`, 'a budget needs a column of amounts written as numbers: the server adds them up into the total row')
+  // the sum of the numbers as the rows show them (rounded as fmt rounds), so the rows always add up to the total; a
+  // total beyond the charts' bound (CHART_VALUE_MAX) is a problem, never Infinity or a number that lost its digits
+  const sums = b.columns.map((_, k) => (nums[k] ? round2(b.rows.reduce((a, r) => a + (typeof r[k] === 'number' ? round2(r[k] as number) : 0), 0)) : null))
+  sums.forEach((v, k) => { if (v !== null && !(Number.isFinite(v) && Math.abs(v) <= CHART_VALUE_MAX)) d.problem(`${at}.rows`, `column ${k + 1}'s total is beyond ${CHART_VALUE_MAX.toExponential()}: give the amounts in a larger unit, such as thousands or millions`) })
+  const total: GridCell[] = sums.map((v, k) => ({ text: v === null ? (k === 0 ? WORDS[lang].total : '') : fmt(bound(v)), strong: true }))
+  if (nums[0]) total[0] = { text: `${WORDS[lang].total} ${total[0]!.text}`, strong: true }
+  const rows: GridCell[][] = b.rows.map((r) => r.map((v) => ({ text: typeof v === 'number' ? fmt(bound(v)) : cellText(v) })))
+  const widths = columnWidths(b.columns, [...b.rows, total.map((c) => c.text)])
+  return { t: 'grid', kind: 'budget', no, ...(b.caption ? { caption: b.caption } : {}), ...(b.unit ? { unit: b.unit } : {}), columns: b.columns, rows, widths, align: nums.map((n) => (n ? 'r' : 'l')), total }
+}
+
 /** The document laid out: numbers, widths, charts and the problems with their paths. Pure. */
-export function planDoc(c: DocumentContent, tokens?: BrandTokens): DocPlan {
+export function planDoc(c: DocumentContent, tokens?: BrandTokens, style: DocStyle = D1_STYLE): DocPlan {
   // a report is printed: always the paper look, with the kit's colours, face, logo and footer
   // on white (a printer's paper): the kit's off-white paper is for screens; every colour only gains contrast on white
   const kit = paletteOf(tokens ? { ...tokens, theme: 'paper' } : undefined)
@@ -105,7 +222,8 @@ export function planDoc(c: DocumentContent, tokens?: BrandTokens): DocPlan {
     y += h
     while (y > BODY_H) { pages++; y -= BODY_H }
   }
-  if (!fitText(c.meta.title, DR.cover, COL, 3, { notch: false })) d.problem('meta.title', `${[...c.meta.title].length} characters do not fit 3 lines on the cover (about ${perLine(DR.cover, COL) * 3} fit): shorten it`)
+  if (style.cover === 'memo') add(MEMO_HEAD_H)
+  if (!fitText(c.meta.title, style.cover === 'memo' ? DR.memo : DR.cover, COL, style.cover === 'memo' ? 2 : 3, { notch: false })) d.problem('meta.title', style.cover === 'memo' ? `${[...c.meta.title].length} characters do not fit 2 lines at the top of the first page (about ${perLine(DR.memo, COL) * 2} fit): shorten it` : `${[...c.meta.title].length} characters do not fit 3 lines on the cover (about ${perLine(DR.cover, COL) * 3} fit): shorten it`)
 
   c.blocks.forEach((b, i) => {
     const at = `blocks[${i}]`
@@ -179,6 +297,99 @@ export function planDoc(c: DocumentContent, tokens?: BrandTokens): DocPlan {
         blocks.push({ t: 'signature', names: b.names })
         return
       }
+      case 'facts': {
+        b.rows.forEach((r, k) => {
+          if (linesOf(r.label, DR.cellHead, FACT_W - CELL_PAD * 2, 1) === null) d.problem(`${at}.rows[${k}].label`, `does not fit its column on one line (about ${perLine(DR.cellHead, FACT_W - CELL_PAD * 2)} characters): shorten it`)
+          const lines = linesOf(r.value, DR.cell, COL - FACT_W - CELL_PAD * 2, 6)
+          if (lines === null) d.problem(`${at}.rows[${k}].value`, `does not fit 6 lines (about ${perLine(DR.cell, COL - FACT_W - CELL_PAD * 2) * 6} characters): shorten it`)
+          add((lines ?? 2) * DR.cell.size * DR.cell.lh + 14)
+        })
+        add(20)
+        blocks.push({ t: 'facts', rows: b.rows })
+        return
+      }
+      case 'timeline': {
+        const hasStatus = b.items.some((it) => it.status)
+        const whatW = COL - WHEN_W - TL_GAP - (hasStatus ? CHIP_W : 0)
+        if (b.caption) add(28)
+        b.items.forEach((it, k) => {
+          if (linesOf(it.when, DR.cellHead, WHEN_W - 8, 1) === null) d.problem(`${at}.items[${k}].when`, `does not fit its column on one line (about ${perLine(DR.cellHead, WHEN_W - 8)} characters): shorten it`)
+          const lines = linesOf(it.what, DR.body, whatW, 3)
+          if (lines === null) d.problem(`${at}.items[${k}].what`, `does not fit 3 lines (about ${perLine(DR.body, whatW) * 3} characters): shorten it`)
+          add((lines ?? 2) * DR.body.size * DR.body.lh + 12)
+        })
+        add(16)
+        blocks.push({ t: 'timeline', ...(b.caption ? { caption: b.caption } : {}), items: b.items })
+        return
+      }
+      case 'decisions': {
+        b.items.forEach((it, k) => {
+          const lines = linesOf(it, DR.body, COL - DEC_IND, 6)
+          if (lines === null) d.problem(`${at}.items[${k}]`, `does not fit 6 lines (about ${perLine(DR.body, COL - DEC_IND) * 6} characters): shorten it`)
+          add((lines ?? 2) * DR.body.size * DR.body.lh + 10)
+        })
+        add(12)
+        blocks.push({ t: 'decisions', items: b.items })
+        return
+      }
+      case 'steps': {
+        b.items.forEach((it, k) => {
+          const lines = linesOf(it.text, DR.body, COL - STEP_IND, 6)
+          if (lines === null) d.problem(`${at}.items[${k}].text`, `does not fit 6 lines (about ${perLine(DR.body, COL - STEP_IND) * 6} characters): shorten it`)
+          let h = (lines ?? 2) * DR.body.size * DR.body.lh + 14
+          for (const key of ['note', 'warn'] as const) {
+            const v = it[key]
+            if (!v) continue
+            const nl = linesOf(v, DR.cell, COL - STEP_IND - 28, 4)
+            if (nl === null) d.problem(`${at}.items[${k}].${key}`, `does not fit 4 lines (about ${perLine(DR.cell, COL - STEP_IND - 28) * 4} characters): shorten it`)
+            h += (nl ?? 2) * DR.cell.size * DR.cell.lh + 20
+          }
+          add(h)
+        })
+        add(12)
+        blocks.push({ t: 'steps', items: b.items })
+        return
+      }
+      case 'budget': {
+        const g = planBudget(b, at, ++tables, lang, d)
+        measureGrid(g, at, d, add, (r, k) => (r === -1 ? `${at}.columns[${k}]` : r === -2 ? `${at}.rows` : `${at}.rows[${r}][${k}]`))
+        blocks.push(g)
+        return
+      }
+      case 'actions': {
+        const W = PRINT_WORDS[lang]
+        const rows: GridCell[][] = b.items.map((it, k) => [{ text: String(k + 1) }, { text: it.task }, { text: it.owner }, { text: it.due }, { text: ACTION_WORDS[lang][it.status], chip: ACTION_TONE[it.status] }])
+        const columns = ['#', W.task, W.owner, W.due, W.status]
+        const g: GridBlock = { t: 'grid', kind: 'actions', columns, rows, widths: gridWidths(columns, rows, [1]), align: ['r', 'l', 'l', 'l', 'c'] }
+        const field = ['', '.task', '.owner', '.due', '.status']
+        measureGrid(g, at, d, add, (r, k) => (r < 0 ? at : `${at}.items[${r}]${field[k]}`))
+        blocks.push(g)
+        return
+      }
+      case 'raci': {
+        const W = PRINT_WORDS[lang]
+        const rows: GridCell[][] = b.rows.map((r) => [{ text: r.task }, ...r.cells.map((x): GridCell => ({ text: x, ...(x ? { raci: x.split('/').includes('A') ? 'A' as const : x.split('/').includes('R') ? 'R' as const : 'CI' as const } : {}) }))])
+        const columns = [W.task, ...b.roles]
+        const roleW = b.roles.map((r) => Math.max(RACI_MIN, width(r, DR.cellHead.size, 700, 0) * 1.2 + CELL_PAD * 2))
+        const taskW = COL - roleW.reduce((a, x) => a + x, 0)
+        if (taskW < 140) d.problem(`${at}.roles`, `${b.roles.length} roles leave ${Math.max(0, Math.round(taskW))} px for the tasks (140 needed): fewer or shorter role names`)
+        const widths = [Math.max(140, taskW), ...roleW].map((v, _, a) => Math.round((v / a.reduce((x, y) => x + y, 0)) * 10000) / 10000)
+        const g: GridBlock = { t: 'grid', kind: 'raci', columns, rows, widths, align: ['l', ...b.roles.map(() => 'c' as const)], legend: W.raci }
+        measureGrid(g, at, d, add, (r, k) => (r < 0 ? (k === 0 ? `${at}.rows` : `${at}.roles[${k - 1}]`) : k === 0 ? `${at}.rows[${r}].task` : `${at}.rows[${r}].cells[${k - 1}]`))
+        add(22)
+        blocks.push(g)
+        return
+      }
+      case 'revisions': {
+        const W = PRINT_WORDS[lang]
+        const rows: GridCell[][] = b.items.map((it) => [{ text: it.version, strong: true }, { text: it.date }, { text: it.author }, { text: it.change }])
+        const columns = [W.version, W.date, W.author, W.change]
+        const g: GridBlock = { t: 'grid', kind: 'revisions', columns, rows, widths: gridWidths(columns, rows, [3]), align: ['l', 'l', 'l', 'l'] }
+        const field = ['version', 'date', 'author', 'change']
+        measureGrid(g, at, d, add, (r, k) => (r < 0 ? at : `${at}.items[${r}].${field[k]}`))
+        blocks.push(g)
+        return
+      }
       case 'pagebreak': {
         if (i === c.blocks.length - 1) d.problem(at, 'a page break at the end makes an empty page: remove it')
         else if (c.blocks[i + 1]?.t === 'pagebreak') d.problem(at, 'two page breaks in a row make an empty page: remove one')
@@ -189,10 +400,10 @@ export function planDoc(c: DocumentContent, tokens?: BrandTokens): DocPlan {
     }
   })
   // the cover and the contents (about 30 px a line)
-  const tocPages = toc.length ? Math.max(1, Math.ceil((toc.length * 30 + 60) / BODY_H)) : 0
-  const total = 1 + tocPages + pages
-  if (total > LIMITS.document.pages) d.problem('blocks', `about ${total} A4 pages; a report holds at most ${LIMITS.document.pages}: make it shorter, or split it into two reports`)
-  return { pal, lang, issues: d.issues, pages: total, blocks, toc }
+  const tocPages = style.toc && toc.length ? Math.max(1, Math.ceil((toc.length * 30 + 60) / BODY_H)) : 0
+  const total = (style.cover === 'memo' ? 0 : 1) + tocPages + pages
+  if (total > LIMITS.document.pages) d.problem('blocks', `about ${total} A4 pages; ${style.noun} at most ${LIMITS.document.pages}: make it shorter, or split it into two ${style.many}`)
+  return { pal, lang, issues: d.issues, pages: total, blocks, toc: style.toc ? toc : [], style }
 }
 
 // ── HTML ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -207,7 +418,7 @@ function runs(raw: string): string {
 }
 const paras = (text: string) => text.split('\n').filter((s) => s.trim()).map((s) => `<p>${runs(s)}</p>`).join('')
 
-function style(p: Palette): string {
+function docStyle(p: Palette): string {
   const warn = p.status['at-risk']
   const v = `:root{--paper:${css(p.paper)};--ink:${css(p.ink)};--muted:${css(p.muted)};--line:${css(p.line)};--panel:${css(p.panel)};--accent:${css(p.accent)};--mark:${css(p.mark)};--soft:${css(alpha(p.mark, 0.07))};--warn:${css(warn.dot)};--warn-soft:${css(warn.fill)};--seal:${css(p.status.late.text)};--font:${fontCssOf(p.font)}}`
   const base = `*{box-sizing:border-box}
@@ -271,6 +482,65 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
   return v + base + screen
 }
 
+/** The CSS of D2–D4's covers and blocks (artifacts PR 12); D1's page is left as it was. */
+function styleMore(p: Palette): string {
+  const tones = (['on-track', 'at-risk', 'late', 'done', 'todo'] as const).map((t) => { const c = toneOf(p, t); return `.t-${t}{background:${css(c.fill)};color:${css(c.text)}}.s-${t} .d{background:${css(c.dot)};border-color:${css(c.dot)}}` }).join('')
+  return `:root{--cover:${css(p.cover)};--on-cover:${css(p.onCover)};--on-cover-muted:${css(p.onCoverMuted)}}
+.chip{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11px;font-weight:700;line-height:1.6;white-space:nowrap}${tones}
+table.facts{margin:4px 0 20px;table-layout:fixed}
+table.facts th{background:var(--panel);border-top:0;color:var(--muted);font-size:${DR.cellHead.size}px;vertical-align:top}
+table.facts td{font-weight:600}
+table.facts tr:first-child th,table.facts tr:first-child td{border-top:1.5px solid var(--ink)}
+.tl ol{list-style:none;margin:0;padding:0;position:relative}
+.tl li{display:grid;grid-template-columns:${WHEN_W}px ${TL_GAP}px 1fr auto;align-items:baseline;padding:0 0 12px;position:relative}
+.tl li::before{content:"";position:absolute;left:${WHEN_W + TL_GAP / 2 - 1}px;top:12px;bottom:-6px;width:2px;background:var(--line)}
+.tl li:last-child::before{display:none}
+.tl .w{font-size:${DR.cellHead.size}px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.tl .d{width:12px;height:12px;border-radius:50%;border:2.5px solid var(--mark);background:var(--paper);justify-self:center;position:relative;z-index:1;top:1px}
+.tl .s-done .d{background:var(--mark)}
+.tl .chip{margin-left:12px}
+ol.dec{list-style:none;margin:6px 0 16px;padding:0}
+ol.dec li{display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
+ol.dec li:first-child{border-top:1.5px solid var(--ink)}
+ol.dec .n{flex:none;width:22px;height:22px;border-radius:6px;background:var(--mark);color:var(--paper);font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;position:relative;top:-1px}
+ol.steps{list-style:none;margin:6px 0 16px;padding:0;counter-reset:s}
+ol.steps>li{display:flex;gap:14px;padding:0 0 16px;break-inside:avoid}
+ol.steps .n{flex:none;width:30px;height:30px;border-radius:50%;border:2px solid var(--mark);color:var(--accent);font-weight:800;font-size:14px;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+ol.steps>li>div{flex:1;min-width:0;padding-top:2px}
+ol.steps p{margin:0 0 6px}
+ol.steps .note,ol.steps .warn{font-size:${DR.cell.size}px;line-height:${DR.cell.lh};padding:8px 12px;border-radius:8px;background:var(--panel)}
+ol.steps .warn{background:var(--warn-soft);border-left:3px solid var(--warn);border-radius:0 8px 8px 0}
+ol.steps .note b,ol.steps .warn b{margin-right:8px}
+ol.steps .warn b{color:var(--seal)}
+td.c,th.c{text-align:center}
+tr.sum td{border-top:1.5px solid var(--ink);background:var(--panel);font-weight:700}
+figcaption .u{float:right;font-weight:400;color:var(--muted)}
+.r-a{display:inline-block;min-width:26px;padding:0 6px;border-radius:6px;background:var(--soft);color:var(--accent);font-weight:800}
+.r-r{font-weight:800}.r-ci{color:var(--muted)}
+.legend{font-size:11px;color:var(--muted);margin:6px 0 0}
+.pcover{padding-top:0}
+.pcover .band{margin:0 -${PAGE.side}px;padding:${PAGE.top}px ${PAGE.side}px 56px;background:var(--cover);color:var(--on-cover);min-height:520px;display:flex;flex-direction:column}
+.pcover .kick{font-size:12px;font-weight:800;letter-spacing:.24em;text-transform:uppercase;color:var(--on-cover-muted)}
+.pcover .band .no{margin-left:auto;font-size:12px;color:var(--on-cover-muted);font-variant-numeric:tabular-nums}
+.pcover .band .top{display:flex;align-items:center}
+.pcover h1{margin-top:auto;color:var(--on-cover)}
+.pcover .rule{width:64px;height:6px;border-radius:3px;background:var(--on-cover);opacity:.85;margin:0 0 24px}
+.pcover .foot{margin-top:auto;display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
+.pcover .foot dl{margin:0;border-top:0;padding-top:0}
+.scover .kick,.mh .kick{font-size:12px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--accent)}
+.scover .mid{margin-top:150px}
+.scover table.ctl{margin-top:auto;table-layout:fixed}
+.scover table.ctl th{width:132px;background:var(--panel);color:var(--muted);font-size:12px;border-top:0}
+.scover table.ctl td{font-weight:700;font-variant-numeric:tabular-nums}
+.scover table.ctl tr:first-child th,.scover table.ctl tr:first-child td{border-top:1.5px solid var(--ink)}
+.mh{display:grid;grid-template-columns:1fr auto;gap:6px 24px;align-items:start;padding-bottom:16px;margin-bottom:18px;border-bottom:2px solid var(--ink)}
+.mh .logo{height:28px;width:auto;max-width:180px;object-fit:contain;grid-row:1 / span 2;grid-column:2}
+.mh h1{font-size:${DR.memo.size}px;line-height:${DR.memo.lh};font-weight:800;letter-spacing:-.03em;margin:4px 0 0}
+.mh .by{grid-column:1 / -1;font-size:12px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap}
+.mh .by b{color:var(--seal);letter-spacing:.06em}
+`
+}
+
 function blockHtml(b: PlannedBlock, k: number, lang: Lang): string {
   const W = PRINT_WORDS[lang]
   switch (b.t) {
@@ -290,27 +560,79 @@ function blockHtml(b: PlannedBlock, k: number, lang: Lang): string {
     case 'callout': return `<aside class="callout${b.tone === 'warn' ? ' warn' : ''}">${paras(b.text)}</aside>`
     case 'signature': return `<div class="sign"><table><tr><th rowspan="2">${esc(W.approval)}</th>${b.names.map((n) => `<th>${esc(n)}</th>`).join('')}</tr><tr>${b.names.map(() => '<td></td>').join('')}</tr></table></div>`
     case 'pagebreak': return '<div class="pb"></div>'
+    case 'facts': return `<table class="facts"><colgroup><col style="width:${FACT_W}px"><col></colgroup><tbody>${b.rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th><td>${esc(r.value)}</td></tr>`).join('')}</tbody></table>`
+    case 'timeline': return `<figure class="tl">${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ''}<ol>${b.items.map((it) => `<li${it.status ? ` class="s-${it.status}"` : ''}><span class="w">${esc(it.when)}</span><span class="d" aria-hidden="true"></span><span class="x">${runs(it.what)}</span>${it.status ? `<span class="chip t-${it.status}">${esc(WORDS[lang].status[it.status])}</span>` : ''}</li>`).join('')}</ol></figure>`
+    case 'decisions': return `<ol class="dec">${b.items.map((it, i) => `<li><span class="n">${i + 1}</span><span>${runs(it)}</span></li>`).join('')}</ol>`
+    case 'steps': return `<ol class="steps">${b.items.map((it, i) => `<li><span class="n">${i + 1}</span><div><p>${runs(it.text)}</p>${it.note ? `<p class="note"><b>${esc(W.note)}</b>${runs(it.note)}</p>` : ''}${it.warn ? `<p class="warn"><b>${esc(W.warn)}</b>${runs(it.warn)}</p>` : ''}</div></li>`).join('')}</ol>`
+    case 'grid': return gridHtml(b, lang)
   }
 }
 
+/** a table-like block (budget, action items, RACI, revisions) as a table */
+function gridHtml(b: GridBlock, lang: Lang): string {
+  const W = PRINT_WORDS[lang]
+  const cols = b.widths.map((w) => `<col style="width:${Math.round(w * 10000) / 100}%">`).join('')
+  const cls = (k: number) => (b.align[k] === 'r' ? ' class="n"' : b.align[k] === 'c' ? ' class="c"' : '')
+  const cell = (c: GridCell, k: number, tag = 'td') => {
+    const inner = c.chip ? `<span class="chip t-${c.chip}">${esc(c.text)}</span>` : c.raci ? `<span class="r-${c.raci.toLowerCase()}">${esc(c.text)}</span>` : c.strong ? `<b>${esc(c.text)}</b>` : esc(c.text)
+    return `<${tag}${cls(k)}>${inner}</${tag}>`
+  }
+  const head = b.columns.map((c, k) => `<th${cls(k)}>${esc(c)}</th>`).join('')
+  const body = b.rows.map((r) => `<tr>${r.map((c, k) => cell(c, k)).join('')}</tr>`).join('')
+  const total = b.total ? `<tfoot><tr class="sum">${b.total.map((c, k) => cell(c, k)).join('')}</tr></tfoot>` : ''
+  const cap = b.no || b.caption || b.unit ? `<figcaption>${b.no ? `<span class="k">${esc(`${W.table} ${b.no}.`)}</span>` : ''}${b.caption ? esc(b.caption) : ''}${b.unit ? `<span class="u">${esc(`${W.unit}: ${b.unit}`)}</span>` : ''}</figcaption>` : ''
+  return `<figure class="tbl g-${b.kind}">${cap}<table><colgroup>${cols}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${total}</table>${b.legend ? `<p class="legend">${esc(b.legend)}</p>` : ''}</figure>`
+}
+
 /** The document as one page of HTML for the viewer: A4 sheets on screen, no script. */
-export function docHtml(c: DocumentContent, o: PrintOptions): string {
-  const plan = planDoc(c, o.tokens)
+export function docHtml(c: DocumentContent, o: PrintOptions, style: DocStyle = D1_STYLE): string {
+  const plan = planDoc(c, o.tokens, style)
   const p = plan.pal
   const W = PRINT_WORDS[plan.lang], K = WORDS[plan.lang]
   const logo = p.logo ? picSrc(p.logo.src, o.read) : null
   const logoImg = (cls = '') => (logo ? `<img${cls ? ` class="${cls}"` : ''} src="${esc(logo)}" alt="">` : '')
   const meta = [[W.date, c.meta.date], [W.author, c.meta.author]] as const
-  const cover = `<section class="sheet cover"><div class="top">${logoImg('logo') || '<span></span>'}${c.meta.docNo ? `<span class="no">${esc(`${W.docNo} ${c.meta.docNo}`)}</span>` : ''}</div>`
-    + `<div class="mid"><div class="bar"></div><h1>${runs(c.meta.title)}</h1></div>`
-    + `<dl>${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${p.footer.confidential ? `<div class="conf">${esc(K.confidential)}</div>` : ''}</section>`
+  const conf = p.footer.confidential ? `<div class="conf">${esc(K.confidential)}</div>` : ''
+  const dl = (rows: readonly (readonly [string, string])[]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`
+  let cover = ''
+  if (style.cover === 'report') {
+    cover = `<section class="sheet cover"><div class="top">${logoImg('logo') || '<span></span>'}${c.meta.docNo ? `<span class="no">${esc(`${W.docNo} ${c.meta.docNo}`)}</span>` : ''}</div>`
+      + `<div class="mid"><div class="bar"></div><h1>${runs(c.meta.title)}</h1></div>`
+      + `${dl(meta)}${conf}</section>`
+  } else if (style.cover === 'proposal') {
+    cover = `<section class="sheet cover pcover"><div class="band"><div class="top"><span class="kick">${esc(W.proposal)}</span>${c.meta.docNo ? `<span class="no">${esc(`${W.docNo} ${c.meta.docNo}`)}</span>` : ''}</div>`
+      + `<h1>${runs(c.meta.title)}</h1></div>`
+      + `<div class="foot">${dl([[W.proposalDate, c.meta.date], [W.proposer, c.meta.author]])}${logoImg('logo')}</div>${conf}</section>`
+  } else if (style.cover === 'sop') {
+    const rev = c.blocks.find((b) => b.t === 'revisions')
+    const version = rev && rev.t === 'revisions' ? rev.items.at(-1)!.version : ''
+    const rows: [string, string][] = [...(c.meta.docNo ? [[W.docNo, c.meta.docNo] as [string, string]] : []), ...(version ? [[W.current, version] as [string, string]] : []), [W.effective, c.meta.date], [W.author, c.meta.author]]
+    cover = `<section class="sheet cover scover"><div class="top">${logoImg('logo') || '<span></span>'}<span class="kick">${esc(W.sop)}</span></div>`
+      + `<div class="mid"><div class="bar"></div><h1>${runs(c.meta.title)}</h1></div>`
+      + `<table class="ctl"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>${conf}</section>`
+  }
   const foot = `<div class="rf"><span>${esc(p.footer.text)}</span>${p.footer.confidential ? `<span class="c">${esc(K.confidential)}</span>` : ''}</div>`
   const toc = plan.toc.length ? `<nav class="sheet toc" aria-label="${esc(W.contents)}"><h2>${esc(W.contents)}</h2><ol>${plan.toc.map((t) => `<li class="l${t.level}"><span class="n">${esc(t.num)}</span><a href="#${esc(t.id)}">${esc(marked(t.text).text)}</a></li>`).join('')}</ol></nav>` : ''
-  const head = `<div class="rh">${logoImg() || '<span></span>'}<span>${esc(o.title)}</span></div>`
+  const head = style.cover === 'memo'
+    ? `<header class="mh"><span class="kick">${esc(W.minutes)}</span>${logoImg('logo')}<h1>${runs(c.meta.title)}</h1><div class="by"><span>${esc(`${W.date} ${c.meta.date}`)}</span><span>${esc(`${W.author} ${c.meta.author}`)}</span>${c.meta.docNo ? `<span>${esc(`${W.docNo} ${c.meta.docNo}`)}</span>` : ''}${p.footer.confidential ? `<b>${esc(K.confidential)}</b>` : ''}</div></header>`
+    : `<div class="rh">${logoImg() || '<span></span>'}<span>${esc(o.title)}</span></div>`
   const body = `<main class="sheet body">${head}${plan.blocks.map((b, k) => blockHtml(b, k, plan.lang)).join('')}${p.footer.text || p.footer.confidential ? foot : ''}</main>`
   const fontLink = o.fontCss ? `<link rel="stylesheet" href="${esc(o.fontCss)}">` : ''
-  return `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title>${fontLink}<style>${style(p)}</style></head>`
+  const css2 = style === D1_STYLE ? '' : styleMore(p)
+  return `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title>${fontLink}<style>${docStyle(p)}${css2}</style></head>`
     + `<body><article class="doc">${cover}${toc}${body}</article></body></html>`
+}
+
+/** A document template's three outputs from one plan with its style (D2–D4 use these with their own style). */
+export function docRenderers(style: DocStyle): { print: PrintRenderer<DocumentContent>; word: DocxWriter<DocumentContent> } {
+  return {
+    print: {
+      html: (c, o) => docHtml(c, o, style),
+      problems: (c, o) => planDoc(c, o?.tokens, style).issues,
+      typst: (c, o) => d1Typst(planDoc(c, o.tokens, style), c, o),
+    },
+    word: { docx: (c, o) => d1Docx(planDoc(c, o.tokens, style), c, o) },
+  }
 }
 
 export const D1_PRINT: PrintRenderer<DocumentContent> = {

@@ -13,8 +13,10 @@ import { R, WORDS, place, type Deck } from './kit'
 import { alpha } from './theme'
 
 /** a number as a tick or a total shows it: thousands separated, at most 2 decimals */
+/** a number as `fmt` shows it: at most 2 decimals, and never "-0" */
+export const round2 = (v: number) => Math.round(v * 100) / 100 || 0
 export function fmt(v: number): string {
-  const r = Math.round(v * 100) / 100
+  const r = round2(v)
   return r.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 
@@ -74,6 +76,12 @@ export const bound = (x: number) => (Number.isFinite(x) ? Math.max(-CHART_VALUE_
 export interface ChartOpts {
   /** a line chart with a soft fill under each line (the dashboard's trend, artifacts PR 10); off for the slides */
   area?: boolean
+  /** a donut's slice colours by point (absent or undefined: the series colours); B2's status donut */
+  colors?: (string | undefined)[]
+  /** line series drawn dashed, thinner and without dots (B2's planned burndown); off for the slides */
+  dashed?: boolean[]
+  /** false: a donut alone, centred in its box, with no legend (B2 draws its own under it) */
+  legend?: false
 }
 
 /** The chart in its box; problems go to `at` (the slot's path). */
@@ -88,9 +96,10 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
   if (v.type === 'donut') {
     const vals = series[0]!.values.map((x) => Math.max(0, x))
     const total = vals.reduce((a, b) => a + b, 0) || 1
-    const colors = v.labels.map((_, i) => donutColor(d, i))
-    const R0 = Math.min(box.h / 2 - 8, box.w * 0.3), r0 = R0 * 0.62
-    const cx = box.x + R0 + 8, cy = box.y + box.h / 2
+    const colors = v.labels.map((_, i) => o.colors?.[i] ?? donutColor(d, i))
+    const alone = o.legend === false
+    const R0 = alone ? Math.max(8, Math.min(box.h / 2 - 4, box.w / 2 - 4)) : Math.min(box.h / 2 - 8, box.w * 0.3), r0 = R0 * 0.62
+    const cx = alone ? box.x + box.w / 2 : box.x + R0 + 8, cy = box.y + box.h / 2
     const gap = vals.filter((x) => x > 0).length > 1 ? 0.012 : 0
     let a = 0
     vals.forEach((x, i) => {
@@ -101,6 +110,7 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
     draw.push(place(fmt(total), R.title, { x: cx - r0, y: cy - 52, w: r0 * 2, lines: 1, color: p.ink, align: 'c', tabular: true, name: 'stat' }).item)
     draw.push(place(WORDS[d.lang].total, R.tick, { x: cx - r0, y: cy + 26, w: r0 * 2, lines: 1, color: tickColor, align: 'c', name: 'label' }).item)
     // the legend on the right: a square, the label, its share
+    if (alone) return { t: 'chart', x: box.x, y: box.y, w: box.w, h: box.h, data: { type: 'donut', labels: v.labels, series: series.map((s) => ({ name: s.name, color: s.color, values: s.values })), muted: tickColor, grid, ink: p.ink, size: R.tick.size, pointColors: colors }, draw, role: 'chart' }
     const lx = cx + R0 + 64, lw = box.x + box.w - lx
     const rowH = Math.min(64, (box.h - 16) / v.labels.length)
     let ly = cy - (rowH * v.labels.length) / 2
@@ -141,13 +151,18 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
     if (o.area) {
       // under every line first, so no fill covers another series' line or dots
       const base = r2(Math.min(plot.y + plot.h, Math.max(plot.y, zero)))
-      for (const s of series) {
+      for (const [si, s] of series.entries()) {
+        if (o.dashed?.[si]) continue
         const pts = s.values.map((val, k) => [r2(plot.x + gw * (k + 0.5)), r2(yOf(val))] as const)
         draw.push({ t: 'path', d: `M ${pts[0]![0]} ${base} L ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')} L ${pts.at(-1)![0]} ${base} Z`, fill: alpha(s.color, series.length > 1 ? 0.1 : 0.16), role: 'area' })
       }
     }
-    for (const s of series) {
+    for (const [si, s] of series.entries()) {
       const pts = s.values.map((val, k) => [r2(plot.x + gw * (k + 0.5)), r2(yOf(val))] as const)
+      if (o.dashed?.[si]) {
+        draw.push({ t: 'path', d: `M ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')}`, stroke: { color: s.color, width: 4, dash: [16, 12], cap: 'butt', join: 'round' }, role: 'line' })
+        continue
+      }
       draw.push({ t: 'path', d: `M ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')}`, stroke: { color: s.color, width: 6, cap: 'round', join: 'round' }, role: 'line' })
       for (const [x, y] of pts) draw.push({ t: 'rect', x: x - 9, y: y - 9, w: 18, h: 18, fill: { solid: s.color }, radius: 9, ellipse: true, stroke: { color: p.paper, width: 4 } })
     }

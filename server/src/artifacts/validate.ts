@@ -11,7 +11,7 @@
 //      never the creator's): every picture is a Drive file they can read now; numbers and names must come from material
 //      they can read (`numbers`, a hook: see Grounding).
 import { ROLES, fitText, perLine } from './engine/text'
-import { ARTIFACT_MAX_BYTES, LIMITS, SHAPE, layoutSchema, type ArtifactContent, type ArtifactTemplate, type DashboardContent, type ImageValue, type Layout, type SlidesContent, type Slot } from './model'
+import { ARTIFACT_MAX_BYTES, BASE_BLOCKS, LIMITS, SHAPE, layoutSchema, type ArtifactContent, type ArtifactTemplate, type DashboardContent, type DocumentContent, type ImageValue, type Layout, type SlidesContent, type Slot } from './model'
 
 export interface Problem { path: string; message: string }
 export type Stage = 'schema' | 'fit' | 'grounding'
@@ -74,6 +74,14 @@ export function checkSchema(t: ArtifactTemplate, raw: unknown): { content: Artif
       const heavy = Object.entries(l.slots).filter(([k, sl]) => (sl.t === 'chart' || sl.t === 'table') && s.slots[k] !== undefined)
       if (heavy.length > 1) problems.push({ path: `slides[${i}]`, message: `${heavy.length} charts or tables; one a slide (split it into two slides)` })
     })
+  } else if (t.kind === 'document') {
+    // the blocks this template takes and needs (model.ts ArtifactTemplate.blocks; D1: the base set)
+    const c = shape.data as DocumentContent
+    const allow = t.blocks?.allow ?? BASE_BLOCKS
+    c.blocks.forEach((b, i) => { if (!allow.includes(b.t)) problems.push({ path: `blocks[${i}].t`, message: `${t.id} has no "${b.t}" block; it takes ${allow.join(', ')}` }) })
+    for (const need of t.blocks?.require ?? []) if (!c.blocks.some((b) => b.t === need)) problems.push({ path: 'blocks', message: `${t.id} needs a "${need}" block` })
+    const first = t.blocks?.first
+    if (first && c.blocks[0]?.t !== first) problems.push({ path: 'blocks[0].t', message: `${t.id} starts with a "${first}" block` })
   } else if (t.kind === 'dashboard') {
     checkSlots((shape.data as DashboardContent).tiles, 'tiles')
     // a dashboard table holds up to 2,000 rows (§3.3): a tile's table slot may say less, never more
