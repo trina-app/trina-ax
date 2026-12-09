@@ -102,8 +102,10 @@ import * as XLSX from 'xlsx'
 import { CCITT_SCAN, JPX_SCAN, makeCidPdf, makeImagePdf, makePagedPdf, makePdf } from '../../../tests/lib/pdf'
 import { serveWeb } from '../../../server/src/routes/web-static'
 import { SITE_ICON_TEXT, TEXT as TEAM_ICON_TEXT } from '../../../server/src/admin/team-icon'
+import { BRAND_TEXT } from '../../../server/src/admin/brand-text'
 import { msg as serverMsg } from '../../../server/src/auth/messages'
 import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../../server/src/admin/folder-keep'
+import { BRAND_NEUTRAL, brandTokens, brandWarnings, type BrandKitFields } from '@mycel/shared'
 import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
 import { MSG as FILE_MSG } from '../../../server/src/team-files/errors'
 import { TEXT as CHAT_TEXT, tr as chatTr } from '../../../server/src/chat/i18n'
@@ -589,6 +591,11 @@ export class MockServer {
   /** the team logo (Admin > Team settings): served by the real serveWeb() at /team-icon (the sidebar header); the tab
    * and app icons stay the product's */
   teamIcon: TeamIconFile | null = null
+  /** the brand kit (Admin › Brand, server/src/admin/brand.ts): null until an admin saves; the uploaded logo */
+  brandKit: (BrandKitFields & { version: number; updatedAt: string }) | null = null
+  brandLogo: TeamIconFile | null = null
+  /** an upload waiting for Save (server/src/admin/brand.ts brand-logo.pending): only Admin › Brand's preview sees it */
+  brandPending: TeamIconFile | null = null
   speechKey: { set: boolean; hint: string | null; updatedAt: string | null } = { set: false, hint: null, updatedAt: null }
   /** an admin chose the speech provider (stored); false: like server/src/admin/settings.ts, it reads OpenRouter while the
    * team's key is set and off without it (speechNow) */
@@ -755,6 +762,27 @@ export class MockServer {
   /** Admin › Team settings › File list (server/src/file-list/): POST /__test/file-list {status fields} sets what the
    * status says (a problem, the sign-in, counts); Run now runs at once and is done by the next status read */
   fileList: FileListStatus = mockFileList()
+  /** the saved kit's fields, or the prefill (server/src/admin/brand.ts prefillKit) */
+  brandFields(): BrandKitFields {
+    if (this.brandKit) { const { version: _v, updatedAt: _u, ...f } = this.brandKit; return f }
+    const colors = this.companyProfile?.colors ?? []
+    const name = (this.companyProfile?.name?.trim() || this.settings.teamName).slice(0, 60)
+    return { name, logo: this.teamIcon ? 'team-icon' : null, primary: colors[0] ?? BRAND_NEUTRAL, secondary: colors[1] ?? null, font: 'pretendard', footer: name.slice(0, 80), pageNumbers: true, confidential: false, theme: 'auto' }
+  }
+  brandAdmin() {
+    const f = this.brandFields()
+    const logo = f.logo === 'team-icon' ? this.teamIcon : f.logo === 'upload' ? this.brandLogo : null
+    const colors = this.companyProfile?.colors ?? []
+    return {
+      kit: { ...f, version: this.brandKit?.version ?? 0, updatedAt: this.brandKit?.updatedAt ?? null, logoUrl: logo ? `/api/brand/logo?v=${logo.version}` : null },
+      saved: !!this.brandKit,
+      tokens: brandTokens(f),
+      prefill: this.brandKit ? null : { profileColors: colors.length > 0, teamIcon: !!this.teamIcon, teamName: !this.companyProfile?.name?.trim() },
+      logos: { teamIcon: this.teamIcon?.version ?? null, upload: this.brandLogo?.version ?? null, pending: this.brandPending?.version ?? null },
+      profileColors: colors,
+      warnings: brandWarnings(f),
+    }
+  }
   reset(o: { setup?: boolean; teamLocale?: Locale; usersFollowTeam?: boolean; mustChange?: string; withAdmin?: boolean } = {}) {
     this.generation++
     this.widening = null
@@ -904,6 +932,9 @@ export class MockServer {
     this.integrationTemplates = []
     this.settings = defaultSettings()
     this.teamIcon = null
+    this.brandKit = null
+    this.brandLogo = null
+    this.brandPending = null
     this.speechKey = { set: false, hint: null, updatedAt: null }
     this.speechChosen = true
     this.pushGateway = { choice: 'default', url: null, defaultHost: 'push.trina.app', lockedBy: null }
@@ -5529,6 +5560,39 @@ export class MockServer {
         if (had.length) this.publish(WEB_ACCESS_CHANGED)
       }
       return { ...this.settings, speechProvider: this.speechNow() }
+    },
+    // ---- the brand kit, like server/src/admin/brand.ts and routes/brand.ts (prefill, stale version, logo) ----
+    adminBrand: () => this.brandAdmin(),
+    putAdminBrand: (c) => {
+      const { version, ...input } = c.body as BrandKitFields & { version: number }
+      if (input.logo === 'upload' && !this.brandLogo && !this.brandPending) throw new Fail('validation', 400, BRAND_TEXT.noUpload.ko, { 'body.logo': 'no_upload' }, { reason: 'no_upload' })
+      if ((this.brandKit?.version ?? 0) !== version) fail('conflict', 409, BRAND_TEXT.stale.ko, undefined, { reason: 'stale' })
+      this.brandKit = { ...input, version: version + 1, updatedAt: now() }
+      // only a save makes an upload the logo; a kit without "upload" drops it
+      if (input.logo === 'upload') { if (this.brandPending) this.brandLogo = this.brandPending } else this.brandLogo = null
+      this.brandPending = null
+      return this.brandAdmin()
+    },
+    putAdminBrandLogo: async (c) => {
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type!)
+      if (!r.ok) {
+        if (r.problem === 'too_big') fail('payload_too_large', 413, TEAM_ICON_TEXT.too_big.ko)
+        throw new Fail('validation', 400, TEAM_ICON_TEXT[r.problem].ko, { body: r.problem }, { reason: r.problem })
+      }
+      this.brandPending = { bytes, type: r.type, width: r.width, height: r.height, version: sha256Hex(bytes).slice(0, 16) }
+      return { version: this.brandPending.version, width: r.width, height: r.height, size: bytes.byteLength }
+    },
+    deleteAdminBrandLogo: () => { this.brandPending = null; return undefined },
+    brand: () => { const { kit, saved, tokens } = this.brandAdmin(); return { kit, saved, tokens } },
+    brandLogo: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      if (c.query.source && c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403, undefined, undefined, { reason: 'source' })
+      const source = c.query.source ?? this.brandFields().logo
+      const logo = source === 'team-icon' ? this.teamIcon : source === 'upload' ? this.brandLogo : source === 'pending' ? this.brandPending : null
+      if (!logo) return fail('not_found', 404)
+      return new Response(logo.bytes as unknown as BodyInit, { headers: { 'content-type': logo.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
     },
     // like server/src/admin/team-icon.ts: the same checks (shared/src/team-icon.ts) and words
     putTeamIcon: async (c) => {
