@@ -105,8 +105,13 @@ Built as planned (server and contract only; the web app is 3b). Where the code d
   refused before anything is saved (403 `guest_ai_off`), as the plan says.
 - **Slack card buttons do not exist yet** (Phase 5), so `shared-chat-card-owner` covers the routes, people messages,
   replies and mentions only.
-- Queued Trina-addressed messages (`chat_queued_messages`) carry no `replyTo` / `mentions` yet (3b adds them to the queue
-  body if the web needs it).
+- Queued Trina-addressed messages keep their quote and mentions: `AddQueuedBody.replyTo` / `mentions`, checked when
+  added as a send checks them, stored in `chat_queued_messages.reply_kind` / `reply_id` / `mentions` (migration 484),
+  listed on `QueuedMessage`, sent with the message (a message that quotes another goes in a send of its own; a quote
+  that can no longer be quoted when it goes is left off, the message still goes).
+- `Chat.notifyLevelSource` ('own' | 'room_default' | 'kind_default') beside `notifyLevel`, for the level menu.
+- The prompt's line about comments under answers says threads are read-only and people write in the chat itself
+  (`share-words.ts answerCommentsLine`); the engine prompt pins do not hold it, so they are unchanged.
 - The Chrome extension bundles `shared/src/api/entities.ts`, so its version is bumped (0.16.5, no change in its behavior).
 
 ### Security review of #1321 (fixed in this PR)

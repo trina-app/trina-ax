@@ -435,9 +435,14 @@ export const InboxNotification = z.object({
   }).optional(),
 })
 export type InboxNotification = z.infer<typeof InboxNotification>
-/** Activity's tabs (web/src/pages/Activity.tsx). */
-export const ActivityTab = z.enum(['all', 'dms', 'mentions', 'threads'])
+/** Activity's tabs. 알림 shows two (docs/decisions/20261209-simple-member-ui-2.md): `all` and `calls` (나를 부른 것);
+ * `dms`, `mentions` and `threads` stay for older windows. */
+export const ActivityTab = z.enum(['all', 'dms', 'mentions', 'threads', 'calls'])
 export type ActivityTab = z.infer<typeof ActivityTab>
+/** Trina's answer to something I asked her, as a notice: a scheduled task's run (it is mine: its result is for me), a
+ * request whose jobs ended while its answer ran. Under `calls` with the mentions of me and the DMs' rows. (An answer in my own AI chat,
+ * chat.answer_done, is pushed only and never listed: the chat list's markers show it.) */
+export const ANSWER_CODES: readonly string[] = ['schedule.success', 'schedule.failure', 'dev_env.job', 'dev_env.box']
 /** Which tabs a notice shows under besides All: a direct or group chat's under DMs, an @mention (or @everyone) under
  * Mentions, a reply in a thread under Threads (in a direct or group chat too). A reply in a thread under a shared AI
  * chat's answer (chat.thread_reply) is a thread reply as well: under Threads, and under Mentions while one of its
@@ -445,6 +450,9 @@ export type ActivityTab = z.infer<typeof ActivityTab>
  * tab read with it (POST /api/notifications/read), so both follow one rule. */
 export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | 'chatThread'>, tab: ActivityTab): boolean {
   if (tab === 'all') return true
+  // 나를 부른 것: someone mentioned me, wrote to me in a direct or group DM (as Slack counts DMs with mentions), or
+  // Trina answered what I asked her (the 알림 number counts only these)
+  if (tab === 'calls') return ANSWER_CODES.includes(item.code) || activityTabHas(item, 'mentions') || activityTabHas(item, 'dms')
   if (item.code === 'chat.thread_reply') return tab === 'threads' || (tab === 'mentions' && !!item.chatThread?.mention)
   const room = item.room
   if (!room || (item.code !== 'room.dm' && item.code !== 'room.mention')) return false
@@ -453,7 +461,9 @@ export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | '
   return !!room.thread
 }
 /** GET /api/notifications: `unreadCount` counts every unread row (a followed thread's reply the person turned off stays
- * listed, uncounted): Activity's number, on the rail and the phone's 나 tab (docs/decisions/20261126-one-activity.md).
+ * listed, uncounted): a dot on 알림 while `callsUnreadCount` is 0. `callsUnreadCount` is the part of it under `calls`
+ * (나를 부른 것): 알림's number, on the rail and the phone's tab (docs/decisions/20261209-simple-member-ui-2.md; older
+ * servers omit it).
  * `roomUnreadCount` is its part that is conversation rows (mentions, replies in threads I follow) of rooms I did not
  * mute; `noticeUnreadCount` the unread notices that are not conversation rows at all (older servers omit it); both for
  * older windows. `only=rooms`: the conversation rows alone (store/chatMentions.ts), `only=notices`: the other notices
@@ -461,7 +471,7 @@ export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | '
 export const NotificationsOnly = z.enum(['rooms', 'notices'])
 export const NOTIFICATIONS = {
   getNotification: endpoint({ method: 'GET', path: '/api/notifications/:id', auth: 'user', owner: 'B', response: InboxNotification, summary: 'Read an own notification without marking read; current-access filtered and never cached.' }),
-  listNotifications: endpoint({ method: 'GET', path: '/api/notifications', auth: 'user', owner: 'B', query: z.object({ cursor: z.string().max(500).optional(), limit: z.coerce.number().int().min(1).max(100).optional(), only: NotificationsOnly.optional() }), response: z.object({ items: z.array(InboxNotification), nextCursor: z.string().nullable(), unreadCount: z.number().int().nonnegative(), roomUnreadCount: z.number().int().nonnegative().optional(), noticeUnreadCount: z.number().int().nonnegative().optional() }), summary: 'Own inbox, retained for 30 days: metadata, and for a room notice the first line of its message while the person may read it. only=rooms: the conversation rows alone; only=notices: the other notices alone.' }),
+  listNotifications: endpoint({ method: 'GET', path: '/api/notifications', auth: 'user', owner: 'B', query: z.object({ cursor: z.string().max(500).optional(), limit: z.coerce.number().int().min(1).max(100).optional(), only: NotificationsOnly.optional() }), response: z.object({ items: z.array(InboxNotification), nextCursor: z.string().nullable(), unreadCount: z.number().int().nonnegative(), callsUnreadCount: z.number().int().nonnegative().optional(), roomUnreadCount: z.number().int().nonnegative().optional(), noticeUnreadCount: z.number().int().nonnegative().optional() }), summary: 'Own inbox, retained for 30 days: metadata, and for a room notice the first line of its message while the person may read it. only=rooms: the conversation rows alone; only=notices: the other notices alone.' }),
   markAllNotificationsRead: endpoint({ method: 'POST', path: '/api/notifications/read', auth: 'user', owner: 'B', body: z.object({ tab: ActivityTab, only: NotificationsOnly.optional() }).strict(), response: z.object({ read: z.number().int().nonnegative() }), summary: 'Mark every unread own notification of an Activity tab read (only=rooms: the conversation rows alone; only=notices: the other notices alone); a conversation row also moves my read place in its room or thread to its newest message. Returns how many rows it marked.' }),
   markNotificationRead: endpoint({ method: 'POST', path: '/api/notifications/:id/read', auth: 'user', owner: 'B', response: InboxNotification, summary: 'Mark an own notification read.' }),
   getNotificationPreferences: endpoint({ method: 'GET', path: '/api/notification-preferences', auth: 'user', owner: 'B', response: NotificationPreferences, summary: 'Own inbox event preferences. OS push opt-in is separate.' }),

@@ -34,7 +34,7 @@ import { withheldFrom } from './shared-answers'
 import { mayUploadShared } from '../uploads/shared-chat'
 import { inPeopleAudience, isPeopleRow, isSharedChat, isSharedRow, peopleAudience, hiddenByMe, wasInPeopleChat } from './chat-audience'
 import { inHistory } from './history-list'
-import { chatCounts, isConversationRow, levelOf, unreadOf, type Unread } from './message-notices'
+import { chatCounts, isConversationRow, levelWithSource, unreadOf, type Unread } from './message-notices'
 import { emptyAnswerText } from './step-record'
 import { isGuest } from '../auth/guests'
 
@@ -521,14 +521,15 @@ export function chatView(rt: ChatRuntime, viewer: string, r: ChatRow, o: { aud?:
   // a shared chat is a conversation with the room rules (chat/message-notices.ts): my unread messages there at my level
   // are its row's number, its bold (an unseen mark of my own) and its "@"; 'off' is quiet (`muted`, no number). `unread`:
   // everyone's, read once for a chat.updated to all its viewers
-  const level = isConversationRow(r) ? levelOf(rt.db, viewer, r) : null
+  const ls = isConversationRow(r) ? levelWithSource(rt.db, viewer, r) : null
+  const level = ls?.level ?? null
   const unread: Unread | null = !level ? null : o.unread ? o.unread.get(viewer) ?? null : unreadOf(rt.db, viewer, r.id)
   const counts = level ? chatCounts(level, unread) : null
   const muted = level === 'off'
   // a fork its creator shared later: the line back to the chat it came from is theirs alone
   const forked = viewer === r.user_id ? forkedFromOf(rt, viewer, r) : undefined
   const parents = viewer === r.user_id ? forkParentsOf(rt.db, r, viewer) : []
-  return { ...c, title: hide(c.title), shared, ...(forked ? { forkedFrom: forked } : {}), ...(parents.length ? { forkParents: parents } : {}), ...waitsForOf(rt, viewer, r, aud, runner), ...(counts?.bold ? { unseen: true as const } : {}), ...(counts?.number ? { unreadCount: counts.number } : {}), ...(counts?.mention ? { mentioned: true as const } : {}), ...(muted ? { muted: true as const } : {}), ...(level ? { notifyLevel: level } : {}) }
+  return { ...c, title: hide(c.title), shared, ...(forked ? { forkedFrom: forked } : {}), ...(parents.length ? { forkParents: parents } : {}), ...waitsForOf(rt, viewer, r, aud, runner), ...(counts?.bold ? { unseen: true as const } : {}), ...(counts?.number ? { unreadCount: counts.number } : {}), ...(counts?.mention ? { mentioned: true as const } : {}), ...(muted ? { muted: true as const } : {}), ...(ls ? { notifyLevel: ls.level, notifyLevelSource: ls.source } : {}) }
 }
 
 /** A chat for a live chat.updated to `viewer` (chatView's copy): their own chat always says where it rows in their list,

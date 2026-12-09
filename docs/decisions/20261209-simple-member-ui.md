@@ -2,9 +2,10 @@
 
 - Date: 2026-12-09
 - Status: accepted (Phase 1a: `teamChat`, the rail and tabs, More and the room entry points)
-- Supersedes: none yet. The Phase 2 PR (the bell) supersedes the rail and phone-tab place of Activity in
-  [20261126-one-activity](20261126-one-activity.md) and [20261201-phone-activity-tab](20261201-phone-activity-tab.md)
-  and updates their Status lines.
+- Supersedes: none yet. The Phase 2 PR, [20261209-simple-member-ui-2](20261209-simple-member-ui-2.md), supersedes the
+  name and count of Activity in [20261126-one-activity](20261126-one-activity.md) and
+  [20261201-phone-activity-tab](20261201-phone-activity-tab.md) and updates their Status lines (on a phone 알림 stays a
+  bottom tab in 활동's place).
 - Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). #1291 (Local Claude Code removed) merged 2026-12-09.
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.

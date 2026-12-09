@@ -1000,7 +1000,14 @@ export const chatsRoutes: RouteModule = {
         session: { id: q.sessionId ?? '', client: (q.clientKind ?? 'web') as AuthInfo['session']['client'] }, via: 'bearer' }
       // browser tools reach the window that queued them while that sign-in still owns it; else none
       const window = () => { if (!q.windowId || !q.sessionId) return null; try { return ownWindow(rt.hub, auth, q.windowId) } catch { return null } }
-      return sendAs({ auth, locale: rt.userLocale(u.id), window, fromQueue: true }, q.chatId, SendMessageBody.parse(q.body))
+      const body = SendMessageBody.parse(q.body)
+      // a quote that can no longer be quoted (deleted, or hidden from them since it waited) goes without its quote: the
+      // message itself still goes (a 404 here would read as the chat lost to them)
+      if (body.replyTo) {
+        const row = rt.store.chatRow(q.chatId)
+        try { if (row) checkReply(rt, row, u.id, body.replyTo, rt.userLocale(u.id)) } catch { delete body.replyTo }
+      }
+      return sendAs({ auth, locale: rt.userLocale(u.id), window, fromQueue: true }, q.chatId, body)
     })
     /** where a queue change came from: the app that sends them later (as a send from it would) */
     const queuedFrom = (c: Context<AppEnv>, auth: AuthInfo) => {
@@ -1019,6 +1026,10 @@ export const chatsRoutes: RouteModule = {
       id: b.id, content: b.content, attachments: await queuedFiles(a, auth, b.attachmentIds, locale),
       ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: messageInChat(rt, a.row.id, b.after).id } : {}),
       ...(turnZone(b.timeZone) ? { timeZone: turnZone(b.timeZone) } : {}), ...(b.upload ? { upload: true, ...(b.createdAt ? { createdAt: b.createdAt } : {}) } : {}),
+      // its quote (a message of this chat I see now, else 404) and its mentions (people who see the chat), as a send
+      // checks them; checked again when it is sent
+      ...(b.replyTo && checkReply(rt, a.row, auth.user.id, b.replyTo, locale) ? { replyTo: b.replyTo } : {}),
+      ...((m) => (m.length ? { mentions: m } : {}))(validMentions(rt, a.row, auth.user.id, b.mentions)),
     })
     kit.handle(API.listQueued, ({ c, params, auth }) => rt.sendQueue.view(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id))
     kit.handle(API.addQueued, async ({ c, params, body, auth }) => {

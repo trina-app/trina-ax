@@ -42,6 +42,10 @@ ALTER TABLE messages ADD COLUMN reply_kind TEXT CHECK (reply_kind IS NULL OR rep
 ALTER TABLE messages ADD COLUMN reply_id TEXT;
 ALTER TABLE messages ADD COLUMN reply_quote TEXT;
 ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]';
+-- a message to Trina waiting in the send queue (migration 482) keeps its quote and mentions until it is sent
+ALTER TABLE chat_queued_messages ADD COLUMN reply_kind TEXT CHECK (reply_kind IS NULL OR reply_kind IN ('message','people'));
+ALTER TABLE chat_queued_messages ADD COLUMN reply_id TEXT;
+ALTER TABLE chat_queued_messages ADD COLUMN mentions TEXT;
 
 CREATE TABLE chat_notify_levels (
   chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,

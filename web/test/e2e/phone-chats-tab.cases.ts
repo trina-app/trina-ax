@@ -42,7 +42,7 @@ async function start(page: Page) {
   await routeRooms(page, ROOMS)
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   // GET /api/notifications: every unread row, and the conversation rows' part of it (the server's roomUnreadCount)
-  await page.route('**/api/notifications?*', (route) => route.fulfill(json({ items: INBOX, nextCursor: null, unreadCount: 3, roomUnreadCount: 2 })))
+  await page.route('**/api/notifications?*', (route) => route.fulfill(json({ items: INBOX, nextCursor: null, unreadCount: 3, callsUnreadCount: 2, roomUnreadCount: 2 })))
   await page.route(/\/api\/room-messages\?/, (route) => {
     const q = new URL(route.request().url()).searchParams.get('q') ?? ''
     return route.fulfill(json(q.includes('견적') ? { items: [HIT], rooms: [{ id: TEAM, kind: 'team', name: '디자인 리뷰', peers: [MINJUN, SEOYEON], memberCount: 3 }], nextCursor: null } : { items: [], rooms: [], nextCursor: null }))
@@ -66,7 +66,7 @@ async function startBusy(page: Page, slow = 0) {
     const from = Number(p.get('cursor') ?? 0), limit = Number(p.get('limit') ?? 30)
     if (from > 0 && slow) await new Promise((r) => setTimeout(r, slow))
     const next = from + limit < all.length ? String(from + limit) : null
-    return route.fulfill({ json: { items: all.slice(from, from + limit), nextCursor: next, unreadCount: 36, roomUnreadCount: 1 } })
+    return route.fulfill({ json: { items: all.slice(from, from + limit), nextCursor: next, unreadCount: 36, callsUnreadCount: 1, roomUnreadCount: 1 } })
   })
   await signIn(page)
   return asked
@@ -137,12 +137,12 @@ export function chatsTabCases() {
       await expect(tab(page, 'chats')).toHaveAttribute('aria-current', 'page')
     })
 
-    test('step 2: mentions and thread replies are in the 활동 tab, the one Activity; 대화 counts its rooms, 활동 every notice', async ({ page }) => {
+    test('step 2: mentions and thread replies are in the 알림 tab; 대화 counts its rooms, 알림 what calls me', async ({ page }) => {
       await start(page)
       // 대화: how many conversations have something unread (the rail's one number, rail/railBadges.ts chatsMark: 디자인
-      // 리뷰 and 지호's DM); 활동: every unread notice, the mention and the reply with the scheduled task's result
+      // 리뷰 and 지호's DM); 알림: what calls me, the mention and the scheduled task's result (not the thread reply)
       await expect(tabMark(page, 'chats')).toContainText('2')
-      await expect(tabMark(page, 'activity')).toContainText('3')
+      await expect(tabMark(page, 'activity')).toContainText('2')
       // 나 has no 활동 row (활동 is a tab of its own) and no count
       await openTab(page, 'me')
       await expect(page.getByTestId('settings-inbox')).toHaveCount(0)
@@ -153,23 +153,20 @@ export function chatsTabCases() {
       await expect(page.getByTestId('rooms-row').first()).toBeVisible()
       await expect(page.getByTestId('rooms-activity')).toHaveCount(0)
 
-      // 활동: its own tab, marked, its list at the root (no ‹), All · DM · Mentions · Threads
+      // 알림: its own tab, marked, its list at the root (no ‹), 전체 · 나를 부른 것
       await tab(page, 'activity').click()
       await expect(page).toHaveURL(/\/activity$/)
       await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
       await expect(page.getByTestId('topbar-back')).toHaveCount(0)
       await expect(tab(page, 'activity')).toHaveAttribute('aria-current', 'page')
-      await expect(page.getByRole('tab')).toHaveCount(4)
+      await expect(page.getByRole('tab')).toHaveCount(2)
       const rows = page.getByTestId('notification-room-row')
       await expect(rows).toHaveCount(2)
-      await expect(page.getByTestId('activity-tab-mentions-unread')).toBeVisible()
-      await expect(page.getByTestId('activity-tab-threads-unread')).toBeVisible()
+      await expect(rows.nth(1).getByTestId('notification-room-where')).toContainText('스레드')
+      await expect(page.getByTestId('activity-tab-calls-unread')).toBeVisible()
       const before = await historyLength(page)
-      // a tab of it is the same page: no new entry
-      await page.getByTestId('activity-tab-threads').click()
-      await expect(rows).toHaveCount(1)
-      await expect(rows.first().getByTestId('notification-room-where')).toContainText('스레드')
-      await page.getByTestId('activity-tab-mentions').click()
+      // a tab of it is the same page: no new entry; 나를 부른 것 has the mention, not the reply in a thread
+      await page.getByTestId('activity-tab-calls').click()
       await expect(rows).toHaveCount(1)
       await expect(rows.first().getByTestId('notification-room-line')).toContainText('견적서 확인 부탁해요')
       expect(await historyLength(page)).toBe(before)
@@ -189,12 +186,13 @@ export function chatsTabCases() {
       await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
       await expect(tab(page, 'activity')).toHaveAttribute('aria-current', 'page')
       // everything, the app's own notice too, with DMs
-      await expect(page.getByRole('tab')).toHaveCount(4)
+      await expect(page.getByRole('tab')).toHaveCount(2)
       await expect(page.getByTestId('notification-room-row')).toHaveCount(2)
       await expect(page.getByTestId('notification-chat-link')).toHaveCount(1)
       await page.goto('/activity?in=chats&tab=threads')
       await expect(page).toHaveURL(/\/activity\?tab=threads$/)
-      await expect(page.getByTestId('activity-tab-threads')).toHaveAttribute('aria-selected', 'true')
+      // 스레드 is gone: 전체
+      await expect(page.getByTestId('activity-tab-all')).toHaveAttribute('aria-selected', 'true')
     })
   })
 
@@ -216,22 +214,22 @@ export function chatsTabCases() {
   test.describe('a phone, past the first page', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-    test('35 newer notices of the app and one mention: 활동 counts all 36; no 멘션·스레드 row on 대화', async ({ page }) => {
+    test('35 newer notices of the app and one mention: 알림 counts the mention alone; no 멘션·스레드 row on 대화', async ({ page }) => {
       await startBusy(page)
-      await expect(tabMark(page, 'activity')).toContainText('36')
+      await expect(tabMark(page, 'activity')).toContainText('1')
       await tab(page, 'chats').click()
       await expect(page.getByTestId('rooms-activity')).toHaveCount(0)
       await expect(page.getByTestId('rooms-activity-unread')).toHaveCount(0)
     })
 
-    test('활동 › 멘션: older pages are read by themselves until the mention shows; no "nothing here" meanwhile', async ({ page }) => {
+    test('알림 › 나를 부른 것: older pages are read by themselves until the mention shows; no "nothing here" meanwhile', async ({ page }) => {
       const asked = await startBusy(page, 1500)
       await tab(page, 'activity').click()
       await expect(page).toHaveURL(/\/activity$/)
       // the 30 alike notices of one day are one row (lib/activityKinds.ts foldSame)
       await expect(page.getByTestId('notification-item')).toHaveCount(1)
       await expect(page.getByTestId('notification-times')).toContainText('30')
-      await page.getByTestId('activity-tab-mentions').click()
+      await page.getByTestId('activity-tab-calls').click()
       // the second page is on its way: a skeleton, not the empty text
       await expect(page.locator('.animate-pulse').first()).toBeVisible()
       await expect(page.getByText(t['feed.emptyFiltered'])).toHaveCount(0)
@@ -244,9 +242,9 @@ export function chatsTabCases() {
       expect(asked.some((q) => q.includes('cursor=30') && !q.includes('only='))).toBe(true)
     })
 
-    test('Settings › 알림: no way to Activity on a phone; its count is the 활동 tab\'s, every notice (the one Activity)', async ({ page }) => {
+    test('Settings › 알림: no way to the list on a phone; its own count is every unread notice, the tab\'s what calls me', async ({ page }) => {
       await startBusy(page)
-      await expect(tabMark(page, 'activity')).toContainText('36')
+      await expect(tabMark(page, 'activity')).toContainText('1')
       await openTab(page, 'me')
       await page.getByTestId('settings-row-notifications').click()
       await expect(page.getByTestId('notifications')).toBeVisible()

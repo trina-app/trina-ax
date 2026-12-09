@@ -384,6 +384,9 @@ export const Chat = z.object({
    * shared with people 'all', a project's chat 'mentions'). 'off' is quiet (`muted`). Absent: a chat of one person, or an
    * older server. */
   notifyLevel: ChatNotifyLevel.optional(),
+  /** where notifyLevel comes from: my own choice for this chat, my room default (Settings), or the chat's kind. Absent
+   * with notifyLevel absent, or from an older server. */
+  notifyLevelSource: z.enum(['own', 'room_default', 'kind_default']).optional(),
   /** a shared chat: one of my unread messages there mentions me (the row's "@"). Absent = no. */
   mentioned: z.literal(true).optional(),
   /** how the newest finished answer ended when it did not end well (docs/DECISIONS.md "Session markers"): 'error' (it
@@ -549,6 +552,10 @@ export const QueuedMessage = z.object({
   /** what goes on top of the text when it is sent (a room's side chat: the thread line or the quoted message) */
   lead: z.string().optional(),
   provenance: QueuedProvenance.optional(),
+  /** the message it quotes (답장, as AddQueuedBody.replyTo; sent with it) */
+  replyTo: z.object({ kind: z.enum(['message', 'people']), id: Uuid7 }).optional(),
+  /** the people it mentions (kept for people who see the chat; sent with it) */
+  mentions: z.array(UserId).optional(),
 })
 export type QueuedMessage = z.infer<typeof QueuedMessage>
 /** stopped: my answer was stopped; error: my answer or the send failed (`error` says why when the send did); away: the

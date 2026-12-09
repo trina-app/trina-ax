@@ -9,7 +9,7 @@ export const APP_MAP_LABELS: Readonly<Record<string, Readonly<Record<Locale, str
   "more.title": { ko: "더보기", en: "More", id: "Lainnya", ja: "その他", es: "Más", zh: "更多" },
   "more.skills": { ko: "스킬", en: "Skills", id: "Skill", ja: "スキル", es: "Habilidades", zh: "技能" },
   "rooms.aiName": { ko: "트리나", en: "Trina", id: "Trina", ja: "トリナ", es: "Trina", zh: "Trina" },
-  "inbox.title": { ko: "활동", en: "Activity", id: "Aktivitas", ja: "アクティビティ", es: "Actividad", zh: "动态" },
+  "inbox.title": { ko: "알림", en: "Notifications", id: "Notifikasi", ja: "通知", es: "Avisos", zh: "通知" },
   "projects.title": { ko: "프로젝트", en: "Projects", id: "Proyek", ja: "プロジェクト", es: "Proyectos", zh: "项目" },
   "projects.new": { ko: "새 프로젝트", en: "New project", id: "Proyek baru", ja: "新しいプロジェクト", es: "Nuevo proyecto", zh: "新建项目" },
   "chat.rename": { ko: "이름 바꾸기", en: "Rename", id: "Ganti nama", ja: "名前を変更", es: "Cambiar nombre", zh: "重命名" },

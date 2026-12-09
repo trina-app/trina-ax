@@ -1,27 +1,24 @@
-// 활동's list panel beside the rail (docs/AGENTS/plan/20261112-1839-nav-rail.md §2.1): the one Activity, like Slack's
-// (docs/decisions/20261126-one-activity.md), made lean (docs/decisions/20261127-activity-lean.md): mentions, thread
-// replies and the app's own notices together. Its header: the "안 읽음 / Unreads" switch (lib/unreadsOnly.ts: off by
-// default, remembered, the phone's too; below a 1052 px window its bell alone) and, while the filter has something
-// unread, "Mark all as read" (전체 · DM · 멘션 · 스레드: the server reads that tab's rows, and a conversation row's room or
-// thread is read to its newest message too). Notification settings are in Settings and beside this list on the right
-// (pages/Activity.tsx), not here. Then the owner's setup row while it shows, one line of filters that never wraps
-// (lib/activityKinds.ts): 전체 · 멘션 · 스레드, a filter picked from "⋯" as its own chip, then "⋯" (DM, 트리나, 요청 for
-// the owner and admins; a chip the line has no room for moves in there; a link's `?tab=` picks one), and the notices,
-// newest first, read and unread together. A row is two lines: a conversation's where and when, then "who: line" (a 1:1
-// DM: the person's name, then the line); a notice's words and when. A notice opens on the right while 활동 stays lit
-// (lib/rail.ts railState): its chat, project, scheduled task or setup page; one with no page of its own, or with
-// buttons or a job's log under it, opens as itself (/activity?n=<id>, pages/Activity.tsx). Opening one reads it.
-// The rail's 활동 mark is the same count (store/inbox.ts useActivityUnread).
-// Opening a conversation row opens its room or thread on the right with 활동 still lit, as Slack does.
+// 알림's list panel beside the rail (활동 before; docs/decisions/20261209-simple-member-ui-2.md): the one place with every
+// notice, read like Drive's Activity page: the rows under their day (오늘, 어제, a date), newest first, read and unread
+// together. Its header: "Mark all as read" while the filter has something unread (전체: every notice; 나를 부른 것: those
+// rows alone; the server reads them, and a conversation row's room or thread is read to its newest message too).
+// Notification settings are in Settings and beside this list on the right (pages/Activity.tsx), not here. Then the
+// owner's setup row while it shows and the two filters, 전체 · 나를 부른 것 (lib/activityKinds.ts; a link's `?tab=` picks
+// one; no "⋯" and no 안 읽음 switch). A row is two lines: a conversation's where and when, then "who: line" (a 1:1 DM:
+// the person's name, then the line); a notice's words and when. A notice opens on the right while 알림 stays lit
+// (lib/rail.ts railState): its chat, project, scheduled task or setup page; one with no page of its own, or with buttons
+// or a job's log under it, opens as itself (/activity?n=<id>, pages/Activity.tsx). Opening one reads it. The rail's mark
+// counts the unread rows of 나를 부른 것 (store/inbox.ts useActivityCounts).
 import clsx from 'clsx'
-import { Bell, BellRing, CalendarClock, CheckCheck, MessagesSquare, MoreHorizontal, Plug } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Bell, CalendarClock, CheckCheck, MessagesSquare, Plug } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import type { InboxNotification } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { api, API, errorText } from '../../lib/api'
-import { chipOf, chipOfParam, chipsFor, fitChips, foldable, foldSame, inChip, isServerChip, MORE_CHIPS, newestFirst, VISIBLE_CHIPS, type ActivityChip } from '../../lib/activityKinds'
-import { listTime, localDay } from '../../lib/format'
+import { ACTIVITY_CHIPS, byDay, callsCount, chipOf, chipOfParam, foldable, foldSame, inChip, newestFirst, rowTime, type ActivityChip } from '../../lib/activityKinds'
+import { dayLabel } from '../../lib/activity'
+import { intlTag, localDay } from '../../lib/format'
 import { ACTIVITY_OPENED_KEY } from '../../lib/localData'
 import { RAIL_STATE_KEY, useRailHere } from '../../lib/rail'
 import { aiName, TAB_ROOT } from '../../lib/tabs'
@@ -30,7 +27,6 @@ import { keepPendingReads, markAllNoticesRead, markNoticeRead } from '../../stor
 import { peekCached, rememberCached } from '../../store/listCache'
 import { useRooms } from '../../store/rooms'
 import { unreadRooms } from '../rail/railBadges'
-import { isAdmin, useMe } from '../../store/session'
 import { SetupRow } from '../onboarding/SetupRow'
 import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../settings/Notifications'
 import { isRoomRow, roomRowText } from '../settings/RoomNoticeRow'
@@ -38,11 +34,7 @@ import { useRoomTitle } from '../rooms/RoomIcon'
 import { Avatar } from '../Avatar'
 import { TrinaStar } from '../TrinaStar'
 import { useAvatarOf } from '../../store/people'
-import { Tooltip } from '../Tooltip'
-import { IconButton, useMediaQuery } from '../ui'
-import { MenuButton } from '../rooms/MenuButton'
-import { PANEL_ALWAYS_PX } from '../rail/railPanel'
-import { useUnreadsOnly } from '../../lib/unreadsOnly'
+import { IconButton } from '../ui'
 import { ListRow } from '../list/List'
 import { PanelFrame, panelRowBox } from './PanelFrame'
 
@@ -138,20 +130,19 @@ function keptFor(at: { pathname: string; search: string; state?: unknown; lit: s
   return kept
 }
 
-/** what 활동's list keeps between visits */
-export type KeptFeed = { items: InboxNotification[]; cursor: string | null; unread: number }
+/** what 알림's list keeps between visits */
+export type KeptFeed = { items: InboxNotification[]; cursor: string | null; unread: number; calls?: number }
 export const FEED_KEY = 'feed:panel'
 
 export function ActivityPanel() {
   const t = useT(), locale = useLocale()
-  const admin = isAdmin(useMe())
   const newInChats = useRooms((s) => unreadRooms(s.rooms) > 0)
   const { pathname, search, state, key } = useLocation()
   const navigationType = useNavigationType()
   const navigate = useNavigate()
-  // a link to a chip (/activity?tab=mentions, an old link to 대화's 멘션·스레드 too) picks it: as the list opens, and when
-  // a link is followed later. Back and Forward (POP) never put an older chip back over the one picked since; a chip
-  // picked on /activity writes the address (a replace), so Back to it finds the chip picked there
+  // a link to a filter (/activity?tab=calls, an old ?tab=mentions too) picks it: as the list opens, and when a link is
+  // followed later. Back and Forward (POP) never put an older filter back over the one picked since; a filter picked on
+  // /activity writes the address (a replace), so Back to it finds the filter picked there
   const asked = pathname === '/activity' ? chipOfParam(new URLSearchParams(search).get('tab')) : null
   const [chip, setChip] = useState<ActivityChip>(asked ?? 'all')
   useEffect(() => { if (asked && navigationType !== 'POP') setChip(asked) }, [asked, key, navigationType])
@@ -164,18 +155,13 @@ export function ActivityPanel() {
     const rest = next.toString()
     navigate(rest ? `/activity?${rest}` : '/activity', { replace: true, state })
   }
-  // 안 읽음: only what is unread (lib/unreadsOnly.ts); below 1052 px the header also has "목록 숨기기", so the switch is
-  // its bell alone there, its word the tooltip and the name
-  const unreadsOnly = useUnreadsOnly((s) => s.on)
-  const wide = useMediaQuery(`(min-width: ${PANEL_ALWAYS_PX}px)`)
-  // the list as this window last showed it (store/listCache.ts): 활동 again shows it at once and reads it behind it
+  // the list as this window last showed it (store/listCache.ts): 알림 again shows it at once and reads it behind it
   const [kept] = useState(() => peekCached<KeptFeed>(FEED_KEY))
   const [items, setItems] = useState<InboxNotification[] | null>(kept?.items ?? null)
-  const chips = chipsFor(admin, items ?? [])
-  const shownChip = chips.includes(chip) ? chip : 'all'
   const [cursor, setCursor] = useState<string | null>(kept?.cursor ?? null)
   const [unread, setUnread] = useState(kept?.unread ?? 0)
-  useEffect(() => { rememberCached<KeptFeed>(FEED_KEY, items ? { items, cursor, unread } : undefined) }, [items, cursor, unread])
+  const [calls, setCalls] = useState(kept?.calls ?? 0)
+  useEffect(() => { rememberCached<KeptFeed>(FEED_KEY, items ? { items, cursor, unread, calls } : undefined) }, [items, cursor, unread, calls])
   const [error, setError] = useState<string | null>(null)
   const [paging, setPaging] = useState(false)
   const [marking, setMarking] = useState(false)
@@ -205,6 +191,7 @@ export function ActivityPanel() {
       setItems(next)
       setCursor(r.nextCursor)
       setUnread(r.unreadCount)
+      setCalls(callsCount(r))
       setError(null)
     } catch (e) {
       if (generation === life.current) setError(errorText(e, locale, t('error.network')))
@@ -219,8 +206,8 @@ export function ActivityPanel() {
     const offs = [notificationsChanged.on(() => void load()), reloadAsked.on(() => void load()), accessChanged.on(() => void load())]
     return () => offs.forEach((off) => off())
   }, [load])
-  // unread ones not loaded yet: the older pages, by themselves, a few at most, whether 안 읽음 is on or not (the chips'
-  // dots and "Mark all as read" under a chip go by the loaded rows, so an old unread mention must be among them)
+  // unread ones not loaded yet: the older pages, by themselves, a few at most (the filters' dots and "Mark all as read"
+  // go by the loaded rows, so an old unread mention must be among them)
   const loadedUnread = items?.filter((x) => !x.readAt).length ?? 0
   useEffect(() => {
     if (!cursor || paging || loadedUnread >= unread || pages.current >= AUTO_PAGES) return
@@ -234,116 +221,101 @@ export function ActivityPanel() {
     itemsRef.current = next
     setItems(next)
   }
-  // read at once, with the rail's number (store/inbox.ts); a failure puts it back with a toast
+  // read at once, with the rail's mark (store/inbox.ts); a failure puts it back with a toast
   const read = (item: InboxNotification) => {
     if (item.readAt) return
     sequence.current++
     let shown = false
+    const call = inChip(item, 'calls')
     void markNoticeRead(item, (readAt) => {
       patch((x) => (x.id === item.id ? { ...x, readAt } : x))
       if (!!readAt === shown) return
       shown = !!readAt
       setUnread((n) => Math.max(0, n + (readAt ? -1 : 1)))
+      if (call) setCalls((n) => Math.max(0, n + (readAt ? -1 : 1)))
     })
   }
   const markAll = async () => {
-    const tab = shownChip
-    if (marking || !isServerChip(tab)) return
+    const tab = chip
+    if (marking) return
     setMarking(true)
     sequence.current++
-    const was = unread
+    const was = { unread, calls }
     const marked = new Set(itemsRef.current?.filter((x) => !x.readAt && inChip(x, tab)).map((x) => x.id))
     await markAllNoticesRead(tab, (readAt) => {
-      // read all at once: with 안 읽음 on they leave the list ("all caught up"), not one row under the pointer
-      if (readAt) for (const id of marked) wasUnread.current.delete(id)
       patch((x) => (marked.has(x.id) && !x.readAt === !!readAt ? { ...x, readAt } : x))
-      // another chip empties only part of the count: the read after says how much
-      if (tab === 'all') setUnread(readAt ? 0 : was)
+      // 전체 empties both counts, 나를 부른 것 its own (the read after says how much of the rest is left)
+      if (tab === 'all') setUnread(readAt ? 0 : was.unread)
+      setCalls(readAt ? 0 : was.calls)
     })
     // the server says so to every window too; this one reads again now
     notificationsChanged.emit()
     setMarking(false)
   }
 
-  // the row open on the right: its own view (?n=), or its page opened from here (활동 still lit)
+  // the row open on the right: its own view (?n=), or its page opened from here (알림 still lit)
   // (one row at most: openNotice)
   const lit = useRailHere()
   const at = { pathname, search, state, lit }
   const openId = openNotice(items ?? [], at, keptFor(at))
   const isOpen = (item: InboxNotification) => openId !== null && openId === item.id
 
-  // with 안 읽음 on, a row read while the list is open stays (read now, its dot goes) until the list opens again or the
-  // switch is flipped: a row never jumps away from under the pointer as it opens
-  const wasUnread = useRef(new Set<string>())
-  for (const x of items ?? []) if (!x.readAt) wasUnread.current.add(x.id)
-  const flip = () => {
-    wasUnread.current = new Set()
-    useUnreadsOnly.getState().set(!unreadsOnly)
-  }
-  const shown = newestFirst((items ?? []).filter((x) => inChip(x, shownChip) && (!unreadsOnly || wasUnread.current.has(x.id))))
+  const shown = newestFirst((items ?? []).filter((x) => inChip(x, chip)))
   const unreadIn = (c: ActivityChip) => (items ?? []).some((x) => !x.readAt && inChip(x, c))
-  // the same words on the same day are one row (opening it reads them all); a conversation's row never folds
-  const folded = foldSame(shown, (x) => {
-    if (isRoomRow(x) || !foldable(x)) return null
-    // (where it opens too: two answers in two chats say the same words and must stay two rows; noticeFoldKey)
-    const k = noticeFoldKey(x, t, locale)
-    return k === null ? null : `${localDay(new Date(x.createdAt))}|${k}`
-  })
+  // under their day (오늘, 어제, a date: as Drive's Activity); the same words on the same day are one row (opening it
+  // reads them all); a conversation's row never folds
+  const days = byDay(shown, rowTime, (iso) => localDay(new Date(iso))).map((d) => ({
+    day: d.day,
+    rows: foldSame(d.items, (x) => (isRoomRow(x) || !foldable(x) ? null : noticeFoldKey(x, t, locale))),
+  }))
   const row = ({ item, more }: { item: InboxNotification; more: InboxNotification[] }) => (
     <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />
   )
-  // nothing to show: with 안 읽음 on and every unread one loaded, "all caught up"
   const empty = !!items && !shown.length
-  const caughtUp = empty && unreadsOnly && (!cursor || loadedUnread >= unread)
+  const canMarkAll = chip === 'all' ? unread > 0 : calls > 0 || unreadIn('calls')
   return (
     <PanelFrame
       title={t('inbox.title')}
       testId="activity-panel"
       actions={
-        <>
-          <Tooltip label={t('feed.unreads')} disabled={wide}>
-            <button
-              type="button"
-              aria-pressed={unreadsOnly}
-              aria-label={wide ? undefined : t('feed.unreads')}
-              onClick={flip}
-              className={clsx(
-                'inline-flex shrink-0 items-center justify-center whitespace-nowrap font-medium',
-                wide ? 'h-7 rounded-full border px-2 text-meta' : 'size-8 rounded-lg',
-                unreadsOnly ? (wide ? 'border-accent bg-accent-soft text-accent-text' : 'bg-accent-soft text-accent-text') : clsx(wide && 'border-field-border', 'text-muted hover:bg-hover hover:text-ink'),
-              )}
-              data-testid="activity-panel-unreads"
-            >
-              {wide ? t('feed.unreads') : <BellRing size={16} aria-hidden />}
-            </button>
-          </Tooltip>
-          {/* the filter's, under the ones the server reads alone: a filter never reads what it does not show */}
-          {isServerChip(shownChip) && (shownChip === 'all' ? unread > 0 : unreadIn(shownChip)) && (
-            <IconButton label={t('feed.markAllRead')} onClick={() => void markAll()} disabled={marking} data-testid="activity-panel-mark-all">
-              <CheckCheck size={16} aria-hidden />
-            </IconButton>
-          )}
-        </>
+        canMarkAll && (
+          <IconButton label={t('feed.markAllRead')} onClick={() => void markAll()} disabled={marking} data-testid="activity-panel-mark-all">
+            <CheckCheck size={16} aria-hidden />
+          </IconButton>
+        )
       }
       top={
         <>
           <SetupRow />
-          <FilterLine chips={chips} shown={shownChip} pick={pick} unreadIn={unreadIn} />
+          <div role="group" aria-label={t('activity.chips')} className="flex items-center gap-1 pt-1" data-testid="activity-panel-chips">
+            {ACTIVITY_CHIPS.map((c) => (
+              <button key={c} type="button" aria-pressed={chip === c} onClick={() => pick(c)} className={chipCls(chip === c)} data-testid={`activity-chip-${c}`}>
+                {t(c === 'all' ? 'feed.tab.all' : 'feed.tab.calls')}
+                {c !== 'all' && unreadIn(c) && <span className="size-1.5 shrink-0 rounded-full bg-accent" data-testid={`activity-chip-${c}-dot`}><span className="sr-only">{t('notifications.unreadMark')}</span></span>}
+              </button>
+            ))}
+          </div>
         </>
       }
     >
       {error && <p role="alert" className="px-3 py-2 text-meta text-danger">{error}</p>}
       {!items && !error && <div className="mx-auto mt-4 size-4 animate-spin rounded-full border-2 border-line border-t-faint" role="status" aria-label={t('common.loading')} />}
-      {caughtUp ? (
-        <div className="px-3 py-2 text-sm" data-testid="activity-panel-empty">
-          <p className="text-faint">{t('feed.caughtUp')}</p>
-          <button type="button" onClick={flip} className="mt-1 font-medium text-accent-text hover:underline" data-testid="activity-panel-show-all">{t('feed.showAll')}</button>
-        </div>
-      ) : empty && !cursor && <p className="px-3 py-2 text-sm text-faint" data-testid="activity-panel-empty">{shownChip === 'all' ? t('notifications.empty') : shownChip === 'dms' ? t('feed.dmsEmpty') : t('feed.emptyFiltered')}</p>}
+      {empty && !cursor && <p className="px-3 py-2 text-sm text-faint" data-testid="activity-panel-empty">{chip === 'all' ? t('notifications.empty') : t('feed.callsEmpty')}</p>}
       {/* 대화 has unread conversations (the rail's count): "nothing here" points there */}
-      {empty && (caughtUp || !cursor) && newInChats && <Link to={TAB_ROOT.chats} className="block px-3 pb-2 text-sm font-medium text-accent-text hover:underline" data-testid="activity-new-in-chats">{t('feed.newInChats')}</Link>}
-      {shown.length > 0 && <ul aria-label={t('inbox.title')} data-testid="activity-panel-list">{folded.map(row)}</ul>}
-      {cursor && items && !caughtUp && (
+      {empty && !cursor && newInChats && <Link to={TAB_ROOT.chats} className="block px-3 pb-2 text-sm font-medium text-accent-text hover:underline" data-testid="activity-new-in-chats">{t('feed.newInChats')}</Link>}
+      {days.length > 0 && (
+        <div aria-label={t('inbox.title')} data-testid="activity-panel-list">
+          {days.map((d) => (
+            <section key={d.day} aria-labelledby={`activity-panel-day-${d.day}`} data-testid="activity-panel-day">
+              <h3 id={`activity-panel-day-${d.day}`} className="px-3 pt-3 pb-1 text-meta font-semibold text-muted" data-testid="activity-panel-day-label">
+                {dayLabel(d.day, intlTag(locale), { today: t('feed.today'), yesterday: t('sidebar.yesterday') })}
+              </h3>
+              <ul>{d.rows.map(row)}</ul>
+            </section>
+          ))}
+        </div>
+      )}
+      {cursor && items && (
         <button type="button" onClick={() => void load(cursor)} disabled={paging} className={clsx(panelRowBox, 'text-meta text-muted')} data-testid="activity-panel-more">
           {t('common.loadMore')}
         </button>
@@ -352,93 +324,16 @@ export function ActivityPanel() {
   )
 }
 
-type T = ReturnType<typeof useT>
-
-/** a chip's word on the line (DM's short one, as the phone's tab; 트리나 the AI's name) */
-function chipLabel(c: ActivityChip, t: T): string {
-  if (c === 'trina') return aiName(t)
-  if (c === 'requests') return t('activity.chip.requests')
-  return t(c === 'all' ? 'feed.tab.all' : c === 'dms' ? 'feed.tab.dmsShort' : c === 'mentions' ? 'feed.tab.mentions' : 'feed.tab.threads')
-}
-/** its word in the "⋯" menu, where there is room to say more ("트리나가 한 일 / Done by Trina") */
-function menuLabel(c: ActivityChip, t: T): string {
-  if (c === 'trina') return t('activity.chip.trinaDid', { name: aiName(t) })
-  if (c === 'dms') return t('feed.tab.dms')
-  return chipLabel(c, t)
-}
-
-/** a chip (and "⋯"): 28 px, a touch screen takes taps from a 44 px box around it (its ::after: 26 px inside the border +
- * 2 × 9) and it is at least 44 px wide (DM's short word is narrower); the same look either way */
+/** a filter: 28 px, a touch screen takes taps from a 44 px box around it (its ::after: 26 px inside the border + 2 × 9)
+ * and it is at least 44 px wide; the same look either way */
 const chipCls = (on: boolean) => clsx(
   "relative inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 text-meta font-medium pointer-coarse:min-w-11 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[9px] pointer-coarse:after:content-['']",
   on ? 'border-ink bg-ink text-canvas' : 'border-field-border text-muted hover:bg-hover hover:text-ink',
 )
-const GAP = 4
 
-/** The one line of filters (lib/activityKinds.ts): 전체 · 멘션 · 스레드, a filter picked from the menu as its own chip,
- * then "⋯" pinned at the right end. It never wraps: a chip the line has no room for (a narrow panel, a long word, a
- * touch screen's 44 px chips) moves into "⋯", 스레드 first; 전체 and the picked chip never do. Measured on a hidden copy
- * of the chips whenever the line or the words change size. A dot: something unread under that filter ("⋯": under one
- * in its menu). */
-function FilterLine({ chips, shown, pick, unreadIn }: { chips: readonly ActivityChip[]; shown: ActivityChip; pick: (c: ActivityChip) => void; unreadIn: (c: ActivityChip) => boolean }) {
-  const t = useT()
-  const line: ActivityChip[] = [...VISIBLE_CHIPS, ...(VISIBLE_CHIPS.includes(shown) ? [] : [shown])]
-  const dots = new Set(chips.filter((c) => c !== 'all' && unreadIn(c)))
-  const box = useRef<HTMLDivElement>(null), copy = useRef<HTMLDivElement>(null), more = useRef<HTMLDivElement>(null)
-  const lineKey = `${line.join(',')}|${[...dots].join(',')}`
-  const [fit, setFit] = useState(line.join(','))
-  const refit = useCallback(() => {
-    const row = box.current, measured = copy.current
-    if (!row || !measured || !row.clientWidth) return setFit(line.join(','))
-    const widths = new Map([...measured.children].map((el) => [(el as HTMLElement).dataset.chip, el.getBoundingClientRect().width]))
-    const room = row.clientWidth - (more.current?.offsetWidth ?? 0) - GAP
-    setFit(fitChips(line, (c) => widths.get(c) ?? 0, room, GAP, shown).join(','))
-    // (lineKey stands for line, shown and the dots)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineKey])
-  useLayoutEffect(() => refit(), [refit])
-  useEffect(() => {
-    if (typeof globalThis.ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => refit())
-    // ("⋯" too: it grows a dot when a chip with something unread moves into its menu, leaving the chips less room)
-    for (const el of [box.current, copy.current, more.current]) if (el) ro.observe(el)
-    return () => ro.disconnect()
-  }, [refit])
-  const on = fit.split(',')
-  const onLine = line.filter((c) => on.includes(c))
-  const inMenu = [...line.filter((c) => !on.includes(c)), ...MORE_CHIPS.filter((c) => chips.includes(c))]
-  const moreDot = inMenu.some((c) => c !== shown && dots.has(c))
-  const dot = (c: ActivityChip) => dots.has(c) && <span className="size-1.5 shrink-0 rounded-full bg-accent" data-testid={`activity-chip-${c}-dot`}><span className="sr-only">{t('notifications.unreadMark')}</span></span>
-  return (
-    <div ref={box} role="group" aria-label={t('activity.chips')} className="relative flex items-center gap-1 pt-1" data-testid="activity-panel-chips">
-      {/* the hidden copy the line is measured on */}
-      <div ref={copy} aria-hidden className="pointer-events-none invisible absolute top-0 left-0 flex gap-1">
-        {line.map((c) => <span key={c} data-chip={c} className={chipCls(c === shown)}>{chipLabel(c, t)}{dots.has(c) && <span className="size-1.5 rounded-full" />}</span>)}
-      </div>
-      {/* (cut sideways only: a touch screen's 44 px tap box reaches above and below the chips) */}
-      <div className="flex min-w-0 flex-1 gap-1 overflow-x-clip">
-        {onLine.map((c) => (
-          <button key={c} type="button" aria-pressed={shown === c} onClick={() => pick(c)} className={chipCls(shown === c)} data-testid={`activity-chip-${c}`}>
-            {chipLabel(c, t)}
-            {dot(c)}
-          </button>
-        ))}
-      </div>
-      <div ref={more} className="shrink-0">
-        <MenuButton
-          // its dot in its name (the button's name is its label: words inside it are not read)
-          label={moreDot ? `${t('feed.moreFilters')}, ${t('notifications.unreadMark')}` : t('feed.moreFilters')}
-          tip={t('feed.moreFilters')}
-          bare
-          buttonClassName={chipCls(false)}
-          icon={<><MoreHorizontal size={16} aria-hidden />{moreDot && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" data-testid="activity-chip-more-dot" />}</>}
-          items={inMenu.map((c) => ({ label: menuLabel(c, t), checked: shown === c, onSelect: () => pick(c), testId: `activity-more-${c}`, dot: dots.has(c) ? t('notifications.unreadMark') : undefined }))}
-          testId="activity-chip-more"
-        />
-      </div>
-    </div>
-  )
-}
+/** a row's time under its day's heading: the time of day */
+const timeOfDay = (iso: string, locale: Parameters<typeof intlTag>[0]) => new Intl.DateTimeFormat(intlTag(locale), { timeStyle: 'short' }).format(new Date(iso))
+
 /** The writer's photo in the row's people box: the AI's mark for an answer of the AI, the letter without a photo. */
 function RowFace({ id, name, ai }: { id?: string | null; name?: string | null; ai?: boolean }) {
   const user = useAvatarOf(id && name ? { id, name } : null)
@@ -496,7 +391,7 @@ function ConversationRow({ item, open, onOpen }: { item: InboxNotification; open
       face
       icon={face}
       name={where ? <bdi data-testid="activity-panel-where">{where}</bdi> : <bdi data-testid="activity-panel-who">{who}</bdi>}
-      nameEnd={<time dateTime={at}>{listTime(at, locale, t('sidebar.yesterday'))}</time>}
+      nameEnd={<time dateTime={at}>{timeOfDay(at, locale)}</time>}
       nameTestId="activity-panel-text"
       meta={
         <span className={unread ? 'text-ink' : 'text-muted'}>
@@ -552,7 +447,7 @@ function NoticeRow({ item, times = 1, unreadMore = false, open, onOpen }: { item
       meta={
         <>
           {chat && <><bdi data-testid="activity-panel-chat">{chat}</bdi>{' · '}</>}
-          <time dateTime={item.createdAt}>{listTime(item.createdAt, locale, t('sidebar.yesterday'))}</time>
+          <time dateTime={item.createdAt}>{timeOfDay(item.createdAt, locale)}</time>
           {times > 1 && <span data-testid="activity-panel-times">{' · '}{t('activity.times', { count: times })}</span>}
         </>
       }

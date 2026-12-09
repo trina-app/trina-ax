@@ -6584,7 +6584,9 @@ export class MockServer {
       const items = mine.map((n) => this.inboxItem(n))
       const thread = (x: { code: string }) => x.code === 'chat.thread_reply'
       const unread = items.filter((x) => !x.readAt).length, threadUnread = items.filter((x) => !x.readAt && thread(x)).length
-      return { items: c.query.only === 'rooms' ? items.filter(thread) : c.query.only === 'notices' ? items.filter((x) => !thread(x)) : items, nextCursor: null, unreadCount: unread, roomUnreadCount: threadUnread, noticeUnreadCount: unread - threadUnread }
+      // 나를 부른 것: the server's callsUnreadCount, by the shared rule
+      const calls = items.filter((x) => !x.readAt && activityTabHas(x, 'calls')).length
+      return { items: c.query.only === 'rooms' ? items.filter(thread) : c.query.only === 'notices' ? items.filter((x) => !thread(x)) : items, nextCursor: null, unreadCount: unread, callsUnreadCount: calls, roomUnreadCount: threadUnread, noticeUnreadCount: unread - threadUnread }
     },
     getNotification: (c) => this.inboxItem(this.inbox.find((n) => n.id === c.params.id && n.userId === c.user.id) ?? fail('not_found', 404)),
     // the server's rule (server/src/notifications/service.ts readAll): All every unread notice of mine, a tab its own
