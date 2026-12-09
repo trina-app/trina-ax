@@ -82,7 +82,7 @@ In:
 - **Removed from the screen (server and old addresses kept):** Away/status and presence dots, history sections and
   filters, the "every week?" suggestion, the Sent files page (its address opens My files), ⌘K's Scheduled and MCP tabs,
   (Continue from Claude Code: removed from the app, see above).
-- **Activity becomes 알림** in the same rail slot; on a phone a bell at the top right (Phase 2).
+- **Activity becomes 알림** in the same place: the rail slot on a computer, the same bottom tab on a phone (Phase 2).
 - **Shared chats as group chats with Trina** (Phase 3): people messages, "✦ 트리나에게 / 사람들에게", replies, @person,
   room notice levels, answer threads read-only, the 작업 카드, 새 채팅으로; the project page's **프로젝트 대화** block,
   its chats and **어디까지 됐는지 물어보기** (Phase 4).
@@ -185,33 +185,33 @@ Revertible alone, and it never relies on More: everything that moves into More (
    project folder, and nothing in this plan changes the grid.
 6. Docs: `docs/CONNECTIONS.md` rows below. `changes/simple-member-ui-screens.md`.
 
-### Phase 2: 알림 in the rail where 활동 is
+### Phase 2: 알림 where 활동 is (built: #1319)
 
-No new top bar (the owner, 2026-12-09).
+As built in #1319 (its plan `docs/AGENTS/plan/20261209-1743-simple-member-ui-2.md`, decision
+`docs/decisions/20261209-simple-member-ui-2.md`), which differs from this plan's first draft in three places, now
+written here as decided:
 
-1. **알림** takes 활동's place in the rail (the same slot, a bell icon, `lib/rail.ts:16`); a press opens its list in the
-   panel beside the rail, as 활동 does today, reusing the Activity list (`pages/Activity.tsx`), filters **전체 · 나를
-   부른 것** (All · Mentions me) only: **no 안 읽음 switch** ([20261127-activity-lean](../../decisions/20261127-activity-lean.md)
-   narrowed). On a phone, 알림 is a bell at the **top right** of each tab's top bar (`PhoneTopBar.tsx`), not a tab; it
-   opens the list as a page.
-2. Badges: 알림 carries a **number** (unread @mentions of me) on a computer; on a phone the bell shows a **dot** (the
-   number is on the chat's row). A chat mention row reads **"'<chat title>'에서 나를 불렀어요"**.
+1. **알림** takes 활동's place: the rail slot on a computer (a press opens its list in the panel beside the rail), and
+   **on a phone it stays a bottom tab in 활동's slot**, not a top-right bell; the photo at the top right still opens 나
+   ([20261201-phone-activity-tab](../../decisions/20261201-phone-activity-tab.md)). No new top bar. The list reads like
+   Drive's Activity page (오늘, 어제, each date) with two filters, **전체** and **나를 부른 것**, and no 안 읽음 switch
+   ([20261127-activity-lean](../../decisions/20261127-activity-lean.md) narrowed); every notice is still under 전체, and
+   old links to a filter open the nearest one.
+2. **The number on 알림 counts unread 나를 부른 것**: mentions of me **and** Trina's listed answers to what I asked
+   (a scheduled task's run, a finished request). Other unread notices show a dot instead of adding to the number.
+   Answers in my own AI chats stay push-only (not listed). A shared-chat mention row (Phase 3) reads
+   **"'<chat title>'에서 나를 불렀어요"**.
 3. It keeps every source Activity has (nothing silently lost): DMs, mentions (shared-chat and 프로젝트 대화 mentions
-   included), old thread notices, scheduled results, file and access requests, connector and AI-account breakage,
-   shares. A unit test lists the notice tables the Inbox reads and fails if 알림 drops one.
-4. A shared-chat mention row opens the chat at the message, highlighted (`/c/<chatId>/m/<messageId>`, today's route); a 프로젝트 대화
-   mention opens it as today; an old thread notice opens the answer read-only.
-5. The phone's Activity tab goes (the tabs are Trina, Files, Projects, + 대화방 when rooms are shown); `/activity` stays
-   (old links, push) and is 알림's address; its phone back-parent becomes `/` (`lib/screens.ts`). The PR updates the
-   Status lines of [20261126-one-activity](../../decisions/20261126-one-activity.md) and
+   included, once Phase 3 adds them), old thread notices, scheduled results, file and access requests, connector and
+   AI-account breakage, shares.
+4. A shared-chat mention row opens the chat at the message, highlighted (`/c/<chatId>/m/<messageId>`, today's route); a
+   프로젝트 대화 mention opens it as today; an old thread notice opens the answer read-only.
+5. `/activity` stays 알림's address (old links, push). The PR updates the Status lines of
+   [20261126-one-activity](../../decisions/20261126-one-activity.md) and
    [20261201-phone-activity-tab](../../decisions/20261201-phone-activity-tab.md).
-6. `changes/simple-member-ui-notices.md`.
-7. **Room for Slack (Phase 5 builds it).** Every alert (push, desktop notice, sound, the number) goes through **one
-   dispatcher** per person, so a later delivery choice changes one place. In Phase 5 Settings › Notifications gets one
-   choice, shown only to a person whose Slack is linked: **"Trina에서"** (default) or **"슬랙 DM으로"**. It is **one
-   place only**: with "슬랙 DM으로" Trina sends no push, desktop notice or sound and shows no number for those notices;
-   the 알림 list keeps them as read rows (a record, not an alert). If the Slack link ends, delivery falls back to
-   "Trina에서" at once and the person is told in the app. Phase 2 builds the dispatcher and no choice.
+6. `changes/simple-member-ui-2.md`.
+7. **No delivery dispatcher in Phase 2.** The per-person delivery choice ("Trina에서" / "슬랙 DM으로", one place only)
+   and whatever routes alerts by it are built in Phase 5 (b).
 
 ### Phase 3: a shared chat is a group chat with Trina in it
 
@@ -414,7 +414,7 @@ Slack's. *Reuse:* the 2026-11-27 work. *Size:* S (docs, manifest, owner steps). 
 gains "scopes listed = scopes used" for the new scopes; the listed switch reads 50 messages, unlisted 15.
 
 **(b) Notices in a Slack DM, reply from Slack as the linked person.** *What:* a person whose 알림 delivery is
-"슬랙 DM으로" (Phase 2 item 7) gets each notice that would push as a DM from the app (`conversations.open`, `im:write`,
+"슬랙 DM으로" gets each notice that would push as a DM from the app (`conversations.open`, `im:write`,
 `chat:write`): the notice's line ("'<chat>'에서 나를 불렀어요") and an "Open in Trina" link. A **reply in that DM's thread** to a
 shared-chat mention posts there **as a people message** (`chat_people_messages`, Phase 3a) **as the linked person**, and to a
 프로젝트 대화 mention as a room message; other notices
@@ -425,7 +425,11 @@ membership) as that person, so a person
 who lost access gets "you can't post there any more"; a notice from a **confidential chat** sends only "알림이 있어요"
 and the link, no title or text; nothing of a notice is kept in Slack-side tables beyond ids (`slack_requests` style,
 removed with the app). *Reuse:* `SlackConnector`'s DM helper (`service.ts:770`), the event path for DM replies
-(`message.im`), `slack_threads` to map a DM thread to the notice, the push dispatcher of Phase 2. *Size:* M.
+(`message.im`), `slack_threads` to map a DM thread to the notice, and a per-person delivery choice built here: Settings › Notifications, shown only with a linked Slack account,
+**"Trina에서"** (default) or **"슬랙 DM으로"**, **one place only** (with 슬랙 DM으로 Trina sends no push, desktop
+notice or sound and shows no number for those notices; 알림 keeps them as read rows; if the Slack link ends, delivery
+falls back to Trina at once and the person is told in the app); one routing point in the push path decides it.
+*Size:* M.
 *Tests:* unit (one place only: "슬랙 DM으로" sends no push or desktop notice; unlinked → back to "Trina에서" and told
 in the app), security `tests/security/slack-notice-reply.test.ts` (reply as the linked person through the people-only send path;
 an unlinked or other-workspace user, a forged text "as" someone, a removed member are refused; a confidential notice
@@ -615,7 +619,7 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 - 1b: unit: `settingsTabs` (main, 고급, a member with an own AI account, guests); the picker per admin rule; the Auto
   switch per `autoMode` and `users.auto_mode`; the **자동** tag shows when the picker is hidden and Auto is on; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
   redirect, ⌘K without the MCP tab; reverting 1a alone (1b kept) leaves no page unreachable.
-- 2: unit: 알림 lists every notice table the Inbox reads; it sits in 활동's rail slot and at the phone's top right; e2e: a shared-chat mention, an old thread notice, a scheduled
+- 2 (as #1319 tests it): unit: 알림 lists every notice table the Inbox reads; it sits in 활동's rail slot and phone tab; its number counts unread 나를 부른 것 only; e2e: a shared-chat mention, an old thread notice, a scheduled
   result, a file request and a broken connector each show, open the right place and mark read.
 - 3a: unit: a people message makes no turn and passes no busy/next check while a turn runs; it **never appears in
   `children`, `siblingIds`, versions, Edit siblings or `pathTo`** (`tests/unit/b-chat-people-tree.test.ts`); the time
@@ -667,13 +671,13 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 4. **(superseded by 8)** A side 동료 대화 per shared chat (the owner, 2026-12-09, third decision); design in git
    history (commit 713fad6bcb).
 5. **Names, 알림, 프로젝트 대화 (the owner, 2026-12-09, fourth).** 알림 goes back in the rail where 활동 is, its list
-   in the side panel; on a phone it stays at the top right; no new top bar. The project room stays on the project page
+   in the side panel; no new top bar (as built in #1319, on a phone it stays the bottom tab in 활동's slot). The project room stays on the project page
    as **프로젝트 대화**, people only, shown even with `teamChat` hidden; Trina does not read it by default. Files' grid
    view (#1292) stands.
 6. **Naming and UX review (the owner, 2026-12-09, fifth).** 채팅 is with Trina, 대화 is between people: 프로젝트 대화
    (project room), 대화방 (rooms rail item when shown). The project page shows 프로젝트 대화 as its own block with a
-   full view (no merged list); numbers on 알림 and chat rows, dots on the 트리나 and 프로젝트 rail items, on a phone a
-   dot on the bell; no 안 읽음 switch; Settings' group is 고급; Files' list stays the default; the 어디까지 summary
+   full view (no merged list); numbers on 알림 (unread 나를 부른 것, as built in #1319) and chat rows, dots on the 트리나 and 프로젝트
+   rail items; no 안 읽음 switch; Settings' group is 고급; Files' list stays the default; the 어디까지 summary
    says "프로젝트 대화는 읽지 않았어요."; guests get the project page.
 7. **Slack-first (the owner, 2026-12-09: "슬랙이 훨씬 많아").** Trina meets teams in Slack: 알림 can go to a Slack DM
    (one place only, the person's choice), `teamChat` defaults to hidden where Slack is connected, a project can link a

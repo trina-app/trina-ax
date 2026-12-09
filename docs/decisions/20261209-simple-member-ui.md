@@ -14,11 +14,13 @@
   [20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
   avatar menu, with Settings). 대화방 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 대화방 only when
-  rooms are shown. Activity becomes **알림** in the same rail slot (its list in the panel beside the rail; on a phone a
-  bell at the top right of each tab's top bar, no new top bar), with every notice it has today, filters 전체 · 나를 부른
-  것 (no 안 읽음 switch). Badges: number = unread @mentions of me (on 알림 and chat rows), dot = new
-  things without a mention (and always a dot on the 트리나 and 프로젝트 rail items); on a phone the number on the
-  button and a dot on the bell.
+  rooms are shown. Activity becomes **알림** in the same place (the rail slot on a computer, its list in the panel beside
+  the rail; on a phone the same bottom tab in 활동's slot, the photo at the top right still opening 나; no new top bar),
+  with every notice it has today, filters 전체 · 나를 부른 것 (no 안 읽음 switch). The number on 알림 counts unread
+  나를 부른 것 (mentions of me and Trina's listed answers, such as a scheduled run or a finished request; answers in my
+  own AI chats stay push-only); other unread things show a dot, and the 트리나 and 프로젝트 rail items always show a dot
+  (as built in #1319, `docs/decisions/20261209-simple-member-ui-2.md`). The delivery choice (Trina or a Slack DM)
+  comes with the Slack phase.
 - **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
   AI engines "팀원이 엔진 고르기 허용" lets pick (effort follows the same rule); the Auto switch in the picker's footer and only when the team's `autoMode` is `allowed` (each
   person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there; without the picker a small
