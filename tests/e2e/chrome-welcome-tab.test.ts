@@ -4,7 +4,7 @@
 //      address" small; the small link goes on to the team's Connect in the same tab; "Not now" closes it for good
 //   2. only the Claude Code / Codex connector (the real compiled program, chrome-extension/local/dist): Claude Code big
 //   3. the desktop app's helper (the real helper, the app's pair module in this process) but the app did not open the
-//      store page (an install from anywhere else): the team big
+//      store page (an install from anywhere else): Claude Code and the team as two equal buttons, Claude Code first
 //   4. the app's "Add to Chrome" (it opened the store page): it links by itself, only the "Connected" tab, no welcome
 // Run: bun chrome-extension/build.ts && bun chrome-extension/local/build.ts --only=<os>-<arch> &&
 //      bash desktop/native/chrome-host/build.sh && bun test ./tests/e2e/chrome-welcome-tab.test.ts
@@ -90,7 +90,7 @@ function fresh(name: string) {
 /** the welcome tab once it has drawn its screen */
 async function welcomeTab(): Promise<Page> {
   const p = await until(() => extPages('popup.html?in=tab')[0], 'the welcome tab')
-  await until(async () => (await p.locator('[data-testid=welcome-big]').count()) > 0, 'its big button')
+  await until(async () => (await p.locator('[data-testid=welcome-not-now]').count()) > 0, 'its buttons')
   return p
 }
 
@@ -189,7 +189,7 @@ function appHost(ud: string, storeOpened: boolean): ChromeProfilesHost {
   return host
 }
 
-test('3. the desktop app is here but did not open the store page: the team big, nothing linked', async () => {
+test('3. the desktop app is here but did not open the store page: Claude Code and the team as two equal buttons, nothing linked', async () => {
   const { ud, home } = fresh('app')
   const host = appHost(ud, false)
   try {
@@ -197,13 +197,23 @@ test('3. the desktop app is here but did not open the store page: the team big, 
     await startBrowser(ud, home)
     const p = await welcomeTab()
     expect(new URL(p.url()).searchParams.get('pick')).toBe('team')
-    expect(await p.locator('[data-testid=welcome-big]').innerText()).toBe('Connect to your Trina AX team')
-    expect(await p.locator('[data-testid=welcome-other]').innerText()).toBe('Use with Claude Code or Codex')
+    expect(await p.locator('[data-testid=welcome-local]').innerText()).toBe('Use with Claude Code or Codex')
+    expect(await p.locator('[data-testid=welcome-team]').innerText()).toBe('Connect to your Trina AX team')
+    // the same weight: Claude Code first, the same class and size, neither one the filled primary
+    const box = async (id: string) => p.locator(`[data-testid=${id}]`).evaluate((b) => {
+      const r = b.getBoundingClientRect()
+      return { cls: b.className, w: Math.round(r.width), h: Math.round(r.height), y: r.top, bg: getComputedStyle(b).backgroundColor }
+    })
+    const local = await box('welcome-local')
+    const team = await box('welcome-team')
+    expect(local.y).toBeLessThan(team.y)
+    expect([local.cls, local.w, local.h, local.bg]).toEqual([team.cls, team.w, team.h, team.bg])
+    expect(await p.locator('button.primary').count()).toBe(0)
     expect(await text(p)).toContain('The Trina AX app is on this computer')
-    await shot(p, '3-app-not-store-team-big')
+    await shot(p, '3-app-not-store-two-equal')
     expect((await h.api('alice').call(API.chromeLinks, {})).links.length).toBe(before)
     expect(extPages('pair.html').length).toBe(0)
-    await p.locator('[data-testid=welcome-big]').click()
+    await p.locator('[data-testid=welcome-team]').click()
     await until(async () => (await text(p)).includes('Team address'), 'the team Connect screen')
     await shot(p, '3b-app-team-connect')
   } finally {
