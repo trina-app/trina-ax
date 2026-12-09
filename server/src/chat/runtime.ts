@@ -1560,7 +1560,7 @@ export class ChatRuntime {
       }
       seen.add(t.chat_id)
       this.queued.push({ turnId: t.id, chatId: t.chat_id, userId: t.user_id, assistantId: t.message_id, userMessageId: t.user_message_id, windowId: t.window_id,
-        clientKind: t.client_kind, engine: t.engine === 'codex' || t.engine === 'api' || t.engine === 'local-claude' ? t.engine : 'claude-code', model: t.model, effort: effortOf(t.effort), locale: this.userLocale(t.user_id), queueSeq: t.queue_seq,
+        clientKind: t.client_kind, engine: t.engine === 'codex' || t.engine === 'api' ? t.engine : 'claude-code', model: t.model, effort: effortOf(t.effort), locale: this.userLocale(t.user_id), queueSeq: t.queue_seq,
         // put back in line by this recovery: no desktop terminal for it (TurnSpec.recovered)
         recovered: true })
     }

@@ -320,7 +320,7 @@ export class ChatStore {
     const pinned = o.viewer ? this.pinnedAt(o.viewer, r.id) : null
     const folder = o.viewer ? this.folderOf(o.viewer, r) : null
     return {
-      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' || r.engine === 'local-claude' ? r.engine : 'claude-code') as EngineId, model: r.model,
+      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' ? r.engine : 'claude-code') as EngineId, model: r.model,
       ...(r.effort === 'quick' || r.effort === 'normal' || r.effort === 'thorough' || r.effort === 'xhigh' || r.effort === 'max' ? { effort: r.effort } : {}),
       createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), deletedAt: r.deleted_at ? iso(r.deleted_at) : null, runState,
       ...(isConfidentialChat(this.db, r.id) ? { confidential: true as const } : {}),
@@ -454,7 +454,7 @@ export class ChatStore {
       id: r.id, chatId: r.chat_id, parentId: r.parent_id, role: r.role, author: r.role === 'user' ? this.userRef(r.author_id) : null,
       content: hideLive ? '' : live?.content ?? r.content, attachments: this.attachmentsOf(r, view?.viewer),
       steps: hideLive ? [] : this.viewSteps(r, live?.steps ?? json<StoredStep[]>(r.steps, []).filter(isStep), view),
-      status: r.status, error: error && view && !runner ? { code: 'internal', message: view.failed } : error, turnId: r.turn_id, engine: (r.engine === 'codex' || r.engine === 'claude-code' || r.engine === 'api' || r.engine === 'local-claude' ? r.engine : null) as EngineId | null,
+      status: r.status, error: error && view && !runner ? { code: 'internal', message: view.failed } : error, turnId: r.turn_id, engine: (r.engine === 'codex' || r.engine === 'claude-code' || r.engine === 'api' ? r.engine : null) as EngineId | null,
       model: r.model, files: files && view ? viewFiles(files, view) : files, usage, createdAt: iso(r.created_at),
       branch: { index: Math.max(0, siblings.indexOf(r.id)), count: Math.max(1, siblings.length), siblingIds: siblings },
       // only when it paused at a limit: every other message keeps its earlier shape
