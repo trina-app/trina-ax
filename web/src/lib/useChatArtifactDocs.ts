@@ -14,6 +14,8 @@ export const artifactDocSteps = (steps: readonly Step[] | undefined) => (steps ?
 
 /** answers that appear together (one render) share one request */
 const SHARE_MS = 100
+/** a chat's list is asked again after this long (reopening the chat, or a card shown again later) */
+const KEEP_MS = 60_000
 const lists = new Map<string, { keys: Set<string>; at: number; items: Promise<ArtifactDocCard[]> }>()
 
 export function useChatArtifactDocs(chatId: string, messageId: string, steps: number): ArtifactDocCard[] {
@@ -21,15 +23,24 @@ export function useChatArtifactDocs(chatId: string, messageId: string, steps: nu
   useEffect(() => {
     if (!steps) { setItems([]); return }
     const key = `${messageId}:${steps}`
+    const at = Date.now()
     let e = lists.get(chatId)
-    if (!e || (!e.keys.has(key) && Date.now() - e.at > SHARE_MS)) {
-      e = { keys: new Set(), at: Date.now(), items: api.call(API.listChatArtifactDocs, { params: { id: chatId } }).then((r) => r.items, () => []) }
+    // a new answer's step, or a list kept too long: ask again (answers of one render share one request)
+    if (!e || at - e.at > KEEP_MS || (!e.keys.has(key) && at - e.at > SHARE_MS)) {
+      const entry = { keys: new Set<string>(), at, items: api.call(API.listChatArtifactDocs, { params: { id: chatId } }).then((r) => r.items) }
+      // a failed request is not kept as an empty list: the next render asks again
+      entry.items.catch(() => { if (lists.get(chatId) === entry) lists.delete(chatId) })
+      e = entry
       lists.set(chatId, e)
+      if (lists.size > 50) lists.delete(lists.keys().next().value!)
     }
     e.keys.add(key)
     let live = true
-    void e.items.then((all) => { if (live) setItems(all.filter((d) => d.messageId === messageId)) })
+    e.items.then((all) => { if (live) setItems(all.filter((d) => d.messageId === messageId)) }, () => {})
     return () => { live = false }
   }, [chatId, messageId, steps])
   return items
 }
+
+/** Tests only: forget every list. */
+export const resetChatArtifactDocs = () => lists.clear()

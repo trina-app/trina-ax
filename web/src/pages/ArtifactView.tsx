@@ -15,7 +15,7 @@
 // the trash says so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, LayoutDashboard, Presentation, RotateCcw, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import type { ArtifactDocKind, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
@@ -29,7 +29,7 @@ import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
 import { Tooltip } from '../components/Tooltip'
-import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useMediaQuery } from '../components/ui'
+import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
 
@@ -49,21 +49,26 @@ export default function ArtifactView() {
   const [historyOpen, setHistoryOpen] = useState<boolean | null>(null)
   const [restoring, setRestoring] = useState<number | null>(null)
 
+  // the artifact the page shows now: a late answer for another id (/a/x, then quickly /a/y) is dropped
+  const current = useRef(id)
+  current.current = id
   const load = useCallback(async () => {
     try {
       const [m, v] = await Promise.all([api.call(API.getArtifactDoc, { params: { id } }), api.call(API.listArtifactDocVersions, { params: { id } })])
+      if (current.current !== id) return null
       setMeta(m)
       setVersions(v.items)
       setMissing(false)
       setFailed(null)
       return m
     } catch (e) {
+      if (current.current !== id) return null
       if (isApiError(e, 'not_found')) setMissing(e.body.params?.reason === 'trashed' ? 'trashed' : 'gone')
       else setFailed(errorText(e, locale, t('error.network')))
       return null
     }
   }, [id, locale, t])
-  useEffect(() => { setMeta(null); setVersions(null); setPicked(null); void load() }, [load])
+  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); void load() }, [load])
 
   const shown = picked ?? meta?.latest ?? null
   const showHistory = historyOpen ?? wide
@@ -162,18 +167,27 @@ export default function ArtifactView() {
           </aside>
         )}
       </div>
-      {!wide && showHistory && (
-        <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid="artifact-history-sheet">
-          <button type="button" aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-black/40" onClick={() => setHistoryOpen(false)} />
-          <section role="dialog" aria-modal="true" aria-label={t('artifactDoc.history')} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid="artifact-history">
-            <div className="sticky top-0 flex items-center justify-between bg-surface px-4 pt-3 pb-2">
-              <h2 className="text-title-sm">{t('artifactDoc.history')}</h2>
-              <IconButton label={t('common.close')} onClick={() => setHistoryOpen(false)}><X size={18} aria-hidden /></IconButton>
-            </div>
-            <div className="px-2 pb-4">{history}</div>
-          </section>
+      {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
+    </div>
+  )
+}
+
+/** The phone's History: a bottom sheet over a scrim. The app's focus trap (ui.tsx useFocusTrap): the focus stays in it,
+ * Escape closes it, and the focus goes back to the History button. */
+function HistorySheet({ onClose, returnTo, children }: { onClose: () => void; returnTo: HTMLElement | null; children: ReactNode }) {
+  const t = useT()
+  const ref = useRef<HTMLElement>(null)
+  useFocusTrap(ref, true, onClose, returnTo)
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid="artifact-history-sheet">
+      <button type="button" tabIndex={-1} aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-black/40" onClick={onClose} />
+      <section ref={ref} role="dialog" aria-modal="true" aria-label={t('artifactDoc.history')} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid="artifact-history">
+        <div className="sticky top-0 flex items-center justify-between bg-surface px-4 pt-3 pb-2">
+          <h2 className="text-title-sm">{t('artifactDoc.history')}</h2>
+          <IconButton label={t('common.close')} onClick={onClose} data-testid="artifact-history-close"><X size={18} aria-hidden /></IconButton>
         </div>
-      )}
+        <div className="px-2 pb-4">{children}</div>
+      </section>
     </div>
   )
 }

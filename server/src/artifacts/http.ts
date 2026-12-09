@@ -126,8 +126,8 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   let r
   try { r = await restoreChecked(ctx, c, id, version) } catch (e) { throw httpOf(e) }
   if (r.kind === 'already') throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
-  // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it
-  // (its file name: they see the picture in that version through the artifact already)
+  // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it by
+  // its file name only (the path is in the version's content, which they may read; the picture's bytes they may not)
   if (r.kind === 'problems') {
     const pic = r.pictures[0]
     throw new HttpError('conflict', undefined, { params: { reason: 'not_restorable', ...(pic ? { picture: pic.split('/').pop()!.slice(0, 120) } : {}), problems: r.problems.length } })

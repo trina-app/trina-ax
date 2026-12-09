@@ -52,6 +52,8 @@ In:
 - UI rhythm from the polish PR: tokens, `shadow-pop`, 150 ms motion, 14 px rows. Strings in all six locales.
 - Mock team server: the routes, and a prompt `/artifact-doc <title>` that makes a three-slide artifact, for the e2e.
 
+- Review of #1312: the request scope is stored at save time (migration 371), so the history rule fails closed.
+
 Out: sharing and the link page's access request (PR 7), the request box and edit session (PR 8), exports (PR 9),
 thumbnails and the Drive grid card (PR 6), realtime `artifactDoc.updated` (PR 8, with edits by others).
 

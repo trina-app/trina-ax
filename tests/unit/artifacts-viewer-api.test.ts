@@ -147,6 +147,39 @@ describe('the history (§6.4, §6.3, §7.3)', () => {
   })
 })
 
+describe('the request scope is decided when a version is saved, and fails closed (review of #1312)', () => {
+  test('each version records its scope from the chat it was asked in', () => {
+    const scopes = (id: string) => versionsOf(A.ctx.db, id).map((v) => v.request_scope)
+    // bob's source chat (creator), dana's own chat (all), dana's confidential chat (asker)
+    expect(scopes(atlas).slice(0, 3)).toEqual(['creator', 'all', 'asker'])
+  })
+
+  test('purging the confidential chat keeps its words hidden', async () => {
+    const v3 = versionsOf(A.ctx.db, atlas)[2]!
+    const chat = (A.ctx.db.query('SELECT chat_id FROM turns WHERE id = ?').get(v3.turn_id) as { chat_id: string }).chat_id
+    A.ctx.db.query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chat)
+    A.ctx.db.query('DELETE FROM turns WHERE chat_id = ?').run(chat)
+    A.ctx.db.query('DELETE FROM chats WHERE id = ?').run(chat)
+    const r = await get(`/api/artifact-docs/${atlas}/versions`, 'bob')
+    expect(r.body.items.find((x: { version: number }) => x.version === 3)).toMatchObject({ askedBy: { id: 'dana' }, request: null })
+    const t = await runArtifactDoc(A.ctx, { action: 'read', id: atlas }, A.toolCtx('bob'))
+    expect(t.text).not.toContain('merger')
+    // still the asker's own
+    expect((await get(`/api/artifact-docs/${atlas}/versions`, 'dana')).body.items.find((x: { version: number }) => x.version === 3).request).toBe('use the merger numbers')
+  })
+
+  test('no turn, or a row with no scope (saved before migration 371): the asker only', async () => {
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'No turn', content: deck('en'), chatId: null, request: 'my private words' })
+    expect(versionsOf(A.ctx.db, doc.id)[0]!.request_scope).toBe('asker')
+    // falcon: bob reads it; a version with a request and no recorded scope stays alice's
+    const f = versionsOf(A.ctx.db, falcon)
+    A.ctx.db.query("UPDATE artifact_doc_versions SET request = 'older words', request_scope = NULL WHERE doc_id = ? AND version = ?").run(falcon, f[1]!.version)
+    const r = await get(`/api/artifact-docs/${falcon}/versions`, 'bob')
+    expect(r.body.items.find((x: { version: number }) => x.version === f[1]!.version).request).toBeNull()
+    expect((await get(`/api/artifact-docs/${falcon}/versions`, 'alice')).body.items.find((x: { version: number }) => x.version === f[1]!.version).request).toBe('older words')
+  })
+})
+
 describe('restore', () => {
   test('an old version comes back as a new version; nothing is deleted', async () => {
     resetArtifactDocRestores()

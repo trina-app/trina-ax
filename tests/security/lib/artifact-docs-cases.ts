@@ -8,6 +8,7 @@ import { createDoc, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
 import { deck, TEST_SLIDES, useTestTemplates } from '../../lib/artifact-test-template'
 import type { Spec } from './cases'
+import { uuidv7 } from '@mycel/shared/api'
 import { C, type World } from './world'
 
 let made: Promise<string> | null = null
@@ -26,6 +27,22 @@ function aliceDoc(w: World): Promise<string> {
   return made
 }
 
+let teamMade: Promise<string> | null = null
+/** an artifact alice saved from Team plan's shared chat (alice and erin see the chat) into her own folder, which only she
+ * reads: its title carries her canary. The chat's card list must leave it out for erin. */
+function aliceTeamDoc(w: World): Promise<string> {
+  teamMade ??= (async () => {
+    useTestTemplates()
+    const ctx = w.inst.ctx
+    const turnId = uuidv7()
+    ctx.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, message_id) VALUES (?, ?, 'alice', 'claude-code', 'done', ?)").run(turnId, w.ids.teamChat, uuidv7())
+    const c = { user: ctx.files.principal('alice'), turnId, files: new TurnFiles() }
+    const { doc } = await createDoc(ctx, c, { template: TEST_SLIDES, title: `team ${C.aliceArtifact}`, content: deck('en'), chatId: w.ids.teamChat, place: 'users/alice/Artifacts' })
+    return doc.id
+  })()
+  return teamMade
+}
+
 /** everyone but alice: the 404 of a missing artifact (anon 401, a forced password change 403), never her canary */
 const onlyAlice = (r: { status: number; text: string }, _w: World, who: string) => {
   if (who === 'memberIn') { if (r.status !== 200) throw new Error(`alice got ${r.status} for her own artifact`); return }
@@ -40,5 +57,14 @@ export const ARTIFACT_DOC_SPECS: Record<string, Spec> = {
   getArtifactDocPages: { build: async (c, w) => c.get(`/api/artifact-docs/${await aliceDoc(w)}/pages?version=1`), scope: 'users-alice', check: onlyAlice },
   // a restore writes her file: alice only (each of her runs adds a version); everyone else learns nothing
   restoreArtifactDoc: { build: async (c, w) => { resetArtifactDocRestores(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/restore`, { version: 1 }) }, scope: 'users-alice', check: onlyAlice },
-  listChatArtifactDocs: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/artifact-docs`), scope: 'own-alice-chat' },
+  // the cards of a chat two people see (Team plan's shared chat: alice and erin): alice gets her card; erin sees the
+  // chat but cannot read the file, so its card is left out and nothing of it reaches her; everyone else: the chat's 404
+  listChatArtifactDocs: { build: async (c, w) => { await aliceTeamDoc(w); return c.get(`/api/chats/${w.ids.teamChat}/artifact-docs`) }, scope: 'team-chat',
+    check: async (r, w, who) => {
+      const id = await aliceTeamDoc(w)
+      if (who === 'memberIn') { if (r.status !== 200 || !r.text.includes(id)) throw new Error(`alice did not get her card (${r.status})`); return }
+      if (who === 'other') { if (r.status !== 200) throw new Error(`erin could not list the chat's cards: ${r.status}`) }
+      else if (r.status < 400) throw new Error(`${who} listed the shared chat's cards`)
+      if (r.text.includes(C.aliceArtifact) || r.text.includes(id)) throw new Error(`${who} learned of alice's artifact through the chat's cards`)
+    } },
 }

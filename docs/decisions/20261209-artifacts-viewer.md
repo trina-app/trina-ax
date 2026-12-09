@@ -47,10 +47,13 @@
       the picture and says to ask the AI to change the newest version instead.
     - The limit is 30 a minute per person, as for chat artifacts. Restore is one press with Undo.
   - **History rule** (`store.ts requestVisible`; §6.4, §6.3, §7.3): everyone who can open the artifact sees who asked
-    and when. The request words are shown:
+    and when. Who may read the words is decided **when the version is saved**, from the chat of the turn that asked
+    (`requestScopeAt`), and stored as `artifact_doc_versions.request_scope` (migration 371: `asker`, `creator`, `all`).
+    It is never looked up again at read time, so it fails closed: a purged confidential chat, a missing turn, or a row
+    with no scope (saved before 371) shows the words to the asker only (review of #1312). The request words are shown:
     - to the person who asked, always;
     - for a request made in the source chat, to its creator only;
-    - for a request made in a confidential chat, to its asker only;
+    - for a request made in a confidential chat, or with no chat to tell, to its asker only;
     - for any other request (another person's edit, or a restore from the viewer), to everyone who can open it.
 
     The tool's `read` uses the same rule, so an editor's AI never reads the creator's chat requests either.
@@ -75,4 +78,5 @@
   rule and Fetch Metadata. tests/security has the five routes in the matrix. Web unit: `test/unit/artifact-docs.test.ts`.
   Web e2e: `test/e2e/artifact-viewer.spec.ts` makes a deck on the mock, opens it from the card, pages through it,
   switches versions and restores, in dark mode and on a phone.
-- **Version impact:** minor. A new page and five routes. Nobody sees them until templates exist (PR 4).
+- **Migration 371** (component C, the next free number after #1310's 370; #681 holds 367): one additive column.
+- **Version impact:** minor. A new page, five routes and one additive column. Nobody sees them until templates exist (PR 4).

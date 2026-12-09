@@ -111,6 +111,11 @@ test('the viewer in dark mode and on a phone', async ({ page }) => {
   await page.getByTestId('artifact-history-toggle').click()
   await expect(page.getByTestId('artifact-history-sheet')).toBeVisible()
   await shot(page, 'phone-390-history')
+  // a dialog: the focus is inside it, Escape closes it, and the focus goes back to the History button
+  await expect(page.getByTestId('artifact-history-sheet').locator(':focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('artifact-history-sheet')).toHaveCount(0)
+  await expect(page.getByTestId('artifact-history-toggle')).toBeFocused()
 })
 
 test('an unknown id gets the plain "not found" card', async ({ page }) => {
