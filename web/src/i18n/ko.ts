@@ -3796,7 +3796,6 @@ export const ko = {
   'system.jobFailed': '작업이 실패했어요.',
 
   // team skills (docs/DECISIONS.md "팀 스킬 관리")
-  'sidebar.skills': '팀 스킬',
   'skills.title': '팀 스킬',
   'skills.issues.title': '아래 스킬 파일은 동작하지 않아요. AI가 스킬로도, 팀 규칙으로도 쓰지 않아요.',
   'skills.issues.header': '--- 사이의 머리말이 깨졌어요. 각 줄을 "이름: 값"으로 쓰고 따옴표를 닫아 주세요.',

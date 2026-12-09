@@ -3754,7 +3754,6 @@ export const ja: Record<MessageKey, string> = {
   'system.exportDone': "{path}に保存しました。",
   'system.working': "処理中…",
   'system.jobFailed': "処理に失敗しました。",
-  'sidebar.skills': "チームスキル",
   'skills.title': "チームスキル",
   'skills.issues.title': "これらのスキルファイルは機能しません。AIはスキルやチームルールとして使用しません。",
   'skills.issues.header': "---で囲まれたヘッダーが正しくありません。各行を\"key: value\"形式にし、引用符をすべて閉じてください。",

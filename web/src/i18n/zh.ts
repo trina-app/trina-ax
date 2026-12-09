@@ -3749,7 +3749,6 @@ export const zh: Record<MessageKey, string> = {
   "system.exportDone": "已保存到{path}。",
   "system.working": "处理中…",
   "system.jobFailed": "任务失败。",
-  "sidebar.skills": "团队技能",
   "skills.title": "团队技能",
   "skills.issues.title": "这些技能文件无法使用。AI不会把它们当作技能或团队规则。",
   "skills.issues.header": "---之间的头部格式有误。每行写成\"key: value\"，并闭合所有引号。",

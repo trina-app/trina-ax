@@ -3795,7 +3795,6 @@ export const id: Record<MessageKey, string> = {
   'system.jobFailed': 'Pekerjaan gagal.',
 
   // team skills
-  'sidebar.skills': 'Skill tim',
   'skills.title': 'Skill tim',
   'skills.issues.title': 'Berkas skill ini tidak berfungsi. AI tidak memakainya sebagai skill atau aturan tim.',
   'skills.issues.header': 'Header di antara baris --- rusak. Tulis setiap baris sebagai "kunci: nilai" dan tutup setiap tanda kutip.',

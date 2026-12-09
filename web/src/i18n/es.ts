@@ -3754,7 +3754,6 @@ export const es: Record<MessageKey, string> = {
   'system.exportDone': "Se guardó en {path}.",
   'system.working': "Procesando…",
   'system.jobFailed': "La tarea falló.",
-  'sidebar.skills': "Habilidades del equipo",
   'skills.title': "Habilidades del equipo",
   'skills.issues.title': "Estos archivos de habilidades no funcionan. La IA no los usa como habilidades ni como reglas del equipo.",
   'skills.issues.header': "El encabezado entre las líneas --- es incorrecto. Escriba cada línea como \"key: value\" y cierre todas las comillas.",

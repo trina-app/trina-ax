@@ -3797,7 +3797,6 @@ export const en: Record<MessageKey, string> = {
   'system.jobFailed': 'The job failed.',
 
   // team skills
-  'sidebar.skills': 'Team skills',
   'skills.title': 'Team skills',
   'skills.issues.title': 'These skill files do not work. The AI does not use them as skills or as team rules.',
   'skills.issues.header': 'The header between the --- lines is broken. Write each line as "key: value" and close every quote.',
