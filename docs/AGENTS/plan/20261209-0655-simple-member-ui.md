@@ -290,23 +290,24 @@ access read. Its project is the source chat's project (answer) or the file's pro
   viewer)`** in `shared-answers.ts`, which builds one node from the reply's `reads` and runs `lateHides` on it. Both
   `listThread` (answers) and the new `listFileThread` (files) call it per viewer; a file thread has no chat at all, so
   it is the only check its replies get.
-- (e) **Streaming.** The thread shows the reply only when the turn ends. While it runs, everyone sees one
-  line that says what is being made, e.g. "빨간 배경 버전을 만드는 중이에요 · 서연님 부탁", taken from the turn's lead
-  line (`leadScript`, made from the asker's own request at turn start, `turn.ts:1275`; that request is already in the
-  thread, so nothing new leaks); when there is no lead, the generic "트리나가 답을 만드는 중이에요 · 서연님 부탁" (the
-  asker's name); while a card waits, the asker sees the card and the others
+- (e) **Streaming.** The thread shows the reply only when the turn ends. While it runs, everyone sees the one
+  generic line "트리나가 답을 만드는 중이에요 · 서연님 부탁" (the asker's name). No task-specific line: the turn has
+  nothing that describes the task without reading it (`leadScript`, `narration.ts:497-502`, returns only a script
+  code); while a card waits, the asker sees the card and the others
   "서연님이 확인 중이에요". No tool result and no
   partial text reaches the thread before the card is answered.
 - (f) **One at a time.** One thread turn per thread at a time. A second @트리나 is saved as a reply and its turn
   **queued** (first in, first out, at most 3 waiting; a 4th is refused with "트리나가 아직 답하는 중이에요"); a queued
   turn re-reads the thread when it starts. Queued turns are rows of a table `thread_turn_queue (id, root_kind, root_id,
-  reply_id, user_id, created_at)` in the same migration, so they **survive a restart**: at start the server runs the
+  chat_reply_id, file_reply_id, user_id, created_at)` in the same migration: `chat_reply_id` references
+  `chat_thread_replies(id)` and `file_reply_id` references `file_thread_replies(id)`, both nullable, each
+  `ON DELETE CASCADE`, with `CHECK ((chat_reply_id IS NULL) <> (file_reply_id IS NULL))` (exactly one set). Being rows, they **survive a restart**: at start the server runs the
   oldest row of each thread; a turn that was running when the server stopped ends as interrupted, and its asker gets
   Retry. When a row's turn is due, its asker is checked again (`threadAccess` / `fileThreadAccess`, an active
   account): an asker who left the team, or to whom the item is now hidden, has the row dropped without a turn, an audit
   row `chat.thread_turn_dropped`, and the others see "요청이 취소됐어요" in place of the waiting line; the next row runs.
   The same happens (drop, audit row with the reason, the one line) when a queued row's reply is deleted (its row goes
-  with it: `reply_id` cascades) or the thread is resolved before the row runs. The limit of 3 is enforced per thread in
+  with it through the cascade of its `chat_reply_id` or `file_reply_id`) or the thread is resolved before the row runs. The limit of 3 is enforced per thread in
   the insert's own transaction: `INSERT … SELECT … WHERE (SELECT count(*) FROM thread_turn_queue WHERE root_kind = ? AND
   root_id = ?) < 3` inside an immediate write, so two @트리나 at the same moment cannot make it 4.
 

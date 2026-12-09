@@ -37,8 +37,7 @@
   `shared_answer_reads` and is judged as an answer: people who see the thread later see it, except a reply built on a
   connected service's result (`k`), hidden from anyone not in `c` who may not read every place `s` now (`lateHides`),
   through a new caller for thread replies, `threadReplyWithheld`, since the answer check is keyed on a chat's messages; (e) the reply shows in the thread only
-  when the turn ends; while it runs everyone sees a line that says what is being made ("빨간 배경 버전을 만드는 중이에요 ·
-  서연님 부탁", from the asker's request), else "트리나가 답을 만드는 중이에요 · 서연님 부탁", while a card waits only the
+  when the turn ends; while it runs everyone sees "트리나가 답을 만드는 중이에요 · 서연님 부탁", while a card waits only the
   asker sees it and the others see "서연님이 확인 중이에요"; (f) one thread turn per thread at a time, later ones queued in a
   table (at most 3 waiting, counted in the insert's transaction), kept across a restart; a queued row is dropped, with
   an audit row and one line, when its asker left or can no longer see the item, its reply is deleted, or the thread is
