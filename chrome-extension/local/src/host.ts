@@ -514,4 +514,6 @@ export function runHost(d: HostDeps): void {
   d.stdin.on('end', end)
   d.stdin.on('close', end)
   d.stdin.on('error', end)
+  // the browser's end of the other pipe gone (a write failed): the port is gone too
+  d.stdout.on('error', end)
 }

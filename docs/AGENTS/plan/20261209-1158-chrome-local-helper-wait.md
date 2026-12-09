@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 11:58
 - Branch: `fix/chrome-local-helper-wait`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/local/src (mcp.ts, host.ts). Why: the local helper and MCP server live there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (chrome-v): a bug fix in the local helper and MCP server, no new feature or protocol change
 
@@ -30,7 +30,7 @@ Out: the extension side (why a second helper starts at all) unless the cause is 
 1. Plan (this file).
 2. pick() rewrite with an unnamed-since map and a given-up set.
 3. host.ts give-up: unlist; exit guaranteed in end().
-4. Exit on stdin end/close/error and stdout error; a watchdog if Windows does not deliver EOF.
+4. Exit on stdin end/close/error and stdout error; a watchdog only if Windows does not deliver EOF.
 5. Unit tests; chrome-local unit tests; Mac standalone e2e; Windows check of the stdin-EOF exit if reachable.
 6. `bun run chrome:bump patch`, `changes/chrome-local-helper-wait.md`.
 
@@ -50,4 +50,15 @@ give-up and exit on stdin end; tests/e2e/chrome-standalone-upload.test.ts on the
 
 ## Result
 
-(at the end)
+- `pick()` takes a named helper at once (the one asked for, this session's last, the only one); it waits (up to
+  `NAME_WAIT_MS`, 10 s) only when no helper answers the call and one is still being named, or when there is no helper
+  at all. A helper unnamed past 10 s is given up for the session; a later call never waits for it.
+- A helper whose mark lookup ends without a profile removes its run-folder entry and stops taking AI app sessions; its
+  native port stays for the extension's own frames. `end()` always exits; a stdout write error ends it too.
+- Windows stdin EOF, checked on the QA laptop with the installed helper 0.13.4 (same EOF code) launched the way Chrome
+  launches it (named pipe servers, `cmd.exe /d /s /c ... < pipe > pipe`): the helper exited 0.5 s after the pipes were
+  closed, and after they were disconnected with the handles kept; its entry was removed. So Bun on Windows does deliver
+  EOF; a helper alive minutes after Chrome closed had its pipe still open on the browser side (a browser process that
+  had not finished). No watchdog added; such a helper is now off the run folder and no call waits for it.
+- Mac standalone e2e (tests/e2e/chrome-standalone-upload.test.ts) passes; field upload 639 ms.
+- Extension 0.16.2 (dev had moved to 0.16.1 meanwhile).
