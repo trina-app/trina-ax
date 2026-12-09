@@ -169,6 +169,8 @@ export interface MycelUi {
     /** the card's content height (its place over the page follows it) */
     size(height: number): void
     panelClose(): void
+    /** the floating folder panel's content height (its view follows it) */
+    panelSize(height: number): void
     openChat(chatId: string): void
     /** the folder panel: Stop a program the AI left running; answer the first link's question; unlink the folder */
     stop(id: string): void

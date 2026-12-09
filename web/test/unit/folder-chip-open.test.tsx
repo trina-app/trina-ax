@@ -1,4 +1,4 @@
-// The chat's folder chip and the desktop app's folder panel docked on the right (docs/decisions/20261208-folder-side-panel.md):
+// The chat's folder chip and the desktop app's folder panel (docs/decisions/20261209-folder-panel-floating.md):
 // a press asks the app to open or close it; the chip shows it is open (aria-expanded, pressed) from the chip's `open`.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'

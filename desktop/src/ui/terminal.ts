@@ -357,8 +357,8 @@ function section(title: string, testid: string, ...rows: (Node | null)[]): HTMLE
 /** "Open in Finder", "Open in File Explorer", "Open in Files" */
 const openKey = (): UiKey => /Mac/i.test(navigator.platform) ? 'panel.openFinder' : /Win/i.test(navigator.platform) ? 'panel.openExplorer' : 'panel.openFiles'
 
-/** The folder panel (docs/decisions/20261208-folder-side-panel.md): a card docked on the right of the team page, or a
- * sheet over a scrim in a narrow window. This computer (its folder, Change, Unlink, Open in Finder, the folder sync and
+/** The folder panel (docs/decisions/20261209-folder-panel-floating.md): a card floating at the top right of the chat,
+ * as tall as its content. This computer (its folder, Change, Unlink, Open in Finder, the folder sync and
  * the first link's question as a compact notice), Git, Claude Code sessions, Running. */
 function panel(p: FolderPanelView): HTMLElement {
   buttons.length = 0
@@ -541,8 +541,16 @@ function githubBlock(p: FolderPanelView): HTMLElement {
 
 /** the card's height to the main process (its place over the page follows its content) */
 function reportSize() {
-  // the panel's own view is as tall as the window: nothing to ask for
-  if (SIDE) return
+  // the floating panel's view is as tall as its card (its whole content: a card capped by the window still asks for all)
+  if (SIDE) {
+    requestAnimationFrame(() => {
+      const card = root.querySelector<HTMLElement>('[data-testid="term-panel"]')
+      if (!card) return
+      ui.term.panelSize(Math.ceil(card.scrollHeight + card.offsetHeight - card.clientHeight))
+      watchSize(card)
+    })
+    return
+  }
   requestAnimationFrame(() => {
     // the card's whole height (its scroll height: a panel capped by the window still asks for all of it) and the room
     // around it for its shadow
@@ -594,17 +602,20 @@ function render() {
   reportSize()
 }
 
-/** the folder panel's view: the panel, or nothing; in a narrow window a scrim under the sheet closes it */
+/** the folder panel's view: the floating card, or nothing. Its view is as tall as the card (reportSize). */
 function renderSide() {
   const p = state?.panel
   if (!p) { root.replaceChildren(); return }
   // a panel drawn again for a change keeps where it was scrolled to (a short window: Stop is further down)
-  const was = root.querySelector<HTMLElement>('[data-testid="term-panel"]')?.scrollTop ?? 0
+  const before = root.querySelector<HTMLElement>('[data-testid="term-panel"]')
+  const was = before?.scrollTop ?? 0
   const next = panel(p)
-  const scrim = h('div', { class: 'fp-scrim', 'data-testid': 'term-panel-scrim', 'aria-hidden': 'true', onclick: () => ui.term.panelClose() })
-  root.replaceChildren(scrim, next)
+  // opened now (not drawn again for a change): T3 Code's popup comes in from 98 % and transparent
+  if (!before) next.classList.add('fp-enter')
+  root.replaceChildren(next)
   if (was) next.scrollTop = was
   if (panelLocked) panelButtons(false)
+  reportSize()
 }
 
 // Escape: Don't run on the card (the main process takes it as a no once the question has been on the screen a moment;
