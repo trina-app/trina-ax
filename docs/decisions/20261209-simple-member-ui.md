@@ -8,8 +8,8 @@
 - Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). #1291 (Local Claude Code removed) merged 2026-12-09.
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
-  Team chat rooms are hidden. Team talk about work moves to comments on AI answers, with @트리나 in the
-  thread ([20261209-simple-member-ui-comments](20261209-simple-member-ui-comments.md)).
+  General team chat rooms are hidden. Team talk about a project is that project's room, shown as 팀 톡 beside the
+  project chat ([20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
   avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
   rooms are shown. Activity becomes a **bell** in the top bar with every notice it has today, filters 전체 · 나를 부른 것
@@ -30,12 +30,13 @@
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
   and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page (its
   address opens My files), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
-- **Rule, rooms:** hidden in the UI only. The server keeps rooms, because a project is a room
+- **Rule, rooms:** `teamChat` hides **general rooms** (group, channel and DM rooms that are not a project's room) in the
+  UI only; a **project's room is never hidden**: it is 팀 톡, visible with `teamChat` either way. The server keeps rooms, because a project is a room
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
   allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
-  the Everyone room, the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and
-  names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
+  the Everyone room, the AI's `rooms` lists only project rooms and `post_to_room` refuses a general room (it may still read a room the
+  person is in and names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
   phone back-parent is More. A guest always sees their own place.
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
