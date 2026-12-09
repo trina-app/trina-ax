@@ -683,6 +683,8 @@ export class FileShares {
     if (!art && (add.some((s) => s.edit) || levels.length)) throw new HttpError('validation', msg('editArtifactOnly', L), { params: { reason: 'edit_artifact_only' } })
     // changing a level needs the same right as adding someone
     if (levels.length && !right.may) throw new HttpError('forbidden', msg(right.off ? 'off' : 'notOwner', L), { params: { reason: right.off ? 'file_shares_off' : 'file_share_not_owner' } })
+    // an edit grant writes as the file's person or its share's owner: a team file with no owner known takes none
+    if (art && !right.owner && (add.some((x) => x.edit) || levels.some((l) => l.edit))) throw new HttpError('validation', msg('editNoOwner', L), { params: { reason: 'edit_no_owner' } })
     if (art?.confidential && add.length) throw new HttpError('conflict', msg('artifactConfidential', L), { params: { reason: 'artifact_confidential' } })
     // adding needs the right to share (the team switch on, for a member); taking people off and stopping are always the
     // owner's, also with the switch off or without edit access (a call that adds nobody is a removal)
@@ -731,8 +733,10 @@ export class FileShares {
       const everyone = fresh.some((s) => s.subjectType === 'group' && s.subjectId === ALL)
       // an artifact's file: artifact.share / artifact.unshare, with how many of the grants given (or raised) carry edit
       const kind = art ? 'artifact' : 'file'
-      const wider = fresh.length > 0 || relevel.some((l) => l.edit)
-      const edit = art ? { edit: fresh.filter((s) => s.edit).length + relevel.filter((l) => l.edit).length, ...(relevel.length ? { levels: relevel.length } : {}), artifact: art.id } : {}
+      // a level change (up or down) is a share; only taking people off is an unshare
+      const wider = fresh.length > 0 || relevel.length > 0
+      const down = !fresh.length && relevel.length > 0 && relevel.every((l) => !l.edit)
+      const edit = art ? { edit: fresh.filter((s) => s.edit).length + relevel.filter((l) => l.edit).length, ...(relevel.length ? { levels: relevel.length } : {}), ...(down ? { level: 'view' } : {}), artifact: art.id } : {}
       audit(this.db, { actor: userId, action: wider ? `${kind}.share` : `${kind}.unshare`, target: this.auditTarget(share), detail: { ...this.auditPath(share), people: fresh.filter((s) => s.subjectType === 'user').length, groups: fresh.filter((s) => s.subjectType === 'group' && s.subjectId !== ALL).length, ...(everyone ? { everyone: true } : {}), removed: gone.length, via, ...(gone.length ? { reason: 'removed' } : {}), ...edit } })
     }
     const named = new Set(fresh.filter((s) => s.subjectType === 'user').map((s) => s.subjectId))
@@ -950,6 +954,18 @@ export class FileShares {
     if (by === 'rules') return { kind: 'open', share: s, abs: r.abs, st: r.st!, name, size: r.st!.size, by: s.owner_id === me.id ? 'owner' : 'rules' }
     if (by === 'grant') return { kind: 'open', share: s, abs: r.abs, st: r.st!, name, size: r.st!.size, by: 'grant' }
     return { kind: 'no_access', share: s }
+  }
+  /** An edit grant (migration 372) reaching `userId` on a live file share that still counts: the same file, its owner
+   * still editing it, never a guest (artifacts/store.ts grantOf). Whether they read the file is asked separately. */
+  editGrantFor(userId: string, shareId: string): boolean {
+    const s = this.row(shareId)
+    if (!s || s.state !== 'live' || s.kind !== 'file') return false
+    const me = this.principal(userId)
+    if (!me || me.role === 'guest') return false
+    const rules = this.rules()
+    const r = this.resolve(s.path, rules)
+    if (!r || !this.same(s, r.st!, r.abs) || !this.ownerStillEdits(s, rules, r.segs)) return false
+    return !!this.db.query(`SELECT 1 FROM file_share_grants g WHERE g.share_id = ? AND g.edit = 1 AND ${REACHES('g')} LIMIT 1`).get(s.id, userId, userId, userId)
   }
   /** Does the share open for `me` (the row live, its file resolved), and how: by the folder rules, by a grant that
    * reaches them (`reach`, asked only when the rules do not open it) while the owner can still edit the file, or not.

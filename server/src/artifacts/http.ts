@@ -26,6 +26,7 @@ import { pageHtml } from './engine/html'
 import type { SlidesContent } from './model'
 import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
+import { maskPictures } from './validate'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
 
@@ -77,7 +78,7 @@ export function artifactDocMeta(ctx: AppContext, userId: string, id: string, loc
     latest: o.latest,
     // a grant never shows where the file is (files/shares.ts: the id routes serve no path or folder)
     path: o.via === 'rules' ? o.doc.path : null,
-    canEdit: o.via === 'rules' ? canWrite(ctx, c, o.doc.path) : !!o.writer,
+    canEdit: !!o.writer || (o.via === 'rules' && canWrite(ctx, c, o.doc.path)),
     via: o.via,
     // the Share dialog works on the file's path: for someone the folder rules let read it (it then says what they may do)
     canShare: o.via === 'rules' && c.user.role !== 'guest',
@@ -115,12 +116,20 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
   const { o } = open(ctx, userId, id, version)
   const t = artifactTemplate(o.doc.template_id)
   // the template drew this version's content when it was saved; laying it out again gives the same pages (pure)
+  // through a grant: a picture the reader cannot open themselves is drawn from a placeholder, so no path of the owner's
+  // folders reaches the page (the frame fails closed either way; review of #1323)
+  const content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
   if (t?.engine && o.file.kind === 'slides') {
-    const out = t.engine.layout(o.file.content as SlidesContent)
+    const out = t.engine.layout(content as SlidesContent)
     return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
   }
-  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(o.file.content, { lang, title: o.file.title }) }] }
+  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title }) }] }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
+}
+
+/** a team path the person can read by the folder rules (a picture of a shared artifact) */
+function readable(ctx: AppContext, userId: string, rel: string): boolean {
+  try { const r = authorize(ctx.files.fx, ctx.files.rules(), ctx.files.principal(userId), rel, 'read'); return !!r.exists && r.st!.isFile() } catch { return false }
 }
 
 const restores = new Map<string, number[]>()
@@ -128,7 +137,7 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   const { c, o } = open(ctx, userId, id, version)
   // a reader learns no more than they see already: write is the folder rules' (store.ts saveVersion writes as them), or
   // an edit grant on the file's share (written as the file's keeper)
-  if (o.via === 'rules' ? !canWrite(ctx, c, o.doc.path) : !o.writer) throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
+  if (!o.writer && (o.via === 'grant' || !canWrite(ctx, c, o.doc.path))) throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
   if (version === o.latest) throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
   // (after the checks above: someone who may not restore gets 404 or 403 first, never a 429)
   const at = Date.now()
@@ -149,7 +158,7 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   return { version: r.version, restoredFrom: version }
 }
 /** Tests only: forget the restore and copy counts. */
-export const resetArtifactDocRestores = () => { restores.clear(); copies.clear() }
+export const resetArtifactDocRestores = () => { restores.clear(); copies.clear(); quietAsks.clear() }
 
 /** copies a person may make in a minute */
 export const ARTIFACT_DOC_COPIES_PER_MINUTE = 20
@@ -183,31 +192,40 @@ export async function copyArtifactDocByPerson(ctx: AppContext, userId: string, i
  * request goes to the file's owner (or the team's owner and admins): their Activity notice names the file, which they can
  * open; the requester's side names only the link. The owner's Share gives view; they raise it to edit in the dialog.
  */
+/** Request access calls that wrote no request row (an unknown, trashed, confidential, already-open or already-asked
+ * artifact), per asker: they cost the hourly budget like a real request, so the budget tells nothing either */
+const quietAsks = new Map<string, number[]>()
 export function requestArtifactDocAccess(ctx: AppContext, userId: string, id: string, locale: Locale): { status: 'sent'; askedAt: string } {
-  const sent = { status: 'sent' as const, askedAt: new Date().toISOString() }
   let p
   try { p = ctx.files.principal(userId) } catch { throw new HttpError('not_found') }
   if (!p || p.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
-  const shares = fileSharesOf(ctx)
-  // the asker's hourly budget first, for every id alike (files/shares.ts request counts it the same way)
-  const hourAgo = new Date(Date.now() - 3600_000).toISOString()
-  const hour = (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ? AND asked_by IS NULL AND created_at > ?').get(userId, hourAgo) as { n: number }).n
+  const at = Date.now()
+  // one answer for every id: always now, never the time of an earlier request (review of #1323)
+  const sent = { status: 'sent' as const, askedAt: new Date(at).toISOString() }
+  // the asker's hourly budget, for every id alike: the request rows they wrote (files/shares.ts request counts them the
+  // same way) plus this route's calls that wrote none. Each call costs one, whatever the artifact
+  const hourAgo = new Date(at - 3600_000).toISOString()
+  const quiet = (quietAsks.get(userId) ?? []).filter((x) => at - x < 3600_000)
+  const hour = quiet.length + (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ? AND asked_by IS NULL AND created_at > ?').get(userId, hourAgo) as { n: number }).n
     + (ctx.db.query('SELECT COUNT(*) n FROM access_requests WHERE requester_id = ? AND created_at > ?').get(userId, hourAgo) as { n: number }).n
   if (hour >= FILE_REQUESTS_PER_HOUR) throw new HttpError('rate_limited', undefined, { retryAfter: 3600 })
-  const d = docRow(ctx.db, id)
-  if (!d || d.state !== 'live' || d.confidential) return sent
-  // someone who opens it already has nothing to ask
-  try { openDoc(ctx, ctxOf(ctx, userId), id, undefined, { grants: true }); return sent } catch {}
-  const shareId = shares.ensureFor(d.path, d.created_by)
-  if (!shareId) return sent
+  const before = (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ?').get(userId) as { n: number }).n
   try {
-    const r = shares.request(userId, shareId, undefined, locale)
-    return { status: 'sent', askedAt: r.askedAt }
-  } catch (e) {
-    // the asker's own budget is theirs to know (429); anything else about the file is not
-    if (e instanceof HttpError && e.code === 'rate_limited') throw e
-    return sent
+    const d = docRow(ctx.db, id)
+    if (d && d.state === 'live' && !d.confidential) {
+      let opens = false
+      try { openDoc(ctx, ctxOf(ctx, userId), id, undefined, { grants: true }); opens = true } catch {}
+      const shareId = opens ? null : fileSharesOf(ctx).ensureFor(d.path, d.created_by)
+      // every refusal (already asked, nobody to ask, the owner's daily limit) is answered as sent: the asker learns
+      // nothing about the artifact from it
+      if (shareId) { try { fileSharesOf(ctx).request(userId, shareId, undefined, locale) } catch {} }
+    }
+  } finally {
+    const wrote = (ctx.db.query('SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = ?').get(userId) as { n: number }).n > before
+    if (!wrote) { quiet.push(at); quietAsks.set(userId, quiet) } else if (quiet.length) quietAsks.set(userId, quiet)
+    if (quietAsks.size > 10_000) for (const [k, ts] of quietAsks) if (!ts.some((x) => at - x < 3600_000)) quietAsks.delete(k)
   }
+  return sent
 }
 
 /** The artifacts a chat's turns saved, one card per artifact and answer (the newest version that answer saved). The

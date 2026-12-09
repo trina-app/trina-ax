@@ -11,6 +11,7 @@ import path from 'node:path'
 import { createDoc, docRow, saveVersion, versionsOf } from '../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
+import { HIDDEN_PICTURE, maskPictures } from '../../server/src/artifacts/validate'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
 
@@ -232,5 +233,101 @@ describe('사본 만들기', () => {
     expect(r.status).toBe(200)
     expect((await get(`/api/artifact-docs/${r.body.id}/pages`, 'alice')).body.pages[0].html).not.toContain('표지 수정')
     expect((await A.json(`/api/artifact-docs/${mine}/copy`, { as: 'dana', ...jsonBody({}) })).status).toBe(404)
+  })
+})
+
+describe('review of #1323', () => {
+  const ask = (id: string, as: Person) => A.json(`/api/artifact-docs/${id}/request`, { as, ...jsonBody({}) })
+
+  test('H1: Request access answers a real and a made-up id the same, twice, and costs the same budget', async () => {
+    resetArtifactDocRestores()
+    const d = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'Oracle check', content: deck('en'), chatId: null })
+    const real1 = await ask(d.doc.id, 'dana'), real2 = await ask(d.doc.id, 'dana')
+    const fake1 = await ask('ZZZZZZZZZZZZZZZZZZZZZZ', 'erin'), fake2 = await ask('ZZZZZZZZZZZZZZZZZZZZZZ', 'erin')
+    for (const r of [real1, real2, fake1, fake2]) {
+      expect(r.status).toBe(200)
+      expect(Object.keys(r.body).sort()).toEqual(['askedAt', 'status'])
+      expect(r.body.status).toBe('sent')
+    }
+    // never the first request's time: each answer is its own moment
+    expect(Date.parse(real2.body.askedAt)).toBeGreaterThanOrEqual(Date.parse(real1.body.askedAt))
+    expect(Date.parse(real2.body.askedAt)).toBeGreaterThanOrEqual(Date.parse(fake1.body.askedAt) - 5_000)
+    // the hourly budget: 2 used by each; 18 more pass, the 21st is 429 for both
+    for (let i = 0; i < 18; i++) {
+      expect((await ask(d.doc.id, 'dana')).status).toBe(200)
+      expect((await ask('ZZZZZZZZZZZZZZZZZZZZZZ', 'erin')).status).toBe(200)
+    }
+    const realOver = await ask(d.doc.id, 'dana'), fakeOver = await ask('ZZZZZZZZZZZZZZZZZZZZZZ', 'erin')
+    expect(realOver.status).toBe(429)
+    expect(fakeOver.status).toBe(429)
+    expect(realOver.body.error.code).toBe(fakeOver.body.error.code)
+    resetArtifactDocRestores()
+    A.ctx.db.query("DELETE FROM file_access_requests WHERE requester_id IN ('dana', 'erin')").run()
+  })
+
+  test('M1: a folder-rule reader with an edit grant restores (a team artifact in a folder they only read)', async () => {
+    resetArtifactDocRestores()
+    // projects/falcon: alice writes, bob (finance) reads
+    const c = { ...A.toolCtx('alice'), confirmWidening: async () => null }
+    const d = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Falcon deck', content: deck('en'), chatId: null, place: 'projects/falcon' })
+    const v2 = deck('en'); v2.slides[0]!.slots.title = 'Falcon v2'
+    saveVersion(A.ctx, A.toolCtx('alice'), d.doc.id, { base: 1, content: v2 })
+    expect((await meta(d.doc.id, 'bob')).body).toMatchObject({ via: 'rules', canEdit: false })
+    expect((await restore(d.doc.id, 'bob', 1)).status).toBe(403)
+    expect((await share('alice', d.doc.path, { add: [user('bob', true)] })).status).toBe(200)
+    expect((await meta(d.doc.id, 'bob')).body).toMatchObject({ via: 'rules', canEdit: true })
+    const r = await restore(d.doc.id, 'bob', 1)
+    expect(r.status).toBe(200)
+    expect(versionsOf(A.ctx.db, d.doc.id).at(-1)).toMatchObject({ asked_by: 'bob', restored_from: 1 })
+    // the file was written as its share's owner (alice), never as the server
+    const ev = A.ctx.db.query("SELECT user_id FROM file_events WHERE path = ? AND action = 'update' ORDER BY id DESC LIMIT 1").get(d.doc.path) as { user_id: string }
+    expect(ev.user_id).toBe('alice')
+  })
+
+  test('M2: a grant reader\'s pages never take the path of a picture they cannot open', async () => {
+    fs.writeFileSync(path.join(A.team, 'users/alice/secret-plan-photo.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+    const c = deck('en')
+    c.slides.splice(1, 0, { layout: 'picture', slots: { title: 'Office', photo: { path: 'users/alice/secret-plan-photo.png' } } })
+    const d = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'With photo', content: c, chatId: null })
+    await share('alice', d.doc.path, { add: [user('bob')] })
+    // what the template lays out (no template of this server draws pictures yet: the content it gets is what matters)
+    const seen: string[] = []
+    const engine = TEST_SLIDES.engine!
+    const layout = engine.layout
+    engine.layout = (x) => { seen.push(JSON.stringify(x)); return layout(x) }
+    try {
+      expect((await get(`/api/artifact-docs/${d.doc.id}/pages`, 'alice')).status).toBe(200)
+      expect(seen.pop()).toContain('secret-plan-photo')
+      const r = await get(`/api/artifact-docs/${d.doc.id}/pages`, 'bob')
+      expect(r.status).toBe(200)
+      const got = seen.pop()!
+      expect(got).not.toContain('secret-plan-photo')
+      expect(got).not.toContain('users/alice')
+      expect(got).toContain(HIDDEN_PICTURE)
+      expect(JSON.stringify(r.body)).not.toContain('secret-plan-photo')
+    } finally { engine.layout = layout }
+    // a picture the reader can open stays
+    const masked = maskPictures(TEST_SLIDES, c, (p) => p === 'users/alice/secret-plan-photo.png')
+    expect(JSON.stringify(masked)).toContain('secret-plan-photo')
+    expect(JSON.stringify(c)).toContain('secret-plan-photo')
+  })
+
+  test('L3: a pure downgrade is logged as artifact.share with level view', async () => {
+    const d = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'Downgrade', content: deck('en'), chatId: null })
+    await share('alice', d.doc.path, { add: [user('bob', true)] })
+    await share('alice', d.doc.path, { levels: [user('bob', false)] })
+    const row = A.ctx.db.query("SELECT action, detail FROM audit_log WHERE action LIKE 'artifact.%share' ORDER BY id DESC LIMIT 1").get() as { action: string; detail: string }
+    expect(row.action).toBe('artifact.share')
+    expect(JSON.parse(row.detail)).toMatchObject({ level: 'view', levels: 1, edit: 0, removed: 0 })
+  })
+
+  test('L4: a team artifact with no owner known takes view but never edit', async () => {
+    const c = { ...A.toolCtx('alice'), confirmWidening: async () => null }
+    const d = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'Ownerless', content: deck('en'), chatId: null, place: 'shared' })
+    A.ctx.db.query('DELETE FROM file_events WHERE path = ?').run(d.doc.path)
+    const r = await share('carol', d.doc.path, { add: [user('bob', true)] })
+    expect(r.status).toBe(400)
+    expect(r.body.error.params.reason).toBe('edit_no_owner')
+    expect((await share('carol', d.doc.path, { add: [user('bob')] })).status).toBe(200)
   })
 })

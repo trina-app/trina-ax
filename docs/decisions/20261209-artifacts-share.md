@@ -27,10 +27,15 @@
     file is then read as its keeper: its person for a personal file, else the server. The caller never gets the path
     (`meta.path` is null, as `/f/<id>` never shows a folder). The AI's `artifact_doc` tool keeps reading by the folder
     rules alone until the edit session (PR 8) brings grants in with its own scope rule.
-  - **An edit grant restores.** The grantee has no write on the folder, so the new version is written through the normal
-    write path as the file's keeper. The version row names the editor (`asked_by`). The picture check in `restoreChecked`
-    still runs with the editor's own rights (§6.4), so a picture they cannot read never comes back through their restore.
-    The file's own event names the keeper.
+  - **An edit grant restores**, for a grant reader and also for someone the folder rules let read but not write (a team
+    artifact in a read-only folder shared as Can edit). Without folder write, the new version is written through the
+    normal write path as the file's writer: its person for a personal file, the share's owner for a team file. A team
+    file with no owner known takes no edit grant at all (400 `edit_no_owner`); it is never written as the server. The
+    version row names the editor (`asked_by`), the file's own event names the writer. The picture check in
+    `restoreChecked` still runs with the editor's own rights (§6.4). A file changed since it was read is refused as
+    `stale` before the write, so the write path never leaves a conflict copy in the owner's folder.
+  - **Pictures for a grant reader.** The pages are laid out from a copy of the content where every picture they cannot
+    open themselves points at a placeholder (`maskPictures`), so no path of the owner's folders reaches the page.
   - **The request words do not widen.** `requestVisible` and the stored `request_scope` (#1312) decide them as before.
     A grant changes who opens the artifact, not whose words they read.
   - **The link page** `/a/<id>`: signed out → sign in and back (`?next=`). Someone it does not open for gets the one 404
@@ -38,9 +43,16 @@
     confidential or already-open artifact, so it never tells that one exists. A real request is the existing
     `file_access_requests` row on the file's share row (made on first use, as `linkFor` would). The owner gets the
     existing `file.access_requested` notice, which names the file they can open, and answers with the existing Share or
-    Decline (a view grant). They raise it to edit in the dialog. The hourly budget is checked for every id alike. The
-    per-owner daily limit is only reached on real artifacts; we accept that small tell (it needs six link ids from one
-    owner).
+    Decline (a view grant). They raise it to edit in the dialog.
+    - The body is the same for every id: `askedAt` is always the moment of this call, never an earlier request's time
+      (review of #1323).
+    - Every call costs one from the asker's hourly budget (20): a real request by its row, any other call (unknown,
+      trashed, confidential, already open, already asked) by an in-memory entry. The 429 comes at the same count either
+      way.
+    - Every refusal behind it (already asked, nobody to ask, the owner's daily limit of 5) is answered `sent` too. The
+      per-owner daily limit stays a weak oracle in what it does, not in the answer: after about 6 links to one owner the
+      owner is no longer asked, which the asker could notice only by never being let in. A real id also does a little
+      more work than an unknown one (timing).
   - **사본 만들기** `POST /api/artifact-docs/:id/copy`: anyone who opens the artifact (also through a grant) copies one
     version into `users/<me>/Artifacts/` as a new artifact, through `createDoc`. It has its own history from v1, no
     request words, no source chat, and the source's `confidential`. It is checked like a new artifact with the copier's
@@ -56,7 +68,9 @@
   and the team switch. Reading and writing as the keeper keeps the grant to that one file, while the checks that could
   bring in other material (pictures) stay with the person. A uniform answer from Request access is the only way the 404
   can stay the same for a missing and a forbidden artifact.
-- **Not done here:** pictures drawn for a grant reader. The frame inlines pictures with the viewer's own rights, so a
-  grant reader sees an empty frame where they cannot read the picture, which fails closed. The artifact's own picture
-  route comes later. Also not here: an edit choice in the owner's request notice, editing through the AI (PR 8) and
-  exports (PR 9).
+- **Not done here:** pictures drawn for a grant reader (they see an empty frame, which fails closed; the artifact's own
+  picture route comes later), an edit choice in the owner's request notice, editing through the AI (PR 8) and exports
+  (PR 9).
+- **Follow-up (an existing gap, not this PR's):** a confidential artifact's file inside a folder its owner shared is
+  reachable through that folder's `/f/` link like any file there. The folder share should leave confidential artifacts
+  out (review of #1323, L5).

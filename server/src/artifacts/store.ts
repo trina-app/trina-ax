@@ -108,6 +108,12 @@ function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expec
   if (data.length > ARTIFACT_MAX_BYTES) throw new ToolError(`the artifact is ${data.length} bytes, at most ${ARTIFACT_MAX_BYTES}`)
   const seen = new Map<string, string>()
   if (expect) seen.set(rel, expect)
+  // a file changed since it was read: refused here, before writeBytes would keep both files as a conflict copy (in a
+  // shared artifact's case, a stray file in its owner's folder; review of #1323). Synchronous up to the write.
+  if (expect) {
+    const now = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'read')
+    if (!now.exists || sha(readRegular(now.abs, ARTIFACT_MAX_BYTES + 1, now.st).bytes) !== expect) throw new ToolError('the file changed while it was being saved: read it again and repeat the change', 'stale')
+  }
   const out = ctx.files.writeBytes(c, rel, data, seen, 'artifact_doc')
   if (out.isError) throw new ToolError(out.text)
   const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'read')
@@ -154,23 +160,32 @@ export interface Opened {
   doc: DocRow; file: ArtifactFile; version: number; latest: number; /** the file was changed outside artifact_doc since its newest version */ outside: boolean; raw: Buffer
   /** how the caller reaches it: the folder rules, or a grant on its file's share (only with { grants: true }) */
   via: 'rules' | 'grant'
-  /** via a grant: it carries edit (migration 372), and who writes the file for them (its keeper); null for a view grant */
+  /** an edit grant (migration 372) reaching the caller where the folder rules give no write: who writes the file for
+   * them (its person, or a team file's share owner); null otherwise (a view grant, or they write by the rules) */
   writer: Principal | null
 }
 /** Through a grant: the caller reaches the artifact's file by its share, and whether the grant reaching them carries
  * edit. null: no grant opens it for them (no share row, a guest, the row dead or trashed or another file now, the owner
  * no longer edits it, no grant reaches them). */
-export function grantOf(ctx: AppContext, user: Principal, doc: DocRow): { keeper: Principal; edit: boolean } | null {
+export function grantOf(ctx: AppContext, user: Principal, doc: DocRow, o: { rulesRead?: boolean } = {}): { keeper: Principal; writer: Principal | null } | null {
   if (user.role === 'guest') return null
-  const s = ctx.db.query("SELECT id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(doc.path) as { id: string } | null
+  const s = ctx.db.query("SELECT id, owner_id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(doc.path) as { id: string; owner_id: string | null } | null
   if (!s) return null
-  const o = fileSharesOf(ctx).open(user.id, s.id)
-  if (o.kind !== 'open' || o.by !== 'grant') return null
+  const shares = fileSharesOf(ctx)
+  // read: the folder rules already let them (`rulesRead`, then only an edit grant matters), or a grant opens it
+  if (!o.rulesRead) {
+    const op = shares.open(user.id, s.id)
+    if (op.kind !== 'open' || op.by !== 'grant') return null
+  }
   const segs = doc.path.split('/')
-  const keeper = segs[0] === 'users' ? (segs[1] ? loadPrincipal(ctx.db, segs[1]) : null) : SYSTEM_PRINCIPAL
+  const personal = segs[0] === 'users'
+  const keeper = personal ? (segs[1] ? loadPrincipal(ctx.db, segs[1]) : null) : SYSTEM_PRINCIPAL
   if (!keeper) return null
-  const edit = !!ctx.db.query(`SELECT 1 FROM file_share_grants g WHERE g.share_id = ? AND g.edit = 1 AND ${REACHES('g')} LIMIT 1`).get(s.id, user.id, user.id, user.id)
-  return { keeper, edit }
+  // an edit grant (live, the same file, its owner still editing it) writes as the file's person, or for a team file as
+  // the share's owner; a team file with no owner known takes no edit (never written as the server)
+  const writeAs = personal ? keeper : s.owner_id ? loadPrincipal(ctx.db, s.owner_id) : null
+  const writer = writeAs && shares.editGrantFor(user.id, s.id) ? writeAs : null
+  return { keeper, writer }
 }
 const NO_DOC = (id: string) => new Denied(`no artifact ${id} you can open (it may have been moved to a folder you cannot read, or deleted)`)
 /** the refusal of a change to a file someone changed outside the tool (edit, restore) */
@@ -192,7 +207,14 @@ export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: numbe
     if (!g) throw NO_DOC(id)
     try { r = authorize(ctx.files.fx, ctx.files.rules(), g.keeper, doc.path, 'read') } catch { throw NO_DOC(id) }
     via = 'grant'
-    writer = g.edit ? g.keeper : null
+    writer = g.writer
+  }
+  // a folder-rule reader without write there: an edit grant on the file's share still lets them change it (review of
+  // #1323: a team artifact in a read-only folder shared as Can edit)
+  if (via === 'rules' && o.grants && c.user.role !== 'guest') {
+    let writes = false
+    try { writes = !!authorize(ctx.files.fx, ctx.files.rules(), c.user, doc.path, 'write').exists } catch {}
+    if (!writes) writer = grantOf(ctx, c.user, doc, { rulesRead: true })?.writer ?? null
   }
   if (!r.exists || !r.st!.isFile()) throw NO_DOC(id)
   const latest = latestOf(ctx.db, id)!
