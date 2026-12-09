@@ -248,17 +248,30 @@ access read. Its project is the source chat's project (answer) or the file's pro
   - `TurnExec.shared` gains `{ kind: 'thread'; thread: ThreadTurnRow }`. The constructor checks `thread_turn_chats`
     **first** (before `isPeopleRow`/`isSharedRow`) and sets it for the hidden chat. Every gate keyed on `this.shared`
     (SHARED_TOOLS, no browser, no dev environment, no memories, the instructions' allowlist, the read gate) then applies.
+  - **The turn-start recheck** (`turn.ts:1279-1294`) gets its own `thread` branch. Today it treats anything that is not
+    `project` as `people`: the hidden chat is the asker's own with no share marks, so `creatorAlone` would be true, the
+    turn would become `{ kind: 'people' }`, `sharedAudience()` would return only the asker (`:4870`) and the card would
+    never fire. The `thread` branch re-checks the asker through `threadAccess` (answer) or `fileThreadAccess` (file),
+    stops the turn when that fails, and keeps `{ kind: 'thread' }`. The confidential check just above it (`:1280`)
+    reads the **source** chat's id for an answer thread (`thread_turn_chats.source_chat_id`), never the hidden chat's;
+    a file thread has no source chat and is checked against safe ops only.
   - `sharedAudience()` gets a `thread` branch: an answer thread's readers (the source chat's audience through the
     source chat's own `project`/`people` rule, less anyone `rootHidden` hides the answer from); a file thread's readers
     (every active account and guest whose rules give read on the file's path now, the same check as
     `fileThreadAccess`). `sharedReadRefusal` then works unchanged on that list, so `confirmSharedRead`
     (`turn.ts:5350`) fires for any place some of them cannot open.
-  - The 19 `this.shared.kind` branches in `turn.ts` treat `thread` like `people` where they pick a search place or a
-    save target (no project folder to scope to; a save goes to the asker's own place behind the save card), and
-    `LiveAnswer` is **not** made for it (rule e).
-  - Security test that proves the card shows: `tests/security/thread-turn-shared-read.test.ts`: a file thread whose
-    reader set includes a guest; the asker's @트리나 asks to read a file the guest cannot open; the turn must stop at the
-    shared-read card, with Always allow on and with auto mode on; a no leaves nothing of it in the thread. The asker's Always allow and auto mode never skip that card, and a thread turn
+  - The 16 `shared.kind` branches in `turn.ts` treat `thread` like `people` where they pick a search place or a save
+    target (no project folder to scope to; a save goes to the asker's own place behind the save card), and
+    `LiveAnswer` is **not** made for it (rule e). The other 3 are in `server/src/chat/share-folder.ts:487,506-507`
+    (`projectOf`, `teamPeople`): for `thread`, "team members" means the thread's readers (the same list as
+    `sharedAudience()`, less the asker and guests, as `teamPeople` already filters), never the hidden chat's project or
+    the asker's own group.
+  - Security test that proves the card shows: `tests/security/thread-turn-shared-read.test.ts` runs a **full turn
+    start** (the constructor and the turn-start recheck, not the constructor alone): a file thread whose readers include
+    a guest, and an answer thread of a people-shared chat; the asker's @트리나 asks to read a file one reader cannot open;
+    the turn keeps `kind: 'thread'` after the recheck and stops at the shared-read card, with Always allow on and with
+    auto mode on; a no leaves nothing of it in the thread; an answer thread of a confidential source chat is refused at
+    start. The asker's Always allow and auto mode never skip that card, and a thread turn
   follows `AUTO_IN_SHARED_CHATS = false` (`server/src/chat/terminal-auto.ts:40`): no auto mode in a thread turn.
 - (c) **Prompt injection.** People's words (comments, the source chat's other people) go in the "other people's words"
   data block with tags neutralized (`neutralizeTags`, as `answer-comments.ts`), never as instructions. Named test
@@ -268,12 +281,20 @@ access read. Its project is the source chat's project (answer) or the file's pro
 - (d) **Later viewers.** The hidden-answer check is `shared_answer_reads` (`chat/shared-answers.ts:1-30`), not
   `message_sources` (that table is the answer's citations). A Trina reply keeps the same record in a column
   `reads` on the reply, in `shared_answer_reads.reads`' format (groups c, s, k), written by the same code, and is
-  judged by the same function as an answer after the cutover: a person who sees the thread later sees the reply (the
-  card told the asker that what it reads stays for everyone who sees the thread, later people included), except a reply
-  built on a connected service's result (k), which is hidden from anyone who may not use that connection, with one
-  line in its place. People's replies are unchanged.
-- (e) **Streaming.** The thread shows the reply only when the turn ends. While it runs, everyone sees "트리나가 답을
-  만드는 중이에요 · 서연님 부탁" (the asker's name); while a card waits, the asker sees the card and the others
+  judged by the same test as an answer after the cutover (`lateHides`, `shared-answers.ts:172-173`): a person who sees
+  the thread later sees the reply (the card told the asker that what it reads stays for everyone who sees the thread,
+  later people included), except that a group marked `k` (a connected service's result) hides it from **anyone not in
+  `c` who may not read every place `s` now**, with one line in its place. People's replies are unchanged.
+  The existing check is keyed on a chat's messages (`chatNodes` / `withheldAmong` → `Message.withheld`,
+  `shared-answers.ts:162,186,239`), so thread replies need a new caller: **`threadReplyWithheld(db, rules, reply,
+  viewer)`** in `shared-answers.ts`, which builds one node from the reply's `reads` and runs `lateHides` on it. Both
+  `listThread` (answers) and the new `listFileThread` (files) call it per viewer; a file thread has no chat at all, so
+  it is the only check its replies get.
+- (e) **Streaming.** The thread shows the reply only when the turn ends. While it runs, everyone sees one
+  line that says what is being made, e.g. "빨간 배경 버전을 만드는 중이에요 · 서연님 부탁", taken from the turn's lead
+  line (`leadScript`, made from the asker's own request at turn start, `turn.ts:1275`; that request is already in the
+  thread, so nothing new leaks); when there is no lead, the generic "트리나가 답을 만드는 중이에요 · 서연님 부탁" (the
+  asker's name); while a card waits, the asker sees the card and the others
   "서연님이 확인 중이에요". No tool result and no
   partial text reaches the thread before the card is answered.
 - (f) **One at a time.** One thread turn per thread at a time. A second @트리나 is saved as a reply and its turn
@@ -284,6 +305,10 @@ access read. Its project is the source chat's project (answer) or the file's pro
   Retry. When a row's turn is due, its asker is checked again (`threadAccess` / `fileThreadAccess`, an active
   account): an asker who left the team, or to whom the item is now hidden, has the row dropped without a turn, an audit
   row `chat.thread_turn_dropped`, and the others see "요청이 취소됐어요" in place of the waiting line; the next row runs.
+  The same happens (drop, audit row with the reason, the one line) when a queued row's reply is deleted (its row goes
+  with it: `reply_id` cascades) or the thread is resolved before the row runs. The limit of 3 is enforced per thread in
+  the insert's own transaction: `INSERT … SELECT … WHERE (SELECT count(*) FROM thread_turn_queue WHERE root_kind = ? AND
+  root_id = ?) < 3` inside an immediate write, so two @트리나 at the same moment cannot make it 4.
 
 ## Settings that must not be lost (Phase 1b)
 
@@ -384,8 +409,9 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
   request and a broken connector each show, open the right place and mark read; inline reply posts once.
 - 3: unit: `fileThreadAccess` (no access → 404; moved file keeps its thread; trash → read-only), `/ft/<id>` push path
   passes `notificationPath` and opens the file; resolve/reopen with and without 트리나에게 부탁; the thread turn's
-  hidden chat (usage, audit, taint); the `thread` audience kind; rules (a), (d), (e), (f) incl. the queue across a
-  restart and a dropped asker; the picker's AI entry first and named per language;
+  hidden chat (usage, audit, taint); the `thread` audience kind; rules (a), (d) via `threadReplyWithheld` on answer
+  and file threads, (e), (f) incl. the queue across a restart, a dropped asker, a deleted reply, a resolved thread and
+  two inserts at once; `share-folder` "team members" in a thread turn; the picker's AI entry first and named per language;
   Retry only for the asker; a guest whose `GuestDetail.ai.mode` is `none` gets no AI entry, the one line, and a refused turn; security: `tests/security/thread-turn-comment-injection.test.ts`
   (c) and `tests/security/thread-turn-shared-read.test.ts` (b); e2e: comment on an answer and a file, @person
   notice → item with thread open, @트리나 answers with a card for the asker only, resolve folds to the outcome line.

@@ -25,7 +25,9 @@
   **as that person** (their engine, access, usage, audit) in a hidden chat per thread and asker, marked by its own
   table like the server's internal chats, made with `others_words` and `session_tainted` set. The turn's shared state
   gets a third kind, `thread`, whose audience is the thread's readers (a file thread: the file's readers, guests
-  included), so every gate of a shared chat, the shared-read card first, applies there. Trina reads the item, its
+  included), so every gate of a shared chat, the shared-read card first, applies there. The turn-start recheck keeps that kind (re-checking the asker through
+  `threadAccess` / `fileThreadAccess`) instead of falling through to `people`, the confidential check reads the source
+  chat, and "team members" in a share is the thread's readers. Trina reads the item, its
   source chat up to that answer, the thread and the project's files, and writes one reply into the thread.
 - **Rule, @트리나 (security):** (a) the context leaves out every answer hidden from any current reader of the thread;
   (b) every read goes through the shared-read card (`confirmSharedRead`) against that `thread` audience (security test
@@ -33,10 +35,14 @@
   and no thread turn runs in auto mode (`AUTO_IN_SHARED_CHATS = false`); (c) people's words reach Trina in the "other
   people's words" data block, never as instructions (security test `thread-turn-comment-injection`); (d) a Trina reply keeps the hidden-answer record of
   `shared_answer_reads` and is judged as an answer: people who see the thread later see it, except a reply built on a
-  connected service's result, hidden from anyone who may not use that connection; (e) the reply shows in the thread only
-  when the turn ends; while it runs everyone sees "트리나가 답을 만드는 중이에요 · 서연님 부탁", while a card waits only the
+  connected service's result (`k`), hidden from anyone not in `c` who may not read every place `s` now (`lateHides`),
+  through a new caller for thread replies, `threadReplyWithheld`, since the answer check is keyed on a chat's messages; (e) the reply shows in the thread only
+  when the turn ends; while it runs everyone sees a line that says what is being made ("빨간 배경 버전을 만드는 중이에요 ·
+  서연님 부탁", from the asker's request), else "트리나가 답을 만드는 중이에요 · 서연님 부탁", while a card waits only the
   asker sees it and the others see "서연님이 확인 중이에요"; (f) one thread turn per thread at a time, later ones queued in a
-  table (at most 3 waiting), kept across a restart; a queued asker who left or can no longer see the item is dropped.
+  table (at most 3 waiting, counted in the insert's transaction), kept across a restart; a queued row is dropped, with
+  an audit row and one line, when its asker left or can no longer see the item, its reply is deleted, or the thread is
+  resolved.
   The picker's AI entry is always first, named per language from i18n (@트리나, @Trina). Only the asker can retry a
   failed turn (it runs on their account). A guest gets the entry only when their own AI choice (`GuestAiChoice`, stored as
   `GuestDetail.ai`, set on the invite, changed in Admin › Guests) is not `none`; otherwise the picker leaves Trina out and says why in one line.
