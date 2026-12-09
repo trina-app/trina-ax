@@ -25,8 +25,6 @@ import { MenuButton } from '../rooms/MenuButton'
 import { useRowMenu } from '../rooms/RoomMenu'
 import { useRoomTitle } from '../rooms/RoomIcon'
 import { ListRow } from '../list/List'
-import { dragRow } from './NavFolders'
-import { chatSectionBlock, useSectionRowItems } from './SidebarSections'
 import type { TreeRow } from '../../lib/forkTree'
 
 /** A row of the AI's history. Its "···" is the rooms' row menu (rooms/MenuButton.tsx): on hover or keyboard focus on a
@@ -35,14 +33,12 @@ import type { TreeRow } from '../../lib/forkTree'
  * "상단에 고정" / "고정 해제" is anyone's who sees the chat. A pinned row has a pin before its title. */
 /** `tree`: the row's place among continuations (lib/forkTree.ts): one level of indent and a "└" under the chat it came
  * from (docs/decisions/20261127-fork-in-history.md); no arrow, nothing folds. */
-export function ChatItem({ chat, onNavigate, peek, onMove, projectTag = false, sections = true, tree }: { chat: Chat; onNavigate: () => void; peek: ChatPeek; onMove: (c: Chat) => void; projectTag?: boolean; sections?: boolean; tree?: TreeRow }) {
+export function ChatItem({ chat, onNavigate, peek, onMove, projectTag = false, tree }: { chat: Chat; onNavigate: () => void; peek: ChatPeek; onMove: (c: Chat) => void; projectTag?: boolean; tree?: TreeRow }) {
   const t = useT()
   const more = useRef<HTMLButtonElement>(null)
   // a shared chat: the people icon before its title (what its menu holds: components/chat/chatMenuItems.tsx), whoever
   // made it, and the faces of the others who wrote in it at its end (docs/DECISIONS.md "Faces in every chat list")
   const rights = sharedRights(chat, useMeStrict().user.id)
-  // a mouse may drag the row onto one of my sections (nav/HistorySections.tsx) when it can go in one
-  const drag = sections && !chatSectionBlock(chat) && !chat.deletedAt ? dragRow('chats', chat.id, true) : {}
   const faces = rights.shared && !!otherWriters(chat.shared)
   // the row's link: its keyboard focus shows the names on the faces
   const link = useRef<HTMLAnchorElement>(null)
@@ -58,11 +54,8 @@ export function ChatItem({ chat, onNavigate, peek, onMove, projectTag = false, s
   // `projectTag` (트리나's 최근 기록, a flat list): the project the chat is in, small and grey at the row's end, only a
   // project I see now (one I no longer see is never named)
   const project = useProjects((s) => (projectTag && chat.projectId && (!s.listed || s.listed.has(chat.projectId)) ? s.byId[chat.projectId] ?? null : null))
-  // Move to section / Remove from section after Rename (docs/decisions/20261122-trina-history-sections.md): every chat of
-  // my history, a project chat and a chat shared with me too; none for a room's side chat or where the list says so
-  // (`sections`)
-  const section = useSectionRowItems({ on: sections && !chatSectionBlock(chat) && !chat.deletedAt, kind: 'chats', id: chat.id, folderId: chat.folderId, more })
-  const items = useChatMenuItems(chat, { testId: 'chat-row', more, onMove, extra: section.items })
+  // (no Move to section: the history's sections are gone from the screen, docs/decisions/20261209-simple-member-ui.md)
+  const items = useChatMenuItems(chat, { testId: 'chat-row', more, onMove })
   // my chat in a team project that only I see: a lock (only its creator ever has it in a list)
   const onlyMine = useProjects((s) => privateInTeamProject(chat, chat.projectId ? s.byId[chat.projectId] : null))
   // the chat on screen (as a NavLink's active: its own page and below)
@@ -75,7 +68,7 @@ export function ChatItem({ chat, onNavigate, peek, onMove, projectTag = false, s
       rowRef={link}
       selected={selected}
       unread={needsMe(marker)}
-      li={{ ref, ...menu.row, ...drag, onMouseEnter: (e) => peek.soon(chat, e.currentTarget, 400), onMouseLeave: peek.hide, onPointerDown: (e: ReactPointerEvent<HTMLLIElement>) => { peek.hide(); (menu.row as { onPointerDown?: (e: ReactPointerEvent<HTMLLIElement>) => void }).onPointerDown?.(e) }, 'data-marker': marker?.kind, 'data-chat-id': chat.id, 'data-pinned': chat.pinnedAt ? '' : undefined,
+      li={{ ref, ...menu.row, onMouseEnter: (e) => peek.soon(chat, e.currentTarget, 400), onMouseLeave: peek.hide, onPointerDown: (e: ReactPointerEvent<HTMLLIElement>) => { peek.hide(); (menu.row as { onPointerDown?: (e: ReactPointerEvent<HTMLLIElement>) => void }).onPointerDown?.(e) }, 'data-marker': marker?.kind, 'data-chat-id': chat.id, 'data-pinned': chat.pinnedAt ? '' : undefined,
         // a continuation's one level of indent and its "└" under the chat it came from (index.css .tree-row)
         ...(tree?.depth ? { className: 'tree-row', 'data-tree-depth': '1' } : {}), ...(tree?.under ? { 'data-forks': String(tree.under) } : {}) }}
       onClick={(e) => {
@@ -126,7 +119,6 @@ export function ChatItem({ chat, onNavigate, peek, onMove, projectTag = false, s
           buttonRef={more}
           testId="chat-row-menu"
         />
-        {section.picker}
         </>
       }
     />

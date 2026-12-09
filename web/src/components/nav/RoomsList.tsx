@@ -12,7 +12,6 @@ import { isPrivateChannel, isProjectRoom, pinnedRooms, roomBadge, roomCounts } f
 import { RoomIcon, RoomName, useRoomTitle } from '../rooms/RoomIcon'
 import { RoomMenu, useRowMenu } from '../rooms/RoomMenu'
 import { CountPill } from '../CountPill'
-import { PresenceText } from '../Presence'
 import { dragRow, SectionAddButton } from './NavFolders'
 import { ChannelsAddMenu } from './SidebarSections'
 import { PeoplePicker } from '../rooms/PeoplePicker'
@@ -159,8 +158,6 @@ export function RoomRow({ room, onNavigate, section }: { room: Room; onNavigate:
             'flex items-center gap-2 rounded-lg px-3 hover:bg-hover pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]',
             rowBox,
             'pointer-fine:group-hover:pr-9 group-has-[:focus-visible]:pr-9 group-has-[[aria-expanded=true]]:pr-9 group-has-[[aria-expanded=true]]:bg-hover',
-            // the ring of a DM's online dot takes the row's colour (index.css .presence-dot)
-            '[--presence-bg:var(--c-subtle)] hover:[--presence-bg:var(--c-hover)] aria-[current=page]:[--presence-bg:var(--c-hover)] group-has-[[aria-expanded=true]]:[--presence-bg:var(--c-hover)]',
             isActive && 'bg-hover',
             rowName({ selected: isActive, unread: bold }),
           )
@@ -170,12 +167,11 @@ export function RoomRow({ room, onNavigate, section }: { room: Room; onNavigate:
         {({ isActive }) => (
           <>
             {/* an unnamed group room: its people's faces (FaceStack), ringed in the row's colour; a named one: a lock */}
-            <RoomIcon room={room} size={20} presence faces on="subtle" selected={isActive} />
+            <RoomIcon room={room} size={20} faces on="subtle" selected={isActive} />
             {/* a long name is cut; the whole of it on hover */}
             <span className="truncate" title={title}>
               <RoomName room={room} />
             </span>
-            {room.kind === 'dm' && room.peers[0] && <PresenceText userId={room.peers[0].id} />}
             <GroupCount room={room} />
             {room.muted && (
               <>

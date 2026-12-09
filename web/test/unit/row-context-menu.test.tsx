@@ -263,8 +263,7 @@ describe('every row with a "···" opens it on a right-click', () => {
     has('pages/Projects.tsx', /function ProjectCard\b[\s\S]*useRowMenu\(\)/)
     // the Files page's file and folder rows
     has('pages/Files.tsx', /useRowMenu\(\{ off: dim/)
-    // the section headers with a "···": my sections (Chats, the Trina history) and 트리나 기록
-    has('components/nav/HistorySections.tsx', /headProps=\{menu\.row\}/)
+    // the section headers with a "···": my sections (Chats; the Trina history has none since Phase 1b) and 트리나 기록
     has('components/panels/RoomsByKind.tsx', /headProps=\{s\.folder \? menu\.row/)
     has('components/panels/TrinaList.tsx', /headProps=\{headMenu\.row\}/)
   })

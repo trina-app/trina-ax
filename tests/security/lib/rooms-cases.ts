@@ -1,4 +1,6 @@
 import { CSRF_HEADER } from '@mycel/shared/api'
+import { hashToken, newToken } from '../../../server/src/auth/passwords'
+import { newId } from '../../../server/src/db'
 import type { Spec } from './cases'
 import { leaks } from './matrix'
 import { C, PNG, USER_OF, type World } from './world'
@@ -140,9 +142,13 @@ async function roomFilesCases(w: World) {
   }
   // a guest of a group chat
   const chat = (await alice.ok('POST', '/api/rooms', { kind: 'group', userIds: ['erin', 'bob'], name: 'SEC-FILES-GUEST-ROOM' })).id as string
-  const inv = await alice.ok('POST', '/api/guest-invites', { place: { kind: 'room', id: chat } })
+  // a member's guest link made before Phase 1b (POST /api/guest-invites is the owner's and admins' since; an accept
+  // still honours a member's earlier link): the row createGuestInvite wrote, alice as its maker
+  const token = newToken()
+  db.query(`INSERT INTO invites (id, role, group_ids, token_hash, created_by, created_at, expires_at, guest_place_kind, guest_place_id, guest_ai)
+    VALUES (?, 'guest', '[]', ?, 'alice', ?, ?, 'room', ?, '{"mode":"none"}')`).run(newId(), hashToken(token), new Date().toISOString(), new Date(Date.now() + 86_400_000).toISOString(), chat)
   const guest = w.inst.client('room-files-guest')
-  await guest.ok('POST', `/api/invites/${String(inv.url).split('/invite/')[1]}/accept`, { username: 'secfilesguest', name: 'Files Guest', password: 'guest river lamp 77' })
+  await guest.ok('POST', `/api/invites/${token}/accept`, { username: 'secfilesguest', name: 'Files Guest', password: 'guest river lamp 77' })
   const guestName = 'SEC-FILES-GUEST-9a0.txt'
   await sendFile(chat, guestName)
   if (!(await has(guest, `/api/rooms/${chat}/files`, guestName)).found) throw new Error('the guest does not see their room\'s file')
@@ -347,9 +353,10 @@ export const ROOM_SPECS: Record<string, Spec> = {
   // group chats (docs/DECISIONS.md "그룹 대화와 방 이름"): alice and erin are in it (frank too, held back by his
   // password change); the owner and the admin are not, so they get 404 like everyone outside it. Inviting someone who
   // is in it already changes nothing (the world stays as it is); a disabled or unknown id is refused alike.
-  // a guest invite into that group chat (docs/DECISIONS.md "Guests: only what they were invited to"): only the people
-  // in it; the owner and the admin, not in it, are refused (403)
-  createGuestInvite: { build: (c, w) => c.post('/api/guest-invites', { place: { kind: 'room', id: w.ids.groupRoom } }), scope: 'room-group' },
+  // a guest invite into that group chat (docs/DECISIONS.md "Guests: only what they were invited to"): the owner's and
+  // admins' only since Phase 1b (docs/decisions/20261209-simple-member-ui.md: a member gets 403 staff_only), and only
+  // into a place they are in; here the owner and the admin are not in it, so nobody may
+  createGuestInvite: { build: (c, w) => c.post('/api/guest-invites', { place: { kind: 'room', id: w.ids.groupRoom } }), scope: 'nobody' },
   // whether one more guest fits the plan (read before the invite dialog's form): anyone signed in who may invite; the
   // seats and the plan page only for the owner and admins
   guestInviteLimit: {

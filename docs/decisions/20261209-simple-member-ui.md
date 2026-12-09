@@ -35,10 +35,15 @@
   (Continue from Claude Code was removed from the app the same day, [20261209-remove-claude-code-sessions](20261209-remove-claude-code-sessions.md): More holds
   Chat rooms and DMs while hidden, 예약 작업 and 스킬.)
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
-  there.
+  there. (Phase 1b: dev env sites are each person's own with no Admin counterpart, so they stay in Settings › 고급.)
+  Guest invites are the owner's and admins' on the server too: `POST /api/guest-invites` (and `POST /api/admin/invites`
+  with role guest) answers a member 403, reason `staff_only`. A link a member made before keeps working: an accept
+  still checks only that its maker may invite into that place (`inviteMakerOk`), so guests already on their way are
+  not cut off; a member can still see, renew or cancel such a link.
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
-  and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page (its
-  address opens My files), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
+  and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page's place in
+  the nav and menus (Phase 1b, after review: the page stays at `/sent-files`, opened from the admin's clean-up notice,
+  the storage-full message and Settings › Usage › 저장 공간 "보낸 파일 정리"), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
 - **Rule, rooms:** general rooms and DMs are hidden in the UI only. **Project rooms are not hidden**: each shows on its
   project page as 프로젝트 대화 (people only) whatever `teamChat` says. The server keeps rooms, because a project is a room
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
