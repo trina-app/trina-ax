@@ -3706,7 +3706,7 @@ export class MockServer {
       const level = this.notifyLevels.get(key) ?? (chat.projectId ? 'mentions' : 'all')
       // the chat as this person sees it (its shared layer's view), with the level
       const seen = (await this.handlers.getChat!({ ...c, params: { id: chat.id } })) as Chat
-      return { ...seen, notifyLevel: level, muted: level === 'off' }
+      return { ...seen, notifyLevel: level, muted: level === 'off' ? (true as const) : undefined }
     },
     markChatThreadRead: (c) => {
       const { m } = this.threadRoot(c.params.id!, c.params.messageId!)
@@ -10207,7 +10207,7 @@ export class MockServer {
       const out = this.sharedChats.has(x.id) ? view(x, c.user) : x
       // my notice level, once I chose one (setChatNotifyLevel)
       const level = out && this.notifyLevels.get(`${c.user.id}:${x.id}`)
-      return level ? { ...out, notifyLevel: level, muted: level === 'off' } : out
+      return level ? { ...out, notifyLevel: level, muted: level === 'off' ? (true as const) : undefined } : out
     })
     // a fork is told to my windows only (routes/chats.ts forkChat: publishChat 'created')
     over('forkChat', (c, base) => {

@@ -340,8 +340,10 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
       // at a right-click's point: what was under it moved away
       if (openAt.current || closeOnScroll) return setOpen(false)
       const a = box.current?.getBoundingClientRect(), s = list.getBoundingClientRect?.()
-      // (a menu with no button on screen, opened from another menu's item: no button to scroll out of sight)
-      if (a && s && !hiddenButton() && (a.bottom < s.top || a.top > s.bottom)) return setOpen(false)
+      // only a list the button is in can scroll it out of sight (a chat's messages scrolling under its box's menu do not
+      // close it); a menu with no button on screen, opened from another menu's item, has none to scroll away
+      const holds = typeof (list as Partial<Node>).contains === 'function' && !!box.current && list.contains(box.current)
+      if (a && s && holds && !hiddenButton() && (a.bottom < s.top || a.top > s.bottom)) return setOpen(false)
       fit()
     }
     window.addEventListener('resize', fit)
