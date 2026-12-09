@@ -28,7 +28,9 @@
   reply into the thread.
 - **Rule, @트리나 (security):** (a) the context leaves out every answer hidden from any current reader of the thread;
   (b) every read goes through the shared-read card (`confirmSharedRead`) against the thread's readers (the source chat's
-  people, less anyone the answer is hidden from; security test `thread-turn-shared-read`, a full turn start); the
+  people, with the source chat's owner as its owner so a guest who made it stays in, less anyone the answer is hidden
+  from; the notice place, `chat:` places and the project read the source chat, only the session check stays on the
+  hidden chat; security test `thread-turn-shared-read`, a full turn start); the
   asker's Always allow and auto mode never skip it, and no thread turn runs in auto mode (`AUTO_IN_SHARED_CHATS =
   false`); (c) people's words reach Trina in the "other people's words" data block, never as instructions (security test
   `thread-turn-comment-injection`); (d) the owner's "same as today": a Trina reply keeps the hidden-answer record of

@@ -38,14 +38,14 @@ Why this shape (short, from the owner's research):
   `/rooms` and `/activity` (`web/src/lib/screens.ts:9-10,99,109`).
 - Settings: 14 sections (`web/src/pages/settingsTabs.ts:35-53`). AI providers shows only while the member may have
   their own AI accounts or still has one (`settingsTabs.ts:54-59`).
-- Composer: AttachMenu (`chat/Composer.tsx:469`), VoiceBar (`composer/ComposerShell.tsx:155`), ModelPicker with effort
-  (`chat/Composer.tsx:490`; the server engine's Auto switch is already in its footer on dev, `Composer.tsx:458-460`),
-  AutoModePill (`chat/Composer.tsx:456`; a pill in the row only when there is no picker, `:461-462`), FolderChip (desktop app only, `pages/Chat.tsx:909`), WhoSees
-  (`chat/NewChatComposer.tsx:98`), skills by "/".
-- Answer threads: `chat/ChatThreadPanel.tsx` (opened at `pages/Chat.tsx:1051`), `server/src/chat/threads.ts` (one gate
+- Composer: AttachMenu (`chat/Composer.tsx:460`), VoiceBar (`composer/ComposerShell.tsx:155`), ModelPicker with effort
+  (`chat/Composer.tsx:481`; the server engine's Auto switch is already in its footer on dev, `Composer.tsx:449-451`),
+  AutoModePill (`chat/Composer.tsx:448`; a pill in the row only when there is no picker, `:452-454`), FolderChip (desktop app only, `pages/Chat.tsx:898`), WhoSees
+  (`chat/NewChatComposer.tsx:95`), skills by "/".
+- Answer threads: `chat/ChatThreadPanel.tsx` (opened at `pages/Chat.tsx:1035`), `server/src/chat/threads.ts` (one gate
   `threadAccess`, `:88-104`; shared chats only, `:92-96`; hidden answers `rootHidden`, `:71`), migrations 408, 409 and 417 (412 is the chats' `others_words` column, not a thread table).
   No file comments exist, and this plan adds none.
-- Room entry points outside the Chats place: send to room (`pages/Chat.tsx:916`, `chat/Messages.tsx:1019`), the ✦ side
+- Room entry points outside the Chats place: send to room (`pages/Chat.tsx:905`, `chat/Messages.tsx:1010`), the ✦ side
   chat (`pages/Room.tsx:812`), the share sheet's conversation list (`components/ShareInSheet.tsx:4-8`), the AI's room
   tools (`rooms`, `room_read`, `room_file`: `server/src/chat/room-tools.ts:73`; `post_to_room`:
   `server/src/chat/post-to-room.ts:111`), MemberWelcome's "You're in {rooms}" and "Say hi to the team"
@@ -95,7 +95,7 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
 
 1. **Server: one team setting, `teamChat`** (`'shown' | 'hidden'`), a key in the `settings` table
    (`server/src/admin/settings.ts:89-96`, no migration), on `TeamSettings` (`shared/src/api/entities.ts`, next to
-   `autoMode`, `:1352`), in Admin › Team settings › General (`pages/admin/teamSettingsGroups.ts`). Its default is
+   `autoMode`, `:1290`), in Admin › Team settings › General (`pages/admin/teamSettingsGroups.ts`). Its default is
    written **once**, the first time a server with this build starts:
    - `shown` when **at least 2 different people** posted real messages in the last 30 days in rooms that are **not
      project rooms** (group, channel and DM rooms: `rooms` without a `room_project_links` row); real = a person's own
@@ -115,8 +115,8 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
 5. More: a list page `/more` (computer: the panel beside the rail; phone: a page under the avatar menu) with the rows
    of Scope, each a link to a page that exists today. Continue from Claude Code leaves Home here, in 1a, since it moves
    into More (`Home.tsx:243`).
-6. Room entry points with `hidden`: no "send to room" in an answer's menu or after a send (`pages/Chat.tsx:916`,
-   `chat/Messages.tsx:1019`); no ✦ side chat entry; the share sheet lists "Ask Trina" and the person's chats, no rooms or
+6. Room entry points with `hidden`: no "send to room" in an answer's menu or after a send (`pages/Chat.tsx:905`,
+   `chat/Messages.tsx:1010`); no ✦ side chat entry; the share sheet lists "Ask Trina" and the person's chats, no rooms or
    DMs (`ShareInSheet.tsx`); MemberWelcome drops "You're in {rooms}" and the "Say hi" row (its required count is then
    tools + asked, `MemberWelcome.tsx:86`); Admin › Members' Chrome how-to becomes **Copy message** (the same text to the
    clipboard with a toast "Paste it where your team reads messages") instead of a draft in the Everyone room
@@ -135,11 +135,11 @@ Revertible alone, and it never relies on More: everything that moves into More (
    Claude Code, ⌘K's Scheduled tab) is done in 1a, so reverting 1a alone leaves 1b with nothing stranded, and reverting
    1b alone leaves 1a whole. Server change: only the weekly suggestion (step 4); the rest is web.
 
-1. Composer: the Auto switch stays in the picker's footer (already so on dev, `Composer.tsx:458-460`), shown only
+1. Composer: the Auto switch stays in the picker's footer (already so on dev, `Composer.tsx:449-451`), shown only
    when the team's `autoMode` is `allowed` or `default` (see "Settings that must not be lost"). The picker (engine,
    model and the 3 effort levels Low · Medium · High) shows only to a member whom Admin › AI engines "팀원이 엔진 고르기
-   허용" lets pick (`server/src/admin/engine-choice.ts:1-3`); effort follows the same rule (`engine-choice.ts:34`),
-   there is no separate effort permission. Without the picker, the pill in the row (`Composer.tsx:461-462`) becomes a
+   허용" lets pick (`server/src/admin/engine-choice.ts:1-3`); effort follows the same rule (`engine-choice.ts:33`),
+   there is no separate effort permission. Without the picker, the pill in the row (`Composer.tsx:452-454`) becomes a
    small **자동** tag, shown only while Auto is on for the person: it opens the same switch, so Auto is never on unseen. FolderChip unchanged (desktop app only). WhoSees, attach, mic and "/" stay.
 2. Settings (`pages/settingsTabs.ts:59`): main list Profile, Security, Notifications, Connectors, Memory, Usage, Apps,
    About, and AI providers under today's rule (`withCredentials`). Folded "More": Export, Allowances, Browser, AI apps
@@ -239,31 +239,49 @@ inventing an audience:
 - (a) **Hidden answers.** The context (the source chat up to the answer, the answer itself) leaves out every answer that
   `rootHidden` (`threads.ts:71`) hides from **any** current reader of the thread, not only from the asker.
 - (b) **Shared reads: a `thread` kind that wraps the source chat's kind.** As things are, the card would never fire:
-  `sharedReadRefusal` returns at once when `this.shared` is null (`turn.ts:5395-5396`), `this.shared` knows only
-  `project` and `people` (`turn.ts:707`, set in the constructor `:1000-1003`, read by `sharedAudience()` `:4868-4874`),
+  `sharedReadRefusal` returns at once when `this.shared` is null (`turn.ts:5191-5192`), `this.shared` knows only
+  `project` and `people` (`turn.ts:689`, set in the constructor `:979-983`, read by `sharedAudience()` `:4664-4670`),
   `isSharedRow` needs `shared_at` or `people_shared_at` (`chat-audience.ts:28`), which the hidden chat has not, and the
-  turn-start recheck (`turn.ts:1279-1294`) would turn the hidden chat into `{ kind: 'people' }` with `creatorAlone` true,
-  whose `sharedAudience()` is the asker alone (`:4870`). So:
+  turn-start recheck (`turn.ts:1253-1270`) would turn the hidden chat into `{ kind: 'people' }` with `creatorAlone` true,
+  whose `sharedAudience()` is the asker alone (`:4666`). So:
   - `TurnExec.shared` gains `{ kind: 'thread'; rootId; source: { kind: 'project'; project } | { kind: 'people'; chat } }`,
     the source chat's own value. The constructor checks `thread_turn_chats` **first** and builds it from the source
     chat. Every gate keyed on `this.shared` (SHARED_TOOLS, no browser, no dev environment, no memories, the
     instructions' allowlist, the read gate) then applies.
-  - **Turn-start recheck** (`turn.ts:1279-1294`): a `thread` branch, before the `project`/`people` ones. The
-    confidential check (`:1280`) reads `source_chat_id`, never the hidden chat's id. It re-checks the asker through
+  - **Turn-start recheck** (`turn.ts:1253-1270`): a `thread` branch, before the `project`/`people` ones. The
+    confidential check (`:1256`) reads `source_chat_id`, never the hidden chat's id. It re-checks the asker through
     `threadAccess` on the source chat and answer, refreshes `source` the way the `project`/`people` branches do today,
     stops the turn when either fails, and keeps `kind: 'thread'`.
   - `sharedAudience()`: for `thread`, the source's audience by its own rule, less anyone `rootHidden` hides the answer
-    from. `sharedReadRefusal` then works unchanged on that list, so `confirmSharedRead` (`turn.ts:5350`) fires for any
+    from. For a project source it passes the **source chat's owner** (`chats.user_id` of `source_chat_id`) to
+    `chatAudienceOf` (`server/src/chat/shared.ts:179`), never the owner of `spec.chatId`: that is the hidden chat, whose
+    owner is the asker, and `chatAudienceOf` keeps only one guest, the owner, so a guest who made the source project chat
+    would drop out of the audience and the card would not fire for them. `sharedReadRefusal` then works unchanged on that list, so `confirmSharedRead` (`turn.ts:5146`) fires for any
     place some of them cannot open (guests in a project or a people-shared chat count, as today).
-  - The 16 `shared.kind` branches in `turn.ts` and the 3 in `server/src/chat/share-folder.ts:487,506-507`
+  - The 16 `shared.kind` branches in `turn.ts` and the 3 in `server/src/chat/share-folder.ts:486-489,506-507`
     (`projectOf`, `teamPeople`) act on `source`: a thread turn on a project chat's answer searches, saves and names
     "team members" as that project chat does; on a people-shared chat's answer, as that chat does. Only `LiveAnswer` is
-    **not** made for `thread` (rule e).
+    **not** made for `thread` (rule e, `turn.ts:985`).
+  - **Every other read of `spec.chatId`** (it is the hidden chat), one by one:
+    - the shared notice's place, `sharedWarnPlace` (`turn.ts:5525`): reads `source_chat_id` (people source) or the
+      source's project, so the "others may see it" notice counts once per source chat, not once per hidden chat;
+    - `chatPlaces(this)` (`turn.ts:4765, 5748, 5763`, `place-ctx.ts:31-37`): `chat:` places resolve against
+      `source_chat_id` (the thread's readers are that chat's people and see its files), and `mayAttachChatFile`
+      (`:4765`) is false for `thread`: a file Trina makes goes to the asker's place behind the save card, never to the
+      hidden chat's `chat:files`, which nobody else could open;
+    - `projectOf` (`share-folder.ts:486-489`): reads `source_chat_id`'s project (it already returns the source's project
+      through `shared.source` for a project source; for a people source, null as in that chat);
+    - `sessionHeld` (`turn.ts:4869`, used at `:1428`): **stays on the hidden chat** on purpose: it asks what the asker's
+      own engine session holds, and that session is the hidden chat's. The thread turn writes its answer records there
+      (`newAnswerRecord` / `setAnswerReads`) as a shared chat's turn does, so a resumed session carries its `k` groups;
+      a record that is missing fails closed (no resume, a fresh session).
   - Test that proves the card shows: `tests/security/thread-turn-shared-read.test.ts` runs a **full turn start** (the
     constructor and the turn-start recheck): an answer thread of a project chat with a guest reader, and one of a
     people-shared chat; the asker's @트리나 asks to read a file one reader cannot open; the turn keeps `kind: 'thread'`
     after the recheck and stops at the shared-read card, with Always allow on and with auto mode on; a no leaves
-    nothing of it in the thread; an answer of a confidential source chat is refused at start.
+    nothing of it in the thread; an answer of a confidential source chat is refused at start; and **a source project
+    chat made by a guest**: a member's @트리나 reads a file that guest cannot open, and the card must fire (the guest is in
+    the audience through the source chat's owner, not dropped as the hidden chat's non-owner).
   - The asker's Always allow and auto mode never skip that card, and a thread turn follows `AUTO_IN_SHARED_CHATS =
     false` (`server/src/chat/terminal-auto.ts:40`): no auto mode in a thread turn.
 - (c) **Prompt injection.** People's words (comments, the source chat's other people) go in the "other people's words"
@@ -305,7 +323,7 @@ inventing an audience:
   inside the picker (effort with it); when not, the picker is not shown and nothing changes in the stored choices.
 - **Members' own AI accounts:** when Admin allows them, Settings › AI providers stays in the member's main list (today's
   `withCredentials` rule, `settingsTabs.ts:54-59`); a member who still has one sees it either way.
-- **Auto mode:** the team value stays in Admin (`autoMode` `off | allowed | default`, `entities.ts:1349-1352`).
+- **Auto mode:** the team value stays in Admin (`autoMode` `off | allowed | default`, `entities.ts:1287-1290`).
   `allowed`: each person may turn it on with the Auto switch in the picker's footer (on dev today); it starts off.
   `default`: it starts on for everyone who did not choose. A person whose `users.auto_mode` is already 1
   (migration 461) sees the footer switch on and turns it off there; with the picker hidden they see the **자동** tag in
@@ -326,11 +344,11 @@ inventing an audience:
 
 | Row | Change | Phase |
 |---|---|---|
-| Room apps ("Per project, by its members", `:32`) | Offered where: Admin only; inside a project only while `teamChat = shown` | 1a |
+| Room apps ("Per project, by its members", `:31`) | Offered where: Admin only; inside a project only while `teamChat = shown` | 1a |
 | AI providers, Personal column (`:28`) | Offered where: member Settings › AI providers only while the team allows own accounts (unchanged rule, new place in the shorter list) | 1b |
 | AI apps using this server (`:30`) | Offered where: Settings › More › Trina AX MCP | 1b |
 | Every other listed service (`:23`) and Google rows (`:15-16`) | Settings › Connectors: Google first, the rest behind "More services" | 1b |
-| Local Claude Code engine (`:31`) | removed by #1291, nothing here | — |
+| Local Claude Code engine | already removed by #1291 (merged), nothing here | — |
 
 ## Decisions
 
@@ -362,7 +380,7 @@ inventing an audience:
 5. **Room-wired links and allowances.** File links riding on rooms (`room_file_refs`, room link saves
    [20261116-room-link-save-one-prompt](../../decisions/20261116-room-link-save-one-prompt.md), the side chat's room
    rule in `server/src/tools/url-gate.ts`, `server/src/rooms/ai-grants.ts`) and the "Always allow" team switch
-   (`roomAlwaysAllow`, `entities.ts:1344-1348`) keep working: no gate changes in 1a–2, and every `/rooms/…` and
+   (`roomAlwaysAllow`, `entities.ts:1282-1286`) keep working: no gate changes in 1a–2, and every `/rooms/…` and
    `/f/:id` address opens.
 
 Other risks:
