@@ -40,8 +40,12 @@ export function cancelDisabledPushDeliveries(ctx: AppContext, userId: string, pr
   if (!preferences.roomThreadReplies) ctx.db.query(`UPDATE chat_thread_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
     (SELECT id FROM chat_thread_notices WHERE user_id=? AND mention_id IS NULL)`).run(userId)
   // a person's message in a chat shared with people (migration 436): a room default of "nothing" stops what waits
-  if (!pushEventEnabled(preferences, 'chat.message')) ctx.db.query(`UPDATE chat_message_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
+  if (!pushEventEnabled(preferences, 'chat.message')) {
+    ctx.db.query(`UPDATE chat_message_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
     (SELECT id FROM chat_message_notices WHERE user_id=?)`).run(userId)
+    ctx.db.query(`UPDATE chat_people_push_deliveries SET state='cancelled',lease_until=NULL WHERE state IN ('pending','sending') AND notification_id IN
+    (SELECT id FROM chat_people_notices WHERE user_id=?)`).run(userId)
+  }
   // room notices have their own deliveries (migration 241); each room's level decides (rooms/alerts.ts noticeWanted), so
   // a default of 받지 않음 or a narrower level stops what waits for a push
   const waiting = ctx.db.query(`SELECT DISTINCT d.notification_id id FROM room_push_deliveries d JOIN room_notices n ON n.id=d.notification_id

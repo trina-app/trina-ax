@@ -410,6 +410,27 @@ export const SPECS: Record<string, Spec> = {
       if (r.status < 300) throw new Error(`${who} left alice's own chat`)
       if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
     } },
+  // people messages of a shared chat (chat/people-messages.ts): alice's chat is private, so she reads an empty list and
+  // her send is refused as not shared (409); everyone else gets the 404 of a missing chat, and nothing is posted,
+  // edited or deleted. The roles x states of a shared chat: tests/security/shared-chat-people-messages.test.ts
+  listPeopleMessages: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/people-messages`), scope: 'own-alice-chat' },
+  sendPeopleMessage: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/people-messages`, { content: 'hi from intruder', clientId: cm() }), scope: 'own-alice-chat',
+    check: (r, _w, who) => {
+      if (r.status < 300) throw new Error(`${who} wrote a people message in alice's own chat`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'people_messages_shared_only') throw new Error(`alice was refused for another reason: ${r.text}`)
+      if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
+    } },
+  editPeopleMessage: { build: (c, w) => c.patch(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`, { content: 'changed by intruder' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} edited a people message that is not there`) } },
+  deletePeopleMessage: { build: (c, w) => c.del(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} deleted a people message that is not there`) } },
+  chatMentionPeople: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/mention-people`), scope: 'own-alice-chat' },
+  setChatNotifyLevel: { build: (c, w) => c.put(`/api/chats/${w.ids.chatA}/notify-level`, { level: 'off' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => {
+      if (r.status < 300) throw new Error(`${who} set a level on alice's own chat`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'chat_mute_people_only') throw new Error(`alice was refused for another reason: ${r.text}`)
+      if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
+    } },
   // "Mute this chat" (chat/message-notices.ts): only a chat shared with people that I see; alice's own chat is not one
   // (400 for her), everyone else gets "not found"
   muteChat: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/mute`), scope: 'own-alice-chat',

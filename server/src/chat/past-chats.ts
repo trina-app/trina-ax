@@ -133,7 +133,7 @@ export function pastChatsTool(exec: TurnExec): Tool {
       }
       // what was found is other people's words and earlier answers: the session counts it as outside text
       exec.taint()
-      if (hits.some((h) => h.messages.some((m) => m.role === 'user' && m.authorId && m.authorId !== spec.userId) || h.chat.user_id !== spec.userId)) exec.markOthersWords()
+      if (hits.some((h) => h.messages.some((m) => m.role !== 'assistant' && m.authorId !== spec.userId) || h.chat.user_id !== spec.userId)) exec.markOthersWords()
       if (hits.length) addSources(rt.db, spec.chatId, hits.map(sourceOf))
       const words = query ? query.split(/\s+/).filter(Boolean) : []
       const lines: string[] = []
@@ -144,7 +144,8 @@ export function pastChatsTool(exec: TurnExec): Tool {
         const link = first ? messageLink(h.chat.id, first.id) : `/c/${encodeURIComponent(h.chat.id)}`
         lines.push(`[${i + 1}] "${neutralizeTags(exec.redact(h.chat.title?.trim() || 'Untitled'))}" · ${date}${where} · link: ${link}`)
         for (const m of h.messages) {
-          const who = m.role === 'assistant' ? 'You answered' : !m.authorId || m.authorId === spec.userId ? 'The user wrote' : `${neutralizeTags(nameOf(m.authorId))} wrote`
+          // a people message: to the people of that chat, not to you
+          const who = m.role === 'assistant' ? 'You answered' : m.role === 'people' ? `${!m.authorId || m.authorId === spec.userId ? 'The user' : neutralizeTags(nameOf(m.authorId))} wrote to the people there` : !m.authorId || m.authorId === spec.userId ? 'The user wrote' : `${neutralizeTags(nameOf(m.authorId))} wrote`
           lines.push(`    ${who} (${localTime(m.createdAt, tz).slice(0, 10)}, link: ${messageLink(h.chat.id, m.id)}): ${neutralizeTags(exec.redact(snippetOf(m.content, words)))}`)
         }
       })

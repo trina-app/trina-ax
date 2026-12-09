@@ -51,7 +51,9 @@ import { confirmMac } from '../chat/confirm-key'
 import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
-import { isConversationRow, readChatNotices, setMuted } from '../chat/message-notices'
+import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
+import { checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions } from '../chat/people-messages'
+import { guestAiChoice, isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
 import { historyWhere } from '../chat/history-list'
@@ -412,9 +414,11 @@ export const chatsRoutes: RouteModule = {
         // every such chat is read (one indexed read of my unread notices), then only the ones I see now are kept, then
         // the page: a chat I lost (its notices stay until read) never pushes one I see out of it
         const rows = ctx.db.query(`SELECT ${CHAT_COLS} FROM chats WHERE room_id IS NULL AND deleted_at IS NULL AND ${notInternalChat(ctx.db)}
-          AND id IN (SELECT chat_id FROM chat_message_notices WHERE user_id = ? AND read_at IS NULL AND suppressed = 0) ORDER BY updated_at DESC, id DESC`).all(me) as ChatRow[]
+          AND id IN (SELECT chat_id FROM chat_notices_all WHERE user_id = ? AND read_at IS NULL AND suppressed = 0) ORDER BY updated_at DESC, id DESC`).all(me) as ChatRow[]
         const aud = new Audiences(ctx.db, ctx.files)
-        const seen = rows.filter((r) => isConversationRow(r) && aud.seesChat(me, r)).slice(0, limit)
+        // only a chat whose row counts at my level (a number or a mention; 'off' is quiet): the room rules
+        const counted = (r: ChatRow) => { const n = chatCounts(levelOf(ctx.db, me, r), unreadOf(ctx.db, me, r.id)); return !n.quiet && (n.number > 0 || n.mention) }
+        const seen = rows.filter((r) => isConversationRow(r) && aud.seesChat(me, r) && counted(r)).slice(0, limit)
         const people = chatPeople(ctx.db, seen.map((r) => r.id), me)
         return { items: seen.map((r) => chatOut(rt, me, r, { aud, people })), nextCursor: null }
       }
@@ -861,15 +865,26 @@ export const chatsRoutes: RouteModule = {
     })
     // "Mute this chat" / "Unmute" (chat/message-notices.ts): a chat shared with people or a project's shared chat I see;
     // mine only. A chat of one person: 400
-    const muted = (auth: AuthInfo, a: ChatAccess, mute: boolean): Chat => {
+    const muted = (auth: AuthInfo, a: ChatAccess, level: 'all' | 'mentions' | 'off' | null): Chat => {
       if (!a.shared) fail('validation', undefined, { params: { reason: 'chat_mute_people_only' } })
-      setMuted(ctx, auth.user.id, a.row.id, mute)
+      setLevel(ctx, auth.user.id, a.row.id, level)
       const out = chatOut(rt, auth.user.id, rt.store.chatRow(a.row.id)!)
       rt.hub.publish(auth.user.id, { type: 'chat.updated', data: { chatId: a.row.id, change: 'updated', chat: liveChat(auth.user.id, a.row, out) } })
       return out
     }
-    kit.handle(API.muteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), true))
-    kit.handle(API.unmuteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), false))
+    kit.handle(API.muteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), 'off'))
+    kit.handle(API.unmuteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), null))
+    // my level for a shared chat (the room rules; chat/message-notices.ts): all, mentions, off; null: the default
+    kit.handle(API.setChatNotifyLevel, ({ c, params, body, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), body.level))
+
+    // ---------------- people messages: a shared chat as a group chat (chat/people-messages.ts) ----------------
+    // the chat first, as for every chat route (chatFor: the one 404 for anyone who does not see it), then the module's
+    // own gate; never a turn
+    kit.handle(API.listPeopleMessages, ({ c, params, query, auth }) => listPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view', { deleted: true }).row.id, query, c.get('locale')))
+    kit.handle(API.sendPeopleMessage, ({ c, params, body, auth }) => sendPeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, body, c.get('locale')))
+    kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
+    kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
+    kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))
     // a file kept with a chat shared with people (chat/chat-files.ts): whoever sees the chat now (its creator in the trash
     // too), else the 404 of a missing chat; a file not sent yet only for its sender. Sent as a room file is (streamFile:
     // nosniff, a sandbox CSP, a page or script type inline as text/plain); one on the download-only list only as a
@@ -910,6 +925,12 @@ export const chatsRoutes: RouteModule = {
       const chat = a.row
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
+      // a guest asks Trina only while their AI is on (they still write to the people of a shared chat: people-messages.ts)
+      if (isGuest(ctx.db, auth.user.id) && guestAiChoice(ctx.db, auth.user.id).mode === 'none') fail('forbidden', tr('guestAiOff', locale), { params: { reason: 'guest_ai_off' } })
+      // the message it quotes (답장: a message of this chat the sender sees now, else 404) and the people it mentions (kept
+      // only for people who see the chat now, never the sender; a mention never starts anything by itself)
+      const reply = checkReply(rt, chat, auth.user.id, body.replyTo, locale)
+      const mentions = validMentions(rt, chat, auth.user.id, body.mentions)
       // a new message while the asker's own answer waits on a card inside its call: typing is a no, like Claude Code
       // (ChatRuntime.askerTyped ends that wait; the app sends the message again once the answer ended). Only a message
       // the person types here: a press, a regenerate or an edit never counts as one
@@ -944,7 +965,7 @@ export const chatsRoutes: RouteModule = {
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, locale)
       try {
         const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: who.window(), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
-          user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId },
+          user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId, reply: reply ? { kind: reply.reply_kind, id: reply.reply_id } : null, mentions },
           // the person's own message box: all of it typed; text the app wrote: nothing (`notTyped`), or only what the
           // person changed or added to what the app put in the box (`prefill`, chat/typed-text.ts typedAfterEdit)
           typed: sentTyped(body) })

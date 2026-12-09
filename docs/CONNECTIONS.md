@@ -60,6 +60,10 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 
 ## Where the surfaces are
 
+- Shared chats (decisions 20261210-shared-chat-group-chat, 20261210-main-box-mentions): a shared chat is a group chat
+  with Trina in it. People write to each other there (people messages, `@person` mentions in the main box, quote
+  replies) and ask Trina there; nothing about connections changes: each Trina turn uses the asker's own connections,
+  as before, and a people message starts no turn and uses no connection.
 - Chat, a key the AI makes (decision 20261201-ai-moves-web-key): with a browser in the chat (the app's browser, a Chrome
   profile, an app on the computer that drives one) the AI makes the key on the service's site itself and connects with
   no card: `capture_key` keeps it sealed for that answer, `connect_service` `capturedKey` saves it when the address is on

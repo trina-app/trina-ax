@@ -4,7 +4,7 @@ import { UserId, Uuid7 } from '../ids'
 import { Access, Effort, EngineId, IsoTime, PageQuery, QueryBool, RelPath, page } from './common'
 import { endpoint, empty, stream } from './endpoint'
 import { SealedSecret } from './credentials'
-import { AudienceSplit, Chat, ChatQueue, QUEUE_UPLOAD_MAX, QueuedProvenance, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
+import { AudienceSplit, Chat, ChatNotifyLevel, ChatQueue, PeopleMessage, QUEUE_UPLOAD_MAX, QueuedProvenance, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
 import { ANSWER_NOTE_MAX, AnswerShareConfirm, AnswerSharePlace, ROOM_FILES_MAX, ROOM_MENTIONS_MAX, ROOM_MESSAGE_MAX, RoomMessage } from './rooms'
 import { IntegrationStatus } from './integrations'
 import { ProgramPlace, TurnRequest } from './ws'
@@ -111,6 +111,36 @@ export const SendChatThreadReplyBody = z.object({
 }).strict()
 /** the newest reply I have read (one of the thread's) */
 export const MarkChatThreadReadBody = z.object({ upTo: Uuid7 }).strict()
+// ---------------- a shared chat as a group chat with Trina (docs/decisions/20261210-shared-chat-group-chat.md) -------
+/** a people message is at most as long as a room message */
+export const PEOPLE_MESSAGE_MAX = ROOM_MESSAGE_MAX
+/** The message a send quotes (답장): a message of the conversation (a question or an answer of Trina's) or a people
+ * message, of this chat and one I see now (else 404). */
+export const ReplyTo = z.object({ kind: z.enum(['message', 'people']), id: Uuid7 }).strict()
+export type ReplyTo = z.infer<typeof ReplyTo>
+const peopleText = z.string().max(PEOPLE_MESSAGE_MAX).refine((t) => t.trim().length > 0, { message: 'empty message' })
+/** POST /api/chats/:id/people-messages: a message to the people of a shared chat (never to Trina). */
+export const SendPeopleMessageBody = z.object({
+  content: peopleText,
+  /** client-made id: sending the same one again returns the first message */
+  clientId: z.string().min(8).max(64),
+  /** the people picked with "@" (ids). The server keeps only those who see the chat now, never the sender */
+  mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
+  replyTo: ReplyTo.optional(),
+}).strict()
+/** PATCH /api/chats/:id/people-messages/:messageId: its author changes the text (and the mentions it keeps) */
+export const EditPeopleMessageBody = z.object({ content: peopleText, mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional() }).strict()
+/** GET /api/chats/:id/people-messages: without a cursor the newest `limit`, oldest first; nextCursor fetches older ones */
+export const ListPeopleMessagesQuery = PageQuery
+export const PeopleMessagesPage = z.object({ items: z.array(PeopleMessage), nextCursor: z.string().nullable() })
+export type PeopleMessagesPage = z.infer<typeof PeopleMessagesPage>
+/** PUT /api/chats/:id/notify-level: my level for this shared chat; null goes back to the default (my room default,
+ * else the chat's kind) */
+export const SetChatNotifyLevelBody = z.object({ level: ChatNotifyLevel.nullable() }).strict()
+/** GET /api/chats/:id/mention-people: who "@" may mention here (the people who see the chat now, never me) */
+export const ChatMentionPeople = z.object({ people: z.array(UserRef) })
+export type ChatMentionPeople = z.infer<typeof ChatMentionPeople>
+
 /** POST /api/chats/:id/messages/:messageId/undone: the steps of my own answer I took back with Undo (Step.undone). */
 export const MarkStepsUndoneBody = z.object({ stepIds: z.array(z.string().max(100)).min(1).max(200) }).strict()
 
@@ -383,9 +413,13 @@ export const SendMessageBody = z.object({
   effort: Effort.nullable().optional(),
   /** client-generated id; resending the same clientMessageId after a reconnect returns the first result (idempotent) */
   clientMessageId: z.string().min(8).max(64),
-  /** ignored: the box of an AI chat mentions nobody, a person is mentioned in a thread under an AI answer
-   * (docs/decisions/20261122-ai-session-no-main-mention.md). Still accepted so an older page's send does not fail */
+  /** the people picked with "@" (docs/decisions/20261210-main-box-mentions.md): kept only for people who see the chat
+   * now, never the sender; a mention never starts Trina by itself (this send does, as any send). A chat of one person
+   * keeps none */
   mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
+  /** the message this one quotes (답장; ReplyTo). The quote reaches Trina as data, never as the sender's words; a reply
+   * to an older or someone else's answer is a new message on the active branch */
+  replyTo: ReplyTo.optional(),
   timeZone: TurnTimeZone,
   /** 'search': typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md): the AI reads short
    * words as "find where this is". An older server ignores it */
@@ -882,6 +916,13 @@ export const CHATS = {
   sendChatThreadReply: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/thread', auth: 'user', owner: 'B', status: 201, body: SendChatThreadReplyBody, response: ChatThreadReply, summary: 'Reply under a finished answer (done or stopped) of a shared chat I may continue, as myself. The same clientId again returns the first reply. Access is checked before the sending budget (429 with retryAfter, the rooms\' budget); at most 500 replies (409 thread_full). The answer\'s asker and everyone who replied get one Inbox notice per unread thread, and a push while "Replies in threads I\'m part of" is on.' }),
   deleteChatThreadReply: endpoint({ method: 'DELETE', path: '/api/chats/:id/thread-replies/:replyId', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Delete a reply for everyone (no undo): its author, or whoever may moderate the chat (a project chat: its creator or a project editor; a chat shared with people: its creator). A moderator\'s delete is audited with ids only. A reply of another chat: 404.' }),
   markChatThreadRead: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/thread/read', auth: 'user', owner: 'B', body: MarkChatThreadReadBody, response: empty, status: 204, summary: 'I read a thread I follow up to this reply: its notice counts as read; my other windows hear it. Never past the thread\'s own replies.' }),
+  // a shared chat as a group chat with Trina (server/src/chat/people-messages.ts)
+  listPeopleMessages: endpoint({ method: 'GET', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', query: ListPeopleMessagesQuery, response: PeopleMessagesPage, summary: 'The people messages of a shared chat I see (people talking to each other; never a turn), newest page first, oldest first within it; the apps merge them with the conversation by time. Quotes are rendered for me now (an answer hidden from me reads as withheld, a deleted message as deleted). A chat I do not see: the 404 of a missing chat.' }),
+  sendPeopleMessage: endpoint({ method: 'POST', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', status: 201, body: SendPeopleMessageBody, response: PeopleMessage, summary: 'A message to the people of a shared chat I may continue, as myself: saved at once, even while Trina works (no turn, no busy check, no queue, no AI budget), and never a "no" to a card of mine. Not to Trina: she reads it only as other people\'s words in the next turn of whoever asks her. A chat of one person: 409 people_messages_shared_only. The same clientId again returns the first message. Mentions are kept only for people who see the chat now; a reply quotes a message of this chat I see (else 404).' }),
+  editPeopleMessage: endpoint({ method: 'PATCH', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', body: EditPeopleMessageBody, response: PeopleMessage, summary: 'Its author changes a people message, any time ("(edited)"); what Trina was given before is not changed. Anyone else: 403 people_message_not_yours. A deleted one: 409.' }),
+  deletePeopleMessage: endpoint({ method: 'DELETE', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', response: PeopleMessage, summary: 'Delete a people message for everyone (a "deleted message" stub stays; its notices go): its author, or whoever moderates the chat (its creator; a project chat\'s project editors). A moderator\'s delete is audited with ids only.' }),
+  chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none.' }),
+  setChatNotifyLevel: endpoint({ method: 'PUT', path: '/api/chats/:id/notify-level', auth: 'user', owner: 'B', body: SetChatNotifyLevelBody, response: Chat, summary: 'My notice level for a shared chat I see (as chat rooms have): all, mentions or off (quiet: no number in totals, no push); null: my room default, else the chat\'s kind (a chat shared with people: all; a project\'s chat: mentions). Mine only. A chat of one person: 400 chat_mute_people_only.' }),
   markStepsUndone: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/undone', auth: 'user', owner: 'B', body: MarkStepsUndoneBody, response: empty, status: 204, summary: 'After the app took back steps of my own answer with Undo (a memory, a skill, items put in the trash; through their own routes), record them as undone (Step.undone) so the step and the answer say "Undone" after a reload, and the answer\'s file line no longer says those files are in the trash. Only the answer\'s asker; a step with nothing to undo is skipped; the steps go to the chat\'s open windows.' }),
   messageSources: endpoint({ method: 'GET', path: '/api/chats/:id/messages/:messageId/sources', auth: 'user', owner: 'B', response: MessageSources, summary: 'The files the AI read or saw passages of for this answer, each checked against the viewer\'s access now (no name or path for the others).' }),
   regenerate: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/regenerate', auth: 'user', owner: 'B', status: 202, body: RegenerateBody, response: TurnStarted, summary: 'New answer to the same user message (sibling of :messageId, an assistant message).' }),

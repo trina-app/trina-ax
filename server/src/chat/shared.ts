@@ -34,7 +34,7 @@ import { withheldFrom } from './shared-answers'
 import { mayUploadShared } from '../uploads/shared-chat'
 import { inPeopleAudience, isPeopleRow, isSharedChat, isSharedRow, peopleAudience, hiddenByMe, wasInPeopleChat } from './chat-audience'
 import { inHistory } from './history-list'
-import { isConversationRow, unreadOf, type Unread } from './message-notices'
+import { chatCounts, isConversationRow, levelOf, unreadOf, type Unread } from './message-notices'
 import { emptyAnswerText } from './step-record'
 import { isGuest } from '../auth/guests'
 
@@ -260,8 +260,10 @@ export function sharedChatsHidden(db: Database, before: AccessView, after: Acces
 /** Did someone other than its creator write in this chat: a shared chat, or one that stopped being shared (the rollback
  * guard; a deleted project's, back from its creator's trash)? A room's AI session never counts (its own rules, rooms/). */
 export function severalAuthors(db: Database, chatId: string): boolean {
-  return !!db.query(`SELECT 1 FROM chats c WHERE c.id = ? AND c.room_id IS NULL AND EXISTS (SELECT 1 FROM messages m
-    WHERE m.chat_id = c.id AND m.role = 'user' AND m.author_id IS NOT NULL AND m.author_id <> c.user_id)`).get(chatId)
+  // (a people message of someone else counts too: chat/people-messages.ts)
+  return !!db.query(`SELECT 1 FROM chats c WHERE c.id = ? AND c.room_id IS NULL AND (EXISTS (SELECT 1 FROM messages m
+    WHERE m.chat_id = c.id AND m.role = 'user' AND m.author_id IS NOT NULL AND m.author_id <> c.user_id)
+    OR EXISTS (SELECT 1 FROM chat_people_messages p WHERE p.chat_id = c.id AND p.author_id IS NOT NULL AND p.author_id <> c.user_id))`).get(chatId)
 }
 
 /** A fork (chat/fork.ts) holds a copy of another person's answer (one that ran their turn, or a hidden one's line):
@@ -516,15 +518,17 @@ export function chatView(rt: ChatRuntime, viewer: string, r: ChatRow, o: { aud?:
     shared.people = p?.people ?? []
     shared.peopleCount = p?.count ?? 0
   }
-  // a chat shared with people is a conversation: my unread messages there (chat/message-notices.ts) are its row's number
-  // and an unseen mark of my own, and my mute (`unread`: everyone's, read once for a chat.updated to all its viewers). A
-  // project's shared chat has neither (docs/decisions/20261126-project-chat-mention-only.md): an older row there is not read
-  const unread = !isConversationRow(r) ? null : o.unread ? o.unread.get(viewer) ?? null : unreadOf(rt.db, viewer, r.id)
-  const muted = !!unread?.muted
+  // a shared chat is a conversation with the room rules (chat/message-notices.ts): my unread messages there at my level
+  // are its row's number, its bold (an unseen mark of my own) and its "@"; 'off' is quiet (`muted`, no number). `unread`:
+  // everyone's, read once for a chat.updated to all its viewers
+  const level = isConversationRow(r) ? levelOf(rt.db, viewer, r) : null
+  const unread: Unread | null = !level ? null : o.unread ? o.unread.get(viewer) ?? null : unreadOf(rt.db, viewer, r.id)
+  const counts = level ? chatCounts(level, unread) : null
+  const muted = level === 'off'
   // a fork its creator shared later: the line back to the chat it came from is theirs alone
   const forked = viewer === r.user_id ? forkedFromOf(rt, viewer, r) : undefined
   const parents = viewer === r.user_id ? forkParentsOf(rt.db, r, viewer) : []
-  return { ...c, title: hide(c.title), shared, ...(forked ? { forkedFrom: forked } : {}), ...(parents.length ? { forkParents: parents } : {}), ...waitsForOf(rt, viewer, r, aud, runner), ...(unread?.n ? { unseen: true as const, unreadCount: unread.n } : {}), ...(muted ? { muted: true as const } : {}) }
+  return { ...c, title: hide(c.title), shared, ...(forked ? { forkedFrom: forked } : {}), ...(parents.length ? { forkParents: parents } : {}), ...waitsForOf(rt, viewer, r, aud, runner), ...(counts?.bold ? { unseen: true as const } : {}), ...(counts?.number ? { unreadCount: counts.number } : {}), ...(counts?.mention ? { mentioned: true as const } : {}), ...(muted ? { muted: true as const } : {}), ...(level ? { notifyLevel: level } : {}) }
 }
 
 /** A chat for a live chat.updated to `viewer` (chatView's copy): their own chat always says where it rows in their list,
