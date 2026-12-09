@@ -14,6 +14,7 @@ import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { railItems, railLinkState, railTarget, useRailHere, useRailMemory, type RailItem } from '../../lib/rail'
 import { useRoomsHidden } from '../../lib/teamChat'
+import { isProjectRoom } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { useActivityUnread } from '../../store/inbox'
 import { useChats } from '../../store/chats'
@@ -47,7 +48,7 @@ export function Rail({ showList }: { showList: boolean }) {
   const projects = useProjectsMark()
   // the team hides its chat rooms (lib/teamChat.ts): no 채팅 place; 더보기, where they are, carries their mark as a dot
   const roomsHidden = useRoomsHidden()
-  const roomsMark = chatsMark(rooms)
+  const roomsMark = chatsMark(roomsHidden ? rooms.filter((r) => !isProjectRoom(r)) : rooms)
   const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: roomsMark, projects, files: null, activity: activityMark(notices), more: roomsHidden && roomsMark ? { kind: 'dot' } : null }
   // 트리나 with its "?": the first chat that waits on me (not the one on screen), wherever it sits in the list, so it
   // never waits below the project groups (UX review S2); without one the place opens as any place does

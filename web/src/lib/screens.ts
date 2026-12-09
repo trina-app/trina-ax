@@ -28,7 +28,7 @@ import { useRooms } from '../store/rooms'
 import { useRoomTitle } from '../components/rooms/RoomIcon'
 import { useFolderName } from './folderLabels'
 import { aiName, TAB_ROOT, type Tab } from './tabs'
-import { roomsHiddenNow } from './teamChat'
+import { projectOfRoomNow, roomsHiddenNow } from './teamChat'
 import { prevStep } from './welcome'
 import { adminParent } from '../pages/admin/adminScreens'
 
@@ -114,7 +114,10 @@ export function screenOf(to: string): Screen {
       // a room or a thread with a message picked out (?m=) is the same screen. While the team hides its chat rooms
       // (lib/teamChat.ts) they are no tab's: the list is under 더보기 (/more), where it opens from
       if (roomsHiddenNow()) {
-        if (b && c === 't' && d) return s(null, `/rooms/${b}`, pathname)
+        // a project's own room is never hidden: it is the project's, under its page (or the projects' list)
+        const project = projectOfRoomNow(pathname)
+        if (b && c === 't' && d) return s(project !== null ? 'projects' : null, `/rooms/${b}`, pathname)
+        if (b && project !== null) return s('projects', project ? `/projects/${encodeURIComponent(project)}` : '/projects', pathname)
         return b ? s(null, '/rooms', pathname) : s(null, '/more', '/rooms')
       }
       if (b && c === 't' && d) return s('chats', `/rooms/${b}`, pathname)
@@ -200,6 +203,8 @@ const TITLES: [RegExp, MessageKey][] = [
   [/^\/admin$/, 'admin.title'],
   [/^\/rooms$/, 'tabs.chats'],
   [/^\/welcome$/, 'welcome.eyebrow'],
+  // 더보기 (pages/More.tsx): "‹ 더보기" from its rows' pages and from Settings opened there
+  [/^\/more$/, 'more.title'],
 ]
 
 /**
@@ -245,6 +250,8 @@ export function useScreenName(): (to: string) => string | null {
     }
     const settings = settingsPageName(pathname, t)
     if (settings) return settings
+    // (the rooms' list while the team hides its rooms is More's 채팅방·DM, named as its row: lib/teamChat.ts)
+    if (pathname === '/rooms' && roomsHiddenNow()) return t('more.rooms')
     const key = TITLES.find(([re]) => re.test(pathname))?.[1]
     return key ? t(key) : null
   }, [t, roomName, folderName])

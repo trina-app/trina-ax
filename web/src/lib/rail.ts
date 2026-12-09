@@ -10,7 +10,7 @@ import { matchPath, useLocation } from 'react-router-dom'
 import { create } from 'zustand'
 import { RAIL_LAST_KEY } from './localData'
 import { oldChatsActivity } from './screens'
-import { roomsHiddenNow } from './teamChat'
+import { projectOfRoomNow, roomsHiddenNow } from './teamChat'
 
 export type RailItem = 'ai' | 'chats' | 'projects' | 'files' | 'activity' | 'more'
 /** every place, in the rail's order top to bottom: the phone's tabs (트리나 · 파일 · 프로젝트, then 채팅 while the team
@@ -58,7 +58,9 @@ const PAGES: Record<RailItem, readonly string[]> = {
 // where rooms and DMs are
 export function railOf(pathname: string, _search = '', roomsHidden = roomsHiddenNow()): RailItem | null {
   const item = RAIL_ITEMS.find((i) => PAGES[i].some((p) => matchPath(p, pathname)))
-  return item === 'chats' && roomsHidden ? 'more' : item ?? null
+  // (a project's own room is never hidden: it lights 프로젝트, where it opens from)
+  if (item === 'chats' && roomsHidden) return projectOfRoomNow(pathname) !== null ? 'projects' : 'more'
+  return item ?? null
 }
 
 const KEY = RAIL_LAST_KEY

@@ -9,10 +9,12 @@ import { screenOf } from '../../src/lib/screens'
 import { roomsHiddenFor, roomsHiddenNow } from '../../src/lib/teamChat'
 import { countedSteps } from '../../src/components/onboarding/MemberWelcome'
 import { useSession } from '../../src/store/session'
+import { useRooms } from '../../src/store/rooms'
+import { room } from './rooms-fixtures'
 
 const me = (role: 'owner' | 'admin' | 'member' | 'guest', teamChat?: 'hidden') => ({ user: { id: 'u1', role }, team: { name: 'Acme', ...(teamChat ? { teamChat } : {}) } }) as unknown as Me
 const signIn = (m: Me) => useSession.setState({ status: { kind: 'signed-in', me: m } } as never)
-afterEach(() => useSession.setState({ status: { kind: 'signed-out' } } as never))
+afterEach(() => { useSession.setState({ status: { kind: 'signed-out' } } as never); useRooms.setState({ rooms: [] }) })
 
 describe('who it applies to', () => {
   test('hidden for owners, admins and members; never a guest; absent (an older server) is shown', () => {
@@ -82,5 +84,25 @@ describe('Admin › Members\' Chrome how-to while hidden: Copy message', () => {
     } finally {
       if (before) Object.defineProperty(globalThis, 'navigator', before)
     }
+  })
+})
+
+describe('a project\'s own room is never hidden (owner, 2026-12-09)', () => {
+  const PROJECT = '01900000-0000-7000-8000-0000000000p1'.replace('p1', 'a1')
+  const projectRoom = room({ kind: 'group', name: 'Launch', projectRoom: true, project: { id: PROJECT, name: 'Launch', folderPath: 'projects/launch', canSave: true, room: true } } as never)
+  const general = room({ kind: 'group', name: 'random' })
+  test('hidden: its address lights 프로젝트, its phone parent is its project; a general room\'s lights 더보기', () => {
+    signIn(me('member', 'hidden'))
+    useRooms.setState({ rooms: [projectRoom, general], loaded: true })
+    expect(railOf(`/rooms/${projectRoom.id}`)).toBe('projects')
+    expect(railOf(`/rooms/${general.id}`)).toBe('more')
+    expect(screenOf(`/rooms/${projectRoom.id}`)).toMatchObject({ tab: 'projects', parent: `/projects/${PROJECT}` })
+    expect(screenOf(`/rooms/${general.id}`)).toMatchObject({ tab: null, parent: '/rooms' })
+  })
+  test('shown: both are 채팅\'s, as before', () => {
+    signIn(me('member'))
+    useRooms.setState({ rooms: [projectRoom, general], loaded: true })
+    expect(railOf(`/rooms/${projectRoom.id}`)).toBe('chats')
+    expect(railOf(`/rooms/${general.id}`)).toBe('chats')
   })
 })

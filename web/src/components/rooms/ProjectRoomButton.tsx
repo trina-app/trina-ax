@@ -4,7 +4,6 @@
 // and the header of the project's AI chats. The first open makes the room (POST
 // /api/projects/:id/room), then /rooms/<id> opens. Only for a team project in projects/<name> that I read (not one I
 // manage without being in it, not one in the trash); a personal or older project has no room.
-import { useRoomsHidden } from '../../lib/teamChat'
 import clsx from 'clsx'
 import { ChevronRight, MessagesSquare } from 'lucide-react'
 import { useState } from 'react'
@@ -69,9 +68,7 @@ export function useProjectRoom(p: RoomProject | null | undefined) {
 export function ProjectRoomButton({ project, look = 'button', className, testId = 'project-room-open' }: { project: RoomProject | null | undefined; look?: 'button' | 'row' | 'icon'; className?: string; testId?: string }) {
   const t = useT()
   const r = useProjectRoom(project)
-  // not while the team hides its chat rooms (lib/teamChat.ts): the project's room keeps existing and opens from 더보기
-  const roomsHidden = useRoomsHidden()
-  if (!r.on || roomsHidden) return null
+  if (!r.on) return null
   const label = r.unread > 0 ? `${t('projects.room.open')}, ${t('rooms.unread', { n: r.unread })}` : t('projects.room.open')
   const pill = r.unread > 0 && <CountPill text={badgeText(r.unread)} label={t('rooms.unread', { n: r.unread })} quiet={r.quiet} className="min-w-5 text-center tabular-nums" testId={`${testId}-unread`} />
   if (look === 'icon')

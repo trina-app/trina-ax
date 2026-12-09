@@ -1,5 +1,6 @@
 // Continue a local Claude Code session (docs/AGENTS/plan/20261207-0954-continue-claude-session.md,
-// 20261208-0220-claude-session-home.md): in the desktop app (a faked bridge), Home lists recent sessions; one opens the
+// 20261208-0220-claude-session-home.md): in the desktop app (a faked bridge), 더보기 lists recent sessions (they left Home:
+// docs/decisions/20261209-simple-member-ui.md); one opens the
 // review, and Continue there makes a new chat, links the session's folder to it before anything is sent, then sends one
 // message with the reviewed text as `claude-code-session.txt`. In a chat, the folder panel's ask (onClaudeSessionOpen)
 // opens the review there. A plain browser shows none of it.
@@ -57,12 +58,18 @@ async function emptyChat(page: Page): Promise<string> {
   return ((await r.json()) as { id: string }).id
 }
 
-test('desktop app: Home lists the session; Continue makes the chat, links its folder, then sends the summary file', async ({ page }) => {
+test('desktop app: 더보기 lists the session; Continue makes the chat, links its folder, then sends the summary file', async ({ page }) => {
   await reset(page)
   await page.addInitScript(fakeDesktop, new Date(Date.now() - 3600_000).toISOString())
   await signIn(page)
   await page.goto('/')
-  const list = page.getByTestId('home-claude-sessions')
+  // not on Home any more: the rail's 더보기 opens it (docs/decisions/20261209-simple-member-ui.md)
+  await expect(page.getByTestId('home-dock')).toBeVisible()
+  await expect(page.getByTestId('home-claude-sessions')).toHaveCount(0)
+  await page.getByTestId('rail-more').click()
+  await expect(page).toHaveURL(/\/more$/)
+  await expect(page.getByTestId('more-panel').getByTestId('more-claude')).toBeVisible()
+  const list = page.getByTestId('more-page').getByTestId('home-claude-sessions')
   await expect(list).toContainText('Fix the checkout form')
   await expect(list).toContainText('shop')
   await page.getByTestId('home-claude-session').click()
@@ -102,5 +109,11 @@ test('a plain browser shows nothing', async ({ page }) => {
   await signIn(page)
   await page.goto('/')
   await expect(page.getByTestId('home-dock')).toBeVisible()
+  await expect(page.getByTestId('home-claude-sessions')).toHaveCount(0)
+  // nor in 더보기: no Claude Code row, the page asks to pick a row
+  await page.goto('/more')
+  await expect(page.getByTestId('more-panel')).toBeVisible()
+  await expect(page.getByTestId('more-claude')).toHaveCount(0)
+  await expect(page.getByTestId('more-pick')).toBeVisible()
   await expect(page.getByTestId('home-claude-sessions')).toHaveCount(0)
 })

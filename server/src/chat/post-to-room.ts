@@ -56,6 +56,7 @@ import { askerMessageId, askerSpec, askingAnswerId, madeHere } from './asked-in'
 import { ALWAYS_VALUE, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { approved, noteApproval } from './card-approvals'
 import { roomListOff } from './room-tools'
+import { isProjectRoom } from '../rooms/project-room'
 import { actionOff, asksFor, askerPicks, askerText, asksToSend, attachedPaths, fold, fromAsker, guestInShared, mainOnly, namedInFull, namesFileLoose, namesRecipient as namesPlace, soleNames, ownWords, POST_ASK, unaskedSideShare } from './shared-actions'
 import { approvedSources, floorFree, inOwnFolder, ownWorkChat } from './explicit-send'
 import { guessedTitle, keepPick, saysTitle, titleNames } from './person-aliases'
@@ -104,6 +105,8 @@ const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.
 const oneLine = (s: string, n: number) => { const v = s.replace(/\s+/g, ' ').trim(); return v.length > n ? `${v.slice(0, n - 1)}…` : v }
 /** the card folds the text past this many characters ("전체 보기") */
 export const POST_TEXT_FOLD = 600
+/** what post_to_room says when the team hides its general rooms and DMs and the place is not a project's own room */
+export const TEAM_CHAT_HIDDEN_POST = 'Nothing was posted: this team keeps its chat rooms and direct messages off the screen; only a project\'s own chat room takes posts. Tell the user they can share the answer or the file with the people instead, or post it in the project\'s room.'
 
 /** Why post_to_room is not offered in this turn (and refused when reached anyway), or null: it is. */
 export function postToRoomOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace'>>): { text: string; summary: string } | null {
@@ -114,9 +117,6 @@ export function postToRoomOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' 
   if (off === 'confidential') return { text: 'Nothing was posted: this is a confidential conversation (safe operations), and nothing of it goes to a room. Tell the user its content stays here; to post something else, they can ask in another chat of theirs.', summary: 'post_to_room -> refused: confidential chat' }
   if (off === 'slack') return { text: 'Nothing was posted: this question came from Slack, where "Post to channel" shares an answer. Tell the user to ask in the app to post to a room.', summary: 'post_to_room -> refused: Slack' }
   if (off === 'restricted') return { text: 'Nothing was posted: this run is limited to one task and cannot post to rooms. Tell the user to ask in one of their own chats.', summary: 'post_to_room -> refused: not here' }
-  // the team hides its chat rooms (Admin › Team settings teamChat, chat/room-tools.ts roomListOff): never offered to a
-  // member, and refused if reached anyway
-  if (roomListOff(exec.rt.db, exec.spec.userId)) return { text: 'Nothing was posted: this team does not use chat rooms. Tell the user they can share the answer or the file with people instead.', summary: 'post_to_room -> refused: team chat hidden' }
   return null
 }
 
@@ -348,6 +348,9 @@ export function postToRoomTool(exec: TurnExec): Tool {
           } else return no(POST_NO.noMatch(refAi, !!exec.shared), 'refused: no such room or person')
         } else if (side) roomId = side.id
         else return no('Nothing was posted: name the room (room: its room_id from rooms or room_read, or its name) or the teammate (their name). Call rooms to see the user\'s rooms, or ask the user which one.', 'refused: no room named')
+        // the team hides its general rooms and DMs (Admin › Team settings teamChat, chat/room-tools.ts roomListOff): only a
+        // project's own room takes a post then; a 1:1 chat, made now or there already, and any other room do not
+        if (roomListOff(db, spec.userId) && (pendingTo || !isProjectRoom(db, roomId))) return no(TEAM_CHAT_HIDDEN_POST, 'refused: team chat hidden')
         let mine: { room: RoomRow; me: MemberRow } | null = null
         if (!pendingTo) try { mine = rooms.mine(spec.userId, roomId) } catch { return no(POST_NO.notMine(!!exec.shared), 'refused: not my room') }
         const title = mine ? roomTitleFor(db, mine.room, mine.me, L) : tr('postRoomDm', L, { name: oneLine(pendingTo!.name, 40) })

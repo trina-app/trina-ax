@@ -90,10 +90,11 @@ const GUEST_ROOMS_HINT = 'Only the group chat the user was invited to can be rea
 /** the same while the team hides its chat rooms (admin/team-chat.ts): no rooms list to call */
 const HIDDEN_ROOMS_HINT = 'Ask the user which room they mean: its link, or its exact name.'
 
-/** The AI's tools that only list or post to rooms (the rooms list, post_to_room) are not offered to a member while the
- * team hides its chat rooms (Admin › Team settings teamChat; docs/decisions/20261209-simple-member-ui.md): rooms are
- * off the screen, so the AI does not bring them back. room_read and room_file stay for a room the person is in and
- * names (a project's room, a link they paste), with every gate they have. A guest's turn is unchanged. */
+/** While the team hides its chat rooms (Admin › Team settings teamChat; docs/decisions/20261209-simple-member-ui.md) a
+ * member's turn has no rooms list (the general rooms and DMs are off the screen, so the AI does not bring them back),
+ * and post_to_room posts only to a project's own room (chat/post-to-room.ts). room_read, room_file and save_room_file
+ * stay for a room the person is in and names, with every gate they have, and a project's chat keeps its own room's
+ * tools (projectRoomTools): a project's room is never hidden. A guest's turn is unchanged. */
 export const roomListOff = (db: import('bun:sqlite').Database, userId: string): boolean => teamChatHidden(db) && !isGuestUser(db, userId)
 
 export const ROOM_TOOL_DESCRIPTIONS = {

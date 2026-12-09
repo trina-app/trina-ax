@@ -13,7 +13,7 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { desktop } from '../../lib/desktop'
 import { isGuestMe } from '../../lib/guests'
-import { badgeText } from '../../lib/rooms'
+import { badgeText, isProjectRoom } from '../../lib/rooms'
 import { useRoomsHidden } from '../../lib/teamChat'
 import { useFreeRoam } from '../../store/demo'
 import { useRooms } from '../../store/rooms'
@@ -45,7 +45,8 @@ export function useMoreRows(computer: boolean): MoreRow[] {
   const hidden = useRoomsHidden()
   const freeRoam = useFreeRoam()
   const waiting = useSkillsWaiting(!guest)
-  const unread = useRooms((s) => (hidden ? unreadRooms(s.rooms) : 0))
+  // (general rooms and DMs: a project's own room counts on 프로젝트, where it opens from)
+  const unread = useRooms((s) => (hidden ? unreadRooms(s.rooms.filter((r) => !isProjectRoom(r))) : 0))
   // (the rooms' list, for the row's count, read once where no other place read it: a phone's 더보기)
   const loaded = useRooms((s) => s.loaded)
   useEffect(() => { if (hidden && !loaded && !guest) void useRooms.getState().loadRooms().catch(() => {}) }, [hidden, loaded, guest])

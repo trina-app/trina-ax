@@ -339,7 +339,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own team chat rooms (chat/room-tools.ts): not in a shared, confidential or draft chat (add() above
   // keeps those to their own tools) nor in an approved scheduled template's run (its scope is fixed; it would refuse
   // them anyway)
-  // While the team hides its chat rooms, a member's turn has no rooms list (roomListOff): room_read and room_file stay
+  // While the team hides its chat rooms, a member's turn has no rooms list (roomListOff): room_read and room_file stay,
+  // and post_to_room posts only to a project's own room (chat/post-to-room.ts)
   const noRoomList = roomListOff(exec.rt.db, exec.spec.userId)
   const roomTool = (t: Tool) => !(noRoomList && t.name === 'rooms')
   if (!exec.templateRun && !exec.shared) for (const t of roomReadTools(exec).filter(roomTool)) add(t)

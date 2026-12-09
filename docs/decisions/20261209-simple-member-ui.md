@@ -34,9 +34,15 @@
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
   allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
-  the Everyone room, the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and
-  names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
-  phone back-parent is More. A guest always sees their own place.
+  the Everyone room, the AI is not offered `rooms` and its `post_to_room` refuses general rooms and DMs (it may still read a room the
+  person is in and names), a person's card has no Message action, and ⌘K has no rooms type and no people or room
+  messages (it has no place to open a person's card from). Every `/rooms/…`, `/activity` and `/f/:id` address keeps
+  opening; a general room's `/rooms/…` page lights More, and its phone back-parent is More (a project's room: see
+  below). A guest always sees their own place.
+- **Rule, project rooms (owner, 2026-12-09, with Phase 1a):** a project's own room (`room_project_links.mode = 'room'`)
+  is never hidden. It opens from its project's page as before, its address lights 프로젝트, it keeps its ✦ side chat, and
+  the AI reads it and posts to it as it does today. `hidden` covers only general rooms (channels, groups, the everyone
+  room) and DMs; the AI's `post_to_room` refuses those while hidden.
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in

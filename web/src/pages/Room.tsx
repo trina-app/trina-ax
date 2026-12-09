@@ -36,7 +36,7 @@ import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams,
 import { isUuid7, type RoomMember, type RoomMessage } from '@mycel/shared/api'
 import { isApiError } from '../lib/api'
 import { lookingAt, onWindowFocus } from '../lib/attention'
-import { isPrivateChannel, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
+import { isPrivateChannel, isProjectRoom, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
 import { roomColumns, roomSqueezed, useElementWidth } from '../lib/roomColumns'
 import { getSidePanel } from '../lib/sidePanel'
 import { panelAlwaysBothPx, useRailPanel } from '../components/rail/railPanel'
@@ -148,10 +148,10 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   const roomMembers = useRooms((s) => s.members[roomId]) as RoomMember[] | undefined
   // the ✦ side chat's entry points (the header's ✦, the one-time hint, "Ask Trina" on a message): not for a guest whose AI
   // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from 더보기, the side chat
-  // does not start from it)
+  // does not start from it; a project's own room is never hidden and keeps it)
   const guestNoAi = useGuestAiOff()
   const roomsHidden = useRoomsHidden()
-  const noSideChat = guestNoAi || roomsHidden
+  const noSideChat = guestNoAi || (roomsHidden && !(room && isProjectRoom(room)))
   const members = useMemo(() => (roomMembers ?? []).map((m) => m.user), [roomMembers])
   const memberIds = useMemo(() => (roomMembers ?? []).map((m) => m.user.id), [roomMembers])
   // the header's count line is cut short on a phone: its full text stays on hover (QA TC-6127)

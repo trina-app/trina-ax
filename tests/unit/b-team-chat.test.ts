@@ -9,7 +9,7 @@ import { addMember, harness, withOwner, type Harness as AHarness } from './a-lib
 import { getSetting, setSetting } from '../../server/src/admin/settings'
 import { ensureTeamChat, TEAM_CHAT_KEY, teamChatDefault, teamChatHidden } from '../../server/src/admin/team-chat'
 import { countedDone } from '../../server/src/onboarding/member-welcome'
-import { postToRoomOff } from '../../server/src/chat/post-to-room'
+import { TEAM_CHAT_HIDDEN_POST } from '../../server/src/chat/post-to-room'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -33,7 +33,7 @@ function room(kind: 'all' | 'team' | 'group' | 'dm', project = false): string {
   if (project) {
     const p = uuidv7()
     db.query('INSERT INTO projects (id, name, folder_path, created_by, created_at) VALUES (?,?,?,?,?)').run(p, `P ${id}`, `projects/p-${id}`, 'alice', iso(40))
-    db.query('INSERT INTO room_project_links (room_id, project_id, linked_by, linked_at) VALUES (?, ?, ?, ?)').run(id, p, 'alice', iso(40))
+    db.query("INSERT INTO room_project_links (room_id, project_id, linked_by, linked_at, mode) VALUES (?, ?, ?, ?, 'room')").run(id, p, 'alice', iso(40))
   }
   return id
 }
@@ -90,11 +90,19 @@ describe('the one-time default', () => {
     say(r, 'dana', 'oops', 1, { deleted: true })
     expect(teamChatDefault(h.ctx.db, NOW)).toBe('hidden')
   })
-  test('only project rooms: hidden', () => {
+  test('only project rooms (a project\'s own room): hidden; a room only linked to a project counts as a general room', () => {
     const r = room('team', true)
     say(r, 'alice', 'plan', 1)
     say(r, 'bob', 'agreed', 1)
     expect(teamChatDefault(h.ctx.db, NOW)).toBe('hidden')
+    // (a 'linked' room is a channel tied to a project, not the project's own room: its talk counts)
+    const linked = room('group')
+    const p = uuidv7()
+    h.ctx.db.query('INSERT INTO projects (id, name, folder_path, created_by, created_at) VALUES (?,?,?,?,?)').run(p, 'Linked', `projects/linked-${p}`, 'alice', iso(40))
+    h.ctx.db.query("INSERT INTO room_project_links (room_id, project_id, linked_by, linked_at, mode) VALUES (?, ?, ?, ?, 'linked')").run(linked, p, 'alice', iso(40))
+    say(linked, 'alice', 'a', 1)
+    say(linked, 'bob', 'b', 1)
+    expect(teamChatDefault(h.ctx.db, NOW)).toBe('shown')
   })
   test('stored once, and never flipped by itself', () => {
     const r = room('team')
@@ -111,17 +119,43 @@ describe('the one-time default', () => {
 
 describe('Me, the switch and the AI tools', () => {
   beforeAll(clean)
-  test('hidden: a member\'s turn has no rooms or post_to_room; room_read and room_file stay', async () => {
+  test('hidden: a member\'s turn has no rooms list; post_to_room, room_read and room_file stay', async () => {
     setSetting(h.ctx.db, TEAM_CHAT_KEY, 'hidden')
     const c = await h.api('alice').call(API.createChat, { body: { engine: 'claude-code' } })
     const tools = String((await ask(h, alice, 'alice', c.id, fake({ echo: 'tools' }))).done.content).trim().split(',')
     expect(tools).not.toContain('rooms')
-    expect(tools).not.toContain('post_to_room')
+    expect(tools).toContain('post_to_room')
     expect(tools).toContain('room_read')
     expect(tools).toContain('room_file')
-    // reached anyway (a stale tool list): refused with its own reason
-    const exec = { restricted: false, templateRun: false, spec: { userId: 'alice', chatId: c.id, turnId: 't', locale: 'en', clientKind: 'web' }, rt: { db: h.ctx.db } } as unknown as Parameters<typeof postToRoomOff>[0]
-    expect(postToRoomOff(exec)?.summary).toBe('post_to_room -> refused: team chat hidden')
+  })
+
+  test('hidden: a general room or a DM refuses a post; a project\'s own room is read and posted to as today', async () => {
+    setSetting(h.ctx.db, TEAM_CHAT_KEY, 'hidden')
+    const db = h.ctx.db
+    const now = new Date().toISOString()
+    const general = room('group')
+    const proj = room('group', true)
+    for (const r of [general, proj]) for (const u of ['alice', 'bob']) db.query('INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)').run(r, u, now)
+    db.query('UPDATE rooms SET last_seq = 1 WHERE id = ?').run(proj)
+    db.query("INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, body, created_at) VALUES (?, ?, 1, 'user', 'bob', 'Launch moves to Friday', ?)").run(uuidv7(), proj, now)
+    const chat = async () => (await h.api('alice').call(API.createChat, { body: { engine: 'claude-code' } })).id as string
+    // a general room: refused with the team-chat reason, nothing posted
+    const refused = await ask(h, alice, 'alice', await chat(), fake({ tool: 'post_to_room', args: { room: general, text: 'hello all' }, sayResult: true }))
+    expect(String(refused.done.content)).toContain(TEAM_CHAT_HIDDEN_POST.slice(0, 60))
+    expect((db.query('SELECT COUNT(*) n FROM room_messages WHERE room_id = ?').get(general) as { n: number }).n).toBe(0)
+    // a teammate by name (a DM): refused the same way
+    const dm = await ask(h, alice, 'alice', await chat(), fake({ tool: 'post_to_room', args: { room: 'person:bob', text: 'hi' }, sayResult: true }))
+    expect(String(dm.done.content)).toContain(TEAM_CHAT_HIDDEN_POST.slice(0, 60))
+    // the project's own room: read as today
+    const read = await ask(h, alice, 'alice', await chat(), fake({ tool: 'room_read', args: { room: proj }, sayResult: true }))
+    expect(String(read.done.content)).toContain('Launch moves to Friday')
+    // ...and a post there reaches its card as today (not refused); the person says no, so nothing is sent
+    const c = await chat()
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: c }, body: { content: fake({ tool: 'post_to_room', args: { room: proj, text: 'Friday works' }, sayResult: true }), clientMessageId: uuidv7(), attachmentIds: [] } })
+    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
+    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'no' } })
+    const done = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
+    expect(String(done.data.message.content)).not.toContain(TEAM_CHAT_HIDDEN_POST.slice(0, 60))
   })
 
   test('shown: the same turn has both again', async () => {
