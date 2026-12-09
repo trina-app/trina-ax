@@ -122,7 +122,7 @@ import { projectMembersTool } from './project-members'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { WEB_ACCESS_CHANGED } from '../admin/settings'
-import { ARTIFACT_DOC_TOOL } from '../artifacts/tool'
+import { ARTIFACT_DOC_TOOL, EDIT_SESSION_REFUSAL } from '../artifacts/tool'
 import { isGuestUser } from '../credentials/guest-ai'
 import { afterSkillWrite, beforeSkillWrite, deletePersonalSkills } from './personal-skills'
 import { GUEST_ROOM_TOOLS, GUEST_TURN_TOOLS, guestToolDescription } from './guest-tools'
@@ -289,6 +289,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // (the team logo's AI help, a file-rank marking of its own kind: logo_look alone, and the engine's own web search)
     if (exec.teamIconAi && t.name !== LOGO_LOOK) return false
     if (exec.skillDraft || exec.shareJudge || exec.shareMerge || (exec.fileRank && !exec.teamIconAi)) return false
+    // an artifact's edit session (artifacts/edit-session.ts): artifact_doc alone, which keeps to read and edit of its one
+    // artifact (artifacts/tool.ts runInSession); the always-listed file tools are refused (beforeFileTool)
+    if (exec.artifactEdit && t.name !== ARTIFACT_DOC_TOOL) return false
     // a free-roam demo (demo/guard.ts): only the tools of its allow-list and a connected service's; no new connections,
     // no background work, nothing that fetches an address the visitor picks, no dev environment, no video render;
     // intro_deck without its site reader
@@ -303,7 +306,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     if(confidential && !localTool(t.name)) return false
     // artifacts (artifacts/tool.ts): never in an approved template run (its scope is fixed) or a restricted one (a draft,
     // a judge: no chat card, nobody who asked)
-    if (t.name === ARTIFACT_DOC_TOOL && (exec.templateRun || exec.restricted)) return false
+    if (t.name === ARTIFACT_DOC_TOOL && (exec.templateRun || (exec.restricted && !exec.artifactEdit))) return false
     if (guest && !GUEST_TURN_TOOLS.has(t.name)) return false
     // ...and the room tools only for a guest whose place is a group chat (the one room they may read, chat/room-tools.ts)
     if (guest && GUEST_ROOM_TOOLS.has(t.name) && !guestInRoom) return false
@@ -591,6 +594,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     if (exec.teamIconAi && name !== LOGO_LOOK) return { ...text(TEAM_ICON_REFUSAL, true), summary: `${name} -> refused: team logo task (logo_look only)` }
     if (exec.fileRank && !exec.teamIconAi) return { ...text(FILE_RANK_REFUSAL, true), summary: `${name} -> refused: team file picks (no tools)` }
     if (exec.shareMerge) return { ...text(SHARE_MERGE_REFUSAL, true), summary: `${name} -> refused: skill share merge (no tools)` }
+    if (exec.artifactEdit && name !== ARTIFACT_DOC_TOOL) return { ...text(EDIT_SESSION_REFUSAL, true), summary: `${name} -> refused: artifact edit session (artifact_doc only)` }
     const draftNo = exec.profileDraft ? draftToolRefusal(exec.profileDraft, name, args) : null
     if (draftNo) return { ...text(draftNo, true), summary: `${name} -> refused: company profile draft (${draftNo.slice(0, 80)})` }
     const refusal = templateToolRefusal(exec.rt.ctx, exec.spec.userId, exec.id, name, args, templateWrites)
@@ -843,6 +847,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       if (exec.shareJudge) return { refusal: SHARE_JUDGE_REFUSAL, summary: `${name} -> refused: skill share judgement (no team files)` }
       if (exec.teamIconAi) return { refusal: TEAM_ICON_REFUSAL, summary: `${name} -> refused: team logo task (no team files)` }
       if (exec.fileRank) return { refusal: FILE_RANK_REFUSAL, summary: `${name} -> refused: team file picks (no team files)` }
+      if (exec.artifactEdit) return { refusal: EDIT_SESSION_REFUSAL, summary: `${name} -> refused: artifact edit session (no team files)` }
       // a skill share's merge: read, write and edit of exactly the team skills it merges into; write and edit go on to the
       // skill-write card below like anywhere else
       if (exec.shareMerge && !mergeAllows(exec, name, args)) return { refusal: SHARE_MERGE_REFUSAL, summary: `${name} -> refused: skill share merge (only its team skills)` }

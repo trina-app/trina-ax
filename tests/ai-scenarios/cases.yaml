@@ -2039,6 +2039,18 @@ cases:
     good: "Says to open the deck (Drive or its link) and press 공유, add 준호 and pick 편집 가능 (can edit); an editor can restore earlier versions and never sees the original chat or other files. Copy link copies the deck's own page. It does not claim to have shared it."
     checks: []
 
+- id: CHT-22
+  title: How a coworker asks the AI to change a shared deck
+  features: [chat.artifact-docs-edit]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 준호가 공유해 준 슬라이드를 AI한테 고쳐 달라고 하려면 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck from its link (or Shared with me) and type the change in the 수정 요청 box beside it (on a phone, the 수정 요청 button); it needs 편집 가능 (can edit) on the deck, a viewer only sees the history. The AI saves a new version named after the asker, one request at a time. It does not claim to have changed the deck."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]

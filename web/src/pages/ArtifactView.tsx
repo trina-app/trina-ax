@@ -16,14 +16,18 @@
 // - History: newest first, "v4 · 김지민 · '표를 차트로' · 2시간 전" (the request only where the server allows it), the
 //   version shown marked, Restore on older kept versions for someone who may write the file. Restore is one press
 //   with Undo in the toast (docs/decisions/20261123-do-then-undo.md); the view then follows the newest.
+// - 수정 요청 (docs/design/artifacts.md §7, §10.5; decision docs/decisions/20261209-artifacts-ai-edit.md): for someone who
+//   may change it (the owner, a folder writer, an edit grant; never a viewer), the request box above the history on a
+//   computer, a 수정 요청 button and bottom sheet on a phone (components/ArtifactEditBox.tsx). While a request runs or
+//   waits, the page asks every 1.5 s; when one ends, the newest version appears (unless an older one is being looked at).
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { artifactDocUrl, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
+import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
 import { isDesktop } from '../lib/desktop'
@@ -37,7 +41,8 @@ import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
 import { Tooltip } from '../components/Tooltip'
 import { openFileShare } from '../components/FileShareDialog'
 import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
-import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery } from '../components/ui'
+import { ArtifactEditBox } from '../components/ArtifactEditBox'
+import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
 
@@ -60,6 +65,10 @@ export default function ArtifactView() {
   // Request access on the 404 card: null not asked, else when (the server's answer is the same for any id)
   const [asked, setAsked] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
+  // the request box's AI edits (running, waiting, the caller's own last ones) and the phone's 수정 요청 sheet
+  const [edits, setEdits] = useState<ArtifactDocEdit[]>([])
+  const [sending, setSending] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   const navigate = useNavigate()
   const copyHref = useCopyLink()
   const origin = useTeamOrigin()
@@ -69,10 +78,11 @@ export default function ArtifactView() {
   current.current = id
   const load = useCallback(async () => {
     try {
-      const [m, v] = await Promise.all([api.call(API.getArtifactDoc, { params: { id } }), api.call(API.listArtifactDocVersions, { params: { id } })])
+      const [m, v, e] = await Promise.all([api.call(API.getArtifactDoc, { params: { id } }), api.call(API.listArtifactDocVersions, { params: { id } }), api.call(API.listArtifactDocEdits, { params: { id } }).catch(() => null)])
       if (current.current !== id) return null
       setMeta(m)
       setVersions(v.items)
+      if (e) setEdits(e.items)
       setMissing(false)
       setFailed(null)
       return m
@@ -83,7 +93,58 @@ export default function ArtifactView() {
       return null
     }
   }, [id, locale, t])
-  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); void load() }, [load])
+  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); setEdits([]); setEditOpen(false); void load() }, [load])
+
+  // while a request runs or waits: ask again every 1.5 s; one that ended brings the newest version (and my own says so)
+  const active = edits.filter((e) => e.status === 'running' || e.status === 'queued')
+  const activeKey = active.map((e) => `${e.id}:${e.status}`).join()
+  useEffect(() => {
+    if (!activeKey) return
+    const was = new Set(activeKey.split(',').map((k) => k.split(':')[0]!))
+    // one look at a time: a slow answer never stacks up, and load() runs once for an ended request
+    let busy = false
+    const timer = window.setInterval(async () => {
+      if (busy) return
+      busy = true
+      try { await look() } finally { busy = false }
+    }, 1500)
+    const look = async () => {
+      let next
+      try { next = await api.call(API.listArtifactDocEdits, { params: { id } }) } catch { return }
+      if (current.current !== id) return
+      const still = new Set(next.items.filter((e) => e.status === 'running' || e.status === 'queued').map((e) => e.id))
+      const ended = [...was].filter((x) => !still.has(x))
+      setEdits(next.items)
+      if (!ended.length) return
+      await load()
+      const mineDone = next.items.find((e) => e.mine && e.status === 'done' && ended.includes(e.id))
+      if (mineDone?.version) toast({ level: 'success', text: t('artifactDoc.edit.saved', { v: mineDone.version }) })
+    }
+    return () => window.clearInterval(timer)
+  }, [activeKey, id, load, t])
+
+  /** 수정 요청: the AI changes it as the caller (§7); true when it was queued */
+  const sendEdit = async (request: string): Promise<boolean> => {
+    if (sending) return false
+    setSending(true)
+    try {
+      const r = await api.call(API.startArtifactDocEdit, { params: { id }, body: { request } })
+      setEdits((list) => [r.edit, ...list.filter((e) => e.id !== r.edit.id)].sort((a, b) => rank(a) - rank(b)))
+      return true
+    } catch (e) {
+      const reason = isApiError(e, 'conflict') || isApiError(e, 'forbidden') ? e.body.params?.reason : undefined
+      const text = isApiError(e, 'rate_limited') ? t('artifactDoc.edit.limited')
+        : reason === 'queue_full' ? t('artifactDoc.edit.queueFull')
+        : reason === 'no_ai' ? t('artifactDoc.edit.noAi')
+        : reason === 'artifact_confidential' ? t('artifactDoc.edit.confidential')
+        : reason === 'outside' ? t('artifactDoc.outside')
+        : errorText(e, locale, t('error.network'))
+      toast({ level: 'error', text })
+      return false
+    } finally {
+      setSending(false)
+    }
+  }
 
   const shown = picked ?? meta?.latest ?? null
   const showHistory = historyOpen ?? wide
@@ -104,7 +165,8 @@ export default function ArtifactView() {
       const p = isApiError(e, 'conflict') ? e.body.params : undefined
       const text = p?.reason === 'not_restorable'
         ? (typeof p.picture === 'string' ? t('artifactDoc.notRestorablePicture', { v, picture: p.picture }) : t('artifactDoc.notRestorable', { v }))
-        : p?.reason === 'outside' ? t('artifactDoc.outside') : errorText(e, locale, t('error.network'))
+        : p?.reason === 'outside' ? t('artifactDoc.outside')
+        : p?.reason === 'busy' ? t('artifactDoc.edit.busy') : errorText(e, locale, t('error.network'))
       toast({ level: 'error', text })
     } finally {
       setRestoring(null)
@@ -172,6 +234,10 @@ export default function ArtifactView() {
   const history = versions && meta ? (
     <HistoryList versions={versions} latest={meta.latest} shown={shown} canEdit={meta.canEdit && !meta.outside} restoring={restoring} onShow={(v) => setPicked(v === meta.latest ? null : v)} onRestore={(v) => void restore(v)} />
   ) : null
+  // the request box: someone who may change it, while the file is the app's and not from a confidential chat (§6.3)
+  const canAsk = !!meta && meta.canEdit && !meta.outside && !meta.confidential
+  const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} titled={wide} /> : null
+  const runningEdit = active.find((e) => e.status === 'running') ?? null
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink" data-testid="artifact-view">
@@ -198,26 +264,49 @@ export default function ArtifactView() {
         {meta && (meta.canShare && meta.path
           ? <Tooltip label={t('artifactDoc.share')}><Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.share')}</span></Button></Tooltip>
           : <Tooltip label={t('rooms.menu.copyLink')}><Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('rooms.menu.copyLink')}</span></Button></Tooltip>)}
-        <Tooltip label={t('artifactDoc.history')}>
-          <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
-            <History size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70 max-sm:hidden">{nVersions}</span>}
-          </Button>
-        </Tooltip>
+        {wide && (
+          <Tooltip label={t('artifactDoc.history')}>
+            <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
+              <History size={15} aria-hidden /><span>{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
+            </Button>
+          </Tooltip>
+        )}
       </header>
       {meta?.outside && <p className="border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" data-testid="artifact-outside">{t('artifactDoc.outside')}</p>}
       {failed && <p className="px-4 py-3 text-sm text-danger" role="alert">{failed}</p>}
+      {!wide && runningEdit && !editOpen && (() => {
+        const line = <WaitLine text={runningEdit.mine ? t('artifactDoc.edit.running', { v: (meta?.latest ?? 0) + 1 }) : t('artifactDoc.edit.runningOther', { who: runningEdit.askedBy?.name ?? t('artifactDoc.someone') })} />
+        const cls = 'flex w-full items-center border-b border-line-soft bg-accent-soft px-4 py-2 text-left text-xs text-ink'
+        // a button only for someone who may ask (it opens the box); for a viewer it is a line that says what runs
+        return canAsk
+          ? <button type="button" onClick={() => setEditOpen(true)} className={cls} data-testid="artifact-edit-strip">{line}</button>
+          : <div className={cls} data-testid="artifact-edit-strip">{line}</div>
+      })()}
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1">
           {meta && shown !== null ? <Pages id={id} meta={meta} version={shown} /> : <PreviewLoading label={t('artifactDoc.loading')} />}
         </main>
         {wide && showHistory && (
           <aside className="flex w-80 shrink-0 flex-col border-l border-line-soft bg-surface" aria-label={t('artifactDoc.history')} data-testid="artifact-history">
+            {editBox && <div className="border-b border-line-soft p-4">{editBox}</div>}
             <h2 className="px-4 pt-4 pb-2 text-list-head font-list-head text-list-head-ink">{t('artifactDoc.history')}</h2>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{history}</div>
           </aside>
         )}
       </div>
+      {/* a phone: the side column's two parts as a bottom bar (§10.5: [수정 요청] [기록]) */}
+      {!wide && meta && (
+        <nav className="flex shrink-0 gap-2 border-t border-line-soft bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label={t('artifactDoc.versions')} data-testid="artifact-phone-bar">
+          {canAsk && (
+            <Button variant="primary" className="flex-1" onClick={() => setEditOpen(true)} data-testid="artifact-edit-open"><Sparkles size={15} aria-hidden />{t('artifactDoc.edit.title')}</Button>
+          )}
+          <Button className="flex-1" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} data-testid="artifact-history-toggle">
+            <History size={15} aria-hidden />{t('artifactDoc.history')}{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
+          </Button>
+        </nav>
+      )}
       {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
+      {!wide && editOpen && editBox && <HistorySheet title={t('artifactDoc.edit.title')} testId="artifact-edit-sheet" onClose={() => setEditOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-edit-open"]')}><div className="px-2">{editBox}</div></HistorySheet>}
     </div>
   )
 }
@@ -325,17 +414,19 @@ function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta
 
 /** The phone's History: a bottom sheet over a scrim. The app's focus trap (ui.tsx useFocusTrap): the focus stays in it,
  * Escape closes it, and the focus goes back to the History button. */
-function HistorySheet({ onClose, returnTo, children }: { onClose: () => void; returnTo: HTMLElement | null; children: ReactNode }) {
+function HistorySheet({ onClose, returnTo, children, title, testId = 'artifact-history-sheet' }: { onClose: () => void; returnTo: HTMLElement | null; children: ReactNode; title?: string; testId?: string }) {
   const t = useT()
+  const name = title ?? t('artifactDoc.history')
+  const inner = testId === 'artifact-history-sheet' ? 'artifact-history' : `${testId}-body`
   const ref = useRef<HTMLElement>(null)
   useFocusTrap(ref, true, onClose, returnTo)
   return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid="artifact-history-sheet">
+    <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid={testId}>
       <button type="button" tabIndex={-1} aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-black/40" onClick={onClose} />
-      <section ref={ref} role="dialog" aria-modal="true" aria-label={t('artifactDoc.history')} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid="artifact-history">
+      <section ref={ref} role="dialog" aria-modal="true" aria-label={name} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid={inner}>
         <div className="sticky top-0 flex items-center justify-between bg-surface px-4 pt-3 pb-2">
-          <h2 className="text-title-sm">{t('artifactDoc.history')}</h2>
-          <IconButton label={t('common.close')} onClick={onClose} data-testid="artifact-history-close"><X size={18} aria-hidden /></IconButton>
+          <h2 className="text-title-sm">{name}</h2>
+          <IconButton label={t('common.close')} onClick={onClose} data-testid={testId === 'artifact-history-sheet' ? 'artifact-history-close' : `${testId}-close`}><X size={18} aria-hidden /></IconButton>
         </div>
         <div className="px-2 pb-4">{children}</div>
       </section>
@@ -474,3 +565,6 @@ function HistoryList({ versions, latest, shown, canEdit, restoring, onShow, onRe
     </ol>
   )
 }
+
+/** the request box's order: running, waiting (in order), then ended (newest first, as the server sends them) */
+const rank = (e: ArtifactDocEdit) => (e.status === 'running' ? 0 : e.status === 'queued' ? 1 + (e.position ?? 0) / 100 : 2)

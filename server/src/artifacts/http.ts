@@ -10,12 +10,14 @@
 //   copy      Make a copy: tool.ts copyChecked into the caller's own My files › Artifacts; 20 a minute per person
 //   request   "Request access" on the link page's 404: the file's existing access request (files/shares.ts request),
 //             answered the same whether the artifact exists or not
+//   edits     the viewer's request box (PR 8, edit-session.ts): start or queue an AI edit as the caller (edit needed: the
+//             owner, a folder-rules writer or an edit grant; 403 for a reader), and the running and waiting requests
 // The viewer's routes open with { grants: true } (store.ts openDoc): someone the artifact's file is shared with opens it
 // through that share (decision docs/decisions/20261209-artifacts-share.md). They never see its path; an edit grant may
 // restore. The chat cards stay on the folder rules (a chat's own artifacts).
 //   export    one version as PowerPoint, PDF or Word (export.ts: built from the content with the requester's pictures,
 //             kept per version), opened like the pages; the formats this server can build are meta's `exports`
-import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, type ArtifactDocCard, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
+import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
 import { HttpError } from '../http/errors'
@@ -32,6 +34,8 @@ import { copyChecked, restoreChecked } from './tool'
 import { maskPictures } from './validate'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
+import { getChatRuntime } from '../chat/runtime'
+import { activeEdits, aiAnswersFor, ARTIFACT_EDIT, editLimitHit, queueEdit, restoringNow, setEditCheck, settleDoc, withRestoreLock, type EditRow } from './edit-session'
 
 /** restores a person may make in a minute (as chat artifacts: tools/artifact.ts ARTIFACT_RESTORES_PER_MINUTE) */
 export const ARTIFACT_DOC_RESTORES_PER_MINUTE = 30
@@ -158,7 +162,8 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   restores.set(userId, recent)
   if (restores.size > 10_000) for (const [k, ts] of restores) if (!ts.some((x) => at - x < 60_000)) restores.delete(k)
   let r
-  try { r = await restoreChecked(ctx, c, id, version, undefined, { grants: true }) } catch (e) { throw httpOf(e) }
+  // the artifact's lock (§7.2): refused while an AI edit runs or waits, and no edit starts while this is saved
+  try { r = await withRestoreLock(ctx, id, () => new HttpError('conflict', undefined, { params: { reason: 'busy' } }), () => restoreChecked(ctx, c, id, version, undefined, { grants: true })) } catch (e) { throw httpOf(e) }
   if (r.kind === 'already') throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
   // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it by
   // its file name only (the path is in the version's content, which they may read; the picture's bytes they may not)
@@ -270,4 +275,78 @@ export function chatArtifactDocs(ctx: AppContext, userId: string, chatId: string
     items.push({ id: r.doc_id, title: o.file.title, kind: o.doc.kind, version: r.version, messageId: r.message_id })
   }
   return { items }
+}
+
+// ---------------------------------------------------------------- editing through the AI (PR 8)
+
+/** May `userId` change the artifact now: open it (also through a grant), not a guest, not confidential (its edits stay
+ * in its own confidential chat), and write by the folder rules or an edit grant. */
+function editorOf(ctx: AppContext, userId: string, id: string): { c: ToolCtx; o: Opened } | 'read_only' | 'guest' | 'confidential' {
+  const { c, o } = open(ctx, userId, id)
+  if (c.user.role === 'guest') return 'guest'
+  if (!o.writer && (o.via === 'grant' || !canWrite(ctx, c, o.doc.path))) return 'read_only'
+  if (o.doc.confidential) return 'confidential'
+  return { c, o }
+}
+// the queue's check when a waiting request's turn comes: the asker may still change it
+setEditCheck((ctx, userId, id) => { try { return typeof editorOf(ctx, userId, id) === 'object' } catch { return false } })
+
+const userName = (ctx: AppContext, uid: string) => (ctx.db.query('SELECT name FROM users WHERE id = ?').get(uid) as { name: string } | null)?.name ?? null
+/** One request as the caller may see it: who asked and the outcome for everyone who opens the artifact; the words and
+ * the AI's reply for the asker only. */
+function editView(ctx: AppContext, r: EditRow, userId: string, position: number | null): ArtifactDocEdit {
+  const mine = r.user_id === userId
+  const name = userName(ctx, r.user_id)
+  return {
+    id: r.id, status: r.status, mine,
+    askedBy: name ? { id: r.user_id, name } : null,
+    request: mine ? r.request : null,
+    position,
+    version: r.result_version,
+    reply: mine ? r.reply : null,
+    error: r.error,
+    createdAt: r.created_at,
+  }
+}
+
+/** GET /api/artifact-docs/:id/edits: the running and waiting requests (anyone who opens the artifact sees them, without
+ * others' words), and the caller's own last ones of the past hour (their outcome and the AI's reply). */
+export function artifactDocEdits(ctx: AppContext, userId: string, id: string): ArtifactDocEdits {
+  open(ctx, userId, id)
+  settleDoc(ctx, id)
+  const active = activeEdits(ctx.db, id)
+  let q = 0
+  const items = active.map((r) => editView(ctx, r, userId, r.status === 'queued' ? ++q : null))
+  const own = ctx.db.query("SELECT * FROM artifact_edit_requests WHERE doc_id = ? AND user_id = ? AND status IN ('done','failed') AND created_at > ? ORDER BY created_at DESC, rowid DESC LIMIT 3").all(id, userId, new Date(Date.now() - 3600_000).toISOString()) as EditRow[]
+  return { items: [...items, ...own.map((r) => editView(ctx, r, userId, null))], queueMax: ARTIFACT_EDIT.queueMax }
+}
+
+/** POST /api/artifact-docs/:id/edits: ask the AI to change the artifact (§7). Who: edit on it (403 read_only for a
+ * reader or view grant, 403 guest; 404 for someone who cannot open it); 409 artifact_confidential, outside,
+ * no_template, queue_full or no_ai; 429 by the limits (§7.4). Queued, and started at once when nothing runs. */
+export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string, request: string, locale: Locale): { edit: ArtifactDocEdit } {
+  const e = editorOf(ctx, userId, id)
+  if (e === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
+  if (e === 'read_only') throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
+  if (e === 'confidential') throw new HttpError('conflict', undefined, { params: { reason: 'artifact_confidential' } })
+  const { o } = e
+  if (o.outside) throw new HttpError('conflict', undefined, { params: { reason: 'outside' } })
+  if (!artifactTemplate(o.doc.template_id)) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
+  const words = request.trim()
+  if (!words) throw new HttpError('validation', undefined, { fields: { request: 'empty' } })
+  // (after the checks above: someone who may not edit gets 404 or 403 first, never a 429)
+  const hit = editLimitHit(ctx.db, userId, id)
+  if (hit) throw new HttpError('rate_limited', undefined, { retryAfter: hit.retryAfter, params: { limit: hit.limit } })
+  settleDoc(ctx, id)
+  const waiting = activeEdits(ctx.db, id).filter((r) => r.status === 'queued').length
+  // a person's restore being saved holds the lock like a running edit: the queue's room is the same then
+  const running = activeEdits(ctx.db, id).some((r) => r.status === 'running') || restoringNow(id)
+  if (running && waiting >= ARTIFACT_EDIT.queueMax) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
+  const rt = getChatRuntime(ctx)
+  if (!aiAnswersFor(ctx, rt, ctx.files.principal(userId), locale)) throw new HttpError('conflict', undefined, { params: { reason: 'no_ai' } })
+  const row = queueEdit(ctx, id, userId, words)
+  const after = activeEdits(ctx.db, id)
+  const pos = row.status === 'queued' ? after.filter((r) => r.status === 'queued').findIndex((r) => r.id === row.id) + 1 : null
+  const now = after.find((r) => r.id === row.id) ?? row
+  return { edit: editView(ctx, now, userId, pos && pos > 0 ? pos : null) }
 }
