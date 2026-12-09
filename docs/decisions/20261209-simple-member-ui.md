@@ -9,13 +9,14 @@
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
   General team chat rooms and DMs are hidden; each project keeps its room as 프로젝트 대화. People talk about a shared
-  chat's work in that chat's own 동료 대화
-  ([20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
+  chat's work in that chat itself, a group chat with Trina in it
+  ([20261210-shared-chat-group-chat](20261210-shared-chat-group-chat.md), which replaced the 동료 대화 of
+  [20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
   avatar menu, with Settings). 대화방 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 대화방 only when
   rooms are shown. Activity becomes **알림** in the same rail slot (its list in the panel beside the rail; on a phone a
   bell at the top right of each tab's top bar, no new top bar), with every notice it has today, filters 전체 · 나를 부른
-  것 (no 안 읽음 switch). Badges: number = unread @mentions of me (on 알림, chat rows, the 동료 대화 button), dot = new
+  것 (no 안 읽음 switch). Badges: number = unread @mentions of me (on 알림 and chat rows), dot = new
   things without a mention (and always a dot on the 트리나 and 프로젝트 rail items); on a phone the number on the
   button and a dot on the bell.
 - **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
@@ -29,7 +30,7 @@
 - **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
   Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 대화방 rail item and phone tab
   cover rooms and DMs in this order: a "프로젝트" section of the person's project rooms (each opens the same
-  프로젝트 대화 view as the project page: one place), then general 대화방, then DMs; side 동료 대화 never appear there; and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
+  프로젝트 대화 view as the project page: one place), then general 대화방, then DMs; shared Trina chats never appear there; and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
   (Continue from Claude Code was removed from the app the same day, [20261209-remove-claude-code-sessions](20261209-remove-claude-code-sessions.md): More holds
   Chat rooms and DMs while hidden, 예약 작업 and 스킬.)
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
