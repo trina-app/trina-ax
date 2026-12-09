@@ -33,6 +33,8 @@ import { openArtifact, useSidePanel } from '../../lib/sidePanel'
 import { openMessageFile } from '../../lib/messageFiles'
 import { TEAM_FILE_DRAG_TYPE } from '../../lib/teamAttach'
 import { useChatArtifacts } from '../../lib/useArtifacts'
+import { artifactDocSteps, useChatArtifactDocs } from '../../lib/useChatArtifactDocs'
+import { ArtifactDocCards } from './ArtifactDocCard'
 import { useLocale, useT } from '../../i18n'
 import { useChats, useProviderBusy, useQueueHeld, useQueuePosition } from '../../store/chats'
 import { useMessageBuild } from '../../store/deckBuilds'
@@ -551,8 +553,10 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
 }
 
 /** `className`: the spacing around the cards (default: a gap above, after the answer's text) */
-function ArtifactCards({ chatId, messageId, className = 'mt-3' }: { chatId: string; messageId: string; className?: string }) {
+function ArtifactCards({ chatId, messageId, className = 'mt-3', docSteps = 0 }: { chatId: string; messageId: string; className?: string; /** the answer's finished artifact_doc steps (lib/useChatArtifactDocs.ts) */ docSteps?: number }) {
   const t = useT()
+  // artifacts made from templates (Drive files) the answer made or changed: their own cards, which open /a/<id>
+  const docs = useChatArtifactDocs(chatId, messageId, docSteps)
   const groups = useChatArtifacts(chatId)
   const live = useChats((s) => s.liveArtifacts[chatId])
   const panel = useSidePanel()
@@ -570,9 +574,10 @@ function ArtifactCards({ chatId, messageId, className = 'mt-3' }: { chatId: stri
     }
     return [...out.values()]
   }, [groups, live, messageId])
-  if (!cards.length) return null
+  if (!cards.length && !docs.length) return null
   return (
     <div className={clsx('flex flex-col gap-2', className)} data-testid="artifact-cards">
+      <ArtifactDocCards docs={docs} />
       {cards.map((a) => {
         const open = panel?.kind === 'artifact' && panel.artifactKey === a.key && panel.chatId === chatId
         return (
@@ -617,6 +622,8 @@ function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false 
   const gotPast = useMemo(() => stepsGotPast(m.steps), [m.steps])
   // ...and the failed tries a later call of their kind followed: only the last try says how it ended
   const triedAgain = useMemo(() => stepsTriedAgain(m.steps), [m.steps])
+  // finished artifact_doc steps: the answer's cards ask for its artifacts (lib/useChatArtifactDocs.ts)
+  const docSteps = useMemo(() => artifactDocSteps(m.steps), [m.steps])
   // the final text (and the cards right after it) come after `between`
   let tail = items.length
   while (tail > 0 && items[tail - 1]!.kind === 'cards') tail--
@@ -635,7 +642,7 @@ function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false 
       case 'text':
         return <Markdown key={it.key} text={it.text} streaming={it.streaming} copyQuotes />
       case 'cards':
-        return <ArtifactCards key={it.key} chatId={chatId} messageId={m.id} className={clsx(i > 0 && at(i - 1) !== 'steps' && 'mt-3', i + 1 < items.length && 'mb-3')} />
+        return <ArtifactCards key={it.key} chatId={chatId} messageId={m.id} docSteps={docSteps} className={clsx(i > 0 && at(i - 1) !== 'steps' && 'mt-3', i + 1 < items.length && 'mb-3')} />
     }
   }
   return (

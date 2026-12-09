@@ -173,3 +173,35 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
   })()
   return latestOf(ctx.db, id)!
 }
+
+/** Restore: version `want`'s content saved as the newest (a new version that records `restoredFrom`); nothing is
+ * deleted. The one path for the tool's `restore` and the viewer's Restore (routes/artifact-docs.ts). `already`: `want`
+ * is the newest, so nothing was written. */
+export function restoreDoc(ctx: AppContext, c: ToolCtx, id: string, want: number, request?: string): { title: string; latest: number; version: VersionRow | null; already: boolean } {
+  const old = openDoc(ctx, c, id, want)
+  if (want === old.latest) return { title: old.file.title, latest: old.latest, version: null, already: true }
+  const v = saveVersion(ctx, c, id, { base: old.latest, content: old.file.content, request, restoredFrom: want })
+  return { title: old.file.title, latest: v.version, version: v, already: false }
+}
+
+/** Whether `viewer` may read a version's request text (docs/design/artifacts.md §6.4, §6.3, §7.3). Who asked and when
+ * are shown to everyone who can open the artifact; the words are:
+ *   - the asker's own, always;
+ *   - asked in a confidential chat (§6.3): the asker's only;
+ *   - asked in the artifact's source chat: its creator's only (for anyone else the artifact has no chat behind it);
+ *   - asked anywhere else (another person's edit, a restore from the viewer): everyone who can open the artifact.
+ * The tool's `read` and the viewer's history both go through this, so an editor's AI never reads the creator's chat. */
+export function requestVisible(db: Database, doc: DocRow, v: VersionRow, viewerId: string): boolean {
+  if (!v.request) return false
+  if (v.asked_by === viewerId) return true
+  const chat = v.turn_id ? (db.query('SELECT chat_id FROM turns WHERE id = ?').get(v.turn_id) as { chat_id: string } | null)?.chat_id ?? null : null
+  if (chat && confidentialChat(db, chat)) return false
+  if (chat && chat === doc.source_chat_id) return viewerId === doc.created_by
+  return true
+}
+
+/** Whether version `v`'s bytes are still kept: the newest is the file; an older one needs its file_versions row. */
+export function versionKept(db: Database, doc: DocRow, v: VersionRow, latest: number): boolean {
+  if (v.version === latest) return true
+  return !!db.query('SELECT 1 FROM file_versions WHERE path = ? AND sha256 = ? AND storage_path IS NOT NULL LIMIT 1').get(doc.path, v.sha256)
+}
