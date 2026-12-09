@@ -925,7 +925,7 @@ describe('web strings of the QA pass', () => {
     for (const l of ['es', 'id'] as const) expect(translate(l, 'notifications.event.chat.thread_mentionNamed', { name: 'Ana', title: 'Launch' })).toContain('“Launch”')
     expect(translate('id', 'home.greeting', { name: 'Mina' })).toBe('Halo Mina, ada yang bisa saya bantu?')
     expect(translate('es', 'projectsPanel.fold.by', { names: 'Ana' })).toBe('Mención de Ana')
-    expect(translate('id', 'notifications.roomThreadRepliesDesc')).toContain('Aktivitas')
+    expect(translate('id', 'notifications.roomThreadRepliesDesc')).toContain('Notifikasi')
   })
 
   test('ja and zh relative time: no space between the number and its word', () => {
