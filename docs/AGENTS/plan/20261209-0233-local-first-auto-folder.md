@@ -136,7 +136,24 @@ Screenshots: see "Walk".
 | P20 | A render that writes and then deletes hundreds of frames raises "많은 파일 지우기" on the sync. | Large-delete card on the AI's own scratch (C7); frames are also uploaded first. | S2 | C7 | R4.6 |
 | P21 | Local tools are one shell line; editing a file is `sed`; no read/edit/grep tools. | Slow and fragile (C22); the reason Local Claude Code exists. | S2 | C22 | R14 |
 
-(Rows from the walk are added as P22 onward in "Walk".)
+From the hands-on walk (see "Walk"; screenshots named there):
+
+| # | What the person sees | Why it is wrong | Sev | Code | Fix |
+|---|---|---|---|---|---|
+| P22 | A render finishes about a minute after the answer ended: nothing in the chat; the answer still says it keeps running; the file is not shown. The person must ask again ("영상 올려 줘") and press 보내기. | The result of the task never reaches the chat by itself: 2 messages, 5 clicks, 3 cards for one task (walk totals). | S1 | C18 (`terminal.ts:2092-2108`); no end notice | R9.7 |
+| P23 | The step's green ✓ shows as soon as the command started, while it ran for another minute. | "Done" when it is not. | S2 | `web/src/components/chat/Steps.tsx` (the step's state from the terminal result at start) | R9.7 |
+| P24 | The run card: "AI가 설명한 내용이에요", "앱이 이 명령을 다 확인하지 못했어요. 자세히에서 명령을 확인해 주세요.", the command shown open, and "항상 허용하면: … sleep 60 또는 ffmpeg으로 시작하는 명령은 다시 묻지 않아요." | Developer words; asks a non-developer to check a shell command. | S2 | `desktop/src/common/i18n.ts:330-331`; decision 20261207-run-card-follows-claude-code | R6.4, Q1 |
+| P25 | Quitting the app mid-render: the render ends, `video2.mp4` is never made, and after reopening the chat still says "렌더링을 시작했어요." | Silent loss (P15, confirmed). | S1 | C18 | R9.4 |
+| P26 | With only the team server down: "지금 연결이 안 돼요… 오래가면 인터넷 연결을 확인해 주세요." | Blames the person's internet; the local run kept going and finished, and nothing said so afterwards. | S3 | `web/src/i18n/ko.ts:156-157` (`conn.offline*`) | R9.7, PR 7 wording |
+| P27 | A member's run card in a project: "지난번 실행 뒤에 팀에서 "QA-TC423-conf.txt", … 파일을 바꿨어요. 그 코드가 실행될 수 있어서 … 이 폴더를 여는 편집기는 팀에서 받은 설정 파일을 스스로 실행할 수 있어요. 받은 변경은 직접 확인하세요." with no 항상 허용. | The received-code card in jargon; asks a non-developer to review code. | S2 | C6 (`terminal.ts:1928-1975`) | R5.5 (fewer of them), R5.6 (plain words) |
+| P28 | The Auto mode offer ("자동 모드로 바꿀까요?") never appeared in about 6 local runs. | Q1's recommendation relies on it. | S2 | decision 20261206-terminal-auto-mode (team value `allowed`, ask-once flow) | Q1: find why before PR 5 |
+| P29 | Before a folder is linked the chip says "폴더 고르기". | Invites the folder choice the owner removed. | S3 | PR #1283 (icon only) | R6.2 |
+| P30 | The send-file card does not say where the file goes or who can see it (it went to `users/qa-owner/video.mp4`). | — | S3 | `terminal.ts:1845` | removed by R5.1 |
+
+The walk also confirmed P5 (`04-folderq.png`), P6 (`05-newfolder.png`: a private chat gets "새 작업 폴더 1"; a project
+gets its name), P7 (`24-first-sync.png`, a red dot on the chip, the question only in the panel), P9
+(`09-files-card.png`), P10 and P11 (`07-panel.png`), and R2.1 (a shared chat runs on the sender's computer: "QA
+Member님의 컴퓨터에서 …").
 
 ## Target behaviour: the rules
 
@@ -177,7 +194,8 @@ a short redirect ("The user's computer is usable: run it there") unless a **serv
 in a new optional field `on_server`; the server checks the ones it can:
 - set by the server only: `computer_gone` (the window is not alive now: re-checked at **every call**,
   `relay.windowAlive` / `socketOpen`), `local_failed` (a local run of this turn failed to start or was unanswered for 3
-  minutes), `missing_program` (R8: the app reported it, or a local run of this turn ended "command not found");
+  minutes; **never** a run the person declined, or one the app refused by a rule or guard: those stay refused on the
+  server too), `missing_program` (R8: the app reported it, or a local run of this turn ended "command not found");
 - claimed by the AI and recorded: `left_running` (Rule 3, only with `job: true`), `team_files_only` (a skill's scripts
   or a command on team files outside this chat's folder, R1.7).
 Every `box_shell` in a local-first turn writes its reason into the step and the audit row (`dev_env.command`), so the
@@ -247,8 +265,9 @@ on the computer (like Google Drive's "removed from shared drive"), and the panel
 ### R4. Files: one set of files on both sides
 
 R4.1 **First link of a folder Trina made is silent.** In `firstLink` (`engine.ts:390-433`) a folder in `saved.made`
-never asks: empty → the team's files come down; files only here → sent; both → Combine. Combine there does **not**
-flag the folder (`:427`): the files are this computer's own. A first link is not refused while the AI's own run works
+never asks: empty → the team's files come down; files only here → sent; both → Combine. Combine there flags only the
+team-only paths that came down (they may be a teammate's code), not the whole folder (`:427` flags `'*'` today) and
+not this computer's own files. A first link is not refused while the AI's own run works
 in the folder (`:414`) when the folder is ours and was empty at the link.
 R4.2 **Sync moments, in order** (all OSes):
 1. Turn start: `LOCAL_READY_CALL`, then the full sync of the chat's folder, **by chat, not by the chat on screen**:
@@ -277,8 +296,10 @@ user's computer and on the team server after each sync. Never zip, bundle or cop
 two."
 R4.6 **Scratch and large deletes.** Local runs get a scratch folder outside the synced folder, as server runs do:
 `TRINA_WORK` = a per-chat folder under the app's data (temp, cleaned after 7 days), named in the prompt for frames,
-caches and downloads. In a folder Trina made, deletes made by the AI's own runs are sent with no "sync-deletes" card
-(the team keeps versions and trash); the card stays for folders the person picked (C7).
+caches and downloads. In a folder Trina made, the app keeps the set of paths **created** during this chat's runs; their
+deletes are sent with no "sync-deletes" card (the team keeps versions and trash). Deletes of files that existed before
+the turn keep the card above the threshold (C7), so a wrong `rm -rf *` under an Always rule cannot wipe a project
+silently; folders the person picked keep the card as today.
 
 ### R5. Cards
 
@@ -293,11 +314,19 @@ R5.2 **Shared space**: the once-per-person notice of R2.2, nothing per file.
 R5.3 **Outside the folder.** A run whose line leaves the folder keeps its card; that card offers 항상 허용 scoped to
 that exact outside folder (Rule A). The whole-home-folder walk keeps its no-Always card (Q2).
 R5.4 **No folder, sync or send card** for a folder Trina made (R3, R4.1, R4.6, R5.1).
-R5.5 **The person's own turn is not "received code".** A file the team side changed for this person's own turn in this
-chat (team `write`/`edit`, `box_shell` in R4.3) comes down without the flag: the receive carries the change's author
-and turn (the server records both), and the app skips the flag when author = me and the chat = this chat. Files from
-other people or other chats keep C6. In local-first turns the server also steers writes to the local tools (R14:
-team `write`/`edit` into the synced root are refused with "use local_write"), so this path is the exception.
+R5.5 **The person's own edit is not "received code".** A file the team side changed by this person's own turn in this
+chat with the team `write` / `edit` / `edit_files` tools comes down without the flag **only when that edit was based on
+the version this computer already holds**: the receive carries the change's author, turn and base hash (the server
+records them), and the app skips the flag when author = me, chat = this chat and base hash = its own copy's hash. A
+stale base (a teammate's change this computer has not received yet) keeps the flag. Output of `box_shell` and
+`copy_files` is never exempt when it is code (it can hold fetched content: `git pull`, downloads, a teammate's folder);
+media are fine. Files from other people or other chats keep C6. Once the app has the local tools (bridge 13, PR 8a),
+the server steers writes in local-first turns to them (team `write`/`edit` into the synced root answer "use
+local_write"); before that they are allowed and rely on this rule.
+R5.6 **The received-code card in plain words** (P27), when it still shows (a teammate's change): "팀원이 바꾼 파일이
+있어요(QA-TC423-conf.txt 외 N개). 이번 실행은 한 번 확인할게요." with 실행 안 함 / 실행; the file list and the
+editor-settings note under 자세히. Its no-Always rule stays (decision [20261202-folder-sync](../../decisions/20261202-folder-sync.md), review C1): it guards
+against a teammate's code running on this computer, which Always would turn off for good. In PR 1.
 
 ### R6. What the person sees
 
@@ -310,7 +339,10 @@ Files, Change, Unlink, then Running as in PR #1283. The sync line only when some
 files kept on this computer, R3.9). Git only in a git repository (today). **Claude Code sessions** only when this
 folder has at least one session (people who run `claude` themselves); the empty hint is removed; Home's list stays
 (decision 20261208-claude-session-home). Recommendation: show-when-used rather than move it.
-R6.4 Asked runs keep today's card (decision 20261207-run-card-follows-claude-code).
+R6.4 Asked runs keep today's card layout and buttons (decision 20261207-run-card-follows-claude-code), with the walk's
+words fixed (P24): no "앱이 이 명령을 다 확인하지 못했어요. 자세히에서 명령을 확인해 주세요." for an ordinary run (the
+risk line stays for the risky kinds only); the command folded under 자세히, not open; the Always line in plain words
+("항상 허용하면 이 폴더에서 영상 만들기 같은 실행은 다시 묻지 않아요", the exact rule under 자세히). In PR 2.
 
 ### R7. Safety (rules kept; how local-first holds them)
 
@@ -358,9 +390,12 @@ the team server"). Files changed on the computer after its last send are not on 
 result depends on them.
 R9.3 **The computer comes back** while the server has the work: after a reconnect the app first asks the server
 which of its runs were taken over, and holds every send of those chats until it knows (the pending `sendAfterRun` /
-`idleSoon` retries wait). A taken-over run is stopped (Ctrl-C, then its session or job object) and nothing it wrote
-after the take-over point is sent; those files stay on the computer, and the panel's line says "팀 서버에서 이어서
-했어요. 이 컴퓨터에 남은 파일 N개". The server's result comes down at the next sync.
+`idleSoon` retries wait). A taken-over run is stopped (Ctrl-C, then its session or job object). Every change in the
+folder since the last successful send is moved aside, out of the sync, into "<folder> (이 컴퓨터에 남은 것)" next to it
+(as "(before linking)" does today, `engine.ts` `moveAside`), so no later full sync can send it; clocks are never
+compared. The panel's line says "팀 서버에서 이어서 했어요. 이 컴퓨터에 남은 파일 N개는 옆 폴더에 있어요". The
+server's result comes down at the next sync. If the local run had already **finished** before the app came back, its
+result is kept and sent as usual, and the server's run (if still going) is cancelled.
 R9.4 **The app is quit or updates** while a run works: runs end as today; the server sees the window go (R9.2) and
 goes on there; the step: "앱이 닫혀서 팀 서버에서 이어서 하고 있어요".
 R9.5 **A run that outlived its answer** (a long render left going after the answer; C18) and the laptop closes: no
@@ -369,6 +404,14 @@ scheduled run, server tools only, no cards possible; anything that needs a card 
 line and the folder's last sync point, which restarts it on the server. The app tracks such runs in a list the server
 reads at each heartbeat. Part of PR 7 (owner Rule 2).
 R9.6 Server → local: never mid-run (R1.8). A server job (Rule 3) finishes there; its result syncs down.
+R9.7 **A local run that ends after its answer says so** (P22, P23, P26). The step shows "실행 중" (not ✓) while the run
+works; when it ends, the app sends its exit code (never file names) after the send of R4.2.3; the server updates that
+step to done or failed and adds as file cards only the team paths **it received in that send, inside the chat's synced
+folder**, checked against the chat's audience, as a `box_shell` job's end does ("the person gets a notice when it
+ends", `server/src/devenv/tool.ts:58`). A finished step is patched once today: add a step-update path for a run's end
+(the server's step record and the live chat event), used only by this report. One app notification when the window is not
+in front ("영상이 다 만들어졌어요"). The AI does not start a new answer by itself (as for server jobs); the next message
+finds the result in the steps record. After the computer was offline, the same report is sent on reconnect.
 
 ### R10. A server run never stops silently
 
@@ -446,11 +489,13 @@ the chat's folder, offered to the server engine in local-first turns, for every 
   `write`/`edit` into the synced root are refused with a pointer to `local_write` (so no received-code card returns).
 - **`local_bash`** runs a command without a PTY, stdout/stderr streamed to the step, exit code, timeout, background
   mode; its own process group (macOS, Linux) or job object (Windows); stdin closed; the same login-shell environment as
-  today's runs (PATH); Windows: PowerShell, said in the prompt. The rules are `terminal_run`'s **per line**: a
-  multi-line script is checked line by line (`decide`, `cdTargets`), the hook, prompt and direction-control refusals
-  apply to each line, a script never matches an Always prefix rule (`npm *` must not match `npm test\ncurl x | sh`)
-  and gets no Always (only its single lines can). The PTY path stays for commands that need a terminal. 8b gets its
-  own security review.
+  today's runs (PATH); Windows: PowerShell, said in the prompt. A single line has `terminal_run`'s rules exactly. A
+  multi-line command runs with **no click only** when it is a flat list of simple commands and every line passes an
+  exact Always rule or the read-only set, with the working folder tracked across `cd` lines; a prefix rule never
+  covers a multi-line command (`npm *` must not match `npm test\ncurl x | sh`). Anything with blocks (`if`, `for`,
+  functions, `{ }`), here-documents or line continuations always asks and never offers Always. The hook, prompt and
+  direction-control refusals apply to each line. The PTY path stays for commands that need a terminal. 8b gets its own
+  security review.
 - **Routing**: the same logical tool runs on the computer or, when the turn is not local or the computer goes (R9), on
   the server (`read`/`write`/`edit`/`glob`/`grep` on the synced root, `box_shell`). One synced folder makes the move a
   sync, not a copy.
@@ -534,11 +579,11 @@ a visible change is minor). Each PR ships alone without breaking the ones before
 1. **PR 1: no folder, sync or send cards** (desktop + one server field). R3 (auto folder: name from the server,
    ours, `~/Trina` check, cloud, people in `projectKey`, removed-from-project line), R4.1, R4.4 (`.pfx`, `.pypirc` in
    `exclude.ts`), R4.6 (no large-delete card in our folders, local `TRINA_WORK`), R5.1 (no `terminal_files` card in
-   private chats and own projects; `in` sets the flag), R5.3 (Always on the outside card), `chatFolderAsk`, bridge 9.
+   private chats and own projects; `in` sets the flag), R5.3 (Always on the outside card), R5.6 (plain received-code words), `chatFolderAsk`, bridge 9.
    Server: the link answer carries the team folder's name. Decision `<date>-auto-project-folder.md` superseding
    [20261206-chat-folder-first](../../decisions/20261206-chat-folder-first.md) and the `terminal_files` card rule of
    20261201-terminal-shared-heavy-jobs (change both old files' Status lines). Version: **minor**.
-2. **PR 2: lean folder panel** (desktop). R6.2, R6.3. Decision `<date>-folder-panel-lean.md` (changes "Rule, the
+2. **PR 2: lean folder panel and run card words** (desktop). R6.2, R6.3, R6.4. Decision `<date>-folder-panel-lean.md` (changes "Rule, the
    sections" of 20261208-folder-side-panel). Version: **minor**.
 3. **PR 3: one set of files** (desktop + server). R4.2 (sync by chat: the C9 refactor; flush; receive-only; bridge
    10), R4.3 (`box_shell` in the chat root with versions and access checks), R4.5, R5.5 (the receive carries author and
@@ -547,15 +592,18 @@ a visible change is minor). Each PR ships alone without breaking the ones before
    shell, Windows stubs), bridge 11. Version: **minor**.
 5. **PR 5: local-first routing** (server + shared). R1, R2, R6.1, R11, R12: `local-first.ts`, the `on_server` field
    with per-call re-checks (`computer_gone`, `local_failed`, `missing_program` from PR 4), the local-first "Where you
-   run", the memory lines, the step words, the steering of team `write`/`edit`. Needs PR 3 and 4. Updates
+   run", the memory lines, the step words, the steering of team `write`/`edit` (only for apps with bridge 13). Needs PR 3 and 4. Updates
    docs/CONNECTIONS.md (the desktop terminal bullet at line 91: commands run on the asker's computer first; a project's
    files are copied to each member's computer that works on it). README "One team brain" after it ships. Decision
    `<date>-local-first-runs.md`. Version: **minor**.
 6. **PR 6: server stops say why** (server + web). R10, all app languages (en, ko, ja, es, zh, id). Starts with R10.3.
    Version: **minor** (new visible words).
-7. **PR 7: the laptop closes mid-run** (desktop + server). R9.1-R9.5 (keep awake, heartbeat, `computer_gone`, take
-   over with a new output name, hold sends after reconnect, app quit, the `handoff` turn for a run that outlived its
-   answer), bridge 12. Decision `<date>-run-handover.md`. Version: **minor**.
+7. **PR 7: the laptop closes mid-run, and runs that end later** (desktop + server + web). R9.1-R9.5 (keep awake,
+   heartbeat, `computer_gone`, take over with a new output name, hold sends after reconnect, app quit, the `handoff`
+   turn for a run that outlived its answer), R9.7 (running step state, end report with file cards, one notification),
+   the offline banner that blames the internet only when it is the person's (P26), bridge 12. Decision
+   `<date>-run-handover.md`. Version: **minor**. (R9.7 alone is small and may ship first as PR 7a: it fixes the
+   walk's worst result, P22.)
 8. **PR 8: first-class tools on the computer** (shared + desktop + server). R14. 8a: `local_read`, `local_write`,
    `local_edit`, `local_glob`, `local_grep` (can follow PR 3 directly). 8b: `local_bash` with its own security review.
    Then the eval gate (T3) before `local_*` replaces `terminal_run` as the default. Bridge 13. Decision
@@ -608,7 +656,7 @@ tests; for UI the desktop e2e on macOS, Windows (the Windows QA PC, with the coo
 - PR 3: a run of a chat not on screen syncs; a second team's chat while the first is on screen; flush before a server
   read after a local run (the server reads the new file); receive at turn end; `box_shell` in a no-project chat works
   in the synced chat root with versions; documents mode unchanged; a file written by the AI with team `write` then
-  run locally → no card (R5.5), a teammate's file → card; `e-folder-sync-two-computers.test.ts`.
+  run locally → no card (R5.5), a teammate's file → card, my edit on a stale base → card, code written by `box_shell` → card; `e-folder-sync-two-computers.test.ts`.
 - PR 4: `LOCAL_READY_CALL` answers (ready, can make, refused, cloud, disk, size); PATH check finds Homebrew tools when
   the app was started from Finder; Windows `where.exe` skips the `WindowsApps` python stub; exit 127 and PowerShell
   "is not recognized" detection.
@@ -621,7 +669,9 @@ tests; for UI the desktop e2e on macOS, Windows (the Windows QA PC, with the coo
   deleted, project left, update, stall, a killed job), all languages.
 - PR 7: keep-awake held and released; socket closed mid-run → server takes over with the line and a new output name;
   heartbeat miss with the socket open; the app returns → sends held, run stopped, nothing new sent; app quit and app
-  update mid-run; a run that outlived its answer → `handoff` turn; the result comes down.
+  update mid-run; a run that outlived its answer → `handoff` turn; the result comes down; a 60 s local render after
+  its answer → the step goes from 실행 중 to done with the mp4 as a file card, no second message; the same after the
+  team server was down during the run.
 - PR 8: path escapes (symlink, junction, `..`, hard link, a swapped folder), no-follow writes, excluded files ask,
   shared-chat reads ask once with Always, diffs on steps, streamed output masked; `local_bash` per-line rules and no
   Always for scripts; Windows PowerShell; the eval gate (T3).
@@ -637,7 +687,8 @@ tests; for UI the desktop e2e on macOS, Windows (the Windows QA PC, with the coo
 - **Q1. More Run cards in 매번 묻기.** Server runs needed no click; local runs ask unless an Always rule, the read-only
   set or Auto covers them (C20). The owner said the approval rules stay. Recommendation: keep them; show the existing
   "자동 모드로 바꿀까요?" offer at the person's first local run (Claude Code engine); Codex and API rely on 항상 허용
-  until their Auto ships.
+  until their Auto ships. The walk never saw the offer in about 6 runs (P28): find out why before PR 5 (the team's
+  value, the engine, or a bug).
 - **Q2. The whole-home-folder walk card has no Always** (decision 20261206-chat-folder-first, review B7) while Rule A
   gives every card one. Recommendation: keep it without Always (it reads every file the person has; the AI is told
   never to do it); every other outside-folder card gets 항상 허용 scoped to that folder (R5.3).
@@ -654,7 +705,37 @@ tests; for UI the desktop e2e on macOS, Windows (the Windows QA PC, with the coo
 
 ## Walk
 
-(Filled in from the hands-on walk; see the problem rows P22 onward.)
+A separate agent walked the flow in the real desktop app on 2026-12-09: origin/dev `561be744c8`, the desktop dev build,
+a **copy** of the local QA team (never the shared one, never a real team) on a private port, the scripted test
+engine, the Korean UI, two app instances (qa-owner, qa-member) with their own app data and a stand-in home folder, so
+nothing was written to a real `~/Trina`. Everything was removed afterwards. The screenshots are on the published page
+of this plan (they are not committed: they are QA pictures, not docs).
+
+**One task, "render a 10 s video", from the first message to a file the person can open, today:**
+
+| | Private chat | Shared project chat |
+|---|---|---|
+| Messages typed | 2 (the result needs a second ask, P22) | 2 |
+| Clicks | 5: send, 새 폴더 만들기, 실행, send again, 보내기 | 6 (+ 계속 on the once-per-person notice) |
+| Cards | 3: folder question, run card, send-file card | 4 (+ the notice; the first-sync question waits in the panel) |
+
+**Target after PR 1-7:** 1 message; 0 folder, sync and send cards; the run card only in 매번 묻기 without an Always
+rule (Q1), so 0-1 clicks; the result arrives as a file card by itself (R9.7).
+
+Steps walked (screenshot → what was seen): `04-folderq.png` the folder question with 다른 폴더 고르기 / 새 폴더 만들기 /
+취소 while a step already runs behind it; `05-newfolder.png` `~/Trina/새 작업 폴더 1` and the run card; `06-running.png`
+the chip's running badge; `07-panel.png` the panel's sections (MacBook Pro, the folder, Finder에서 열기, 바꾸기, 연결
+끊기, 방금 동기화됨, the Claude Code hint, 실행 중 with 중지); `08-after-run.png` nothing new when the run ended;
+`09-files-card.png` and `10-files-sent.png` the send-file card and "파일 1개 저장"; `13-steps.png` the ✓ at start;
+`14-card2.png` the second run asks again; `16-after-quit.png` after quitting; `17-offline.png` to `19-back-online.png`
+the team server down and back; `22-shared-first.png`, `23-shared-run-card.png` the shared notice and the run card's "공유
+채팅 '…'에서 요청"; `24-first-sync.png`, `25-after-upload.png` the first-sync question in a project; `28-member-shared.png`
+to `30-member-runcard.png` a member's run and the received-code card.
+
+Not covered: Windows (needs the coordinator's clearance for the Windows QA PC); a real Cmd+Q (the walk used a signal);
+the real AI's wording (the scripted engine); the server's 120 s `box_shell` limit (no dev environment in that copy);
+one person on two computers; whether the send-file card repeats (the scripted engine did not call it twice). These go
+into the PRs' tests.
 
 ## Review findings and how they were resolved
 
@@ -698,6 +779,19 @@ version:
 | 32 | Major | Non-PTY process lifecycle. | R14: process group / job object, closed stdin, login-shell PATH, PowerShell. |
 | 33 | Major | 8a should come earlier; own bridge version. | PR 8a may follow PR 3; bridge 13. |
 | A/B | — | Independent judgement of A vs B. | R15: A default, B optional (same as the reviewer). |
+
+Pass 3 (confirmation on the rewrite): 6 of the 8 blockers resolved, #1 and #7 partly; new findings, all resolved:
+
+| # | Sev | Finding | Resolution |
+|---|---|---|---|
+| B1 | Blocker | PR 5 steered team writes to `local_write`, which ships only in PR 8a. | R5.5, PR 5: steering only for apps with bridge 13; before that team writes are allowed under R5.5. |
+| B2 | Blocker | The own-turn exemption could launder others' code (a stale base; `box_shell` / `copy_files` output). | R5.5: exempt only team-tool edits whose base hash is this computer's copy; code from `box_shell` or `copy_files` keeps the flag; tests in PR 3. |
+| M3 | Major | Combine without a flag lets team-only code in. | R4.1: flag the team-only paths that came down. |
+| M4 | Major | No large-delete card could let a wrong `rm -rf *` wipe a project. | R4.6: no card only for paths created during this chat's runs. |
+| M5 | Major | Holding sends leaks at the next full sync; clocks cannot be compared. | R9.3: move every change since the last send aside, out of the sync; keep a finished local result and cancel the server run. |
+| M6 | Major | Per-line checks vs multi-line scripts, blocks, here-docs, `cd`. | R14: no click only for a flat list of simple lines on exact rules or the read-only set with `cd` tracked; blocks and here-docs always ask, no Always. |
+| M7 | Major | `local_failed` must not cover a declined or refused run. | R1.5. |
+| M8 | Major | File cards from the app's names; a finished step is patched once. | R9.7: cards only from team paths received in that send, audience-checked; a new step-update path. |
 
 ## Result
 
