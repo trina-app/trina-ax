@@ -101,7 +101,8 @@ export const PAGER: Record<Locale, PagerText> = {
   zh: { slide: '幻灯片', prev: '上一张幻灯片', next: '下一张幻灯片', deck: '演示文稿', all: '全部幻灯片' },
 }
 
-const STYLE = `
+/** the deck page's CSS (the dashboard's static page uses it too: templates/b1.ts) */
+export const STYLE = `
 *{box-sizing:border-box}
 html,body{margin:0;background:#fff}
 body{font-family:"Pretendard Web","Pretendard","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR","Malgun Gothic",sans-serif;-webkit-font-smoothing:antialiased;font-synthesis:none}

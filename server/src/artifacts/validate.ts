@@ -5,7 +5,8 @@
 //   2. fit: every text with a box in its template is measured with the engine's fitter (engine/text.ts fitText, the
 //      intro deck's rule: one size down at most, 10 % slack for a substitute font): "slides[3].slots.title: 31
 //      characters do not fit 1 line (about 22 fit)"; then a slides template with a layout lays the content out and
-//      adds what it could not place (engine/template.ts problems);
+//      adds what it could not place (engine/template.ts problems), and a document or dashboard template does the same
+//      with its print layout (model.ts PrintRenderer problems);
 //   3. grounding, with the rights of the person whose turn it is (§6.4: an editor's request checks the editor's reach,
 //      never the creator's): every picture is a Drive file they can read now; numbers and names must come from material
 //      they can read (`numbers`, a hook: see Grounding).
@@ -138,6 +139,8 @@ export async function validateArtifact(t: ArtifactTemplate, raw: unknown, g: Gro
   if (size > ARTIFACT_MAX_BYTES) return { ok: false, stage: 'schema', problems: [{ path: '(content)', message: `${size} bytes of JSON, at most ${ARTIFACT_MAX_BYTES}` }] }
   const fit = checkFit(t, s.content)
   if (!fit.length && t.engine) fit.push(...t.engine.problems(t.engine.layout(s.content as SlidesContent)).map((p) => ({ path: p.path, message: p.reason })))
+  // documents and dashboards: their own layout (pages, tables, charts, the dashboard's grid), as the slides' above
+  if (!fit.length && t.print) fit.push(...t.print.problems(s.content).map((p) => ({ path: p.path, message: p.reason })))
   if (fit.length) return { ok: false, stage: 'fit', problems: fit }
   const ground = await checkGrounding(t, s.content, g)
   if (ground.length) return { ok: false, stage: 'grounding', problems: ground }

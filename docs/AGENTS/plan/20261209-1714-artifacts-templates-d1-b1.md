@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 17:14
 - Branch: `feat/artifacts-templates-d1-b1`
-- Status: in progress
+- Status: done
 - Where: `server/src/artifacts/` (templates, validate, model's print seam). Why: the artifacts design's phase 1 PR 10
   ([docs/design/artifacts.md](../../design/artifacts.md) §3.3, §4, §5, §8, §11)
 - Version impact: minor. The AI can make a report document and a KPI dashboard from two new built-in templates.
@@ -57,7 +57,8 @@ dashboard as PPTX (phase 1b); Noto Serif KR embedded anywhere (named, as in S1/S
 7. Tests: golden hashes per layout in Korean and English (HTML strings, display list, typst source, DOCX entries),
    overflow and bounds cases, `langOf`, the DOCX's headings / tables / footer, create and read through `artifact_doc`;
    on `bunx bun@1.3.12` and local Bun.
-8. Screenshots for the owner in /tmp/artifacts-d1b1/: the HTML preview, every PDF page, the DOCX through LibreOffice.
+8. Screenshots for the owner in /tmp/artifacts-d1b1/ (`tests/demo/artifacts-d1b1-shots.ts`): the HTML preview, every
+   PDF page, the DOCX through LibreOffice.
 9. Decision file, `changes/artifacts-templates-d1-b1.md`, NOTICE and third-party notices.
 
 ## Decisions
@@ -81,4 +82,17 @@ dashboard as PPTX (phase 1b); Noto Serif KR embedded anywhere (named, as in S1/S
 
 ## Result
 
-Filled in at the end.
+Built as planned. Differences and findings:
+- B1's table uses a new `compact` form of `layoutTable` (smaller type and rows): the slides' table did not fit a
+  one-unit tile. The breakdown is horizontal bars (`drawBars`); the trend line gets an `area`. Both are options, so the
+  S1/S3 golden hashes did not move.
+- The print page needs a browser that waits for `html[data-paged="done"]`: Chrome's command-line `--print-to-pdf`
+  prints before Paged.js finishes (blank PDF). PR 9 waits through the DevTools protocol, as the screenshot script
+  (`tests/demo/artifacts-d1b1-shots.ts`, Playwright) does.
+- Word charts come from make_file's chart writer, in Office's default colours, not the brand's; a stacked bar is
+  written as side-by-side columns and a donut as a pie (that writer has no stacked or doughnut type).
+- A page break in a paragraph of its own left an empty page in LibreOffice; the contents and the body start with
+  `pageBreakBefore` instead.
+- Golden hashes of the pages are taken with pictures by team path (an inlined PNG's deflate bytes differ between Bun
+  1.3.12 and 1.4); the DOCX entries are hashed by pixels.
+
