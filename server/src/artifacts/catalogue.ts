@@ -1,7 +1,7 @@
 // The templates the artifact_doc tool offers (docs/design/artifacts.md §3.3, §4.1 `templates`). Built-in templates are
-// code: each one registers here once at start (S1 and S3 in PR 4, then D1 and B1). Until then the catalogue is empty
-// and the tool is not offered (tool.ts `available`), so this PR changes nothing anyone sees. Tests register a minimal
-// test-only template (tests/lib/artifact-test-template.ts). Phase 2 adds team templates from a table.
+// code: each one registers here once at start (templates/index.ts: S1 and S3 since PR 4, then D1 and B1). While the
+// catalogue is empty the tool is not offered (tool.ts `available`). Tests also register a minimal test-only template
+// (tests/lib/artifact-test-template.ts). Phase 2 adds team templates from a table.
 import type { ArtifactKind, ArtifactTemplate, Layout, Slot } from './model'
 
 const templates = new Map<string, ArtifactTemplate>()

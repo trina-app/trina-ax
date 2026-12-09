@@ -1,0 +1,247 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`S1 and S3: every layout, golden S1 ko ink serif 1`] = `
+{
+  "deck": "7cdbecd0e9367d5ec70721e69080c8dae1b45e4e5af5a211b281db706ad82528",
+  "pages": {
+    "1 cover": {
+      "html": "bd43f4318f21ad6f8e5ff47acb03d5b971f9c2aa7bbe858f7b179150ba4a462e",
+      "list": "7533c4d38a9ede57b91ecb822dc84891b7ab17573f402016b8677cc0ade6dd71",
+    },
+    "2 agenda": {
+      "html": "97a9be9cf0580cac98818f1da2ff4c39ca34e0518f4cb15208d1a7fa56d91f50",
+      "list": "6cf0d8afce764af5526220d4363ed03adcc48456e20b65e2242dc2a956635792",
+    },
+    "3 section": {
+      "html": "ca9866e4cfd65e3cef772732d5becf8e41c59d14073ce6304565a77e31bd2d87",
+      "list": "db923188d77cce5ac54c27f54e68d8e7d0bcde14dbbc7e20d0514bc4fe8617ec",
+    },
+    "4 bullets": {
+      "html": "6a933ffad3d0ccad016f372cd62c163e0e3e99e0ba8f63749dfa4a71fac53d0a",
+      "list": "30d1ebf46f72aa93b7123e6b697f7cb4ee619e2fc3fd10d50014d115c366224e",
+    },
+    "5 two-column": {
+      "html": "db14e3f2524c2e411279ac73bbafa7861813c8d265e34ff01c18dee8cb8c1f30",
+      "list": "0b789a51bb6d8d130e1708f804c35ac63e515471fb09345238f5e0a893d9bca4",
+    },
+    "6 chart": {
+      "html": "761b7d060c205ba71c676caf5b97a5c667fa5c9219c19dd8935f0f24bad2f480",
+      "list": "04028b6437af4b89ad59af39ff63c73e55952b952a2ecb30ad20181690ae4f79",
+    },
+    "7 table": {
+      "html": "0dffd30058cb974878cb289248a6b614c3af132b4426e63b93ea1bb58203513e",
+      "list": "330031b0867651f5e4f3859a6de1c4838133944cc8aaebe76a3cf905d7cdb90b",
+    },
+    "8 closing": {
+      "html": "9083c4bf5ef8988fa78b5d896cfa4371e109b0c5cb4a71c2b9cdaa7aec39368e",
+      "list": "6075e6ff4500105caefe792827f0ff891bdae7e4e6c13d32fff8a9e19fb4221e",
+    },
+  },
+  "pptx": "c74c6d3cf31abe6ea51c9464aea776388762544d333d6789083e4b87cc6b78dc",
+  "typst": "fe0d91bf9bd7b5b801ab1712a3386dc2b66c8a77c291bd02373a89770e001cdc",
+}
+`;
+
+exports[`S1 and S3: every layout, golden S1 ko 1`] = `
+{
+  "deck": "b724bce48220a8a1065c9b90cc960aef60fd4e20c2ada1de27691e4fddec42c8",
+  "pages": {
+    "1 cover": {
+      "html": "ea108e2bf196915a506ffe6337df86a5e23a4a596abf8f66d879a3ac40e558ef",
+      "list": "91e26e1a3d853f27e469daa31be0b8c0595107f54f7ae0781b12e6632c8eb2ac",
+    },
+    "2 agenda": {
+      "html": "76f52bbfe4e34fde6b0e62e4ce8bcdf97224954631bbcc0ddfbd4c87520d6452",
+      "list": "27d89716a9b8b6a7bc4346b994bcf15d5c3cb2e5ac205bb044a69dc6f4d7995a",
+    },
+    "3 section": {
+      "html": "acb2275f37dbc7343569e3705cc84922ac2211e0760a13b887aabad4cce58338",
+      "list": "096d3fa8463820bf801f9ccd363648e7fd535a39b1424cfe262b4dd7a63e9ffb",
+    },
+    "4 bullets": {
+      "html": "fd5870658247b977b16fe27c5fb23146e14fe313b85a8d40527b5819b374a382",
+      "list": "b420bbee42d8d5fc4f0fe20f1c60d10e73ef4b18d12de067d1026607186a5820",
+    },
+    "5 two-column": {
+      "html": "2a071d8dee6139d7968d3048cbff843c646dff32bff765aec5f7ea660bf7dbbb",
+      "list": "a624321bc64d53c81107e5323bb6e1812d25598e6ca6001838b4a4e3c55751e3",
+    },
+    "6 chart": {
+      "html": "111f5b9f98ecbeabc4890d7bb901d4bcd564fd836ee4170bd10af79b34887923",
+      "list": "89fa5d1c53252808442405dfe24e19c0b55fcee50e3503f6b5e29bbb1e9db90a",
+    },
+    "7 table": {
+      "html": "7a2a493f06a78d4a8ef64a9b8bbf8278c30f9edda3914848f934963a813d81a2",
+      "list": "47d3a3b27cb6fdc33e63e2f44c9c408944c07c950906a4331bb0fc7a21bf2029",
+    },
+    "8 closing": {
+      "html": "0cda526a5bc2ba99de225ea36895e726707d429d63d6a46a8729da43b006efc0",
+      "list": "05567f7c226070aa9e30a7003b57efe1ba66cca5b6ee46970fb31a2be3417a67",
+    },
+  },
+  "pptx": "7ef990a19b2e6577a0e62d547cc20ba7ac2266e641088b710bd7dc75c4845b5d",
+  "typst": "352cc7424f87a36ad0077ec49144f8e6a82e5fc6f62119cedb3d89667226314e",
+}
+`;
+
+exports[`S1 and S3: every layout, golden S1 en 1`] = `
+{
+  "deck": "79dfd5864347d06c5fc508f6497cb60e8f660119da4a15510399f522f9431c98",
+  "pages": {
+    "1 cover": {
+      "html": "edbe3de5efba3b9df8c251787f0b6d74cf04cab80db43a91b267bbc69ee1fe89",
+      "list": "e296c873d7e8355b86df38604a3cbe8c432acf28ba7f930ab5e671df71293269",
+    },
+    "2 agenda": {
+      "html": "42b23d8c6eded58f8d0ada81379b8b98a81ff634b46d966193d59bcaca60483d",
+      "list": "ad8bf90999df43e6d8326d65618ffa7beb4cc274a994fec2102f49856a52527c",
+    },
+    "3 section": {
+      "html": "df0d534edbf91ee44b0ce9b73a0b955f62951012b57d14f740960468a732e3f7",
+      "list": "ad71fa2bcb86b944e31f659853b5595a18b0004413ddb2f0fd9884d5f0a632c7",
+    },
+    "4 bullets": {
+      "html": "a7e9316a1471967b9a2243fa604121adfee4e54e88860c6b128c6fe383416b1d",
+      "list": "4b8dc595a6b2f733783281e7ad25c3311a0dc7be725c5790f6c1709c0e98e986",
+    },
+    "5 two-column": {
+      "html": "cd1a9ffd596edda08e1b2667820bc27a7590e9eeb474d0e26df1086c6bb1d98f",
+      "list": "ba4e8c829a60df320c9b631868e2f3a198a2c3412eb3ed16f7cecdd927ea5250",
+    },
+    "6 chart": {
+      "html": "d420abc11d1469a8b34c5d08853aef9df26bfcf45fb6329d229a9b445c31f1d9",
+      "list": "553bb12cc8c3ccaca913d3e641a9f502577597b3f9e813774055f53e2c82e2a4",
+    },
+    "7 table": {
+      "html": "b0ac524fa7d6b23f550d11fa5ac25c576134a1c982334ab2fd3e608a5ba68a33",
+      "list": "ff9a5630038a296d4a77a865cf2e3b3e2dabab0da9ff4e85fd775d042647f8ca",
+    },
+    "8 closing": {
+      "html": "10a2c59c7c0ccb7e0920c89046b563c0ae0590f46da2406605dbfe2bbce884cd",
+      "list": "df4567cfc2248943ee29196463ea0f2c5538324f024c3482a11d2c3f6d586074",
+    },
+  },
+  "pptx": "93a1bd0214930a939c0b50075a42d5098413d9af56ad0e6588b90554d38958d2",
+  "typst": "f1257a3e9da5ece9044fe03a2d74e9b0f7f93bd05504be8fd5a80b57cd6a4ee6",
+}
+`;
+
+exports[`S1 and S3: every layout, golden S1 ko charts 1`] = `
+{
+  "deck": "9a0b2bda3133645acda1b1dab9cbdcfe89efb032a678bc0990fd66588ce8718d",
+  "pages": {
+    "1 cover": {
+      "html": "7e652c4f470459432527b0ec60effdcfbad8558771d8b306a88ddea6f73d6b42",
+      "list": "4a190cc7951e9dae76d3b17eb711f802f1935e568048943b1ff631c559690cfd",
+    },
+    "2 chart": {
+      "html": "496db852c04a285957ec72a468d0c08a4e84d9a35250e3674ec44941272fa1d7",
+      "list": "2cc825279ce149b7277eb022b0b631926980447d85f68b696b8e9559b472ec09",
+    },
+    "3 chart": {
+      "html": "be4567d0caa6d3bd00af0c662e42c676c6599e2b8c65bac3892d77a44e0cf69e",
+      "list": "bf4b6bb2d77021642dbf43edcdf525b45a5e7a9c192503a557f5771f06d93382",
+    },
+    "4 chart": {
+      "html": "a5ce1747e555aac5b738700f4d1dea039baf604c5689bff989dac64bd24c87f1",
+      "list": "d4767970783e4d61dd8d23a5e56dbf3779be611b9f23c0c285dd29fd7ecb251b",
+    },
+    "5 closing": {
+      "html": "8e76fdda3bd3f3ff807aa31ee1d3780d08869446bc1279775b6bf09e90d75c82",
+      "list": "f1189504b699cde229fcf6d03ac3ffd46ef334543c6d4d41ba59d2c2d5e2f2c8",
+    },
+  },
+  "pptx": "ef560440ff4246645429485279772680dcd4a99e688b039f56637254d8369ffb",
+  "typst": "9d51424a0986d474abc58ce1f56fcb8624c7007204f8089ddb7b91ddb9ed17cb",
+}
+`;
+
+exports[`S1 and S3: every layout, golden S3 ko 1`] = `
+{
+  "deck": "f67b5ee739b81c30c31df168f75ae0aa779438b2f462d4eab421f6af1c650383",
+  "pages": {
+    "1 cover": {
+      "html": "77399050bbbbfadcc632fa67044baa823968dec39dd6cd41cae999575c79a627",
+      "list": "8b06e7b5d4acf1a62617f21bc9dd644774a6c695322dd222df446464979289df",
+    },
+    "2 update": {
+      "html": "a17d2d73fd3c0cb706d138253a57aefaf594f8192ed8e10f4aa9b4af454af394",
+      "list": "e7b2f04185d3af81b35243da45e7f39c0ae1e03623977248a5e73916159249de",
+    },
+    "3 status": {
+      "html": "ad2457a8eeeb73681e9ae30a8257b8948678dad88689ce9ace6d1a92ea623cef",
+      "list": "37ba4cb9332082fccca16072e5bf0707f588b651f85f9451771e7d38c3d938e7",
+    },
+    "4 timeline": {
+      "html": "72e6db590793e99fec9604c611ba7628280ef5aff332fa78f326e5802b6e60fe",
+      "list": "adf3ebdc7923ddf7b5118c7a04fbbeac694af687f9e33cc9384edb0a075d998c",
+    },
+    "5 closing": {
+      "html": "6675332b899b46ef915e791cbe2ec7bc2335b9c2e5c03424d353836cc10cacc2",
+      "list": "6f2c01f270bd622c51aa9d7932ef373e1080d43385c4ae2cd28dc9398e7f51e3",
+    },
+  },
+  "pptx": "ddd0022a71cc53bc0d6a642f274b8c2019c5fe471797930d513fae242ea797eb",
+  "typst": "437ddbe3f3385c3ace1afb57ace7939c7318cbfde29ca5a911bdd5c3b0be54c3",
+}
+`;
+
+exports[`S1 and S3: every layout, golden S3 en 1`] = `
+{
+  "deck": "7f6570c9cde02334f9be3875289738e39fb8d47ecd8938f8c33d254d69430fd0",
+  "pages": {
+    "1 cover": {
+      "html": "99a7a2c9f7d46e319b5f8ab0f348e28ea080cf2b155691a753a98578195ce558",
+      "list": "096f0d58d09620c4fd3a4e18986cbd9fcca431a6c8c66ba91e1b6037f493d967",
+    },
+    "2 update": {
+      "html": "85174769cff446b0ec9706bd738b27542c99f1f8d06819520a69cb8f1dff9249",
+      "list": "ceeeea54042c3c9f9e823431358dcc88964495c07c8e3b6d6bd0818aeeeb3469",
+    },
+    "3 status": {
+      "html": "d3ccaecf4fb90a16cd19ea4d60f32fbb7748c118bca72d2f265a3b8eb1ed197f",
+      "list": "6170e195862d222cdbca62cf95d1a3c959c1a97c22cd86f2dc52ddfbd2526d09",
+    },
+    "4 timeline": {
+      "html": "fa19aefc948457a06d2c1342406d318f58072acb3efa9c21e9cfc909abefc49d",
+      "list": "c78c6797979ace330187bba1fae3661126e281546a85f7213f22183414e21d9e",
+    },
+    "5 closing": {
+      "html": "3defb4a76850f2ff197a35dd7b950e8cd6874f2f128a559e840b7d614fac2a7b",
+      "list": "3bfc4c086b763bbfcdd294f114d3a09f0d08a855e9ecb7ec698ed81b19bc6c9d",
+    },
+  },
+  "pptx": "a00d806b752e7c075904000d347407804bd546723ac9646ff7916eb7e0dba9a5",
+  "typst": "6ae76867451d951da769d7add5276e573c9281732d296a940602f585905b9415",
+}
+`;
+
+exports[`S1 and S3: every layout, golden S3 ko no logo 1`] = `
+{
+  "deck": "3c384ed8fcc244b529d0d30c670981937cb31d5cc9cb9a8116b5f6a2dae4b66f",
+  "pages": {
+    "1 cover": {
+      "html": "646e718b4d8f40b258fd4bfd788bb6859ddbb0a2e8d3ad3dcd09116eed2a0c79",
+      "list": "e99b844e1da19abc6d98e219f006dd96149c4dc2d56d1ce254199b4e245b9e78",
+    },
+    "2 update": {
+      "html": "29828b37e3ea3e30f4dcb2a9c405bb06712257814be899c093f8dfb51604c09f",
+      "list": "7a72bafdffdcebcc1b36b602d638b331b55e52140235fca90c9e1cc917712440",
+    },
+    "3 status": {
+      "html": "ea69f2fcdbc9b690ba0a18fc4793ec59fbcf257466f38a97a0b21c272f5349ef",
+      "list": "cb31c8c812061f4d6e72d422d475c567991e679ee50568eef26501a3713b69f7",
+    },
+    "4 timeline": {
+      "html": "734e389d176a851167ee13fdb5935f8716175a5a7c878fbaf5d32c030dd2ff5d",
+      "list": "cc90c0edd53902ce7122eae2cfa198edf18bc8c662b681bbf46d013c3c029642",
+    },
+    "5 closing": {
+      "html": "38b5e3f9108126074b4d3f508081bddd31e2b66ba03d688b2a85e4f91461c8c3",
+      "list": "c8ed7e37a18ba162b9227c45ebc8a1c4d9f5f3d00f7ace750921334cd2cadf01",
+    },
+  },
+  "pptx": "68d619fa888a11f4a7d20522314a2d92176e2d7c1806cfa56fecbbe4c96d9b3a",
+  "typst": "11827f3dc2ac5b5e42f5694f2e4f9eec41c7c8a0e672b3416e43e6bdeb9a70b3",
+}
+`;

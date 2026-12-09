@@ -11,7 +11,7 @@
 // Who: offered where other file-writing tools are, but never to a guest (not in chat/guest-tools.ts GUEST_TURN_TOOLS,
 // and refused here), a template or restricted run (chat/tools.ts), a shared chat (not in rooms/ai-tools.ts
 // SHARED_TOOLS) or a sub-agent (chat/subagents.ts PARENT_ONLY_TOOLS: the chat card and the source chat are the main
-// turn's). Not offered at all while the catalogue is empty: production until PR 4 adds S1 and S3.
+// turn's). Not offered at all while the catalogue is empty (S1 and S3 are registered with the tool, artifacts PR 4).
 // Every call runs with the caller's rights (§6.4): the file is read and written through the folder rules as them, new
 // pictures must be files they can read, and the chat an artifact was made in is named to its creator only.
 import { z } from 'zod'
@@ -22,6 +22,7 @@ import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalogue'
+import { registerBuiltInTemplates } from './templates'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate } from './model'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow } from './store'
@@ -194,13 +195,15 @@ export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, versi
 }
 
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {
+  // the built-in templates (S1, S3): from here on the catalogue has templates and the tool is offered
+  registerBuiltInTemplates()
   reg.register({
     name: ARTIFACT_DOC_TOOL,
     description: ARTIFACT_DOC_DESCRIPTION,
     input: ArtifactDocInput,
     // the templates on this server, read when a turn starts (short: one line a layout)
     listing: () => ({ description: `${ARTIFACT_DOC_DESCRIPTION}\nTemplates:\n${catalogueText()}`, input: ArtifactDocInput }),
-    // inert until a template exists (production: PR 4)
+    // inert while the catalogue is empty (built-ins registered above; a test may drop them)
     available: () => hasArtifactTemplates(),
     describe: (a) => `${ARTIFACT_DOC_TOOL} ${a.action}${a.template ? ` ${a.template}` : ''}${a.id ? ` ${a.id}` : ''}`,
     run: (a, t) => runArtifactDoc(ctx, a, t),

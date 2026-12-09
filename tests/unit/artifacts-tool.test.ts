@@ -17,6 +17,7 @@ import { appMapSection } from '../../server/src/chat/app-map'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { deck, dropTestTemplates, useTestTemplates } from '../lib/artifact-test-template'
+import { dropBuiltInTemplates, registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 
 setDefaultTimeout(30_000)
 let A: CApp
@@ -217,13 +218,14 @@ describe('who is offered the tool', () => {
     expect(on.split('\n').length).toBeLessThanOrEqual(20)
   })
 
-  test('not offered and refused as unknown while no template exists (production until PR 4)', async () => {
+  test('not offered and refused as unknown while no template exists', async () => {
     dropTestTemplates()
+    dropBuiltInTemplates()
     try {
       const reg = toolRegistry(A.ctx.files)
       expect(reg.list().map((t) => t.name)).not.toContain('artifact_doc')
       expect((await call('alice', { action: 'templates' })).text).toBe("Error: unknown tool 'artifact_doc'")
-    } finally { useTestTemplates() }
+    } finally { useTestTemplates(); registerBuiltInTemplates() }
   })
 })
 
