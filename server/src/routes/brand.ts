@@ -12,6 +12,7 @@ import { readCompanyProfile } from '../onboarding/profile'
 import { htmlPdfUnavailable } from '../files/html-pdf'
 import { rasteriseSvg, svgAspect } from '../onboarding/svg-raster'
 import { ICON_CSP } from './web-static'
+import { canManage } from '../auth/mfa'
 import {
   adminBrandResponse, applyLogoChoice, BRAND_CHANGED, brandLogoInfo, brandResponse, brandState, discardPendingLogo, noUploadedLogo,
   readBrandLogo, readPendingLogo, saveBrandKit, saveBrandLogo, staleBrand, svgDrawSide, type PrefillSources, type SvgDrawer,
@@ -38,7 +39,6 @@ const drawSvg: SvgDrawer = async (svg) => {
   const png = await rasteriseSvg(svg, { limits: { side: svgDrawSide(aspect) }, onBusy: () => { busy = true } })
   return png ?? (busy ? 'busy' : null)
 }
-const isManager = (role: string) => role === 'owner' || role === 'admin'
 
 export function registerBrandRoutes(kit: RouteKit, ctx: AppContext, o: { drawSvg?: SvgDrawer } = {}): void {
   const dataDir = ctx.config.dataDir
@@ -82,7 +82,7 @@ export function registerBrandRoutes(kit: RouteKit, ctx: AppContext, o: { drawSvg
     const site = c.req.header('sec-fetch-site')
     if (site !== undefined && site !== 'same-origin') fail('forbidden', undefined, { params: { reason: 'cross_site' } })
     // naming a source (another logo than the kit's, or an upload not saved yet) is Admin › Brand's preview only
-    if (query.source && !isManager(auth.user.role)) fail('forbidden', undefined, { params: { reason: 'source' } })
+    if (query.source && !canManage(auth)) fail('forbidden', undefined, { params: { reason: 'source' } })
     const source = query.source ?? brandState(ctx.db, () => sourcesFor(ctx, auth.user.id)).fields.logo
     const logo = source === 'team-icon' ? readTeamIcon(dataDir) : source === 'upload' ? readBrandLogo(dataDir) : source === 'pending' ? readPendingLogo(dataDir) : null
     if (!logo) return fail('not_found')
