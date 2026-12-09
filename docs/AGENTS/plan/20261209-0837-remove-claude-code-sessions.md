@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 08:37
 - Branch: `chore/remove-claude-code-sessions`
-- Status: in progress
+- Status: done
 - Where: desktop (folder panel, bridge, `~/.claude/projects` reader), web (review, Home list, Chat wiring), shared
   (parser, bridge types), server (one prompt line). Why: the owner dropped the local Claude Code direction (2026-12-09);
   Local Claude Code itself went in #1291, this removes what is left of it.
@@ -59,4 +59,5 @@ panel, folder-new-link, folder-sync), tests/security.
 
 ## Result
 
-Filled in at the end.
+Built as planned: 39 files, +118 −1528. No migration, no version constant changed. The desktop e2e now checks that the
+section and the bridge calls are gone. PR: see the branch's pull request into `dev`.
