@@ -5,6 +5,7 @@
 // source, so its bytes depend on the typst version of the machine; `pdfHashes` makes them for a before/after check by
 // hand, not for the snapshot. Every company here is made up.
 import crypto from 'node:crypto'
+import zlib from 'node:zlib'
 import type { DeckSlide, DeckSlide2, DeckTheme, Locale } from '@mycel/shared/api'
 import { pretendardDir } from '../../server/src/artifacts/engine/fonts'
 import { deckHtml, slidePage } from '../../server/src/artifacts/engine/html'
@@ -15,6 +16,49 @@ import { buildPptx } from '../../server/src/artifacts/engine/pptx'
 import { buildTypst } from '../../server/src/artifacts/engine/typst'
 
 export const sha = (b: Uint8Array | string) => crypto.createHash('sha256').update(b).digest('hex')
+/** A PNG's header and its inflated image data (the picture), so a PNG made with another zlib hashes the same; null:
+ * not a PNG */
+function pngPixels(b: Uint8Array): Uint8Array | null {
+  if (b.length < 8 || b[0] !== 0x89 || b[1] !== 0x50 || b[2] !== 0x4e || b[3] !== 0x47) return null
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  const parts: Uint8Array[] = []
+  const idat: Uint8Array[] = []
+  for (let p = 8; p + 8 <= b.length;) {
+    const len = v.getUint32(p)
+    const type = String.fromCharCode(b[p + 4]!, b[p + 5]!, b[p + 6]!, b[p + 7]!)
+    const body = b.subarray(p + 8, p + 8 + len)
+    if (type === 'IDAT') idat.push(body)
+    else if (type !== 'IEND') parts.push(new TextEncoder().encode(type), body)
+    p += 12 + len
+  }
+  parts.push(zlib.inflateSync(Buffer.concat(idat)))
+  return Buffer.concat(parts)
+}
+/** A zip's content, not its bytes: each entry's name and uncompressed bytes, in order. The deflate output differs
+ * between Bun versions (Bun 1.4 vs CI's 1.3.12), so hashing the finished PPTX would fail on any other Bun (review of #1305). */
+export function shaZipEntries(zip: Uint8Array): string {
+  const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
+  let eocd = zip.length - 22
+  while (eocd >= 0 && v.getUint32(eocd, true) !== 0x06054b50) eocd--
+  if (eocd < 0) throw new Error('not a zip')
+  const count = v.getUint16(eocd + 10, true)
+  let p = v.getUint32(eocd + 16, true)
+  const h = crypto.createHash('sha256')
+  for (let i = 0; i < count; i++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error('bad central header')
+    const method = v.getUint16(p + 10, true)
+    const csize = v.getUint32(p + 20, true)
+    const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true)
+    const local = v.getUint32(p + 42, true)
+    const name = zip.subarray(p + 46, p + 46 + nlen)
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true)
+    const raw = zip.subarray(start, start + csize)
+    const data = method === 8 ? zlib.inflateRawSync(raw) : raw
+    h.update(name).update('\0').update(pngPixels(data) ?? data).update('\0')
+    p += 46 + nlen + xlen + clen
+  }
+  return h.digest('hex')
+}
 
 // ── pictures: real one-colour PNGs (the PDF decodes them), their sizes what the layout reads ─────────────────────────
 const IMG = 'shared/브랜드/이미지/'
@@ -144,11 +188,11 @@ export function goldenHashes(c: GoldenCase, o: { fonts: boolean }): Record<strin
   h.display = sha(JSON.stringify({ slides: c.out.slides, problems: c.out.problems, typeOnly: c.out.typeOnly, look: c.out.look }))
   h.html = sha(deckHtml(c.out, { fontCss: FONT_CSS, lang: c.lang, title: c.title }))
   h.pages = sha(c.out.slides.map((s) => slidePage(s, FONT_CSS, 'pics/')).join('\n\u0000\n'))
-  h.pptx = sha(buildPptx(c.out, { title: c.title, lang: c.lang, read: readPic, fonts: null, created: CREATED, svgPng: () => ACCENT_PNG }))
+  h.pptx = shaZipEntries(buildPptx(c.out, { title: c.title, lang: c.lang, read: readPic, fonts: null, created: CREATED, svgPng: () => ACCENT_PNG }))
   if (o.fonts) {
     const dir = pretendardDir()
     if (!dir) throw new Error('the bundled Pretendard is missing (resources/fonts/pretendard)')
-    h.pptxFonts = sha(buildPptx(c.out, { title: c.title, lang: c.lang, read: readPic, fonts: dir, created: CREATED, svgPng: () => ACCENT_PNG }))
+    h.pptxFonts = shaZipEntries(buildPptx(c.out, { title: c.title, lang: c.lang, read: readPic, fonts: dir, created: CREATED, svgPng: () => ACCENT_PNG }))
   }
   const t = buildTypst(c.out, { title: c.title, lang: c.lang, read: readPic })
   h.typst = sha(t.source)

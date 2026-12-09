@@ -35,3 +35,6 @@
   drawing helpers (`draw.ts`, `figures.ts`) also stay. The design's templates will share them only once a second
   template needs them.
 - **Version impact:** none. Nothing changes for users or for the API.
+- **Golden hashes (review of #1305):** the golden test hashes a PPTX's entries (name and uncompressed bytes, a PNG by
+  its inflated picture), not the zip, because deflate output differs between Bun versions. For the same reason a Bun
+  upgrade changes a built PPTX's bytes, so a stored PPTX hash from before the upgrade no longer matches a rebuilt deck.
