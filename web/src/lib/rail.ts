@@ -10,7 +10,8 @@ import { matchPath, useLocation } from 'react-router-dom'
 import { create } from 'zustand'
 import { RAIL_LAST_KEY } from './localData'
 import { oldChatsActivity } from './screens'
-import { projectOfRoomNow, roomsHiddenNow } from './teamChat'
+import { roomsHiddenNow } from './teamChat'
+import { projectOfRoomNow } from './projectRoomNow'
 
 export type RailItem = 'ai' | 'chats' | 'projects' | 'files' | 'activity' | 'more'
 /** every place, in the rail's order top to bottom: the phone's tabs (트리나 · 파일 · 프로젝트, then 대화방 while the team

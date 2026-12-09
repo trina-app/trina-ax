@@ -1,7 +1,8 @@
 // The team setting teamChat (server/src/admin/team-chat.ts; docs/decisions/20261209-simple-member-ui.md, plan Phase
 // 1a): its one-time default (2 people with real messages in non-project rooms in 30 days → shown, else hidden; stored
-// once, never flipped by itself), Me.team.teamChat (never a guest's), the AI's room tools while hidden (no rooms list,
-// no post_to_room; room_read and room_file stay), and the welcome card's count without "Say hi".
+// once, never flipped by itself), Me.team.teamChat (never a guest's), the AI's room tools while hidden (the rooms list
+// and post_to_room keep a project's own rooms only; room_read and room_file stay), and the welcome card's count without
+// "Say hi".
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, uuidv7 } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -119,11 +120,11 @@ describe('the one-time default', () => {
 
 describe('Me, the switch and the AI tools', () => {
   beforeAll(clean)
-  test('hidden: a member\'s turn has no rooms list; post_to_room, room_read and room_file stay', async () => {
+  test('hidden: a member\'s turn keeps every room tool (the rooms list shows project rooms only, below)', async () => {
     setSetting(h.ctx.db, TEAM_CHAT_KEY, 'hidden')
     const c = await h.api('alice').call(API.createChat, { body: { engine: 'claude-code' } })
     const tools = String((await ask(h, alice, 'alice', c.id, fake({ echo: 'tools' }))).done.content).trim().split(',')
-    expect(tools).not.toContain('rooms')
+    expect(tools).toContain('rooms')
     expect(tools).toContain('post_to_room')
     expect(tools).toContain('room_read')
     expect(tools).toContain('room_file')
@@ -136,7 +137,8 @@ describe('Me, the switch and the AI tools', () => {
     const general = room('group')
     const proj = room('group', true)
     for (const r of [general, proj]) for (const u of ['alice', 'bob']) db.query('INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)').run(r, u, now)
-    db.query('UPDATE rooms SET last_seq = 1 WHERE id = ?').run(proj)
+    db.query('UPDATE rooms SET last_seq = 1, name = ? WHERE id = ?').run('launch-room', proj)
+    db.query('UPDATE rooms SET name = ? WHERE id = ?').run('random-talk', general)
     db.query("INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, body, created_at) VALUES (?, ?, 1, 'user', 'bob', 'Launch moves to Friday', ?)").run(uuidv7(), proj, now)
     const chat = async () => (await h.api('alice').call(API.createChat, { body: { engine: 'claude-code' } })).id as string
     // a general room: refused with the team-chat reason, nothing posted
@@ -146,6 +148,10 @@ describe('Me, the switch and the AI tools', () => {
     // a teammate by name (a DM): refused the same way
     const dm = await ask(h, alice, 'alice', await chat(), fake({ tool: 'post_to_room', args: { room: 'person:bob', text: 'hi' }, sayResult: true }))
     expect(String(dm.done.content)).toContain(TEAM_CHAT_HIDDEN_POST.slice(0, 60))
+    // the rooms list: the project's room, never the general one
+    const listed = await ask(h, alice, 'alice', await chat(), fake({ tool: 'rooms', args: {}, sayResult: true }))
+    expect(String(listed.done.content)).toContain('launch-room')
+    expect(String(listed.done.content)).not.toContain('random-talk')
     // the project's own room: read as today
     const read = await ask(h, alice, 'alice', await chat(), fake({ tool: 'room_read', args: { room: proj }, sayResult: true }))
     expect(String(read.done.content)).toContain('Launch moves to Friday')

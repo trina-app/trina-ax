@@ -34,7 +34,7 @@
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
   allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
-  the Everyone room, the AI is not offered `rooms` and its `post_to_room` refuses general rooms and DMs (it may still read a room the
+  the Everyone room, the AI's `rooms` list shows project rooms only and its `post_to_room` refuses general rooms and DMs (it may still read a room the
   person is in and names), a person's card has no Message action, and ⌘K has no rooms type and no people or room
   messages (it has no place to open a person's card from). Every `/rooms/…`, `/activity` and `/f/:id` address keeps
   opening; a general room's `/rooms/…` page lights More, and its phone back-parent is More (a project's room: see
@@ -42,7 +42,8 @@
 - **Rule, project rooms (owner, 2026-12-09, with Phase 1a):** a project's own room (`room_project_links.mode = 'room'`)
   is never hidden. It opens from its project's page as before, its address lights 프로젝트, it keeps its ✦ side chat, and
   the AI reads it and posts to it as it does today. `hidden` covers only general rooms (channels, groups, the everyone
-  room) and DMs; the AI's `post_to_room` refuses those while hidden. So, while hidden, "send to room" (under an answer,
+  room) and DMs; the AI's `rooms` list leaves those out and its `post_to_room` refuses them while hidden (a project
+  room's post goes behind its card as today). So, while hidden, "send to room" (under an answer,
   a side chat's send), the share sheet and ⌘K (its rooms type, messages and room files) offer a project's rooms only,
   and ⌘K shows no people (a person row opens a DM or the new-DM picker).
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
