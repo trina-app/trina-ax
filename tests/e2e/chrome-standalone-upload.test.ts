@@ -94,7 +94,14 @@ function mcpSession() {
     waiting.set(id, resolve)
     p.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
   })
-  const tool = async (name: string, args: Record<string, unknown>) => (await rpc('tools/call', { name, arguments: args })).result as { content: { type: string; text: string }[]; isError?: boolean }
+  /** one tool call; a call that hangs fails the test with its name (not the whole test's timeout) */
+  const tool = async (name: string, args: Record<string, unknown>, ms = 90_000) => {
+    const t = Date.now()
+    const r = await Promise.race([rpc('tools/call', { name, arguments: args }), Bun.sleep(ms).then(() => null)])
+    if (!r) throw new Error(`${name} gave no answer in ${ms / 1000} s`)
+    if (process.env.UPLOAD_E2E_LOG) console.log(`[${name} ${Date.now() - t} ms]`, JSON.stringify(r.result).slice(0, 300))
+    return r.result as { content: { type: string; text: string }[]; isError?: boolean }
+  }
   return { rpc, tool, close: () => { p.stdin!.end(); setTimeout(() => p.kill(), 1000) } }
 }
 
@@ -127,7 +134,7 @@ beforeAll(async () => {
   console.log(r.stdout, r.stderr)
   expect(r.status).toBe(0)
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => { const body = PAGES[new URL(req.url).pathname]; return body ? new Response(body, { headers: { 'content-type': 'text/html' } }) : new Response('not here', { status: 404 }) } })
-  browser = spawn(CHROME, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--enable-unsafe-extension-debugging', ...(BY_FLAG ? [`--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`] : []), ...(ROOT_USER ? ['--no-sandbox'] : []), '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: { ...process.env, MYCEL_CHROME_DATA_DIRS: env.MYCEL_CHROME_DATA_DIRS!, MYCEL_CHROME_BINARIES: env.MYCEL_CHROME_BINARIES! } })
+  browser = spawn(CHROME, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--enable-unsafe-extension-debugging', ...(BY_FLAG ? [`--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`] : []), ...(ROOT_USER ? ['--no-sandbox'] : []), '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', (process.env.UPLOAD_E2E_ONSCREEN ? '--window-position=40,40' : '--window-position=-3000,-3000'), '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: { ...process.env, MYCEL_CHROME_DATA_DIRS: env.MYCEL_CHROME_DATA_DIRS!, MYCEL_CHROME_BINARIES: env.MYCEL_CHROME_BINARIES! } })
   await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
   const ver = (await (await fetch(`${devtools()}/json/version`)).json()) as { webSocketDebuggerUrl: string }
   if (!BY_FLAG) {

@@ -57,5 +57,5 @@
   sha check, the helper's ticket ownership, the older-side messages, the helper and MCP with a fake extension);
   `tests/e2e/chrome-standalone-upload.test.ts` (real Chrome, throwaway profile and HOME: a 2.5 MB file through the MCP
   into a file field and through a button's file picker; the page's own sha256 of what it received is the file's).
-- **Version impact:** minor (extension and helper 0.15.0, one `chrome-v` release). The desktop app's pin
+- **Version impact:** minor (extension and helper 0.16.0, one `chrome-v` release). The desktop app's pin
   (`native/chrome-local/helper.json`) moves after that release is published.
