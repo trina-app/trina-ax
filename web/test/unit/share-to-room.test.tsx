@@ -105,6 +105,14 @@ test('the button is under a finished answer only: not while it streams, not afte
   }
 })
 
+test('the team hides its chat rooms: no "Send to room" under an answer (docs/decisions/20261209-simple-member-ui.md)', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name, role: 'member' }, team: { name: 'Acme', teamChat: 'hidden' } } as unknown as Me } })
+  try {
+    const m = await mount(<MemoryRouter><AssistantMessage m={msg({ role: 'assistant', content: 'done answer', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} shareable /></MemoryRouter>)
+    try { expect(m.find('share-to-room')).toBeNull() } finally { await m.unmount() }
+  } finally { signIn() }
+})
+
 test('the picker lists my rooms like the "#" list (a 1:1 chat as "<name> · 1:1"), filters as I type; arrows and Enter pick', async () => {
   serve()
   useRooms.setState({ rooms: [team, dm, group, everyone], loaded: true })

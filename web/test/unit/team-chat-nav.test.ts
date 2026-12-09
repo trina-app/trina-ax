@@ -1,0 +1,86 @@
+// The team's chat rooms on screen or in 더보기 only (Me.team.teamChat, lib/teamChat.ts; docs/decisions/
+// 20261209-simple-member-ui.md, plan Phase 1a): the rail's places and the phone's tabs per teamChat, the place an old
+// /rooms/<id> link lights, a room's phone parent, who it applies to, and the welcome card's count without "Say hi".
+import { afterEach, describe, expect, test } from 'bun:test'
+import type { Me } from '@mycel/shared/api'
+import { railItems, railOf, railState } from '../../src/lib/rail'
+import { phoneTabs, tabOf, isMePath } from '../../src/lib/tabs'
+import { screenOf } from '../../src/lib/screens'
+import { roomsHiddenFor, roomsHiddenNow } from '../../src/lib/teamChat'
+import { countedSteps } from '../../src/components/onboarding/MemberWelcome'
+import { useSession } from '../../src/store/session'
+
+const me = (role: 'owner' | 'admin' | 'member' | 'guest', teamChat?: 'hidden') => ({ user: { id: 'u1', role }, team: { name: 'Acme', ...(teamChat ? { teamChat } : {}) } }) as unknown as Me
+const signIn = (m: Me) => useSession.setState({ status: { kind: 'signed-in', me: m } } as never)
+afterEach(() => useSession.setState({ status: { kind: 'signed-out' } } as never))
+
+describe('who it applies to', () => {
+  test('hidden for owners, admins and members; never a guest; absent (an older server) is shown', () => {
+    for (const r of ['owner', 'admin', 'member'] as const) expect(roomsHiddenFor(me(r, 'hidden'))).toBe(true)
+    expect(roomsHiddenFor(me('guest', 'hidden'))).toBe(false)
+    expect(roomsHiddenFor(me('member'))).toBe(false)
+    expect(roomsHiddenFor(null)).toBe(false)
+    signIn(me('member', 'hidden'))
+    expect(roomsHiddenNow()).toBe(true)
+  })
+})
+
+describe('the rail and the tabs', () => {
+  test('hidden: 트리나 · 파일 · 프로젝트 · 활동 (더보기 at the bottom); shown: 채팅 after 프로젝트', () => {
+    expect(railItems(true)).toEqual(['ai', 'files', 'projects', 'activity'])
+    expect(railItems(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
+    expect(phoneTabs(true)).toEqual(['ai', 'files', 'projects', 'activity'])
+    expect(phoneTabs(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
+  })
+  test('an old /rooms/<id> link lights 더보기 while hidden, 채팅 while shown', () => {
+    for (const p of ['/rooms', '/rooms/r1', '/rooms/r1/t/m1', '/rooms/r1/m/m2']) {
+      expect(railOf(p, '', true)).toBe('more')
+      expect(railOf(p, '', false)).toBe('chats')
+    }
+    // scheduled tasks and skills are 더보기's either way; a chat stays 트리나's
+    for (const p of ['/more', '/scheduled', '/scheduled/s1', '/skills']) expect(railOf(p, '', false)).toBe('more')
+    expect(railOf('/c/x', '', true)).toBe('ai')
+    // a 채팅 entry kept from before the switch lights 더보기
+    signIn(me('member', 'hidden'))
+    expect(railState({ rail: 'chats' })).toBe('more')
+  })
+  test('a phone: a room is no tab\'s while hidden, its list under 더보기; 더보기 is the photo\'s page', () => {
+    expect(tabOf('/rooms/r1', true)).toBeNull()
+    expect(tabOf('/rooms/r1', false)).toBe('chats')
+    expect(isMePath('/more')).toBe(true)
+    signIn(me('member', 'hidden'))
+    expect(screenOf('/rooms')).toMatchObject({ tab: null, parent: '/more' })
+    expect(screenOf('/rooms/r1')).toMatchObject({ tab: null, parent: '/rooms' })
+    expect(screenOf('/more')).toMatchObject({ tab: null, parent: null })
+    signIn(me('member'))
+    expect(screenOf('/rooms')).toMatchObject({ tab: 'chats', parent: null })
+    expect(screenOf('/rooms/r1')).toMatchObject({ tab: 'chats', parent: '/rooms' })
+  })
+})
+
+describe('the welcome card', () => {
+  const w = { kind: 'member' as const, steps: { rooms: true as const, hi: false, photo: false, asked: true, files: false, tools: true } }
+  test('hidden: no "Say hi" row, so tools and asked are the count (as the server counts)', () => {
+    expect(countedSteps(w, true)).toEqual({ done: 2, total: 2 })
+    expect(countedSteps(w, false)).toEqual({ done: 2, total: 3 })
+  })
+})
+
+describe('Admin › Members\' Chrome how-to while hidden: Copy message', () => {
+  test('the same text on the clipboard, a toast that says where it goes, no draft in a room', async () => {
+    const { copyChromeAsk, chromeAskMessage } = await import('../../src/lib/chromeAsk')
+    const { useUi } = await import('../../src/store/ui')
+    const t = ((k: string, p?: Record<string, string>) => `${k}${p ? JSON.stringify(p) : ''}`) as never
+    let copied = ''
+    const nav = globalThis.navigator as unknown as { clipboard?: unknown }
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    Object.defineProperty(globalThis, 'navigator', { value: { ...nav, clipboard: { writeText: async (s: string) => { copied = s } } }, configurable: true })
+    try {
+      expect(await copyChromeAsk(t, 'acme.example')).toBe(true)
+      expect(copied).toBe(chromeAskMessage(t, 'acme.example'))
+      expect(useUi.getState().toasts.at(-1)?.text).toBe('chromeGuide.copied')
+    } finally {
+      if (before) Object.defineProperty(globalThis, 'navigator', before)
+    }
+  })
+})

@@ -28,6 +28,7 @@ import { useRooms } from '../store/rooms'
 import { useRoomTitle } from '../components/rooms/RoomIcon'
 import { useFolderName } from './folderLabels'
 import { aiName, TAB_ROOT, type Tab } from './tabs'
+import { roomsHiddenNow } from './teamChat'
 import { prevStep } from './welcome'
 import { adminParent } from '../pages/admin/adminScreens'
 
@@ -95,8 +96,11 @@ export function screenOf(to: string): Screen {
     case 'trash':
       return s('ai', '/')
     case 'sent-files':
-      // "Files you sent" (pages/SentFiles.tsx): a page of the conversations' tab, under its list
-      return s('chats', '/rooms')
+      // "Files you sent" (pages/SentFiles.tsx): the person's own files, under 파일's places
+      return s('files', '/files')
+    case 'more':
+      // 더보기 (pages/More.tsx), the photo's page: no tab's, as 나's (lib/tabs.ts isMePath)
+      return s(null, null, '/more')
     case 'welcome':
       // Getting started (pages/Welcome.tsx), a flow of its own over the tabs: each step a screen (?step=), under the step
       // a phone shows before it (도구 연결 is a computer's: lib/welcome.ts prevStep), the first one (and the AI step, which
@@ -107,7 +111,12 @@ export function screenOf(to: string): Screen {
       // an old address (App.tsx leads it to Settings › Connectors): the screen it opens there
       return screenOf(`/settings${pathname}${search}`)
     case 'rooms':
-      // a room or a thread with a message picked out (?m=) is the same screen
+      // a room or a thread with a message picked out (?m=) is the same screen. While the team hides its chat rooms
+      // (lib/teamChat.ts) they are no tab's: the list is under 더보기 (/more), where it opens from
+      if (roomsHiddenNow()) {
+        if (b && c === 't' && d) return s(null, `/rooms/${b}`, pathname)
+        return b ? s(null, '/rooms', pathname) : s(null, '/more', '/rooms')
+      }
       if (b && c === 't' && d) return s('chats', `/rooms/${b}`, pathname)
       return b ? s('chats', '/rooms', pathname) : s('chats', null)
     case 'files': {

@@ -232,6 +232,11 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         void browserSettingsBridge()?.get().catch(() => null)
         return
       }
+      if (ev.data.code === 'team_chat_changed') {
+        // an admin showed or hid the team's chat rooms: the rail, the tabs and the room entry points follow (GET /api/me)
+        void useSession.getState().refreshMe()
+        return
+      }
       if (ev.data.code === 'auto_mode_changed') {
         // auto mode changed (mine in another window, or the team value): the composer's pill follows (GET /api/me)
         void useSession.getState().refreshMe()

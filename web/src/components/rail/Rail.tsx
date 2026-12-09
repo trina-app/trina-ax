@@ -7,12 +7,13 @@
 // the photo in order; Up/Down/Home/End move between them too. The rail takes no shortcut of its own.
 import { useGuestHidden } from '../GuestView'
 import clsx from 'clsx'
-import { Bell, FolderOpen, MessageCircle, PanelLeftOpen, SquareKanban } from 'lucide-react'
+import { Bell, Ellipsis, FolderOpen, MessageCircle, PanelLeftOpen, SquareKanban } from 'lucide-react'
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
-import { RAIL_ITEMS, railLinkState, railTarget, useRailHere, useRailMemory, type RailItem } from '../../lib/rail'
+import { railItems, railLinkState, railTarget, useRailHere, useRailMemory, type RailItem } from '../../lib/rail'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { aiName } from '../../lib/tabs'
 import { useActivityUnread } from '../../store/inbox'
 import { useChats } from '../../store/chats'
@@ -44,16 +45,19 @@ export function Rail({ showList }: { showList: boolean }) {
   const rooms = useRooms((s) => s.rooms)
   const notices = useActivityUnread()
   const projects = useProjectsMark()
-  const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: chatsMark(rooms), projects, files: null, activity: activityMark(notices) }
+  // the team hides its chat rooms (lib/teamChat.ts): no 채팅 place; 더보기, where they are, carries their mark as a dot
+  const roomsHidden = useRoomsHidden()
+  const roomsMark = chatsMark(rooms)
+  const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: roomsMark, projects, files: null, activity: activityMark(notices), more: roomsHidden && roomsMark ? { kind: 'dot' } : null }
   // 트리나 with its "?": the first chat that waits on me (not the one on screen), wherever it sits in the list, so it
   // never waits below the project groups (UX review S2); without one the place opens as any place does
   const waiting = useWaitingChats()
   const onScreen = /^\/c\/([^/]+)/.exec(useLocation().pathname)?.[1]
   // only from another place: the lit 트리나 opens its start, where the waiting row sits on top (never a loop between chats)
   const firstWaiting = marks.ai?.kind === 'ask' && current !== 'ai' ? waiting.find((c) => c.id !== onScreen) : undefined
-  const label: Record<RailItem, string> = { ai: aiName(t), chats: t('tabs.chats'), projects: t('projects.title'), files: t('sidebar.files'), activity: t('inbox.title') }
+  const label: Record<RailItem, string> = { ai: aiName(t), chats: t('tabs.chats'), projects: t('projects.title'), files: t('sidebar.files'), activity: t('inbox.title'), more: t('more.title') }
   const icon = (item: RailItem, lit: boolean): ReactNode =>
-    item === 'ai' ? <AiTabIcon active={lit} /> : item === 'chats' ? <MessageCircle size={22} aria-hidden /> : item === 'projects' ? <SquareKanban size={22} aria-hidden /> : item === 'files' ? <FolderOpen size={22} aria-hidden /> : <Bell size={22} aria-hidden />
+    item === 'ai' ? <AiTabIcon active={lit} /> : item === 'chats' ? <MessageCircle size={22} aria-hidden /> : item === 'projects' ? <SquareKanban size={22} aria-hidden /> : item === 'files' ? <FolderOpen size={22} aria-hidden /> : item === 'more' ? <Ellipsis size={22} aria-hidden /> : <Bell size={22} aria-hidden />
   // Up/Down/Home/End between the rail's stops, as an extra to Tab (no roving tabindex)
   // 파일 opens the person's own folder (lib/rail.ts railRoot)
   const meId = useMe()?.user.id ?? null
@@ -66,43 +70,47 @@ export function Rail({ showList }: { showList: boolean }) {
     const n = e.key === 'Home' ? 0 : e.key === 'End' ? stops.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + stops.length) % stops.length
     stops[n]?.focus()
   }
+  /** one place: its icon, its name under it and its mark */
+  const place = (item: RailItem) => {
+    const lit = item === current
+    const to = item === 'ai' && firstWaiting ? `/c/${firstWaiting.id}` : railTarget(item, current, last, meId)
+    return (
+      <li key={item}>
+        {/* 트리나's "?" says what it means on hover (QA 12-02 #76: an amber "?" with no words); the other places' names
+            are on screen already, so their tip stays away */}
+        <Tooltip label={item === 'ai' && marks.ai?.kind === 'ask' ? t('rail.aiWaiting', { ai: label.ai }) : label[item]}>
+          <Link
+            to={to}
+            state={railLinkState(item)}
+            aria-current={lit ? 'page' : undefined}
+            className={clsx('flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-micro leading-tight focus-visible:-outline-offset-2', lit ? 'bg-hover font-semibold text-ink' : 'text-muted hover:bg-hover hover:text-ink')}
+            data-rail-stop=""
+            data-testid={`rail-${item}`}
+          >
+            <span className="relative flex h-8 w-11 items-center justify-center">
+              {icon(item, lit)}
+              <Mark mark={marks[item]} item={item} />
+            </span>
+            {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15). It
+                takes the item's side padding too (the lit block is behind it: 8 px more, so the lit item's
+                bolder "Projects", "Activity" fit on one line, QA 12-03 NEW-B-1/2); a word too wide even then is
+                hyphenated where the page's language allows before it is broken (break-words) */}
+            <span className="-mx-1 line-clamp-2 self-stretch text-center leading-tight break-words hyphens-auto" data-testid="rail-label">{label[item]}</span>
+            <MarkWords mark={marks[item]} item={item} />
+          </Link>
+        </Tooltip>
+      </li>
+    )
+  }
   return (
     <nav aria-label={t('rail.label')} onKeyDown={onKey} className="flex h-full w-[clamp(72px,4.5rem,88px)] shrink-0 flex-col items-stretch border-r border-line bg-subtle" data-testid="rail">
       <TeamMenu />
       <ul className="mt-2 flex flex-col gap-1 px-1">
-        {RAIL_ITEMS.filter((item) => !guestHidden.has(item)).map((item) => {
-          const lit = item === current
-          const to = item === 'ai' && firstWaiting ? `/c/${firstWaiting.id}` : railTarget(item, current, last, meId)
-          return (
-            <li key={item}>
-              {/* 트리나's "?" says what it means on hover (QA 12-02 #76: an amber "?" with no words); the other places' names
-                  are on screen already, so their tip stays away */}
-              <Tooltip label={item === 'ai' && marks.ai?.kind === 'ask' ? t('rail.aiWaiting', { ai: label.ai }) : label[item]}>
-                <Link
-                  to={to}
-                  state={railLinkState(item)}
-                  aria-current={lit ? 'page' : undefined}
-                  className={clsx('flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-micro leading-tight focus-visible:-outline-offset-2', lit ? 'bg-hover font-semibold text-ink' : 'text-muted hover:bg-hover hover:text-ink')}
-                  data-rail-stop=""
-                  data-testid={`rail-${item}`}
-                >
-                  <span className="relative flex h-8 w-11 items-center justify-center">
-                    {icon(item, lit)}
-                    <Mark mark={marks[item]} item={item} />
-                  </span>
-                  {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15). It
-                      takes the item's side padding too (the lit block is behind it: 8 px more, so the lit item's
-                      bolder "Projects", "Activity" fit on one line, QA 12-03 NEW-B-1/2); a word too wide even then is
-                      hyphenated where the page's language allows before it is broken (break-words) */}
-                  <span className="-mx-1 line-clamp-2 self-stretch text-center leading-tight break-words hyphens-auto" data-testid="rail-label">{label[item]}</span>
-                  <MarkWords mark={marks[item]} item={item} />
-                </Link>
-              </Tooltip>
-            </li>
-          )
-        })}
+        {railItems(roomsHidden).filter((item) => !guestHidden.has(item)).map(place)}
       </ul>
       <div className="mt-auto flex flex-col items-center">
+        {/* 더보기 (pages/More.tsx): at the bottom, over my photo; never a guest's */}
+        {!guestHidden.has('more') && <ul className="mb-1 flex w-full flex-col px-1">{place('more')}</ul>}
         {showList && (
           <Tooltip label={t('rail.showList')}>
             <button type="button" aria-label={t('rail.showList')} onClick={() => useRailPanel.getState().setHidden(false)} className="mb-1 flex size-11 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink" data-rail-stop="" data-testid="rail-show-list">

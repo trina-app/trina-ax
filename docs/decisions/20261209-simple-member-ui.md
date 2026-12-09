@@ -1,7 +1,7 @@
 # Members see a smart AI chat and a Drive; admins do the setup; team chat rooms are hidden, not removed
 
 - Date: 2026-12-09
-- Status: proposed (accepted when Phase 1a of the plan merges; that PR changes this line)
+- Status: accepted (Phase 1a: `teamChat`, the rail and tabs, More and the room entry points)
 - Supersedes: none yet. The Phase 2 PR (the bell) supersedes the rail and phone-tab place of Activity in
   [20261126-one-activity](20261126-one-activity.md) and [20261201-phone-activity-tab](20261201-phone-activity-tab.md)
   and updates their Status lines.

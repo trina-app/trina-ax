@@ -468,3 +468,28 @@ describe('기록 on 전체: the first few, then a row to all of them', () => {
     await v.unmount()
   })
 })
+
+describe('the tabs (docs/decisions/20261209-simple-member-ui.md)', () => {
+  test('no 예약 작업 tab: scheduled tasks are in More', async () => {
+    const { v } = await openPalette()
+    await v.until(() => v.find('search-tab-all'), 'the tabs')
+    expect(v.find('search-tab-scheduled')).toBeNull()
+    expect(v.find('search-tab-rooms')).not.toBeNull()
+    await v.unmount()
+  })
+  test('the team hides its chat rooms: no rooms type, and a name finds no rooms or people (no new-DM picker)', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: { ...me, team: { ...me.team, teamChat: 'hidden' } } } } as never)
+    try {
+      const { v, input } = await openPalette()
+      await v.until(() => v.find('search-tab-all'), 'the tabs')
+      expect(v.find('search-tab-rooms')).toBeNull()
+      await v.type(input, 'ben')
+      await v.settle(300)
+      expect(v.find('search-section-people')).toBeNull()
+      expect(asked.some((x) => x.startsWith('GET /api/room-messages'))).toBe(false)
+      await v.unmount()
+    } finally {
+      useSession.setState({ status: { kind: 'signed-in', me } } as never)
+    }
+  })
+})

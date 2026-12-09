@@ -55,6 +55,7 @@
 import { askerMessageId, askerSpec, askingAnswerId, madeHere } from './asked-in'
 import { ALWAYS_VALUE, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { approved, noteApproval } from './card-approvals'
+import { roomListOff } from './room-tools'
 import { actionOff, asksFor, askerPicks, askerText, asksToSend, attachedPaths, fold, fromAsker, guestInShared, mainOnly, namedInFull, namesFileLoose, namesRecipient as namesPlace, soleNames, ownWords, POST_ASK, unaskedSideShare } from './shared-actions'
 import { approvedSources, floorFree, inOwnFolder, ownWorkChat } from './explicit-send'
 import { guessedTitle, keepPick, saysTitle, titleNames } from './person-aliases'
@@ -113,6 +114,9 @@ export function postToRoomOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' 
   if (off === 'confidential') return { text: 'Nothing was posted: this is a confidential conversation (safe operations), and nothing of it goes to a room. Tell the user its content stays here; to post something else, they can ask in another chat of theirs.', summary: 'post_to_room -> refused: confidential chat' }
   if (off === 'slack') return { text: 'Nothing was posted: this question came from Slack, where "Post to channel" shares an answer. Tell the user to ask in the app to post to a room.', summary: 'post_to_room -> refused: Slack' }
   if (off === 'restricted') return { text: 'Nothing was posted: this run is limited to one task and cannot post to rooms. Tell the user to ask in one of their own chats.', summary: 'post_to_room -> refused: not here' }
+  // the team hides its chat rooms (Admin › Team settings teamChat, chat/room-tools.ts roomListOff): never offered to a
+  // member, and refused if reached anyway
+  if (roomListOff(exec.rt.db, exec.spec.userId)) return { text: 'Nothing was posted: this team does not use chat rooms. Tell the user they can share the answer or the file with people instead.', summary: 'post_to_room -> refused: team chat hidden' }
   return null
 }
 

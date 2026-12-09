@@ -10,9 +10,10 @@
 import { PRODUCT } from '@mycel/shared'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
+import { roomsHiddenNow } from './teamChat'
 
 /** The bar's tabs, in its order. */
-export const PHONE_TABS = ['ai', 'chats', 'projects', 'files', 'activity'] as const
+export const PHONE_TABS = ['ai', 'files', 'projects', 'chats', 'activity'] as const
 export type Tab = (typeof PHONE_TABS)[number]
 /** Is this one of the bar's tabs (an entry saved under a tab that is gone is not). */
 export const isTabNow = (tab: string): tab is Tab => (PHONE_TABS as readonly string[]).includes(tab)
@@ -29,10 +30,19 @@ const under = (path: string, base: string) => path === base || path.startsWith(`
  * chats; the team folder's Trash is `/files?view=trash`, 파일's), and an outside AI app's consent page */
 const AI_PAGES = ['/scheduled', '/skills', '/trash', '/connectors/authorize', '/browser-ask']
 
-export function tabOf(path: string): Tab | null {
+/** The bar's tabs this person has (a guest's are cut further by components/GuestView.tsx useGuestHidden): no 채팅 while
+ * the team hides its chat rooms (lib/teamChat.ts; rooms and DMs are in 더보기, the photo's page). */
+export function phoneTabs(roomsHidden: boolean): Tab[] {
+  return PHONE_TABS.filter((t) => !(roomsHidden && t === 'chats'))
+}
+
+// `roomsHidden`: the team hides its chat rooms: a room is no tab's (it opens from 더보기, on top of the tab on show, as
+// 나's pages)
+export function tabOf(path: string, roomsHidden = roomsHiddenNow()): Tab | null {
   if (path === '/' || path.startsWith('/c/') || AI_PAGES.some((p) => under(path, p))) return 'ai'
-  // "Files you sent" (pages/SentFiles.tsx) is the conversations'
-  if (under(path, '/rooms') || path === '/sent-files') return 'chats'
+  if (under(path, '/rooms')) return roomsHidden ? null : 'chats'
+  // "Files you sent" (pages/SentFiles.tsx) is the person's own files
+  if (path === '/sent-files') return 'files'
   // the new chat's own page (/new)
   if (path === '/new') return 'ai'
   if (under(path, '/projects')) return 'projects'
@@ -44,7 +54,8 @@ export function tabOf(path: string): Tab | null {
 }
 
 /** 나's pages (Settings, Admin, Connectors' old addresses): no tab's (MeButton.tsx opens them on top of a tab) */
-export const isMePath = (path: string) => under(path, '/settings') || under(path, '/admin') || under(path, '/connectors')
+// (더보기, /more, is the photo's page: 나's too)
+export const isMePath = (path: string) => under(path, '/settings') || under(path, '/admin') || under(path, '/connectors') || under(path, '/more')
 
 /** where the bar stays away: inside a room and inside an AI chat (their message box needs the bottom), on the
  * new-chat page (/new, the same box), and on Getting started (/welcome), a full-screen flow with its own
@@ -67,6 +78,7 @@ const PAGE_TITLE: [string, MessageKey][] = [
   ['/sent-files', 'sentFiles.title'],
   ['/admin', 'admin.title'],
   ['/activity', 'inbox.title'],
+  ['/more', 'more.title'],
 ]
 export function pageTitleKey(path: string): MessageKey | null {
   return PAGE_TITLE.find(([p]) => under(path, p))?.[1] ?? null

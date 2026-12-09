@@ -92,7 +92,7 @@ import { DRAFT_FILE_REFUSAL, draftToolRefusal, draftUrlRefusal } from '../onboar
 import { namedPaths, OUTPUT_PATH_OF, SEARCH_TOOLS, SHARED_MEMBER_ONLY_TOOLS, SHARED_TOOLS, WRITE_TARGET_ARGS } from '../rooms/ai-tools'
 import { steerableRun, steerableWriteRefusal } from './shared-run'
 import { SKILL_DRAFT_FILE_REFUSAL } from '../onboarding/skill-draft'
-import { roomReadTools, sharedRoomTools } from './room-tools'
+import { roomListOff, roomReadTools, sharedRoomTools } from './room-tools'
 import { hintsHere, roomHint } from './room-hint'
 import { dataDateNotes, fileNote, fileNoteOnce } from './file-notes'
 import { localTime } from '../rooms/reader'
@@ -339,11 +339,14 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own team chat rooms (chat/room-tools.ts): not in a shared, confidential or draft chat (add() above
   // keeps those to their own tools) nor in an approved scheduled template's run (its scope is fixed; it would refuse
   // them anyway)
-  if (!exec.templateRun && !exec.shared) for (const t of roomReadTools(exec)) add(t)
+  // While the team hides its chat rooms, a member's turn has no rooms list (roomListOff): room_read and room_file stay
+  const noRoomList = roomListOff(exec.rt.db, exec.spec.userId)
+  const roomTool = (t: Tool) => !(noRoomList && t.name === 'rooms')
+  if (!exec.templateRun && !exec.shared) for (const t of roomReadTools(exec).filter(roomTool)) add(t)
   // a shared chat: the same tools, what a call found behind the read card for anyone here who is not in that room; a
   // project's shared chat reads its own chat room as before, with no card (chat/room-tools.ts sharedRoomTools,
   // projectRoomTools; docs/decisions/20261120-project-is-room.md D4, 20261126-shared-chat-everything.md)
-  else if (!exec.templateRun) for (const t of sharedRoomTools(exec)) add(t)
+  else if (!exec.templateRun) for (const t of sharedRoomTools(exec).filter(roomTool)) add(t)
   // a file sent from the computer in a chat shared with people (chat/chat-file-tool.ts): read as this person while they
   // see the chat; only where the chat holds such files or is shared with people. save_chat_file copies one into the team
   // folder behind the wider-audience card (docs/decisions/20261118-chat-files-full-read-and-save.md)
