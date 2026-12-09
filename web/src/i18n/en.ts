@@ -3227,6 +3227,7 @@ export const en: Record<MessageKey, string> = {
   'devAgent.answered.denied': "Denied",
   'devAgent.answered.expired': "Not answered in time, so it didn't run",
   'devAgent.answered.always': "always allowed",
+  'devAgent.elsewhere': "This chat runs on Local Claude Code, in the desktop app on the computer that has its folder. Continue it there, or pick another AI to go on here.",
   'devAgent.error.no_folder': "This chat has no folder linked on this computer. Link a folder with the folder button at the top of the chat, then send again.",
   'devAgent.error.refused_folder': "Local Claude Code doesn't run in the home folder, a whole drive or app data. Link a project folder, then send again.",
   'devAgent.error.no_claude': "Claude Code isn't installed on this computer, or the app can't find it. Install Claude Code, then send again. You don't need to sign in to Claude: it runs on the team's AI.",

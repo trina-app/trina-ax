@@ -3191,6 +3191,7 @@ export const ja: Record<MessageKey, string> = {
   'devAgent.answered.denied': "拒否しました",
   'devAgent.answered.expired': "時間内に応答がなかったため実行しませんでした",
   'devAgent.answered.always': "常に許可",
+  'devAgent.elsewhere': "このチャットは Local Claude Code で動きます。フォルダーのあるコンピューターのデスクトップアプリで続けるか、ここで続けるには別の AI を選んでください。",
   'devAgent.error.no_folder': "このチャットにはこのコンピューターのフォルダーがつながっていません。チャット上部のフォルダーボタンでフォルダーをつないでから、もう一度送ってください。",
   'devAgent.error.refused_folder': "Local Claude Codeはホームフォルダー、ドライブ全体、アプリのデータでは動きません。プロジェクトのフォルダーをつないでから、もう一度送ってください。",
   'devAgent.error.no_claude': "このコンピューターにClaude Codeがないか、アプリが見つけられません。Claude Codeをインストールしてから、もう一度送ってください。Claudeへのログインは不要です。チームのAIで動きます。",

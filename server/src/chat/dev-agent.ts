@@ -7,7 +7,7 @@
 import type { Database } from 'bun:sqlite'
 import crypto from 'node:crypto'
 import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
-import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DevAgentMode, type DevAgentAllowance, type DevAgentAsk, type DevAgentAskResult, type DevAgentAnswers, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
+import { DEV_AGENT_ASK_MAX_MS, DEV_AGENT_ASK_POLL_MS, DEV_AGENT_DEFAULT_MODE, DEV_AGENT_NEW_CHAT_MODE, DevAgentMode, type DevAgentAllowance, type DevAgentAsk, type DevAgentAskResult, type DevAgentAnswers, type DevAgentChatSettings, type DevAgentEvents, type Step } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { engineOn } from '../admin/engine-choice'
 import { isGuestUser } from '../credentials/guest-ai'
@@ -45,16 +45,33 @@ export function devAgentOff(exec: GateExec): string | null {
 // ---------------- the chat's mode (no migration: a chat_card_approvals row, gone with the chat) ----------------
 const MODE_KIND = 'devagent_mode'
 
-/** The chat's mode (Ask when none was set) and the person's own "Always allow" rules (devAgentRules). Fails closed: Ask
- * and nothing allowed. */
-export function devAgentSettings(db: Database, chatId: string, userId: string): DevAgentChatSettings {
+/** the mode set for the chat, or null when none is (a stored word this build does not know counts as none) */
+function storedMode(db: Database, chatId: string): DevAgentMode | null {
+  const m = db.query('SELECT detail FROM chat_card_approvals WHERE chat_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(chatId, MODE_KIND) as { detail: string } | null
+  const parsed = m ? DevAgentMode.safeParse((JSON.parse(m.detail) as { mode?: unknown }).mode) : null
+  return parsed?.success ? parsed.data : null
+}
+
+/** A chat with no mode set: a new Local Claude Code chat (no earlier answer of that engine; `except`: the answer now
+ * starting) gets Auto-edit (docs/decisions/20261209-coding-chat-local-claude.md: edits inside the folder are checkpointed
+ * and undoable; Bash and anything outside still ask); one that already ran on it keeps Ask, the mode it had. */
+function defaultMode(db: Database, chatId: string, except: string | null): DevAgentMode {
+  const ran = db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'assistant' AND engine = 'local-claude' AND id <> ? LIMIT 1").get(chatId, except ?? '')
+  return ran ? DEV_AGENT_DEFAULT_MODE : DEV_AGENT_NEW_CHAT_MODE
+}
+
+/** The chat's mode (defaultMode when none was set) and the person's own "Always allow" rules (devAgentRules). Fails
+ * closed: Ask and nothing allowed. `except`: the answer now starting (not an earlier one). */
+export function devAgentSettings(db: Database, chatId: string, userId: string, except: string | null = null): DevAgentChatSettings {
   let mode: DevAgentMode = DEV_AGENT_DEFAULT_MODE
-  try {
-    const m = db.query('SELECT detail FROM chat_card_approvals WHERE chat_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(chatId, MODE_KIND) as { detail: string } | null
-    const parsed = m ? DevAgentMode.safeParse((JSON.parse(m.detail) as { mode?: unknown }).mode) : null
-    if (parsed?.success) mode = parsed.data
-  } catch {}
+  try { mode = storedMode(db, chatId) ?? defaultMode(db, chatId, except) } catch { mode = DEV_AGENT_DEFAULT_MODE }
   return { mode, always: devAgentRules(db, userId) }
+}
+
+/** At a chat's first Local Claude Code turn with no mode set: keep the default it ran with, so it does not turn into
+ * Ask once that answer exists. */
+export function keepDevAgentMode(db: Database, chatId: string, userId: string, mode: DevAgentMode) {
+  try { if (!storedMode(db, chatId)) setDevAgentMode(db, chatId, userId, mode) } catch {}
 }
 
 export function setDevAgentMode(db: Database, chatId: string, userId: string, mode: DevAgentMode) {

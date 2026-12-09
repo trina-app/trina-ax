@@ -902,6 +902,8 @@ function registerIpc() {
   ipcMain.on('bridge:terminal-composer', (e, box: unknown) => fromApp(e) && win?.composerAt(asBox(box)))
   ipcMain.on('bridge:terminal-panel', (e, box: unknown) => fromApp(e) && terminal.available && win?.openFolderPanel(asBox(box) ?? { x: 0, y: 0, width: 0, height: 0 }))
   ipcMain.handle('bridge:terminal-chip', (e) => (fromApp(e) ? terminal.chip() : null))
+  // a new chat's box: whether its project has a folder linked here (yes or no, never the path)
+  ipcMain.handle('bridge:terminal-project-linked', (e, id: unknown) => (fromApp(e) && typeof id === 'string' ? terminal.projectLinked(id) : false))
   // Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): the page only opens it; the choice is made on the
   // app's own card and only there can 자동 be turned on. The page gets the mode chosen back (to save the person's value)
   ipcMain.handle('bridge:terminal-auto-mode', async (e, raw: unknown) => {

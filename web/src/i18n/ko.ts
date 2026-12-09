@@ -3226,6 +3226,7 @@ export const ko = {
   'devAgent.answered.denied': "거절했어요",
   'devAgent.answered.expired': "제때 답하지 않아서 실행하지 않았어요",
   'devAgent.answered.always': "항상 허용",
+  'devAgent.elsewhere': "이 채팅은 Local Claude Code로 일해요. 폴더가 있는 컴퓨터의 데스크톱 앱에서 이어 가거나, 여기서 계속하려면 다른 AI를 고르세요.",
   'devAgent.error.no_folder': "이 채팅에 연결된 폴더가 이 컴퓨터에 없어요. 채팅 위쪽의 폴더 버튼으로 폴더를 연결한 뒤 다시 보내 주세요.",
   'devAgent.error.refused_folder': "Local Claude Code는 홈 폴더, 드라이브 전체, 앱 데이터 폴더에서는 실행되지 않아요. 프로젝트 폴더를 연결한 뒤 다시 보내 주세요.",
   'devAgent.error.no_claude': "이 컴퓨터에 Claude Code가 없거나 앱이 찾지 못했어요. Claude Code를 설치한 뒤 다시 보내 주세요. Claude에 로그인할 필요는 없어요. 팀의 AI로 실행돼요.",

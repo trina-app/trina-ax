@@ -65,7 +65,7 @@ import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
 import { DevModePicker, useDevMode } from '../components/chat/DevModePicker'
 import { showsEnginePicker } from '../components/chat/EngineMenu'
-import { localEngineHere } from '../lib/localEngine'
+import { chatEngines, codingChoice, LOCAL, localEngineHere, useChatFolderLinked } from '../lib/localEngine'
 import { changeChat, trashChat, useChatActions } from '../components/chat/chatActions'
 import { AssistantMessage, UserMessage } from '../components/chat/Messages'
 import { ChromeTip } from '../components/chrome/ChromeTip'
@@ -250,8 +250,18 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): offered in the picker only where it can run,
   // my own private chat in a desktop app that runs it; while it is the chat's engine, its permission mode beside the box
   const localHere = localEngineHere({ chat, guest: guestHere, allConfidential: !!me.server.allChatsConfidential, paneVersion: desktop()?.browser.version ?? 0 })
-  const engines = useMemo(() => (localHere && localEngines.length ? [...pickable, ...localEngines] : pickable), [localHere, pickable, localEngines])
-  const localChat = localHere && chat?.engine === 'local-claude'
+  // a coding chat (docs/decisions/20261209-coding-chat-local-claude.md): Local Claude Code runs here, is on for me and a
+  // folder is linked on this computer. Its only Claude is Local Claude Code; a chat still on the server's Claude Code
+  // shows it and becomes it on the next send (onSend)
+  const folderLinked = useChatFolderLinked(localHere && localEngines.length > 0)
+  const coding = localHere && localEngines.includes(LOCAL) && folderLinked
+  const engines = useMemo(() => chatEngines({ pickable, local: localEngines, localHere, coding }), [localHere, pickable, localEngines, coding])
+  const chatChoice: EngineChoice = { engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }
+  const shownChoice = coding ? codingChoice(chatChoice, models[LOCAL]) : chatChoice
+  const localChat = localHere && shownChoice.engine === LOCAL
+  // a Local Claude Code chat where it cannot run (a browser, a phone, an older desktop app, a chat no longer only mine):
+  // readable, never switched by itself; the box says where it goes on (or pick another AI to go on here)
+  const localElsewhere = !!chat && !chat.deletedAt && chat.engine === LOCAL && !localHere
   // its permission mode: in the AI picker's footer (docs/decisions/20261208-engine-picker-t3-style.md)
   const devMode = useDevMode(localChat ? chatId : null)
   const [claudeOpen, setClaudeOpen] = useState<string | null>(null)
@@ -567,6 +577,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const onSelectBranch = (id: string) => void selectBranch(chatId, id).catch(fail)
 
   const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
+    // a coding chat still on the server's Claude Code: Local Claude Code from this message on (the model kept when it
+    // has it, else its default; the level stays)
+    if (coding && chat && shownChoice.engine !== chat.engine) await onEngine(shownChoice)
     stick.current = true
     setBranchNote(false)
     const author = { id: me.user.id, name: me.user.name }
@@ -1001,7 +1014,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             answering={question ? { question: question.request.question, onAnswer: ({ text, provenance }) => onAnswer(question.request.requestId, text, provenance) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}
-            engine={{ engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }}
+            engine={shownChoice}
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}
             models={models}
@@ -1014,7 +1027,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             footer={t('chat.footerAi')}
             who={who}
             // the earlier answer ended but the end of its work is not confirmed yet (Chat.ending): one plain line, no send
-            hold={chat?.ending ? t('chat.endingEarlier') : undefined}
+            hold={chat?.ending ? t('chat.endingEarlier') : localElsewhere ? t('devAgent.elsewhere') : undefined}
+            codingChat={coding}
             // someone else's question is being answered: a line saying whose, and what I send now waits for it
             note={sharedLine ? t(sharedLine.key, { name: sharedLine.name }) : undefined}
             later={!!othersTurn || !!shared?.waiting}

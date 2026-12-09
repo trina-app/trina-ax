@@ -103,6 +103,7 @@ export default function Composer({
   skill,
   hold,
   note,
+  codingChat = false,
   later = false,
   sharedUploads,
   projectId,
@@ -189,6 +190,9 @@ export default function Composer({
   /** Local Claude Code's permission mode of this chat (DevModePicker useDevMode): in the picker's footer while the chat's
    * engine is Local Claude Code, with a mark on the picker's button (docs/decisions/20261208-engine-picker-t3-style.md) */
   devMode?: DevMode
+  /** a coding chat (lib/localEngine.ts): Local Claude Code is its only Claude, shown with Claude's own mark, and its
+   * models compact (docs/decisions/20261209-coding-chat-local-claude.md) */
+  codingChat?: boolean
 }) {
   const t = useT()
   const locale = useLocale()
@@ -488,7 +492,7 @@ export default function Composer({
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
   const enginePicker = pick && (
     <ModelPicker engines={engines ?? []} models={models} current={engine} onPick={pick} modelsOnly={modelsOnly} billing={billing} efforts={effortLevels}
-      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone}
+      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone} plainLocal={codingChat}
       label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} />
   )
 

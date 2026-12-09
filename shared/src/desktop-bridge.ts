@@ -604,6 +604,9 @@ export interface DesktopBridge {
     /** the chat's folder chip: now and on every change */
     chip(): Promise<DesktopFolderChip | null>
     onChip(cb: (chip: DesktopFolderChip) => void): () => void
+    /** whether a project of the shown team has a folder linked on this computer (a new chat in it starts on Local
+     * Claude Code: docs/decisions/20261209-coding-chat-local-claude.md). Optional: older apps lack it */
+    projectLinked?(projectId: string): Promise<boolean>
     /** a run's output for its step's Details (the call id the page relayed): plain text, secrets masked; null when this
      * app does not have it (another computer's run, an older one, after a restart) */
     output(callId: string): Promise<{ text: string; running: boolean; waiting: boolean } | null>

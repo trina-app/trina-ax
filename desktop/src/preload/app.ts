@@ -96,6 +96,7 @@ const bridge: DesktopBridge = {
           composerBox: (box: unknown) => ipcRenderer.send('bridge:terminal-composer', box && typeof box === 'object' ? { ...(box as object) } : null),
           openFolder: (box: unknown) => ipcRenderer.send('bridge:terminal-panel', box && typeof box === 'object' ? { ...(box as object) } : null),
           chip: () => ipcRenderer.invoke('bridge:terminal-chip'),
+          projectLinked: (projectId: string) => ipcRenderer.invoke('bridge:terminal-project-linked', String(projectId)),
           onChip: on('bridge:terminal-chip'),
           output: (callId: string) => ipcRenderer.invoke('bridge:terminal-output', String(callId)),
           // Auto mode's sheet on the app's own card (the page only opens it; the mode chosen comes back)

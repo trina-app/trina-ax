@@ -1,9 +1,11 @@
 // Local Claude Code on the page (docs/decisions/20261208-dev-mode-local-claude.md): where the composer offers it, and
 // what a turn that could not run says. The server decides every turn (chat/dev-agent.ts devAgentOff); the page only
 // leaves it out where it cannot run, and puts the desktop app's reason into words with what to do.
+import { useEffect, useState } from 'react'
 import { TERMINAL_BRIDGE_VERSION_DEV_AGENT } from '@mycel/shared'
-import type { ApiErrorBody, Chat } from '@mycel/shared/api'
+import type { ApiErrorBody, Chat, Effort, EngineId } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
+import { desktop } from './desktop'
 
 /**
  * Whether this chat may offer Local Claude Code: the person's own private chat (not shared, a room's side chat or
@@ -43,4 +45,55 @@ export function localEngineErrorKey(error: ApiErrorBody | null | undefined): Mes
   if (!error || error.params?.reason !== 'local_engine_not_started') return null
   const code = typeof error.params.code === 'string' ? error.params.code : /(?:^|:\s*)([a-z_]{2,30}):/.exec(error.message)?.[1]
   return (code && LOCAL_ERROR[code]) || null
+}
+
+// ---------------- a coding chat (docs/decisions/20261209-coding-chat-local-claude.md) ----------------
+// A chat where Local Claude Code runs (localEngineHere) and is switched on for the person, with a folder linked on this
+// computer. There it is the only Claude: the server's Claude Code leaves the picker, a chat still on it shows (and on its
+// next send becomes) Local Claude Code, and its mark is Claude's own. The server decides every turn as before.
+
+export const LOCAL: EngineId = 'local-claude'
+
+/** whether this computer's desktop app names a folder linked to the shown chat (its folder chip); false elsewhere */
+export function useChatFolderLinked(on: boolean): boolean {
+  const [linked, setLinked] = useState(false)
+  useEffect(() => {
+    const bridge = on ? desktop()?.terminalChat : undefined
+    if (!bridge) { setLinked(false); return }
+    let live = true
+    void bridge.chip().then((c) => live && setLinked(!!c?.name), () => {})
+    const off = bridge.onChip((c) => setLinked(!!c?.name))
+    return () => { live = false; off() }
+  }, [on])
+  return linked
+}
+
+/** whether a new chat's project has a folder linked on this computer (an older app, or no project: false) */
+export function useProjectFolderLinked(projectId: string | null, on: boolean): boolean {
+  const [linked, setLinked] = useState(false)
+  useEffect(() => {
+    const ask = on && projectId ? desktop()?.terminalChat?.projectLinked : undefined
+    setLinked(false)
+    if (!ask || !projectId) return
+    let live = true
+    void ask(projectId).then((v) => live && setLinked(v === true), () => {})
+    return () => { live = false }
+  }, [projectId, on])
+  return linked
+}
+
+/** A coding chat's engines: the person's, with Local Claude Code in place of the server's Claude Code (Codex and the API
+ * engine stay); elsewhere the person's plus Local Claude Code where it runs, as before. */
+export function chatEngines(o: { pickable: readonly EngineId[]; local: readonly EngineId[]; localHere: boolean; coding: boolean }): EngineId[] {
+  if (!o.localHere || !o.local.length) return [...o.pickable]
+  if (!o.coding) return [...o.pickable, ...o.local]
+  return [...o.local, ...o.pickable.filter((e) => e !== 'claude-code' && !o.local.includes(e))]
+}
+
+/** A coding chat's choice: one still on the server's Claude Code (or none) reads as Local Claude Code, its model kept
+ * when Local Claude Code lists it, else its default; the level stays the chat's. Any other choice as it is. */
+export function codingChoice<C extends { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }>(c: C, localModels: readonly { id: string }[] | undefined): C {
+  if (c.engine && c.engine !== 'claude-code') return c
+  const model = c.model && localModels?.some((m) => m.id === c.model) ? c.model : null
+  return { ...c, engine: LOCAL, model }
 }

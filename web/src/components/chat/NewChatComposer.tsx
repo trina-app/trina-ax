@@ -16,7 +16,7 @@ import type { Attachment, Project } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { desktop } from '../../lib/desktop'
 import { isGuestMe } from '../../lib/guests'
-import { localEngineNew } from '../../lib/localEngine'
+import { chatEngines, codingChoice, LOCAL, localEngineNew, useProjectFolderLinked } from '../../lib/localEngine'
 import { RAIL_STATE_KEY, useRailHere } from '../../lib/rail'
 import { isTeamProject, sharesNewChats, whoSees } from '../../lib/sharedChat'
 import { useT } from '../../i18n'
@@ -105,13 +105,18 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   // Local Claude Code (lib/localEngine.ts localEngineNew): offered when the chat being started will be my own private
   // chat, in a desktop app that runs it
   const localOk = localEngineNew({ shared, guest: isGuestMe(me), allConfidential: safeOps, paneVersion: desktop()?.browser?.version ?? 0 }) && localEngines.length > 0
-  const engines = useMemo(() => (localOk ? [...pickable, ...localEngines] : pickable), [localOk, pickable, localEngines])
+  // a coding chat (docs/decisions/20261209-coding-chat-local-claude.md): its project has a folder linked on this
+  // computer, so it starts on Local Claude Code, the only Claude its picker offers
+  const projectLinked = useProjectFolderLinked(projectId, localOk)
+  const coding = localOk && localEngines.includes(LOCAL) && projectLinked
+  const engines = useMemo(() => chatEngines({ pickable, local: localEngines, localHere: localOk, coding }), [localOk, pickable, localEngines, coding])
   // the engine / model are the admin's choice: only people allowed to pick see a picker and send a choice (starting
   // from their own default, Settings); everyone else sends none and gets the team default
   const choose = canChooseEngine(me)
   const [picked, setEngine] = useState<EngineChoice>({ engine: me.user.prefs.engine, model: me.user.prefs.model ?? null, effort: me.user.prefs.effort })
   // Local Claude Code picked, then the chat made shared again ("Only me" off): back to the person's default
-  const pickedHere = picked.engine && !engines.includes(picked.engine) && localEngines.includes(picked.engine) ? { engine: me.user.prefs.engine, model: me.user.prefs.model ?? null, effort: me.user.prefs.effort } : picked
+  const pickedBack = picked.engine && !engines.includes(picked.engine) && localEngines.includes(picked.engine) ? { engine: me.user.prefs.engine, model: me.user.prefs.model ?? null, effort: me.user.prefs.effort } : picked
+  const pickedHere = coding ? codingChoice(pickedBack, models[LOCAL]) : pickedBack
   const engine: EngineChoice = choose ? pickedHere : { engine: undefined, model: undefined }
 
   useEffect(() => {
@@ -197,6 +202,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       // Local Claude Code picked: its own permission mode (Ask until the person changes it in the chat), not the
       // terminal's Auto pill (as in a chat of that engine: pages/Chat.tsx)
       autoPill={engine.engine !== 'local-claude'}
+      codingChat={coding}
       tools={team ? (
         <ChatVisibilityChip
           project={project}

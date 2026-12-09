@@ -75,6 +75,9 @@ describe('Local Claude Code models (GET /api/engines)', () => {
     expect(list.find((m) => m.id === 'claude-opus-5-5')!.efforts).toBeUndefined()
     expect(list.find((m) => m.id === 'claude-opus-4-6')!.efforts).toEqual(['quick', 'normal', 'thorough', 'max'])
     expect(list.find((m) => m.id === 'claude-haiku-4-5')!.efforts).toEqual([])
+    // the current ones first; the earlier versions marked `older`, folded under "Show more" (20261209-coding-chat-local-claude)
+    expect(list.filter((m) => !m.older).map((m) => m.id)).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'])
+    expect(list.find((m) => m.id === 'claude-opus-5')!.older).toBe(true)
     // every id passes the dev proxy's Claude model check and the app's --model pattern
     for (const m of list) expect(m.id).toMatch(/^claude-[a-z0-9][a-z0-9.-]{0,79}$/)
   })

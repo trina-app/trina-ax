@@ -919,6 +919,7 @@ export const zh: Record<MessageKey, string> = {
   "composer.picker.noEffort": "此模型没有推理深度可选",
   "composer.picker.permission": "权限",
   "composer.picker.engines": "AI 引擎",
+  "devAgent.elsewhere": "此聊天使用 Local Claude Code，在存有其文件夹的电脑上的桌面应用中运行。请在那里继续，或选择其他 AI 在这里继续。",
   "devAgent.question.title": "Claude Code 提问",
   "devAgent.question.other": "其他",
   "devAgent.question.otherPlaceholder": "输入你的回答",

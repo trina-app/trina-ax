@@ -293,7 +293,7 @@ export const ChatEngines = z.object({
   engines: z.array(z.object({ id: EngineId, label: z.string(),
     /** `efforts`: the levels this model takes when they differ from its engine's (Local Claude Code: an older model has
      * no Extra high, Haiku 4.5 none) */
-    models: z.array(z.object({ id: z.string(), label: z.string(), efforts: z.array(Effort).max(5).optional() })),
+    models: z.array(z.object({ id: z.string(), label: z.string(), efforts: z.array(Effort).max(5).optional(), older: z.literal(true).optional() })),
     effort: z.boolean().optional(),
     /** the levels the engine takes, lowest first (docs/decisions/20261208-engine-picker-t3-style.md). Absent from older
      * servers: Low, Medium, High when `effort` is set */

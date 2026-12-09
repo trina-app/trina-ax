@@ -283,11 +283,13 @@ export function engineEfforts(id: EngineId): Effort[] {
 
 /** Local Claude Code's models: with a gateway its ids (the dev proxy forwards no other), else every Claude model the
  * team's account serves (LOCAL_CLAUDE_MODELS), each with the levels it takes where they are fewer than five. */
-export function localClaudeModels(gateway: { id: string; label: string }[] | undefined): { id: string; label: string; efforts?: Effort[] }[] {
-  const list = gateway ?? LOCAL_CLAUDE_MODELS.map((m) => ({ id: m.id, label: m.label }))
+export function localClaudeModels(gateway: { id: string; label: string }[] | undefined): { id: string; label: string; efforts?: Effort[]; older?: true }[] {
+  const list: { id: string; label: string; older?: true }[] = gateway ?? LOCAL_CLAUDE_MODELS.map((m) => ({ id: m.id, label: m.label, ...(m.older ? { older: true as const } : {}) }))
+  // `older`: the picker folds it under "Show more" (docs/decisions/20261209-coding-chat-local-claude.md)
   return list.map((m) => {
     const e = claudeModelEfforts(m.id)
-    return e.length === 5 ? { id: m.id, label: m.label } : { id: m.id, label: m.label, efforts: e }
+    const base = { id: m.id, label: m.label, ...(m.older ? { older: true as const } : {}) }
+    return e.length === 5 ? base : { ...base, efforts: e }
   })
 }
 

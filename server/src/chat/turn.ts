@@ -135,7 +135,7 @@ import { levelOfPath, reachOf } from '../skills/move'
 import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFileProblem } from './skills'
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
 import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
-import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
+import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, keepDevAgentMode, type DevAgentDone } from './dev-agent'
 import { CliTail, recordCliTurn, rewindFor, settleRewind } from './dev-checkpoints'
 import { localClaudeEffort } from './dev-agent-questions'
 import { DevTeamMcp, localClaudeTools, renameTeamTools, teamContextText } from './dev-agent-team'
@@ -2344,7 +2344,7 @@ export class TurnExec {
     if (off) {
       rt.log.info('local claude refused', { turn: this.id, reason: off })
       this.error = { code: 'conflict', message: tr(off === 'desktop app too old' ? 'localClaudeOldApp' : 'localClaudeOff', L), params: { reason: 'local_engine_off' } }
-      auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: devAgentSettings(rt.db, spec.chatId, spec.userId).mode, run: null, result: `refused: ${off}` })
+      auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: devAgentSettings(rt.db, spec.chatId, spec.userId, spec.assistantId).mode, run: null, result: `refused: ${off}` })
       return
     }
     const chat = rt.store.chatRow(spec.chatId)
@@ -2358,7 +2358,8 @@ export class TurnExec {
     if (!core.proxy || !fwd) { this.error = engineError(core.proxy ? 'proxy_down' : 'engine_missing', L); return }
     const c = this.pickCredential('claude-code', new Set())
     if (!c) return
-    const settings = devAgentSettings(rt.db, spec.chatId, spec.userId)
+    const settings = devAgentSettings(rt.db, spec.chatId, spec.userId, spec.assistantId)
+    keepDevAgentMode(rt.db, spec.chatId, spec.userId, settings.mode)
     this.engineRunning = 'local-claude'
     const { turn } = core.turns.create(spec.userId, spec.chatId, 'local-claude', spec.model, spec.turnId)
     this.registered = true

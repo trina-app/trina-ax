@@ -3225,6 +3225,7 @@ export const id: Record<MessageKey, string> = {
   'devAgent.answered.denied': "Ditolak",
   'devAgent.answered.expired': "Tidak dijawab tepat waktu, jadi tidak dijalankan",
   'devAgent.answered.always': "selalu diizinkan",
+  'devAgent.elsewhere': "Chat ini berjalan di Local Claude Code, di aplikasi desktop pada komputer yang memiliki foldernya. Lanjutkan di sana, atau pilih AI lain untuk melanjutkan di sini.",
   'devAgent.error.no_folder': "Chat ini belum punya folder tertaut di komputer ini. Tautkan folder lewat tombol folder di atas chat, lalu kirim lagi.",
   'devAgent.error.refused_folder': "Local Claude Code tidak berjalan di folder home, seluruh drive, atau data aplikasi. Tautkan folder proyek, lalu kirim lagi.",
   'devAgent.error.no_claude': "Claude Code belum terpasang di komputer ini, atau aplikasi tidak menemukannya. Pasang Claude Code, lalu kirim lagi. Tidak perlu masuk ke Claude: ia memakai AI tim.",

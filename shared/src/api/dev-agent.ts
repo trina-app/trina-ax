@@ -18,6 +18,9 @@ export const DEVAGENT_STOP_CALL = 'devagent.stop'
 export const DevAgentMode = z.enum(['ask', 'auto-edit', 'full'])
 export type DevAgentMode = z.infer<typeof DevAgentMode>
 export const DEV_AGENT_DEFAULT_MODE: DevAgentMode = 'ask'
+/** A new Local Claude Code chat's mode (docs/decisions/20261209-coding-chat-local-claude.md): Auto-edit. A chat that ran
+ * on it before with no mode set keeps DEV_AGENT_DEFAULT_MODE. */
+export const DEV_AGENT_NEW_CHAT_MODE: DevAgentMode = 'auto-edit'
 
 /** `claude --effort`'s levels (CLI 2.1.339 lists these). An app of TERMINAL_BRIDGE_VERSION_DEV_ASK takes all five; an
  * older one only low and high, so the server sends it the nearest (devAgentEffortForApp). */

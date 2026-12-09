@@ -5,8 +5,9 @@ import { create } from 'zustand'
 import type { Effort, EngineId } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
 
-/** `efforts`: the levels this model takes where they are fewer than its engine's (Local Claude Code) */
-type Models = { id: string; label: string; efforts?: Effort[] }[]
+/** `efforts`: the levels this model takes where they are fewer than its engine's (Local Claude Code); `older`: folded
+ * under "Show more" */
+type Models = { id: string; label: string; efforts?: Effort[]; older?: true }[]
 
 interface EnginesState {
   loaded: boolean

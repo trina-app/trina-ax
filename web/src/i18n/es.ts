@@ -3191,6 +3191,7 @@ export const es: Record<MessageKey, string> = {
   'devAgent.answered.denied': "Denegado",
   'devAgent.answered.expired': "No se respondió a tiempo, así que no se ejecutó",
   'devAgent.answered.always': "permitido siempre",
+  'devAgent.elsewhere': "Este chat funciona con Local Claude Code, en la aplicación de escritorio del ordenador que tiene su carpeta. Continúe allí, o elija otra IA para seguir aquí.",
   'devAgent.error.no_folder': "Este chat no tiene una carpeta vinculada en este ordenador. Vincule una con el botón de carpeta en la parte superior del chat y vuelva a enviar.",
   'devAgent.error.refused_folder': "Local Claude Code no se ejecuta en la carpeta personal, en una unidad entera ni en datos de aplicaciones. Vincule una carpeta de proyecto y vuelva a enviar.",
   'devAgent.error.no_claude': "Claude Code no está instalado en este ordenador o la aplicación no lo encuentra. Instale Claude Code y vuelva a enviar. No hace falta iniciar sesión en Claude: usa la IA del equipo.",

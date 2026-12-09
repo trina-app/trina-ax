@@ -43,7 +43,8 @@ describe('a turn', () => {
     const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
     const r = await send(chat.id)
     const args = await started()
-    expect(args).toMatchObject({ chatId: chat.id, mode: 'ask', message: 'fix the test', resume: null, proxyPath: '/api/dev-proxy' })
+    // a new Local Claude Code chat starts in Auto-edit (docs/decisions/20261209-coding-chat-local-claude.md); Bash still asks
+    expect(args).toMatchObject({ chatId: chat.id, mode: 'auto-edit', message: 'fix the test', resume: null, proxyPath: '/api/dev-proxy' })
     expect(args.token.startsWith('mdv_')).toBe(true)
     const turnId = args.turnId
     expect((await post(args.eventsPath, { seq: 0, lines: [
@@ -71,7 +72,7 @@ describe('a turn', () => {
     expect(steps.find((s) => s.id === 'tu-9')).toMatchObject({ tool: 'Bash', status: 'ok', approval: { state: 'allowed' } })
     expect(h.ctx.db.query('SELECT engine_session_id AS s, engine_session_leaf_id AS l FROM chats WHERE id = ?').get(chat.id)).toEqual({ s: 'sess-9', l: r.assistantMessage.id })
     const a = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'ai.devmode' AND target = ? ORDER BY id DESC").get(chat.id) as { detail: string }
-    expect(JSON.parse(a.detail)).toMatchObject({ turnId, mode: 'ask', result: 'done', tools: { Bash: 1 }, asks: { allowed: 1 }, exitCode: 0, cliVersion: '2.1.5' })
+    expect(JSON.parse(a.detail)).toMatchObject({ turnId, mode: 'auto-edit', result: 'done', tools: { Bash: 1 }, asks: { allowed: 1 }, exitCode: 0, cliVersion: '2.1.5' })
     expect(a.detail).not.toContain('bun test')
     // the token is gone with the turn
     expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM proxy_tokens WHERE turn_id = ? AND family = 'dev' AND revoked_at IS NULL").get(turnId) as { n: number }).n).toBe(0)
@@ -79,6 +80,8 @@ describe('a turn', () => {
     const r2 = await send(chat.id)
     const args2 = await started()
     expect(args2.resume).toBe('sess-9')
+    // the mode it started with is kept now that an answer exists (it does not fall back to Ask)
+    expect(args2.mode).toBe('auto-edit')
     await post(args2.eventsPath, { seq: 0, done: { exitCode: 0 } })
     await waitFor(() => status(r2.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
   })
@@ -223,6 +226,28 @@ describe('a turn', () => {
     expect(changed).toMatchObject({ engine: 'local-claude', model: 'claude-opus-5-5' })
     expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).engine).toBe('local-claude')
     expect((await h.api('alice').call(API.listChats, { query: {} })).items.find((c) => c.id === chat.id)?.engine).toBe('local-claude')
+  })
+
+  test('the mode: a new chat reads Auto-edit; one that already ran on Local Claude Code with no mode set keeps Ask; a set mode stays', async () => {
+    const api = h.api('alice')
+    const fresh = await api.call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    expect((await api.call(API.getDevAgentChat, { params: { id: fresh.id } })).mode).toBe('auto-edit')
+    // a chat that ran before this change (an answer of Local Claude Code, no mode row): Ask, as it had
+    const old = await api.call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    const r = await send(old.id)
+    const args = await started()
+    await post(args.eventsPath, { seq: 0, done: { exitCode: 0 } })
+    await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    h.ctx.db.query("DELETE FROM chat_card_approvals WHERE chat_id = ? AND kind = 'devagent_mode'").run(old.id)
+    expect((await api.call(API.getDevAgentChat, { params: { id: old.id } })).mode).toBe('ask')
+    const r2 = await send(old.id)
+    const args2 = await started()
+    expect(args2.mode).toBe('ask')
+    await post(args2.eventsPath, { seq: 0, done: { exitCode: 0 } })
+    await waitFor(() => status(r2.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    // a mode the person set stays, whatever the default
+    await api.call(API.setDevAgentMode, { params: { id: fresh.id }, body: { mode: 'ask' } })
+    expect((await api.call(API.getDevAgentChat, { params: { id: fresh.id } })).mode).toBe('ask')
   })
 
   test('a schedule, Slack or any turn but the person\'s own send gets the team default for a Local Claude Code chat', () => {

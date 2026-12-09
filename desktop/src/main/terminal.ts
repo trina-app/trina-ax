@@ -624,6 +624,13 @@ export class TerminalHost {
     return f.chosen && f.path ? realFolder(f.path) : null
   }
 
+  /** Whether a project of the shown team has a folder linked on this computer that is there: a new chat in it starts on
+   * Local Claude Code (docs/decisions/20261209-coding-chat-local-claude.md). Yes or no only, never the path. */
+  projectLinked(projectId: string): boolean {
+    if (!this.available || !this.team || !/^[A-Za-z0-9_-]{1,100}$/.test(projectId)) return false
+    return this.linkOf(this.team, { id: projectId, name: '' }).chosen
+  }
+
   /** Local Claude Code (main/dev-agent.ts): the real path of the folder linked to a chat on this computer (the shown
    * chat's project, else the chat's project as the team server says), or why there is none. Never asks and never the
    * home folder in its place; refused like terminal_files' folder: the home folder or above, a drive root, the apps'

@@ -16,7 +16,8 @@ import { ENGINE_LABEL, LEVEL_KEY, modelHintKey } from './EngineMenu'
 import { Tooltip } from '../Tooltip'
 import type { EngineChoice } from './Composer'
 
-export type PickerModel = { id: string; label: string; efforts?: Effort[] }
+/** `older`: an earlier version, folded under "Show more" (as T3 Code's older models) unless it is a favourite */
+export type PickerModel = { id: string; label: string; efforts?: Effort[]; older?: true }
 type Models = Partial<Record<EngineId, PickerModel[]>>
 
 /** where an engine runs, in one line (the rail's tooltip, the list's heading) */
@@ -45,7 +46,8 @@ export function levelsFor(engine: EngineId | undefined, model: string | null | u
 }
 
 /** The models a list shows: the rail's engine (or the favourites), filtered by the search words (every word in the
- * name or id, any case), "Show more" folding the rest. */
+ * name or id, any case), "Show more" folding the rest: the older versions when the engine marks them (the current ones
+ * and favourites stay; docs/decisions/20261209-coding-chat-local-claude.md), else all past MODELS_SHOWN. */
 export function listedModels(o: { tab: EngineId | 'fav'; models: Models | undefined; favorites: string[]; query: string; more: boolean; engines: readonly EngineId[] }): { engine: EngineId; model: PickerModel }[] {
   const all: { engine: EngineId; model: PickerModel }[] = o.tab === 'fav'
     ? o.favorites.flatMap((k) => {
@@ -56,20 +58,30 @@ export function listedModels(o: { tab: EngineId | 'fav'; models: Models | undefi
     : (o.models?.[o.tab] ?? []).map((model) => ({ engine: o.tab as EngineId, model }))
   const words = o.query.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length) return all.filter(({ model }) => words.every((w) => model.label.toLowerCase().includes(w) || model.id.toLowerCase().includes(w)))
-  return o.more ? all : all.slice(0, MODELS_SHOWN)
+  if (o.more) return all
+  if (o.tab !== 'fav' && all.some(({ model }) => model.older)) return all.filter(({ engine, model }) => !model.older || o.favorites.includes(favKey(engine, model.id)))
+  return all.slice(0, MODELS_SHOWN)
+}
+
+/** whether the list folds anything under "Show more" (searching: never) */
+export function hasMore(o: { tab: EngineId | 'fav'; models: Models | undefined; favorites: string[] }): boolean {
+  const all = o.tab === 'fav' ? o.favorites : o.models?.[o.tab] ?? []
+  if (o.tab !== 'fav' && o.models?.[o.tab]?.some((m) => m.older)) return o.models[o.tab]!.some((m) => m.older && !o.favorites.includes(favKey(o.tab as EngineId, m.id)))
+  return all.length > MODELS_SHOWN
 }
 
 const isMac = () => { try { return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) } catch { return false } }
 
-/** An engine's mark: Claude's, Codex's, a plug for the API engine; Local Claude Code is Claude's with a laptop on it. */
-export function EngineMark({ engine, size = 'sm' }: { engine: EngineId | undefined; size?: 'sm' | 'md' }) {
+/** An engine's mark: Claude's, Codex's, a plug for the API engine; Local Claude Code is Claude's with a laptop on it,
+ * or Claude's alone (`plain`) in a coding chat, where it is the only Claude (docs/decisions/20261209-coding-chat-local-claude.md). */
+export function EngineMark({ engine, size = 'sm', plain = false }: { engine: EngineId | undefined; size?: 'sm' | 'md'; plain?: boolean }) {
   const box = size === 'md' ? 'size-7 p-1' : 'size-4.5 p-0.5'
   if (!engine) return null
   if (engine === 'api') return <span aria-hidden className={clsx('flex shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-muted', box)} data-mark="api"><Plug size={size === 'md' ? 14 : 10} /></span>
   return (
     <span aria-hidden className={clsx('relative flex shrink-0 items-center justify-center rounded-md border border-line bg-white', box)} data-mark={engine}>
       <img src={`/icons/connectors/${engine === 'codex' ? 'codex.svg' : 'claude.svg'}`} alt="" className="size-full object-contain" />
-      {engine === 'local-claude' && (
+      {engine === 'local-claude' && !plain && (
         <span className="absolute -right-1.5 -bottom-1.5 flex items-center justify-center rounded-full border border-line bg-surface p-px text-ink" data-testid="local-mark">
           <Laptop size={size === 'md' ? 10 : 8} strokeWidth={2.5} />
         </span>
@@ -102,6 +114,8 @@ export interface ModelPickerProps {
   name: string
   /** a pill in a phone's card (Home) instead of the quiet text button */
   pill?: boolean
+  /** a coding chat: Local Claude Code is the only Claude, with Claude's own mark (EngineMark `plain`) */
+  plainLocal?: boolean
 }
 
 /** the button's words: the model (its family name once the mark shows the maker) and the level */
@@ -167,7 +181,7 @@ export function ModelPicker(p: ModelPickerProps) {
         data-testid="engine-picker"
         data-engine={p.current.engine ?? ''}
       >
-        <EngineMark engine={p.current.engine ?? p.defaultEngine} />
+        <EngineMark engine={p.current.engine ?? p.defaultEngine} plain={p.plainLocal} />
         <span className="min-w-0 truncate">{p.label}</span>
         {p.mark}
         <ChevronDown size={13} aria-hidden className="shrink-0" />
@@ -203,7 +217,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
   const search = useRef<HTMLInputElement>(null)
   useEffect(() => { if (!p.phone) search.current?.focus({ preventScroll: true }) }, [p.phone])
   const rows = useMemo(() => listedModels({ tab, models: p.models, favorites, query, more, engines: p.engines }), [tab, p.models, favorites, query, more, p.engines])
-  const total = tab === 'fav' ? favorites.length : p.models?.[tab]?.length ?? 0
+  const folds = useMemo(() => hasMore({ tab, models: p.models, favorites }), [tab, p.models, favorites])
   useEffect(() => { setActive(0) }, [tab, query])
   const levels = levelsFor(currentEngine, p.current.model, p.models, p.efforts)
   const levelNow = nearestEffort(p.current.effort ?? p.teamEffort ?? 'normal', levels)
@@ -253,7 +267,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
       <span aria-hidden className={p.phone ? 'mx-0.5 w-px self-stretch bg-line' : 'my-0.5 h-px bg-line'} />
       {railEngines.map((id) => (
         <RailButton key={id} selected={tab === id} onClick={() => { setTab(id); setMore(false) }} label={`${ENGINE_LABEL[id]} · ${t(ENGINE_WHERE[id])}`} testId={`rail-${id}`} phone={p.phone} name={ENGINE_LABEL[id]}>
-          <EngineMark engine={id} size="md" />
+          <EngineMark engine={id} size="md" plain={p.plainLocal} />
         </RailButton>
       ))}
     </div>
@@ -291,7 +305,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
               <button id={`${listId}-${i}`} type="button" role="option" aria-selected={on} onClick={() => pickModel(engine, model.id)} onMouseEnter={() => setActive(i)}
                 aria-keyshortcuts={keys && i < SHORTCUTS ? `${mac ? 'Meta' : 'Control'}+${i + 1}` : undefined}
                 className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left max-md:min-h-11" data-testid="model-option" data-model={model.id} data-engine={engine}>
-                {tab === 'fav' && <EngineMark engine={engine} />}
+                {tab === 'fav' && <EngineMark engine={engine} plain={p.plainLocal} />}
                 <span className="min-w-0 flex-1">
                   <span className={clsx('block truncate text-sm', on ? 'font-medium text-accent-text' : 'text-ink')}>{model.label}</span>
                   {h && <span className="block truncate text-xs text-faint">{h}</span>}
@@ -314,7 +328,7 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
           <li className="px-3 py-3 text-sm text-muted" data-testid="model-none">{tab === 'fav' && !query ? t('composer.picker.noFavorites') : t('composer.picker.noMatch')}</li>
         )}
       </ul>
-      {!query && total > MODELS_SHOWN && (
+      {!query && folds && (
         <button type="button" onClick={() => setMore((v) => !v)} className="shrink-0 border-t border-line px-3.5 py-2 text-left text-xs text-muted hover:bg-hover hover:text-ink" data-testid="model-more">
           {t(more ? 'composer.picker.showLess' : 'composer.picker.showMore')}
         </button>
