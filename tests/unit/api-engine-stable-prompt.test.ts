@@ -61,8 +61,10 @@ describe('tools on demand', () => {
   })
   test('the set: decks, video, PDF and Office editing, zip, schedules, access changes, skill files', () => {
     // (22: #365 added promo_video_versions to the video tools a turn loads when it needs them; search_chats was here for
-    // a day and left: the instructions send everyday requests to it, tests/unit/routed-tools-loaded.test.ts)
-    expect(API_DEFERRED_TOOLS.size).toBe(22)
+    // a day and left: the instructions send everyday requests to it, tests/unit/routed-tools-loaded.test.ts; 23: artifacts
+    // PR 3 deferred artifact_doc with the decks, offered since S1 and S3 exist)
+    expect(API_DEFERRED_TOOLS.size).toBe(23)
+    expect(API_DEFERRED_TOOLS.has('artifact_doc')).toBe(true)
     expect(API_DEFERRED_TOOLS.has('search_chats')).toBe(false)
     for (const keep of ['list', 'glob', 'grep', 'read', 'write', 'edit', 'share_file', 'make_file', 'ask_user', 'rooms', 'room_read', 'post_to_room', 'skill']) expect(API_DEFERRED_TOOLS.has(keep)).toBe(false)
   })
