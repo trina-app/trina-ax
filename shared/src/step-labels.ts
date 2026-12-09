@@ -515,8 +515,8 @@ function uploadNames(files: unknown): string {
   return ` · ${clip(names.slice(0, 3).join(', '), 90)}${names.length > 3 ? ` +${names.length - 3}` : ''}`
 }
 
-/** Claude Code's own tools, as a person's local Claude Code calls them (Local Claude Code,
- * docs/decisions/20261208-dev-mode-local-claude.md): each takes the verb of our tool that does the same, so its line reads
+/** Claude Code's own tool names, in the steps of answers saved before docs/decisions/20261209-remove-local-claude-code.md
+ * (kept so those answers still read plainly): each takes the verb of our tool that does the same, so its line reads
  * "Read · src/app.ts", never the tool's bare name. Bash and the to-do list have words of their own (CLI_BASH_VERB; the
  * server shows TodoWrite as the answer's checklist). */
 export const CLI_TOOL_VERB: Readonly<Record<string, string>> = { Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Grep: 'grep', Glob: 'glob', LS: 'list', WebFetch: 'web_fetch' }
@@ -542,7 +542,7 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     const q = Array.isArray(a.questions) && a.questions[0] && typeof (a.questions[0] as { header?: unknown }).header === 'string' ? (a.questions[0] as { header: string }).header : ''
     return `${CLI_ASK_VERB[locale]}${q ? ` · ${clip(q, 60)}` : ''}`
   }
-  // Claude Code's own tools (Local Claude Code): our verbs, the path's end kept
+  // Claude Code's own tool names (older answers): our verbs, the path's end kept
   const cli = CLI_TOOL_VERB[tool]
   if (cli || tool === 'Bash') {
     const v = tool === 'Bash' ? CLI_BASH_VERB[locale] : FILE_STEP_VERB[cli!]![locale]

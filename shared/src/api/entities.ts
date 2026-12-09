@@ -46,8 +46,10 @@ export const UserPrefs = z.object({
   textSize: TextSize.optional().catch(undefined),
   /** language for AI answers if different from the UI language */
   answerLocale: Locale.optional(),
-  /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine) */
-  engine: EngineId.optional(),
+  /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine). An engine this
+   * version does not know (a removed one, `local-claude` of 0.47.x) reads as absent instead of hiding the other
+   * preferences (docs/decisions/20261209-remove-local-claude-code.md). */
+  engine: EngineId.optional().catch(undefined),
   model: z.string().max(100).optional(),
   /** own default depth for new chats (빠르게 · 보통 · 꼼꼼하게); a value this version does not know reads as absent */
   effort: Effort.optional().catch(undefined),
@@ -608,40 +610,6 @@ export const StepOutcome = z.object({
 export type StepOutcome = z.infer<typeof StepOutcome>
 
 /** messages.steps[]: what the AI did ("파일 검색 중"). Shown as a collapsible list under the answer. */
-// ---------------- Local Claude Code's Changes step (shared/src/api/dev-checkpoints.ts) ----------------
-/** files a Changes step lists one by one; the rest are only counted */
-export const CHANGES_LIST_MAX = 200
-/** Why a turn ran without checkpoints (the step says so): not a git repository, too many untracked files, git took
- * longer than its time, the folder is refused (home, app data), or git failed. */
-export const DevChangesSkip = z.enum(['not_git', 'too_big', 'timeout', 'refused_folder', 'failed'])
-export type DevChangesSkip = z.infer<typeof DevChangesSkip>
-
-/** One changed file, relative to the linked folder: M changed, A added, D deleted, R renamed (`from` its old path).
- * `binary`: no line counts. */
-export const DevChangeFile = z.object({
-  path: z.string().min(1).max(1024),
-  from: z.string().max(1024).optional(),
-  status: z.enum(['M', 'A', 'D', 'R']),
-  add: z.number().int().min(0),
-  del: z.number().int().min(0),
-  binary: z.literal(true).optional(),
-}).strict()
-export type DevChangeFile = z.infer<typeof DevChangeFile>
-
-/** What one turn changed in the folder (POST .../changes; Step.changes). `before`/`after`: the turn's checkpoint numbers
- * in the chat (null: none was written). `count`, `add`, `del`: all files and lines (the list may stop at
- * CHANGES_LIST_MAX). No file content. */
-export const DevTurnChanges = z.object({
-  before: z.number().int().min(0).nullable(),
-  after: z.number().int().min(0).nullable(),
-  files: z.array(DevChangeFile).max(CHANGES_LIST_MAX),
-  count: z.number().int().min(0),
-  add: z.number().int().min(0),
-  del: z.number().int().min(0),
-  skipped: DevChangesSkip.optional(),
-}).strict()
-export type DevTurnChanges = z.infer<typeof DevTurnChanges>
-
 export const StepKind = z.enum(['tool', 'thinking', 'web_search', 'browser', 'artifact', 'ask_user'])
 export const Step = z.object({
   id: z.string().max(100),
@@ -779,36 +747,6 @@ export const Step = z.object({
     why: z.literal('project').optional(),
     port: z.number().int().min(1).max(65535).optional(),
   }).optional(),
-  /** Local Claude Code (shared/src/api/dev-agent.ts): the person's own CLI asked to run this call. `pending` shows the
-   * card (Allow, Always allow, Deny: POST /api/dev-agent/turns/:turnId/asks/:askId/answer); then what was
-   * answered (`expired`: nobody answered in 10 minutes, a no). `input` is a short, secrets-hidden preview of the call
-   * (a command, a path). Only for the person whose turn it was */
-  approval: z.object({
-    askId: z.string().max(100),
-    tool: z.string().max(100),
-    input: z.string().max(2000).optional(),
-    /** a longer look at the call, lines kept (server chat/dev-agent.ts askDetail): an edit as "- old" / "+ new" lines,
-     * a new file's first lines, a command of several lines, another tool's input as JSON; secrets hidden */
-    detail: z.string().max(4000).optional(),
-    state: z.enum(['pending', 'allowed', 'denied', 'expired']),
-    always: z.literal(true).optional(),
-    /** no "Always allow" on the card: one cannot be kept for this call (the team's "Always allow" switch is off, an
-     * edit, a chained command) */
-    noAlways: z.literal(true).optional(),
-    /** the CLI's AskUserQuestion (docs/decisions/20261208-engine-picker-t3-style.md): the card asks these questions
-     * (header, question, options with a line each, several choices, an "Other" text) instead of Allow / Deny */
-    questions: z.array(z.object({
-      question: z.string().max(1000),
-      header: z.string().max(100).optional(),
-      multiSelect: z.boolean().optional(),
-      options: z.array(z.object({ label: z.string().max(300), description: z.string().max(1000).optional() })).max(8),
-    })).max(4).optional(),
-    /** what the person answered (question → answer), once answered */
-    answers: z.record(z.string().max(1000), z.string().max(2000)).optional(),
-  }).optional(),
-  /** Local Claude Code (shared/src/api/dev-checkpoints.ts): what the turn changed in the linked folder, paths and line
-   * counts only (the diff is read from the desktop app). The answer's last step; `undone` says the person took it back */
-  changes: DevTurnChanges.optional(),
   /** the AI's to-do list for this answer (todo_write, like Claude Code's TodoWrite): one step per answer, its list
    * replaced in place on each call and kept with the answer. Apps show it as a checklist card, not as a step line;
    * an app without this field shows the step's label only */

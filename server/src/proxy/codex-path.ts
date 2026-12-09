@@ -22,7 +22,7 @@ import type { Database } from 'bun:sqlite'
 import type { CredentialBroker } from '../credentials/broker'
 import { isCreditLimit } from '../credentials/store'
 import { providerError } from './anthropic-refusal'
-import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type AdmittedRow, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
+import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
 
 export interface CodexPathDeps {
   db: Database
@@ -30,7 +30,7 @@ export interface CodexPathDeps {
   codexModels: () => string[]
   onTurnEvent?: (turnId: string, ev: ProxyTurnEvent) => void
   refused: (row: TokenRow | null, reason: string, extra?: Record<string, unknown>) => void
-  admit: (req: Request) => Promise<AdmittedRow | Response>
+  admit: (req: Request) => Promise<TokenRow | Response>
   log?: { warn(msg: string, f?: Record<string, unknown>): void }
   /** the engine hung up while the answer streamed (model-proxy.ts: logged when its turn was stopped) */
   onStreamCancel?: () => void

@@ -178,6 +178,14 @@ export type StoredStep = Step & { sv?: SharedStepView }
 /** A step without the server-only part. */
 export const publicStep = (s: StoredStep): Step => { if (!s.sv) return s; const { sv: _sv, ...rest } = s; return rest }
 
+/** A stored step without the fields of removed features that old rows may still hold (Local Claude Code's `approval`
+ * and `changes`, docs/decisions/20261209-remove-local-claude-code.md): typed as unknown extras, since Step lost them. */
+export function withoutRemovedStepFields<S extends object>(s: S): S {
+  if (!('approval' in s) && !('changes' in s)) return s
+  const { approval: _ap, changes: _ch, ...rest } = s as S & { approval?: unknown; changes?: unknown }
+  return rest as S
+}
+
 export class ChatStore {
   private names = new Map<string, string>()
   /** Team-file references as `userId` may see them now (component C, set by the runtime). Without it every reference
@@ -236,9 +244,13 @@ export class ChatStore {
     // or a dev environment run, and the tool's name only when it is one of ours (a connection's tool names it)
     const earlier = !!view?.sharedLater && !view.runner && this.beforeShare(r.turn_id ?? null)
     // a shared chat: a label names its paths only for a viewer who may see every one of them (else the words alone)
-    const steps: Step[] = stored.map((s) => {
+    const steps: Step[] = stored.map((stepAsStored) => {
+      // a step 0.47.x stored for Local Claude Code may still carry its permission card (`approval`: a command, an
+      // edit's diff, question answers) and its checkpoint's file list (`changes`); no app reads them now, and they are
+      // never sent to anyone (docs/decisions/20261209-remove-local-claude-code.md; migration 483 clears them too)
+      const s = withoutRemovedStepFields(stepAsStored)
       if (earlier) {
-        const { sv: _sv, detail: _d, answer: _an, sources: _s, images: _i, devEnvRun: _r, posted: _p, shared: _sh, fixes: _f, memory: _m, skill: _skl, trashed: _tr, folders: _fo, moreFolders: _mf, scheduled: _sc, outcome: _oc, key: _k, runCall: _rc, approval: _ap, tool, ...rest } = s
+        const { sv: _sv, detail: _d, answer: _an, sources: _s, images: _i, devEnvRun: _r, posted: _p, shared: _sh, fixes: _f, memory: _m, skill: _skl, trashed: _tr, folders: _fo, moreFolders: _mf, scheduled: _sc, outcome: _oc, key: _k, runCall: _rc, tool, ...rest } = s
         // (an interim step's text stays: it is the answer's own text, below)
         return { ...rest, ...(tool && knownStepTool(tool) ? { tool } : {}), ...(s.interim && s.detail !== undefined ? { detail: s.detail } : {}), label: stepWords(s, view!.locale ?? 'en') }
       }
@@ -257,7 +269,7 @@ export class ChatStore {
       // (share_with_person too: who got which files is the runner's: chat/shared-actions.ts)
       // (the record of a share or a stop, Step.shared, names files, places and people: the runner's card alone)
       // (and a line that repeats what a card asks: only who it waits for reaches the others, Chat.waitsFor)
-      if (stepRepeatsCard(st, !!stored[i]?.sv)) { const { detail: _d, answer: _an, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, folders: _fo, moreFolders: _mf, sources: _so, outcome: _oc, key: _k, runCall: _rc, approval: _ap, tool, ...rest } = st; steps[i] = { ...rest, ...(tool && (knownStepTool(tool) || internalStepTool(tool)) ? { tool } : {}), label: stepWords(st, view.locale ?? 'en') }; continue }
+      if (stepRepeatsCard(st, !!stored[i]?.sv)) { const { detail: _d, answer: _an, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, folders: _fo, moreFolders: _mf, sources: _so, outcome: _oc, key: _k, runCall: _rc, tool, ...rest } = st; steps[i] = { ...rest, ...(tool && (knownStepTool(tool) || internalStepTool(tool)) ? { tool } : {}), label: stepWords(st, view.locale ?? 'en') }; continue }
       // (a memory step's record, Step.memory: the person's own memory, never anyone else's to see)
       // (and a scheduled task's card, Step.scheduled: the person's own task, its Pause and Delete theirs alone)
       // (and what a call came back with, Step.outcome: the runner's alone, as its detail)
@@ -320,8 +332,8 @@ export class ChatStore {
     const pinned = o.viewer ? this.pinnedAt(o.viewer, r.id) : null
     const folder = o.viewer ? this.folderOf(o.viewer, r) : null
     return {
-      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' || r.title_source === 'ai' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' || r.engine === 'local-claude' ? r.engine : 'claude-code') as EngineId, model: r.model,
-      ...(r.effort === 'quick' || r.effort === 'normal' || r.effort === 'thorough' || r.effort === 'xhigh' || r.effort === 'max' ? { effort: r.effort } : {}),
+      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' || r.title_source === 'ai' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' ? r.engine : 'claude-code') as EngineId, model: r.model,
+      ...(r.effort === 'quick' || r.effort === 'normal' || r.effort === 'thorough' ? { effort: r.effort } : {}),
       createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), deletedAt: r.deleted_at ? iso(r.deleted_at) : null, runState,
       ...(isConfidentialChat(this.db, r.id) ? { confidential: true as const } : {}),
       ...(waiting ? { waiting: true as const } : {}),
@@ -454,7 +466,7 @@ export class ChatStore {
       id: r.id, chatId: r.chat_id, parentId: r.parent_id, role: r.role, author: r.role === 'user' ? this.userRef(r.author_id) : null,
       content: hideLive ? '' : live?.content ?? r.content, attachments: this.attachmentsOf(r, view?.viewer),
       steps: hideLive ? [] : this.viewSteps(r, live?.steps ?? json<StoredStep[]>(r.steps, []).filter(isStep), view),
-      status: r.status, error: error && view && !runner ? { code: 'internal', message: view.failed } : error, turnId: r.turn_id, engine: (r.engine === 'codex' || r.engine === 'claude-code' || r.engine === 'api' || r.engine === 'local-claude' ? r.engine : null) as EngineId | null,
+      status: r.status, error: error && view && !runner ? { code: 'internal', message: view.failed } : error, turnId: r.turn_id, engine: (r.engine === 'codex' || r.engine === 'claude-code' || r.engine === 'api' ? r.engine : null) as EngineId | null,
       model: r.model, files: files && view ? viewFiles(files, view) : files, usage, createdAt: iso(r.created_at),
       branch: { index: Math.max(0, siblings.indexOf(r.id)), count: Math.max(1, siblings.length), siblingIds: siblings },
       // only when it paused at a limit: every other message keeps its earlier shape

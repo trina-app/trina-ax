@@ -7,7 +7,7 @@ import { useT, type MessageKey } from '../../i18n'
 
 // the AI's own name, the one people know (Claude, ChatGPT), not the engine's (Claude Code, Codex): Settings › AI
 // accounts groups one's own accounts the same way (docs/DECISIONS.md "Plain words for members")
-export const ENGINE_LABEL: Record<EngineId, string> = { 'claude-code': 'Claude', codex: 'ChatGPT', api: 'API', 'local-claude': 'Local Claude Code' }
+export const ENGINE_LABEL: Record<EngineId, string> = { 'claude-code': 'Claude', codex: 'ChatGPT', api: 'API' }
 
 /** The picker button's name of an engine and its model: "Claude Sonnet", not "Claude · Claude Sonnet" (QA 12-03
  * gap-picker), when the model's name already starts with the engine's; "ChatGPT · GPT-5.5" when it does not. */
@@ -22,9 +22,9 @@ export interface EnginePick { engine: EngineId; model: string | null }
 /** 빠르게 · 보통 · 꼼꼼하게 (docs/decisions/20261126-model-effort-choice.md): the server sends Claude Code --effort low /
  * nothing / high, Codex model_reasoning_effort low / medium / high */
 export const EFFORTS: readonly Effort[] = ['quick', 'normal', 'thorough']
-export const EFFORT_KEY: Record<Effort, MessageKey> = { quick: 'composer.effort.quick', normal: 'composer.effort.normal', thorough: 'composer.effort.thorough', xhigh: 'composer.level.xhigh', max: 'composer.level.max' }
-/** the picker's level names (docs/decisions/20261208-engine-picker-t3-style.md): Low · Medium · High · Extra high · Max */
-export const LEVEL_KEY: Record<Effort, MessageKey> = { quick: 'composer.level.quick', normal: 'composer.level.normal', thorough: 'composer.level.thorough', xhigh: 'composer.level.xhigh', max: 'composer.level.max' }
+export const EFFORT_KEY: Record<Effort, MessageKey> = { quick: 'composer.effort.quick', normal: 'composer.effort.normal', thorough: 'composer.effort.thorough' }
+/** the picker's level names (docs/decisions/20261208-engine-picker-t3-style.md): Low · Medium · High */
+export const LEVEL_KEY: Record<Effort, MessageKey> = { quick: 'composer.level.quick', normal: 'composer.level.normal', thorough: 'composer.level.thorough' }
 
 /** One plain line under a Claude model: what it is for, in the words of how the person's connection is paid (a
  * subscription's limits, an API key's cost). Other models (Codex, the API engine) have none. */
