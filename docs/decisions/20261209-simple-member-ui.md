@@ -37,10 +37,11 @@
 - **Rule, rooms:** general rooms and DMs are hidden in the UI only. **Project rooms are not hidden**: each shows on its
   project page as 프로젝트 대화 (people only) whatever `teamChat` says. The server keeps rooms, because a project is a room
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
-  allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
+  allowances ride on rooms. With rooms hidden (general rooms and DMs only; project rooms keep every entry point, as `post_to_room` does): send to
+  room and the share sheet offer only project rooms, no ✦ side chat for a general room, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
   the Everyone room, the AI's `rooms` lists only project rooms and `post_to_room` refuses a general room or DM (it may still read a room
-  the person is in and names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a general room's page lights More and its phone back-parent is More; a project room's lights Projects and its
+  the person is in and names), a person's card has no Message action, and ⌘K searches only project rooms and their messages (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a general room's page lights More and its phone back-parent is More; a project room's lights Projects and its
   back-parent is the project. A guest always sees their own place.
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2

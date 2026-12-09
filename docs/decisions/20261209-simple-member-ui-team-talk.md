@@ -46,8 +46,9 @@
 - **Rule, the project page:** 프로젝트 대화 is its own block with a full view (no merged list); the project's Trina
   chat rows show their 동료 대화 activity as a badge (number for mentions of me, else a dot). Guests in a project get
   the page. **어디까지 됐는지 물어보기** opens a private Trina chat that reads the project's chats and their 동료 대화
-  through `chat_talk_read`, each read recorded with `addSources` so the widening list sees it if that chat is shared
-  later; its summary ends with "프로젝트 대화는 읽지 않았어요."
+  through `chat_talk_read`, each read recorded with `addSources` as the existing `{ type: 'chat', id }` source (its
+  readers are that chat's audience; no new source type, which an older build would read as team-root access after a
+  rollback) so the widening list sees it if that chat is shared later; its summary ends with "프로젝트 대화는 읽지 않았어요."
 - **Why:** the talk sits next to the work it is about, one shared chat, with exactly that chat's people, so nothing
   widens when Trina reads it; no new messenger, no answer-level threads to manage, no cross-chat card links.
 - **Left out:** comments on answers with @트리나 (git history, commit 3f9202140a); one 팀 톡 per project with 톡에

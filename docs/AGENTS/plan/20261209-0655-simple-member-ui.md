@@ -119,15 +119,18 @@ Revertible alone: reverting it brings back the five places; 1b does not depend o
 5. More: a list page `/more` (computer: the panel beside the rail; phone: a page under the avatar menu) with the rows
    of Scope, each a link to a page that exists today. Continue from Claude Code leaves Home here, in 1a, since it moves
    into More (`Home.tsx:243`).
-6. Room entry points with `hidden`: no "send to room" in an answer's menu or after a send (`pages/Chat.tsx:905`,
-   `chat/Messages.tsx:1010`); no ✦ side chat entry; the share sheet lists "Ask Trina" and the person's chats, no rooms or
-   DMs (`ShareInSheet.tsx`); MemberWelcome drops "You're in {rooms}" and the "Say hi" row (its required count is then
+6. Room entry points with `hidden`, **scoped to general rooms and DMs only** (project rooms keep every entry point,
+   the same split as `post_to_room` in step 2): "send to room" in an answer's menu and after a send
+   (`pages/Chat.tsx:905`, `chat/Messages.tsx:1010`) lists only the person's project rooms (gone when they have none); no
+   ✦ side chat entry for a general room; the share sheet lists "Ask Trina", the person's chats and their project rooms,
+   no general rooms or DMs (`ShareInSheet.tsx`); MemberWelcome drops "You're in {rooms}" and the "Say hi" row (its required count is then
    tools + asked, `MemberWelcome.tsx:86`); Admin › Members' Chrome how-to becomes **Copy message** (the same text to the
    clipboard with a toast "Paste it where your team reads messages") instead of a draft in the Everyone room
    (`lib/chromeAsk.ts`); general rooms' apps leave Admin's menus; the project page keeps its room (프로젝트 대화); PersonCard has no
-   Message action (`PersonCard.tsx:122`; an existing DM still opens from More › Chat rooms); ⌘K has no rooms type,
-   its people rows open the person's card instead of the new-DM picker (`SearchDialog.tsx:108-112,122-123`), and its
-   Scheduled tab goes (Scheduled is in More).
+   Message action (`PersonCard.tsx:122`; an existing DM still opens from More › Chat rooms); ⌘K's rooms type searches
+   **project rooms and their messages only** (general rooms, DMs and their messages are left out); its people rows open
+   the person's card instead of the new-DM picker (`SearchDialog.tsx:108-112,122-123`); its Scheduled tab goes
+   (Scheduled is in More).
 7. Old addresses keep their routes (`App.tsx:445-455`): `/rooms`, `/rooms/:id`, its threads, `/activity`, `/f/:id`.
 8. Guests unchanged: a guest's one place is their room or project (`components/GuestView.tsx:151-168`); `teamChat`
    never applies to a guest.
@@ -254,9 +257,11 @@ rooms rail item, when `teamChat = shown`, is **대화방**; a Trina chat stays *
    same `talkAccess` per chat and the same data block as below; in a private chat everything she reads is the asker's
    own view, so no card) and recent file changes, and answers with a short status, which ends with the line
    **"프로젝트 대화는 읽지 않았어요."** (it is read only when the person asks, through `room_read`). On demand only. **Each
-   `chat_talk_read` is recorded with `addSources`** (`chat/read-scope.ts:151`) as a new read source
-   `{ type: 'talk', id: <chatId> }`, a new member of the `ReadSource` union (`read-scope.ts:70`) (its readers: that chat's audience, through `talkAccess`), so if this private chat
-   is shared later, the widening list (`chat/widening.ts`) and the shared-read checks see that its answer used that
+   `chat_talk_read` is recorded with `addSources`** (`chat/read-scope.ts:151`) as the existing source
+   `{ type: 'chat', id: <chatId> }`, whose readers come from `chatViewers` (`read-scope.ts:189`), which is exactly
+   that chat's audience and so the 동료 대화's. No new `ReadSource` type: a new one would fall through in `viewersOf`
+   (`read-scope.ts:178-199`) to team-root access on an older build after a rollback. So if this private chat is shared
+   later, the widening list (`chat/widening.ts`) and the shared-read checks see that its answer used that
    chat's 동료 대화. 프로젝트 대화 is read only through `room_read`, as today.
 3. `changes/simple-member-ui-project-page.md`.
 
@@ -402,8 +407,9 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 - 1a: unit: the one-time `teamChat` default (2 people in a group/channel/DM in 30 days → shown; 1 person, only "Say hi",
   only system/app/AI posts, or only project rooms → hidden; stored once); `RAIL_ITEMS`/tabs per `teamChat`; which item
   is lit for `/rooms/:id`; back-parents; room tools offered per `teamChat`; e2e: a member's rail and tabs, More, the
-  share sheet, MemberWelcome, Admin › Members' Copy message, PersonCard without Message, ⌘K without rooms type and
-  Scheduled tab, Continue from Claude Code in More; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
+  share sheet (project rooms in, general rooms and DMs out), "send to room" offering project rooms only, MemberWelcome,
+  Admin › Members' Copy message, PersonCard without Message, ⌘K finding project-room messages but no general room or
+  DM and no Scheduled tab, Continue from Claude Code in More; `/rooms/:id`, `/activity`, a room's `/f/:id` open; a room
   guest lands in their room.
 - 1b: unit: `settingsTabs` (main, 고급, a member with an own AI account, guests); the picker per admin rule; the Auto
   switch per `autoMode` and `users.auto_mode`; the **자동** tag shows when the picker is hidden and Auto is on; the weekly suggestion never picked; e2e: composer, Settings, `/sent-files`
@@ -423,7 +429,7 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
 - 4: unit: 프로젝트 대화 is its own block with a full view; the project's chat rows carry 동료 대화 badges (number for
   mentions, else dot) and only chats the person sees; a guest in a project gets the page; the summary ends with
   "프로젝트 대화는 읽지 않았어요.";
-  `chat_talk_read` through `talkAccess` and recorded with `addSources` (`{ type: 'talk' }`), seen by `widening.ts` when
+  `chat_talk_read` through `talkAccess` and recorded with `addSources` as `{ type: 'chat', id }` (no new source type), seen by `widening.ts` when
   the chat is shared later; e2e: a chat row opens
   the chat with the 동료 대화 at the message; 어디까지 됐는지 물어보기 opens a private chat whose status uses the 동료 대화.
 
