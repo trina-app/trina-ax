@@ -39,6 +39,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.list-folders': { reach: 'explains' },
   'rooms.categories': { reach: 'explains', why: 'people ask where a channel went or how to group channels; only admins change categories' },
   'chat.message-notices': { reach: 'explains', why: 'people ask why they were told about a message in a shared chat, or how to mute one' },
+  'chat.people-messages': { reach: 'explains', why: 'people talk among themselves in a shared chat without a turn; they ask how it works and who hears it' },
   'chat.threads': { reach: 'explains', why: 'the AI reads a thread only when a person asks it to (answer_comments); people ask how it works' },
   'chat.edit-regenerate': { reach: 'explains' },
   'chat.answer-undo': { reach: 'none', why: 'a button under an answer that takes back its own steps; the answer then says Undone, nothing the AI does or is asked about' },

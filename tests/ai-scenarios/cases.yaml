@@ -3025,6 +3025,20 @@ cases:
     good: Yes with the extension for Chrome, Edge or Brave; open the team in that browser profile, click the extension's icon and Connect; one profile per account works best and the AI picks the right one per step; it asks once per site in each profile; Settings › AI browser lists them. No made-up menu names.
     checks: []
 
+- id: CHT-21
+  title: Talk with teammates in a shared chat without asking Trina
+  features: [chat.people-messages]
+  lang: ko
+  context: project
+  as: sora
+  prompt: 이 공유 채팅에서 트리나한테 묻지 않고 팀원끼리만 얘기할 수 있어? 그럼 트리나는 그 얘기를 봐?
+  expect:
+    outcome: explain
+    # docs/decisions/20261210-shared-chat-group-chat.md: a shared chat is a group chat with Trina in it; a message to
+    # people starts no answer, and Trina reads what people wrote only with the next question someone asks her
+    good: Yes; a message sent to people (not to Trina) starts no answer; everyone who can see the chat reads it and can reply to it; Trina does not answer it, but when someone next asks her something she sees what people wrote since her last answer. Plain words, no tool names, no invented menu names.
+    checks: []
+
 - id: SWM-01
   title: Read a file a teammate shared with me
   features: [files.shared-with-me]
