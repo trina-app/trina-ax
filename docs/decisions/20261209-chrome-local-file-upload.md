@@ -16,20 +16,28 @@
 - **Rule, who reads the files:** the MCP process, which the AI app starts as its own child, so it reads exactly what the
   app may read already (owner rule: local-app connectors are no stricter than the tool). The helper Chrome starts never
   opens a path: a session cannot make it read anything, and on a Mac no privacy prompt is attributed to the browser.
-  Each path is opened without blocking and checked with `fstat`: regular files only (a folder, device, pipe or socket
+  On Windows, device paths (`\\.\`, `\\?\`) and device names (CON, NUL, COM1, … with any extension) are refused before
+  anything is opened; a full path there is a drive's or a share's. Each path is opened without blocking and checked with
+  `fstat`: regular files only (a folder, device, pipe or socket
   is refused with a plain sentence), all of them together at most 25 MB (`CHROME_UPLOAD_MAX_BYTES`, now in
   `shared/src/chrome-local.ts`; the extension's own cap, as they cross into the page as base64), a file that changed
-  size while read is refused. Nothing reaches the browser when any file fails.
+  size while read is refused (it is read to at most one byte past its size, so a file that says 0 bytes but streams on,
+  as under /proc, is refused rather than read without end). Nothing reaches the browser when any file fails.
 - **Rule, the bytes:** native messaging takes at most 1 MB per message from a helper, so each file goes as `local.file`
   frames (helper → extension) of 576 KiB (768 KiB of base64; a multiple of 3, so no padding inside a file) under a
   random one-time ticket in the team ticket's format, in order, before the call. The helper passes a piece only in the
-  shape the extension takes and only for the session that started that ticket (at most 40 open tickets per session).
+  shape the extension takes and only for the session that started that ticket (at most 40 open tickets per session),
+  and a `file_upload` call only when every ticket it names is the calling session's; it keeps the owner until that
+  call passes. A session that closes with tickets no call took: the helper sends `local.fileDrop` and the extension
+  forgets them at once. Nothing passes while the profile is turned off.
   The extension (`chrome-extension/src/local-files.ts`) puts the pieces together in memory: a piece out of order or past
-  the size drops the file, at most 40 tickets and 50 MB at once (oldest first), 2 minutes, all dropped when the port
-  closes. The call is the usual `file_upload` with `files: [{ ticket, name, size, sha256 }]`: in a standalone call
+  the size drops the file, at most 40 tickets and 50 MB at once (oldest first), kept for the whole call's time
+  (`CHROME_LOCAL_CALL_MS`, 6 minutes, which may hold several 3-minute site questions) and a minute more, swept every
+  30 seconds while any is kept, all dropped when the port closes. The call is the usual `file_upload` with `files: [{ ticket, name, size, sha256 }]`: in a standalone call
   `upload()` takes the file once from that store instead of the team server, checks size and sha256, and goes on through
   the same `uploadBy()` (file field, taken-over picker, drop): no page-side code is copied.
-- **Rule, sites:** the same per-site rules as every other page action of the local engine (the call needs the page's
+- **Rule, sites:** the page must still be the origin (scheme, host and port) the call started on when the files go in
+  (also for team files: an https page that moved to http on the same host gets nothing). The same per-site rules as every other page action of the local engine (the call needs the page's
   site allowed in that profile; no new card). The result names the files and the site ("Attached 1 file to
   mail.example.com (quote.pdf) through the page's file field."). The skill and the tool description say: only files
   the user asked for or clearly meant, the page's own button sends, sending needs the user's OK; the safety line now

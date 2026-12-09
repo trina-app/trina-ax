@@ -6,6 +6,8 @@
 // button opens. Each page hashes what it received (crypto.subtle) and shows it; the hash must be the file's. Never the
 // real Chrome profiles, HOME or AI app settings.
 // Run: bun chrome-extension/build.ts && bun chrome-extension/local/build.ts --only=darwin-arm64 && bun test ./tests/e2e/chrome-standalone-upload.test.ts
+// Linux (a container with Playwright's Chromium and Xvfb): build with --only=linux-<arch>, then
+//   MYCEL_TEST_REAL_CHROME=<chromium> MYCEL_TEST_LOAD_EXTENSION=1 xvfb-run -a bun test ./tests/e2e/chrome-standalone-upload.test.ts
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -20,8 +22,12 @@ const ROOT = path.join(import.meta.dir, '..', '..')
 const EXT = path.join(ROOT, 'chrome-extension', 'dist')
 const LOCAL = path.join(ROOT, 'chrome-extension', 'local', 'dist')
 const DEV = CHROME_EXTENSION_IDS.dev
-const CHROME = process.env.MYCEL_TEST_REAL_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const ready = process.platform === 'darwin' && fs.existsSync(CHROME)
+const CHROME = process.env.MYCEL_TEST_REAL_CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome')
+const ready = (process.platform === 'darwin' || process.platform === 'linux') && fs.existsSync(CHROME)
+/** branded Chrome dropped --load-extension (loaded over DevTools); Chromium (Linux, Playwright's) still takes it */
+const BY_FLAG = process.env.MYCEL_TEST_LOAD_EXTENSION === '1'
+/** root in a container: Chromium needs no sandbox there */
+const ROOT_USER = process.platform === 'linux' && process.getuid?.() === 0
 
 let home: string
 let ud: string
@@ -121,11 +127,13 @@ beforeAll(async () => {
   console.log(r.stdout, r.stderr)
   expect(r.status).toBe(0)
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => { const body = PAGES[new URL(req.url).pathname]; return body ? new Response(body, { headers: { 'content-type': 'text/html' } }) : new Response('not here', { status: 404 }) } })
-  browser = spawn(CHROME, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: { ...process.env, MYCEL_CHROME_DATA_DIRS: env.MYCEL_CHROME_DATA_DIRS!, MYCEL_CHROME_BINARIES: env.MYCEL_CHROME_BINARIES! } })
+  browser = spawn(CHROME, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--enable-unsafe-extension-debugging', ...(BY_FLAG ? [`--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`] : []), ...(ROOT_USER ? ['--no-sandbox'] : []), '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: { ...process.env, MYCEL_CHROME_DATA_DIRS: env.MYCEL_CHROME_DATA_DIRS!, MYCEL_CHROME_BINARIES: env.MYCEL_CHROME_BINARIES! } })
   await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
   const ver = (await (await fetch(`${devtools()}/json/version`)).json()) as { webSocketDebuggerUrl: string }
-  const loaded = await send(ver.webSocketDebuggerUrl, 'Extensions.loadUnpacked', { path: EXT }, 20_000)
-  expect(loaded?.result?.id).toBe(DEV)
+  if (!BY_FLAG) {
+    const loaded = await send(ver.webSocketDebuggerUrl, 'Extensions.loadUnpacked', { path: EXT }, 20_000)
+    expect(loaded?.result?.id).toBe(DEV)
+  } else void ver
 })
 
 afterAll(async () => {

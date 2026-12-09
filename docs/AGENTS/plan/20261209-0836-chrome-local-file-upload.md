@@ -63,3 +63,8 @@ Out: the team engine and the server (unchanged), folders, more than 25 MB per ca
 Built as planned. Differences: pieces are 576 KiB (a multiple of 3, so no base64 padding inside a file) and the
 extension keeps up to 40 tickets / 50 MB (a call may have 20 files). The safety line now also names "attach a file".
 Real Chrome e2e: a 2.5 MB file (5 pieces) into a file field and through a button's picker, the page's sha256 matches.
+
+Security review fixes (same PR): staged files last the whole call (6 min) plus a minute, swept every 30 s, dropped when
+their session closes (`local.fileDrop`); a call may name only its own session's tickets; reads stop one byte past the
+size; the page must keep its origin; Windows device paths and names are refused. The e2e also passes on Linux
+(Playwright's Chromium under Xvfb in Docker, arm64).

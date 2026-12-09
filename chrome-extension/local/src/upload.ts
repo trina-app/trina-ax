@@ -13,13 +13,26 @@ export interface LocalUpload { path: string; name: string; size: number; sha256:
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, '')} MB`
 
+/** Windows' device names: a path part of that name (with any extension, trailing dots or spaces) is the device */
+const WIN_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?[. ]*$/i
+
 /** A path as the AI gave it, made absolute: `~` is the person's home; a relative path is refused (the MCP server's
- * folder is not the one the AI works in). Null: not usable. */
-export function resolveUploadPath(raw: string, home = os.homedir()): string | null {
+ * folder is not the one the AI works in). On Windows a full path is a drive's (`C:\`) or a share's (`\\server\share`);
+ * device paths (`\\.\`, `\\?\`) and device names (CON, NUL, COM1, … with or without an extension) are refused before
+ * anything is opened. Null: not usable. */
+export function resolveUploadPath(raw: string, home = os.homedir(), platform: NodeJS.Platform = process.platform): string | null {
+  const win = platform === 'win32'
+  const P = win ? path.win32 : path.posix
   const p = raw.trim()
   if (!p || p.length > 4096 || p.includes('\0')) return null
-  const expanded = p === '~' ? home : /^~[\\/]/.test(p) ? path.join(home, p.slice(2)) : p
-  return path.isAbsolute(expanded) ? path.normalize(expanded) : null
+  if (win && /^[\\/]{2}[.?][\\/]/.test(p)) return null
+  const expanded = p === '~' ? home : (win ? /^~[\\/]/ : /^~\//).test(p) ? P.join(home, p.slice(2)) : p
+  if (!P.isAbsolute(expanded)) return null
+  // `\x` (the current drive's root) is no full path
+  if (win && !/^([A-Za-z]:[\\/]|[\\/]{2}[^\\/.?])/.test(expanded)) return null
+  const out = P.normalize(expanded)
+  if (win && out.split(/[\\/]/).some((part) => WIN_DEVICE.test(part))) return null
+  return out
 }
 
 /** Read the files of one call (an error: the sentence the AI hears; nothing is sent then). */
@@ -31,7 +44,7 @@ export async function readUploadFiles(paths: unknown, home = os.homedir(), max =
   for (const raw of paths) {
     if (typeof raw !== 'string') return { error: 'Each entry of `paths` must be a file path (text).' }
     const p = resolveUploadPath(raw, home)
-    if (!p) return { error: `"${raw}" is not an absolute path. Give the full path of the file (starting with / or ~/${process.platform === 'win32' ? ', or a drive like C:\\' : ''}).` }
+    if (!p) return { error: `"${raw}" is not a full path of a file. Give the full path of the file (starting with ${process.platform === 'win32' ? 'a drive like C:\\ or ~\\; never a device name like CON or NUL' : '/ or ~/'}).` }
     // no wait on a pipe or a device: opened without blocking, then looked at
     let fh: fs.promises.FileHandle
     try {
@@ -49,8 +62,17 @@ export async function readUploadFiles(paths: unknown, home = os.homedir(), max =
       if (!st.isFile()) return { error: `${p} is not a regular file (a device, pipe or socket); only files can be attached.` }
       total += st.size
       if (total > max) return { error: `These files are ${mb(total)} together${paths.length > 1 ? ' (counted up to this one)' : ''}; at most ${mb(max)} can be attached in one call in Chrome. Attach fewer or smaller files, or ask the user to attach them.` }
-      const bytes = await fh.readFile()
-      if (bytes.length !== st.size) return { error: `${p} changed while it was read; nothing was attached. Try again.` }
+      // at most one byte past the size it says: a file that says 0 but streams on (/proc, /sys) is never read to its end
+      const buf = Buffer.alloc(st.size + 1)
+      let n = 0
+      for (;;) {
+        const { bytesRead } = await fh.read(buf, n, buf.length - n, n)
+        if (!bytesRead) break
+        n += bytesRead
+        if (n === buf.length) break
+      }
+      if (n !== st.size) return { error: `${p} changed while it was read (or is not a plain file of a known size); nothing was attached.` }
+      const bytes = buf.subarray(0, n)
       files.push({ path: p, name: path.basename(p), size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), ticket: randomBytes(32).toString('base64url'), bytes })
     } catch (e) {
       return { error: `${p} could not be read (${(e as NodeJS.ErrnoException).code ?? 'error'}).` }

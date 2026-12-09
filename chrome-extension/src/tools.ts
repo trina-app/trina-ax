@@ -7,7 +7,7 @@
 import { BROWSER_TOOLS, parseBrowserToolInput, type BrowserToolInput, type ParsedBrowserCall } from '../../shared/src/browser-tools'
 import { MOD_BITS, parseKeyCombo, redactUrl, ToolError } from '../../desktop/src/common/input'
 import type { PaneContent, PaneResult } from '../../desktop/src/common/browser-result'
-import { cleanUploadName, uploadOrder, type UploadHow } from './upload-names'
+import { cleanUploadName, sameOrigin, uploadOrder, type UploadHow } from './upload-names'
 import { CHROME_UPLOAD_MAX_BYTES } from '../../shared/src/chrome-local'
 import { takeLocalFile } from './local-files'
 import { cdp } from './cdp'
@@ -966,10 +966,8 @@ async function upload(ctx: CallCtx, st: TabState, input: BrowserToolInput['file_
   if (total > CHROME_UPLOAD_MAX_BYTES) throw new ToolError(`These files are ${Math.ceil(total / 1024 / 1024)} MB together; at most 25 MB can be attached in one call in Chrome. Attach fewer or smaller files, or ask the user to attach them.`)
   const site = new URL(pageUrl).host
   const samePage = async () => {
-    const now = (await tabInfo(st.tabId)).url
-    let host = ''
-    try { host = new URL(now).host } catch { host = '' }
-    if (host !== site) throw new ToolError('The page moved to another site; nothing was attached. Take a screenshot and try again.')
+    // the same origin: scheme too (an https page that moved to http on the same host gets nothing)
+    if (!sameOrigin(pageUrl, (await tabInfo(st.tabId)).url)) throw new ToolError('The page moved to another site; nothing was attached. Take a screenshot and try again.')
   }
   const files: { name: string; b64: string; type: string }[] = []
   for (const f of input.files) {

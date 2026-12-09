@@ -19,6 +19,10 @@ export const CHROME_LOCAL_HOST = 'com.mycel.chrome_local'
  * rest is protocol 1's, so a side of 1 still meets a side of 2 and only file_upload needs both at 2 or later */
 export const CHROME_LOCAL_PROTOCOL = 2
 export const CHROME_LOCAL_MIN_PROTOCOL = 1
+/** how long the extension waits for the person's answer to a site question (ask.html) */
+export const CHROME_LOCAL_ASK_MS = 3 * 60_000
+/** how long the MCP lets one browser call take (several site questions may come in one call) */
+export const CHROME_LOCAL_CALL_MS = 6 * 60_000
 /** the protocol both sides need for file_upload of local files */
 export const CHROME_LOCAL_FILES_PROTOCOL = 2
 
@@ -166,6 +170,8 @@ export const LocalHostFrame = z.discriminatedUnion('type', [
    * (the person's own file, read as that app may), the call names it by `ticket` (random, once), the pieces come in
    * order from `offset` 0 and the extension checks the whole by its size and sha256 before the page sees it */
   z.object({ type: z.literal('local.file'), ticket: BrowserUploadTicket, size: z.number().int().min(0).max(CHROME_UPLOAD_MAX_BYTES), offset: z.number().int().min(0).max(CHROME_UPLOAD_MAX_BYTES), data: z.string().max(CHROME_LOCAL_FILE_CHUNK_B64) }),
+  /** the session that sent these tickets closed before a call took them: the extension forgets them now */
+  z.object({ type: z.literal('local.fileDrop'), tickets: z.array(BrowserUploadTicket).max(100) }),
 ])
 export type LocalHostFrame = z.infer<typeof LocalHostFrame>
 

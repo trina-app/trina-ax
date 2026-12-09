@@ -4,7 +4,7 @@
 // (`mcp:local:<random>`): its own background window and tab group in each profile it uses, titled after the app. It
 // decides nothing about sites: the extension asks the person and the call waits.
 import { uuidv7 } from '../../../shared/src/ids'
-import { CHROME_LOCAL_FILES_PROTOCOL, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
+import { CHROME_LOCAL_CALL_MS, CHROME_LOCAL_FILES_PROTOCOL, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
 import { browserDataDirs, browserRunning, chromeStoreUrl, listProfiles, type BrowserId, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { historyRange, historyText } from '../../../server/src/chrome/history'
 import type { BrowserResult, ChromeHistoryResult } from '../../../shared/src/api'
@@ -352,7 +352,7 @@ export class LocalMcp {
     this.last = key
     this.touch(key)
     const callId = `c${randomHex(10)}`
-    const ms = this.d.callMs ?? 6 * 60_000
+    const ms = this.d.callMs ?? CHROME_LOCAL_CALL_MS
     const result = await new Promise<BrowserResult>((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(callId); peer.send({ type: 'browser.cancel', callId }); resolve({ callId, ok: false, content: [{ type: 'text', text: 'The browser call took too long and was stopped.' }] }) }, ms + 5000)
       this.pending.set(callId, { resolve: (r) => { clearTimeout(timer); resolve(r) }, peer })
