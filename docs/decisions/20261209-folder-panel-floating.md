@@ -19,7 +19,7 @@
   and above that band when no composer box is known, so it never covers the composer or Send. No scrim.
 - **Rule, open and close:** the chip toggles it and shows it is open; Escape and ✕ close it. It comes in from 98 % and
   transparent in 150 ms (T3's popup; none with reduced motion). A column of 980 px or more keeps it open when the
-  keyboard leaves it (T3's inline card); a narrower column closes it then (T3's popover). The moment of its buttons
+  keyboard leaves it (T3's inline card); a narrower column closes it when the keyboard goes to the team page (T3's popover), never while the window lost the keys (Change's folder dialog, another app) or while the panel asks its first-link question (review of #1282). The moment of its buttons
   starts again when its top left or width moves, not when only its height follows its content.
 - **Rule, the look:** T3 Code's card (`ThreadDetailsSection.tsx`, `threadDetailsPanelStyles.ts`), in the app's own
   tokens and icons, no T3 names or logos: a 16 px round card with a hairline border and no drop shadow; the head is the

@@ -438,7 +438,14 @@ export class AppWindow {
     this.side.webContents.on('did-finish-load', () => { if (this.sideShown) this.o.terminal?.markPanelShown() })
     // the sheet (a narrow window) closes when the person clicks elsewhere; the docked panel stays, as T3 Code's (Escape,
     // its ✕ and the chip close both)
-    this.side.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && this.sideShown && !this.sideInline) this.o.terminal.openPanel(false) })
+    // only for a click on the team page: never while the window lost the keys (Change's folder dialog, another app) or
+    // while the panel asks its first-link question (review of #1282)
+    this.side.webContents.on('blur', () => setTimeout(() => {
+      const t = this.o.terminal
+      if (!t?.panelOpen || !this.sideShown || this.sideInline || t.panelAsking) return
+      if (this.win.isDestroyed() || !this.win.isFocused() || !this.app || this.app.webContents.isDestroyed() || !this.app.webContents.isFocused()) return
+      t.openPanel(false)
+    }, 0))
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
