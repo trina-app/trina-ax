@@ -116,7 +116,7 @@ const tableRefine = (v: TableValue, c: z.RefinementCtx, at: (string | number)[] 
 /** A chart value: finite and at most 10^15 either way (a chart of trillions still draws; 1.7e308 would overflow the
  * axis and a donut's total to Infinity). */
 export const CHART_VALUE_MAX = 1e15
-const ChartNumber = z.number().finite().min(-CHART_VALUE_MAX, `at least -${CHART_VALUE_MAX.toExponential()}`).max(CHART_VALUE_MAX, `at most ${CHART_VALUE_MAX.toExponential()} (use a unit: 억 원, millions)`)
+const ChartNumber = z.number().finite().min(-CHART_VALUE_MAX, `at least -${CHART_VALUE_MAX.toExponential()}`).max(CHART_VALUE_MAX, `at most ${CHART_VALUE_MAX.toExponential()} (give the numbers in a larger unit, such as millions)`)
 const chartShape = (types: readonly ChartType[], series: [number, number], points: [number, number]) => ({
   type: z.enum(types as [ChartType, ...ChartType[]]),
   title: line(80).optional(),
