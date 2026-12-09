@@ -8,12 +8,14 @@
 - Branch: plan/simple-member-ui (plan: [docs/AGENTS/plan/20261209-0655-simple-member-ui.md](../AGENTS/plan/20261209-0655-simple-member-ui.md); the owner Dion, 2026-12-09). #1291 (Local Claude Code removed) merged 2026-12-09.
 
 - **Ask:** members should experience Trina as "a smart ChatGPT + Google Drive"; admins handle connections and setup.
-  Team chat rooms are hidden. People talk about a shared chat's work in that chat's own side 톡
+  General team chat rooms and DMs are hidden; each project keeps its room as 프로젝트 채팅. People talk about a shared
+  chat's work in that chat's own side 채팅
   ([20261209-simple-member-ui-team-talk](20261209-simple-member-ui-team-talk.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
   avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
-  rooms are shown. Activity becomes a **bell** in the top bar with every notice it has today, filters 전체 · 나를 부른 것
-  and an 안 읽음 switch.
+  rooms are shown. Activity becomes **알림** in the same rail slot (its list in the panel beside the rail; on a phone a
+  bell at the top right of each tab's top bar, no new top bar), with every notice it has today, filters 전체 · 나를 부른
+  것 and an 안 읽음 switch. Badges everywhere: number = unread @mentions of me, dot = new things without a mention.
 - **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
   AI engines "팀원이 엔진 고르기 허용" lets pick (effort follows the same rule); the Auto switch in the picker's footer and only when the team's `autoMode` is `allowed` (each
   person may turn it on, it starts off) or `default`. A person with Auto already on turns it off there; without the picker a small
@@ -30,18 +32,19 @@
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
   and filters, the "every week at this time?" suggestion (the server stops picking it), the Sent files page (its
   address opens My files), the Scheduled and MCP tabs of ⌘K, Continue from Claude Code on Home.
-- **Rule, rooms:** hidden in the UI only, project rooms included (a project's room is not its talk; projects do not
-  show it). The server keeps rooms, because a project is a room
+- **Rule, rooms:** general rooms and DMs are hidden in the UI only. **Project rooms are not hidden**: each shows on its
+  project page as 프로젝트 채팅 (people only) whatever `teamChat` says. The server keeps rooms, because a project is a room
   ([20261120-project-is-room](20261120-project-is-room.md)), a guest's place is a room or project, and file links and
   allowances ride on rooms. With rooms hidden: no send to room, no ✦ side chat, no rooms in the share sheet, no "You're
   in {rooms}" or "Say hi" in the member's welcome card, Admin › Members' Chrome how-to is copied instead of drafted in
-  the Everyone room, the AI is not offered `rooms` or `post_to_room` (it may still read a room the person is in and names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a `/rooms/…` page lights More, and a room's
-  phone back-parent is More. A guest always sees their own place.
+  the Everyone room, the AI's `rooms` lists only project rooms and `post_to_room` refuses a general room or DM (it may still read a room
+  the person is in and names), a person's card has no Message action, and ⌘K has no rooms type (its people open the person's card). Every `/rooms/…`, `/activity` and `/f/:id` address keeps opening; a general room's page lights More and its phone back-parent is More; a project room's lights Projects and its
+  back-parent is the project. A guest always sees their own place.
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in
   group, channel or DM rooms that are not project rooms; else `hidden`. A new team starts `hidden`. It never flips by
-  itself.
+  itself. Project rooms are left out of the count because they stay visible from their project either way.
 - **Why:** in our app the talk about one project lived in four places (project room, AI chat, threads under answers,
   DMs), and the AI saw people's talk only when asked. ChatGPT retired group chats (July 2026) for Spaces + Pages with
   comments and @ChatGPT; Docs, Notion, Linear and Copilot Pages attach talk to the object; YC teams that built a new
