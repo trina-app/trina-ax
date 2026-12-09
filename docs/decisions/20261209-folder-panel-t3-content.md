@@ -22,8 +22,8 @@
 - **Rule, the workspace block (no heading):** the computer's plain name (never its hostname) with a 24 px icon action,
   Open in Finder / File Explorer / Files; the folder as T3's split row: its name (the path as the tooltip; pressing it
   opens the folder too) and a 32 px chevron whose menu holds Change and Unlink. The hairline between the two shows only
-  on hover or while the menu is open. Escape closes the menu before the panel. No folder: "Choose a folder" as a plain
-  row. The first link's question stays the compact notice; the folder sync's and GitHub mode's lines are muted 12 px
+  on hover or while the menu is open. Escape closes the menu before the panel. No folder: the line on what linking does
+  ([20261209-folder-chip-icon](20261209-folder-chip-icon.md)), then "Choose a folder" as a plain row. The first link's question stays the compact notice; the folder sync's and GitHub mode's lines are muted 12 px
   meta aligned with the labels.
 - **Rule, Git (no heading):** the branch (↑ ↓ as meta), Changes with +N −N in mono on the right (each muted at 0), and
   the changed files behind T3's "Show N more" / "Show less" (a muted 32 px row with a chevron).

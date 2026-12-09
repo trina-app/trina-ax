@@ -146,6 +146,7 @@ test('the chip floats the folder panel at the top right; the page keeps its widt
     await expect(side.getByTestId('term-claude-sessions')).toHaveCount(0)
     await expect(side.getByTestId('term-running-none')).toHaveCount(0)
     await expect(side.getByTestId('term-agents')).toHaveCount(0)
+    await expect(side.getByTestId('term-folder-what')).toHaveCount(0)
     await expect(side.locator('section.fp-section')).toHaveCount(2)
 
     // pictures: dark, wide and narrow

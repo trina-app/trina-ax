@@ -437,7 +437,12 @@ function workspaceBlock(p: FolderPanelView): HTMLElement | null {
         row({ icon: 'pick', label: tr('panel.change'), testid: 'term-folder-change', attrs: { role: 'menuitem' }, onclick: () => ui.term.chooseFolder() }),
         row({ icon: 'unlink', label: tr('panel.unlink'), testid: 'term-folder-unlink', title: tr('panel.unlinkNote'), attrs: { role: 'menuitem' }, onclick: () => ui.term.unlink() })))
     } else rows.push(name)
-  } else if (p.project !== null) rows.push(row({ icon: 'pick', label: tr('panel.choose'), testid: 'term-folder-change', onclick: () => ui.term.chooseFolder() }))
+  } else if (p.project !== null) {
+    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"); a
+    // project chat's folder syncs with the project's team folder, a chat of its own with the chat's own folder
+    if (!p.missing) rows.push(h('div', { class: 'fp-what', 'data-testid': 'term-folder-what' }, tr(p.chatFolder ? 'panel.whatChat' : 'panel.whatProject')))
+    rows.push(row({ icon: 'pick', label: tr('panel.choose'), testid: 'term-folder-change', onclick: () => ui.term.chooseFolder() }))
+  }
   if (p.linkAsk) rows.push(linkQuestion(p.linkAsk))
   if (p.sync) rows.push(syncBlock(p))
   if (p.github) rows.push(githubBlock(p))
@@ -579,6 +584,8 @@ function linkQuestion(q: NonNullable<FolderPanelView['linkAsk']>): HTMLElement {
   const notes = [q.git ? tr('link.git') : null, q.kind === 'sync-both' ? tr('link.combineNote') : null, q.kind === 'sync-both' ? tr('link.teamNote', { moved: tr('sync.beforeLinking', { name: q.name ?? '' }) }) : null].filter((x): x is string => !!x)
   return h('div', { class: 'fp-notice', 'data-testid': 'term-link-ask', 'data-kind': q.kind, role: 'group', 'aria-label': title },
     h('div', { class: 'fp-notice-text' }, h('span', { class: 'fp-notice-dot', 'aria-hidden': 'true' }), h('span', { class: 'fp-notice-title', title }, title)),
+    // who sees the files once they are sent, in one plain line (the owner, 12-09: shared project chats)
+    h('div', { class: 'rc-sub fp-notice-who', 'data-testid': 'term-link-who' }, tr('sync.whoSees')),
     notes.length ? h('details', { class: 'rc-details fp-notice-more' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...notes.map((n) => h('div', { class: 'rc-sub' }, n))) : null,
     h('div', { class: 'fp-notice-actions' }, ...choices))
 }
