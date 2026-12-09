@@ -2910,7 +2910,7 @@ export const ja: Record<MessageKey, string> = {
   "brand.preview.docBody": "今週は新規顧客の問い合わせが増え、来週は見積もりを3件送る予定です。",
   "brand.notSaved": "まだ保存していません",
   "brand.warn.primary_contrast": "この色は文字には明るすぎます（{ratio}:1）。文字には{used}を使います。",
-  "brand.warn.secondary_contrast": "サブカラーは暗いページで見えにくいです（{ratio}:1）。{used}を使います。",
+  "brand.warn.secondary_contrast": "サブカラーはページ上で見えにくいです（{ratio}:1）。{used}を使います。",
   "brand.warn.secondary_close": "2つの色がほぼ同じで見分けにくいです。",
   "brand.warn.font_not_embedded": "Malgun Gothicは埋め込まれません。このフォントがないパソコンでは見た目が変わります。",
   "brand.warn.brand_look_unfit": "この色の上では文字が読みにくいため、{theme}テーマを使います。",

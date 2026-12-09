@@ -3,10 +3,13 @@
 // admin edits; the server (server/src/admin/brand.ts) gives the same tokens to members and, from the next artifacts
 // PRs, to the HTML frame, the PPTX master, the PDF and the DOCX styles. Pure code, no DOM and no Node.
 //
-// The colour rules are the intro deck's (server/src/intro-deck/theme.ts): text is white or near-black on the brand
-// colour, whichever reaches 4.5:1; the brand used as text on the page is moved toward black (or, on a dark page, toward
-// white) until it reaches 4.5:1. A colour that misses contrast is moved, never used as it is. The maths repeats
-// server/src/promo-video/colors.ts here because shared code cannot import the server's.
+// The colour rules are the intro deck's (server/src/intro-deck/theme.ts), on the same functions (colour.ts, which the
+// deck and the promo video import too): text is white or near-black on the brand colour, whichever reaches 4.5:1; the
+// brand used as text on a light page is darkened (hue kept) until it reaches 4.5:1, or near-black when it does not even
+// read at 3:1 there; on the ink page it is lightened with its hue kept (lightTo). A colour that misses contrast is moved,
+// never used as it is.
+
+import { contrast, hsl, lightTo, mix, onColor, towardContrast, usableBrand } from './colour'
 
 /** The bundled faces an admin may choose (the allow-list). Malgun Gothic is a system face: never embedded. */
 export const BRAND_FONTS = ['pretendard', 'noto-serif-kr', 'malgun-gothic'] as const
@@ -27,6 +30,8 @@ export const BRAND_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image
 export const BRAND_NEUTRAL = '#2b2b2b'
 /** The contrast every text colour reaches (WCAG AA for body text). */
 export const BRAND_CONTRAST = 4.5
+/** The contrast a mark (a chart bar, the second colour) reaches on the page (WCAG non-text contrast). */
+export const MARK_CONTRAST = 3
 
 export const HEX_RE = /^#[0-9a-f]{6}$/
 
@@ -51,65 +56,12 @@ export interface BrandKitFields {
   theme: BrandTheme
 }
 
-// ---------------- colour maths (WCAG) ----------------
-type Rgb = [number, number, number]
-const rgb = (hex: string): Rgb => {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-const toHex = ([r, g, b]: Rgb) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')
-
-export function luminance(color: string): number {
-  const [r, g, b] = rgb(color).map((v) => {
-    const c = v / 255
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  }) as Rgb
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-/** The WCAG contrast ratio of two "#rrggbb" colours (1–21). */
-export function contrast(a: string, b: string): number {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p) as [number, number]
-  return (x + 0.05) / (y + 0.05)
-}
-/** `a` moved toward `b` by `t` (0–1). */
-export function mix(a: string, b: string, t: number): string {
-  const p = rgb(a), q = rgb(b)
-  return toHex([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t])
-}
+// ---------------- colour maths: shared with the intro deck and the promo video (colour.ts) ----------------
+export { contrast, usableBrand } from './colour'
 const WHITE = '#ffffff'
 const NEAR_BLACK = '#111111'
-/** Text on a colour: white or near-black, whichever reaches 4.5:1 (the higher one when neither does). */
-export function onColor(bg: string): string {
-  const w = contrast(bg, WHITE), k = contrast(bg, NEAR_BLACK)
-  if (w >= BRAND_CONTRAST) return WHITE
-  if (k >= BRAND_CONTRAST) return NEAR_BLACK
-  return w >= k ? WHITE : NEAR_BLACK
-}
-/** The colour itself when it reaches `ratio` on `bg`; else moved step by step toward `toward` until it does. */
-export function towardContrast(color: string, bg: string, ratio: number, toward: string): string {
-  if (contrast(color, bg) >= ratio) return color
-  for (let t = 0.04; t <= 1.0001; t += 0.04) {
-    const c = mix(color, toward, Math.min(1, t))
-    if (contrast(c, bg) >= ratio) return c
-  }
-  return toward
-}
-function hsl(hex: string): [number, number, number] {
-  const [r, g, b] = rgb(hex).map((v) => v / 255) as Rgb
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2
-  if (max === min) return [0, 0, l]
-  const d = max - min
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
-  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4
-  return [h / 6, s, l]
-}
-const isGrey = (c: string) => { const [r, g, b] = rgb(c); return Math.max(r, g, b) - Math.min(r, g, b) < 18 }
-/** A colour that reads as a colour (not grey, not near-black or near-white): the deck's usableBrand. */
-export function usableBrand(c: string | null | undefined): c is string {
-  if (!c || !HEX_RE.test(c) || isGrey(c)) return false
-  const [, s, l] = hsl(c)
-  return s >= 0.18 && l >= 0.08 && l <= 0.94
-}
+type Rgb = [number, number, number]
+const rgb = (hex: string): Rgb => { const n = Number.parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
 
 /** The look `auto` becomes for a primary colour: the intro deck's first fitting theme (theme.ts fittingThemes). */
 export function autoLook(primary: string): BrandLook {
@@ -145,7 +97,7 @@ export function brandWarnings(k: BrandKitFields): BrandWarning[] {
   if (r1 < BRAND_CONTRAST) out.push({ code: 'primary_contrast', ratio: r1, used: t.colors.accent })
   if (k.secondary) {
     const r2 = round2(contrast(k.secondary, t.colors.paper))
-    if (r2 < 3 && t.look === 'ink') out.push({ code: 'secondary_contrast', ratio: r2, used: t.colors.brand2 })
+    if (r2 < MARK_CONTRAST) out.push({ code: 'secondary_contrast', ratio: r2, used: t.colors.brand2 })
     if (distance(k.secondary, k.primary) < CLOSE) out.push({ code: 'secondary_close' })
   }
   if (!BRAND_FONT_FACES[k.font].embed) out.push({ code: 'font_not_embedded' })
@@ -216,7 +168,8 @@ function soft(text: string, bg: string, t: number, ratio: number): string {
 /** The look a kit draws with: its theme, or auto's choice; "brand" only when text on the colour reaches 4.5:1. */
 export function lookOf(k: Pick<BrandKitFields, 'theme' | 'primary'>): BrandLook {
   if (k.theme === 'auto') return autoLook(k.primary)
-  if (k.theme === 'brand' && contrast(onColor(k.primary), k.primary) < BRAND_CONTRAST) return 'paper'
+  // the deck's rule (theme.ts lookFor): the brand look needs a colour that reads as one and carries text at 4.5:1
+  if (k.theme === 'brand' && !(usableBrand(k.primary) && contrast(onColor(k.primary), k.primary) >= BRAND_CONTRAST)) return 'paper'
   return k.theme
 }
 
@@ -229,15 +182,18 @@ export function brandTokens(k: BrandKitFields): BrandTokens {
   if (look === 'ink') {
     paper = mix('#0b0b0c', primary, 0.045)
     ink = '#f2f2f0'
-    accent = towardContrast(primary, paper, BRAND_CONTRAST, WHITE)
+    // the deck's dark ground (theme.ts darkGround): the brand lightened with its hue kept
+    accent = usableBrand(primary) ? lightTo(primary, paper, BRAND_CONTRAST, hsl(primary)[2]) : WHITE
     cover = paper
-    brand2 = towardContrast(secondary, paper, 3, WHITE)
+    brand2 = contrast(secondary, paper) >= MARK_CONTRAST ? secondary : lightTo(secondary, paper, MARK_CONTRAST, hsl(secondary)[2])
   } else {
     paper = look === 'brand' ? WHITE : mix(PAPER, primary, 0.02)
     ink = NEAR_BLACK
-    accent = towardContrast(primary, paper, BRAND_CONTRAST, '#000000')
+    // the deck's light ground (theme.ts lightGround): darkened when it reads at 3:1 already, else near-black type
+    accent = contrast(primary, paper) >= MARK_CONTRAST ? towardContrast(primary, paper, BRAND_CONTRAST, '#000000') : '#141414'
     cover = look === 'brand' || contrast(onColor(primary), primary) >= BRAND_CONTRAST ? primary : '#141414'
-    brand2 = secondary
+    // a mark (chart bars, highlights) must still be seen on the page: 3:1 (WCAG non-text contrast)
+    brand2 = towardContrast(secondary, paper, MARK_CONTRAST, '#000000')
   }
   const muted = soft(ink, paper, look === 'ink' ? 0.36 : 0.3, BRAND_CONTRAST)
   const line = mix(ink, paper, look === 'ink' ? 0.84 : 0.86)

@@ -13,9 +13,9 @@ const KIT: BrandKitFields = { name: 'Acme', logo: 'team-icon', primary: '#1f6feb
 const data = (over: Partial<BrandKitFields> = {}, saved = false): AdminBrandResponse => {
   const k = { ...KIT, ...over }
   return {
-    kit: { ...k, version: saved ? 3 : 0, updatedAt: saved ? '2026-12-09T09:00:00.000Z' : null, logoUrl: '/api/brand/logo?source=team-icon&v=0123456789abcdef' },
+    kit: { ...k, version: saved ? 3 : 0, updatedAt: saved ? '2026-12-09T09:00:00.000Z' : null, logoUrl: '/api/brand/logo?v=0123456789abcdef' },
     saved, prefill: saved ? null : { profileColors: true, teamIcon: true, teamName: true },
-    logos: { teamIcon: '0123456789abcdef', upload: null }, profileColors: ['#1f6feb', '#f2b705'],
+    logos: { teamIcon: '0123456789abcdef', upload: null, pending: null }, profileColors: ['#1f6feb', '#f2b705'],
     warnings: brandWarnings(k), tokens: brandTokens(k),
   }
 }

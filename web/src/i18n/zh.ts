@@ -2907,7 +2907,7 @@ export const zh: Record<MessageKey, string> = {
   "brand.preview.docBody": "本周新客户咨询增加，下周将发送三份报价。",
   "brand.notSaved": "尚未保存",
   "brand.warn.primary_contrast": "此颜色用于文字太浅（{ratio}:1）。文字改用{used}。",
-  "brand.warn.secondary_contrast": "辅助色在深色页面上不易看清（{ratio}:1）。改用{used}。",
+  "brand.warn.secondary_contrast": "辅助色在页面上不易看清（{ratio}:1）。改用{used}。",
   "brand.warn.secondary_close": "两种颜色几乎相同，难以区分。",
   "brand.warn.font_not_embedded": "Malgun Gothic不会嵌入：在没有该字体的电脑上，文件显示会不同。",
   "brand.warn.brand_look_unfit": "在此颜色上文字难以阅读，因此页面使用{theme}主题。",

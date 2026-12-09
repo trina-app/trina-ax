@@ -73,7 +73,9 @@ test('brand kit: prefill, live checks and preview, logo, save, members read it, 
   // a logo upload becomes the kit's logo, shown in the row and the preview
   await page.getByTestId('brand-logo-input').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: Buffer.from(makePng(120, 60)) })
   await expect(page.getByTestId('brand-logo-source')).toHaveValue('upload')
-  await expect(page.getByTestId('brand-logo-thumb').locator('img')).toHaveAttribute('src', /\/api\/brand\/logo\?source=upload&v=[0-9a-f]{16}/)
+  // shown from the pending upload: members see nothing until Save
+  await expect(page.getByTestId('brand-logo-thumb').locator('img')).toHaveAttribute('src', /\/api\/brand\/logo\?source=pending&v=[0-9a-f]{16}/)
+  expect((await (await page.request.get('/api/admin/brand')).json()).logos).toMatchObject({ upload: null, pending: expect.stringMatching(/^[0-9a-f]{16}$/) })
   await expect(page.getByTestId('brand-preview-logo').first()).toBeVisible()
 
   await page.getByTestId('brand-save').click()
@@ -98,6 +100,17 @@ test('brand kit: prefill, live checks and preview, logo, save, members read it, 
   const member = await (await page.request.get('/api/brand')).json()
   expect(member.kit).toMatchObject({ primary: '#0b3d91', theme: 'paper', confidential: true, logo: 'upload', version: 1 })
   expect(member.tokens.css['--brand']).toBe('#0b3d91')
+  expect(member.kit.logoUrl).toMatch(/^\/api\/brand\/logo\?v=[0-9a-f]{16}$/)
+  const savedLogo = member.kit.logoUrl as string
+
+  // another upload, then Cancel: the pending one is discarded and the saved logo stays
+  await page.getByTestId('brand-logo-input').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: Buffer.from(makePng(200, 50)) })
+  await expect(page.getByTestId('brand-logo-thumb').locator('img')).toHaveAttribute('src', /source=pending/)
+  await expect(page.getByTestId('brand-save')).toBeEnabled()
+  await page.getByTestId('brand-cancel').click()
+  await expect(page.getByTestId('brand-logo-thumb').locator('img')).toHaveAttribute('src', /source=upload/)
+  expect((await (await page.request.get('/api/admin/brand')).json()).logos.pending).toBeNull()
+  expect((await (await page.request.get('/api/brand')).json()).kit.logoUrl).toBe(savedLogo)
 
   // another admin saved meanwhile: this form's save is refused in words, nothing is overwritten
   const fresh = await (await page.request.get('/api/admin/brand')).json()

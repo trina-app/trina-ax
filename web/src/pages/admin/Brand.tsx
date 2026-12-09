@@ -58,7 +58,8 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
   const set = <K extends keyof BrandKitFields>(k: K, v: BrandKitFields[K]) => setDraft((d) => ({ ...d, [k]: v }))
   const tokens = useMemo(() => brandTokens(draft), [draft])
   const warnings = useMemo(() => brandWarnings(draft), [draft])
-  const dirty = !same(draft, saved) || !data.saved
+  // an upload waits on the server until Save (it reaches members only then): it makes the form unsaved too
+  const dirty = !same(draft, saved) || !data.saved || (draft.logo === 'upload' && !!logos.pending)
   const warn = (code: BrandWarning['code']) => warnings.find((w) => w.code === code)
 
   const save = async () => {
@@ -80,12 +81,13 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
     setError(null)
     if (file.type !== 'image/svg+xml') {
       const ok = await checkIconFile(file)
-      if (!ok.ok) return setError(t(`teamIcon.problem.${ok.problem}`))
+      // a wide wordmark may be lower than the team logo's 32 px: the server decides that one
+      if (!ok.ok && ok.problem !== 'too_small') return setError(t(`teamIcon.problem.${ok.problem}`))
     } else if (file.size > BRAND_LOGO_MAX_BYTES) return setError(t('teamIcon.problem.too_big'))
     setBusy('upload')
     try {
       const info = await api.call(API.putAdminBrandLogo, { query: { type: file.type }, body: file })
-      setLogos((l) => ({ ...l, upload: info.version }))
+      setLogos((l) => ({ ...l, pending: info.version }))
       set('logo', 'upload')
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
@@ -93,12 +95,13 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
       setBusy(null)
     }
   }
+  // the form's choice: a pending upload is discarded at once, the saved one goes when the kit is saved without it
   const removeUpload = async () => {
     setError(null)
     setBusy('remove')
     try {
-      await api.call(API.deleteAdminBrandLogo)
-      setLogos((l) => ({ ...l, upload: null }))
+      if (logos.pending) await api.call(API.deleteAdminBrandLogo)
+      setLogos((l) => ({ ...l, pending: null }))
       if (draft.logo === 'upload') set('logo', null)
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
@@ -111,7 +114,15 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
   const device = useDevicePick({ onFiles: (f) => { if (f[0]) void upload(f[0]) }, accept: BRAND_LOGO_TYPES.join(','), camera: false, testIds: 'brand-logo', off: busy !== null })
   const [sheet, setSheet] = useState(0)
   const logoUrl = draft.logo === 'team-icon' && logos.teamIcon ? `/api/brand/logo?source=team-icon&v=${logos.teamIcon}`
+    : draft.logo === 'upload' && logos.pending ? `/api/brand/logo?source=pending&v=${logos.pending}`
     : draft.logo === 'upload' && logos.upload ? `/api/brand/logo?source=upload&v=${logos.upload}` : null
+  // Cancel: the form as saved, and an upload not saved yet is discarded on the server
+  const cancel = async () => {
+    setError(null)
+    if (logos.pending) { try { await api.call(API.deleteAdminBrandLogo) } catch { /* the reload below shows what is there */ } }
+    setDraft(saved)
+    void reload()
+  }
 
   const ratio = Math.round(contrast(draft.primary, tokens.colors.paper) * 10) / 10
   const primaryWarn = warn('primary_contrast')
@@ -137,7 +148,7 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
                     </span>
                     <select aria-label={t('brand.logo.choice')} className={clsx(inputCls, 'min-w-0 flex-1')} value={draft.logo ?? ''} onChange={(e) => set('logo', (e.target.value || null) as BrandKitFields['logo'])} data-testid="brand-logo-source">
                       <option value="team-icon" disabled={!logos.teamIcon}>{t('brand.logo.teamIcon')}</option>
-                      <option value="upload" disabled={!logos.upload}>{t('brand.logo.uploaded')}</option>
+                      <option value="upload" disabled={!logos.upload && !logos.pending}>{t('brand.logo.uploaded')}</option>
                       <option value="">{t('brand.logo.none')}</option>
                     </select>
                   </div>
@@ -145,7 +156,7 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
                     <Button size="sm" onClick={() => (phone ? setSheet((n) => n + 1) : input.current?.click())} busy={busy === 'upload'} disabled={busy !== null} data-testid="brand-logo-upload">
                       <Upload size={14} aria-hidden /> {t('brand.logo.upload')}
                     </Button>
-                    {logos.upload && (
+                    {(logos.upload || logos.pending) && draft.logo === 'upload' && (
                       <Button size="sm" variant="ghost" onClick={() => void removeUpload()} busy={busy === 'remove'} disabled={busy !== null} data-testid="brand-logo-remove">
                         {t('brand.logo.remove')}
                       </Button>
@@ -260,7 +271,7 @@ export function BrandForm({ data, onSaved, reload }: { data: AdminBrandResponse;
       <div className="sticky bottom-0 z-10 -mx-4 mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6" data-testid="brand-actions">
         {error && <p role="alert" className="mr-auto text-meta text-danger" data-testid="brand-error">{error}</p>}
         {!data.saved && !error && <span className="mr-auto"><Badge tone="warn">{t('brand.notSaved')}</Badge></span>}
-        <Button onClick={() => { setDraft(saved); setLogos(data.logos); setError(null); void reload() }} disabled={busy !== null || (data.saved && same(draft, saved))} data-testid="brand-cancel">{t('common.cancel')}</Button>
+        <Button onClick={() => void cancel()} disabled={busy !== null || (data.saved && !dirty)} data-testid="brand-cancel">{t('common.cancel')}</Button>
         <Button variant="primary" onClick={() => void save()} busy={busy === 'save'} disabled={busy !== null || !dirty} data-testid="brand-save">{t('common.save')}</Button>
       </div>
     </div>

@@ -2941,7 +2941,7 @@ export const ko = {
   "brand.preview.docBody": "이번 주에는 신규 고객 문의가 늘었고, 다음 주에 견적 세 건을 보낼 예정이에요.",
   "brand.notSaved": "아직 저장하지 않았어요",
   "brand.warn.primary_contrast": "이 색은 글자로 쓰기엔 밝아요({ratio}:1). 글자는 {used}로 바꿔 써요.",
-  "brand.warn.secondary_contrast": "보조 색이 어두운 쪽에서 잘 안 보여요({ratio}:1). {used}로 바꿔 써요.",
+  "brand.warn.secondary_contrast": "보조 색이 쪽 위에서 잘 안 보여요({ratio}:1). {used}로 바꿔 써요.",
   "brand.warn.secondary_close": "두 색이 거의 같아서 구분이 안 돼요.",
   "brand.warn.font_not_embedded": "맑은 고딕은 파일에 넣지 않아요. 이 글꼴이 없는 컴퓨터에서는 다르게 보여요.",
   "brand.warn.brand_look_unfit": "이 색 위에서는 글자가 잘 안 읽혀서 {theme} 테마를 써요.",

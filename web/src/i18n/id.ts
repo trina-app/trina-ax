@@ -2940,7 +2940,7 @@ export const id: Record<MessageKey, string> = {
   "brand.preview.docBody": "Pertanyaan pelanggan baru naik minggu ini, dan tiga penawaran dikirim minggu depan.",
   "brand.notSaved": "Belum disimpan",
   "brand.warn.primary_contrast": "Warna ini terlalu terang untuk teks ({ratio}:1). Teks memakai {used}.",
-  "brand.warn.secondary_contrast": "Warna kedua sulit terlihat di halaman gelap ({ratio}:1). Memakai {used}.",
+  "brand.warn.secondary_contrast": "Warna kedua sulit terlihat di halaman ({ratio}:1). Memakai {used}.",
   "brand.warn.secondary_close": "Kedua warna hampir sama sehingga sulit dibedakan.",
   "brand.warn.font_not_embedded": "Malgun Gothic tidak disematkan: berkas terlihat berbeda di komputer tanpa fon ini.",
   "brand.warn.brand_look_unfit": "Teks sulit dibaca di warna ini, jadi halaman memakai tema {theme}.",

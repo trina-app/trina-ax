@@ -11,13 +11,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import {
-  BRAND_FONTS, BRAND_LOGO_MAX_BYTES, BRAND_NEUTRAL, BRAND_THEMES, brandTokens, brandWarnings, checkTeamIcon, HEX_RE, imageInfo,
+  BRAND_FONTS, BRAND_LOGO_MAX_BYTES, BRAND_NEUTRAL, BRAND_THEMES, brandTokens, brandWarnings, checkTeamIcon, HEX_RE, imageInfo, TEAM_ICON_MAX_PX, TEAM_ICON_MIN_PX,
   type BrandKitFields, type TeamIconFile, type TeamIconProblem,
 } from '@mycel/shared'
 import type { AdminBrandResponse, BrandKit, BrandKitInput, BrandLogoInfo, BrandResponse, Locale } from '@mycel/shared/api'
 import { fail, HttpError } from '../http/errors'
 import { writeAtomic } from '../system/streams'
 import { TEXT as ICON_TEXT, readTeamIcon } from './team-icon'
+import { cleanImage } from '../uploads/metadata'
+import { BRAND_TEXT, say } from './brand-text'
+import { SVG_RASTER_LIMITS } from '../onboarding/svg-raster'
 
 /** The one kit of phase 1 (a per-project kit is phase 2: the design's Q6). */
 export const TEAM_KIT_ID = 'team'
@@ -25,35 +28,42 @@ export const TEAM_KIT_ID = 'team'
 /** Realtime notice: the brand kit changed (open Admin › Brand pages and previews read it again). Carries nothing. */
 export const BRAND_CHANGED = { type: 'notice', data: { level: 'info', code: 'brand_changed', message: '' } } as const
 
-type T = Record<Locale, string>
-const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): T => ({ ko, en, id, ja, es, zh })
-/** Words of the refusals that are not the team logo's. */
-export const BRAND_TEXT = {
-  stale: t('다른 관리자가 브랜드를 먼저 저장했어요. 새로 불러온 뒤 다시 저장해 주세요.', 'Another admin saved the brand first. Reload it and save again.', 'Admin lain sudah menyimpan merek lebih dulu. Muat ulang lalu simpan lagi.', '別の管理者が先にブランドを保存しました。読み込み直してからもう一度保存してください。', 'Otro administrador guardó la marca antes. Vuelva a cargarla y guarde otra vez.', '另一位管理员先保存了品牌。请重新加载后再保存。'),
-  noUpload: t('올린 로고가 없어요. 로고를 먼저 올려 주세요.', 'No logo has been uploaded. Upload a logo first.', 'Belum ada logo yang diunggah. Unggah logo dulu.', 'アップロードされたロゴがありません。先にロゴをアップロードしてください。', 'No se ha subido ningún logo. Suba primero un logo.', '还没有上传标志。请先上传标志。'),
-  svgUnavailable: t('이 서버에서는 SVG 로고를 그릴 수 없어요. PNG로 올려 주세요.', 'This server cannot draw an SVG logo. Upload it as a PNG.', 'Server ini tidak bisa menggambar logo SVG. Unggah sebagai PNG.', 'このサーバーではSVGロゴを描画できません。PNGでアップロードしてください。', 'Este servidor no puede dibujar un logo SVG. Súbalo como PNG.', '此服务器无法绘制SVG标志。请以PNG格式上传。'),
-  svgBad: t('SVG 로고를 그리지 못했어요. 다른 파일이나 PNG로 올려 주세요.', "The SVG logo couldn't be drawn. Upload another file or a PNG.", 'Logo SVG tidak bisa digambar. Unggah berkas lain atau PNG.', 'SVGロゴを描画できませんでした。別のファイルかPNGをアップロードしてください。', 'No se pudo dibujar el logo SVG. Suba otro archivo o un PNG.', '无法绘制SVG标志。请上传其他文件或PNG。'),
-  type: t('PNG, JPEG, WebP, SVG 이미지만 올릴 수 있어요.', 'Only PNG, JPEG, WebP or SVG images can be used.', 'Hanya gambar PNG, JPEG, WebP, atau SVG yang bisa dipakai.', 'PNG、JPEG、WebP、SVG画像のみ使用できます。', 'Solo se pueden usar imágenes PNG, JPEG, WebP o SVG.', '只能使用PNG、JPEG、WebP或SVG图片。'),
-} as const
-
-const say = (w: T, locale: Locale) => w[locale] ?? w.en
 
 // ---------------- the uploaded logo ----------------
+// Two files outside the team folder: <data>/brand-logo is the logo members' outputs draw, <data>/brand-logo.pending is
+// an upload an admin made in Admin › Brand and has not saved yet (review of #1307: an upload never goes live before
+// Save). Only owners and admins see the pending one (its preview); a save with logo "upload" moves it into place, a
+// save without "upload" removes both, Cancel discards the pending one. One pending file per team: two admins uploading
+// at once see the later upload (the form's save is then checked against the kit's version as usual).
 export const brandLogoFile = (dataDir: string) => path.join(dataDir, 'brand-logo')
+export const pendingLogoFile = (dataDir: string) => path.join(dataDir, 'brand-logo.pending')
 const versionOf = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex').slice(0, 16)
 
-/** The uploaded logo, or null (none, or a file that is no longer one we accept). */
-export function readBrandLogo(dataDir: string): TeamIconFile | null {
-  const file = brandLogoFile(dataDir)
+function readLogoAt(file: string): TeamIconFile | null {
   let st: fs.Stats
   try { st = fs.statSync(file) } catch { return null }
   if (!st.isFile() || st.size > BRAND_LOGO_MAX_BYTES) return null
   try {
     const bytes = new Uint8Array(fs.readFileSync(file))
     const info = imageInfo(bytes)
-    if (info && checkTeamIcon(bytes, info.type).ok) return { bytes, ...info, version: versionOf(bytes) }
+    if (info && checkLogo(bytes, info.type).ok) return { bytes, ...info, version: versionOf(bytes) }
   } catch { /* unreadable: none */ }
   return null
+}
+/** The saved logo members' outputs use, or null. */
+export const readBrandLogo = (dataDir: string) => readLogoAt(brandLogoFile(dataDir))
+/** The upload waiting for Save, or null. */
+export const readPendingLogo = (dataDir: string) => readLogoAt(pendingLogoFile(dataDir))
+
+/** The team logo's checks (shared/src/team-icon.ts), except that a logo's short side may be as small as 16 px: a
+ * wordmark is often wide and low (review of #1307). */
+export const LOGO_MIN_SHORT_PX = 16
+function checkLogo(b: Uint8Array, declared: string): ReturnType<typeof checkTeamIcon> {
+  const r = checkTeamIcon(b, declared)
+  if (r.ok || r.problem !== 'too_small') return r
+  const info = imageInfo(b)
+  if (info && Math.min(info.width, info.height) >= LOGO_MIN_SHORT_PX && Math.max(info.width, info.height) >= TEAM_ICON_MIN_PX) return { ok: true, ...info }
+  return r
 }
 
 const refuseIcon = (problem: TeamIconProblem, locale: Locale): never =>
@@ -62,11 +72,19 @@ const refuseIcon = (problem: TeamIconProblem, locale: Locale): never =>
     ...(problem === 'too_big' ? {} : { fields: { [problem === 'type' ? 'query.type' : 'body']: problem } }),
   })
 
-/** Draws an SVG to a PNG, or null (onboarding/svg-raster.ts rasteriseSvg; tests pass their own). 'unavailable': this
- * server has no browser for it. */
-export type SvgDrawer = (svg: Uint8Array) => Promise<Buffer | null | 'unavailable'>
+/** Draws an SVG to a PNG (onboarding/svg-raster.ts rasteriseSvg; tests pass their own). 'unavailable': this server has
+ * no browser for it; 'busy': every print slot is taken now; null: it could not be drawn. */
+export type SvgDrawer = (svg: Uint8Array) => Promise<Buffer | null | 'unavailable' | 'busy'>
 
-/** Read the upload (at most 1 MiB), check it (an SVG drawn to a PNG first) and store it in place of the old one. */
+/** The long side to draw an SVG at, so its short side reaches the team logo's 32 px even for a wide wordmark (at most
+ * the logo's 4096 px; past 128:1 it stays too small and is refused as such). */
+export function svgDrawSide(aspect: number): number {
+  const wide = Math.max(aspect, 1 / aspect)
+  return Math.min(TEAM_ICON_MAX_PX, Math.max(SVG_RASTER_LIMITS.side, Math.ceil(TEAM_ICON_MIN_PX * wide)))
+}
+
+/** Read the upload (at most 1 MiB; an SVG at most 512 KiB, drawn to a PNG first), check it, cut its metadata (camera
+ * EXIF and the place a photo was taken, XMP, comments: uploads/metadata.ts) and keep it as the pending logo. */
 export async function saveBrandLogo(dataDir: string, body: AsyncIterable<Uint8Array>, declared: string, locale: Locale, drawSvg: SvgDrawer): Promise<TeamIconFile> {
   const parts: Uint8Array[] = []
   try {
@@ -79,20 +97,41 @@ export async function saveBrandLogo(dataDir: string, body: AsyncIterable<Uint8Ar
   if (bytes.byteLength > BRAND_LOGO_MAX_BYTES) refuseIcon('too_big', locale)
   let type = declared.split(';')[0]!.trim().toLowerCase()
   if (type === 'image/svg+xml') {
+    if (bytes.byteLength > SVG_RASTER_LIMITS.maxSvgBytes) return fail('payload_too_large', say(BRAND_TEXT.svgTooBig, locale), { params: { reason: 'svg_too_big' } })
     const png = await drawSvg(bytes)
     if (png === 'unavailable') return fail('unavailable', say(BRAND_TEXT.svgUnavailable, locale), { params: { reason: 'svg_unavailable' } })
+    if (png === 'busy') return fail('busy', say(BRAND_TEXT.svgBusy, locale), { params: { reason: 'svg_busy' } })
     if (!png) return fail('validation', say(BRAND_TEXT.svgBad, locale), { params: { reason: 'svg' }, fields: { body: 'svg' } })
     bytes = new Uint8Array(png)
     type = 'image/png'
   }
-  const r = checkTeamIcon(bytes, type)
+  const r = checkLogo(bytes, type)
   if (!r.ok) return refuseIcon(r.problem, locale)
-  await writeAtomic([bytes], brandLogoFile(dataDir), 0o600)
+  const clean = cleanImage(bytes, LOGO_CLEAN)
+  if (!clean || clean === 'animated') return refuseIcon('mismatch', locale)
+  bytes = new Uint8Array(clean)
+  await writeAtomic([bytes], pendingLogoFile(dataDir), 0o600)
   return { bytes, type: r.type, width: r.width, height: r.height, version: versionOf(bytes) }
 }
+/** A logo keeps its colour profile and may be animated (a document draws its first frame); no EXIF of any kind. */
+const LOGO_CLEAN = { colour: true, animation: true, orientation: false }
 
-export function removeBrandLogo(dataDir: string): boolean {
-  try { fs.rmSync(brandLogoFile(dataDir)); return true } catch { return false }
+/** Cancel in Admin › Brand: the pending upload goes. */
+export function discardPendingLogo(dataDir: string): boolean {
+  try { fs.rmSync(pendingLogoFile(dataDir)); return true } catch { return false }
+}
+
+/** After a save: "upload" with a pending file moves it into place (one rename: members see the old or the new one);
+ * anything else removes the uploaded logo and the pending one. What changed, for the audit. */
+export function applyLogoChoice(dataDir: string, logo: BrandKitFields['logo']): { set?: string; removed?: true } {
+  if (logo === 'upload') {
+    const pending = readPendingLogo(dataDir)
+    if (!pending) return {}
+    fs.renameSync(pendingLogoFile(dataDir), brandLogoFile(dataDir))
+    return { set: pending.version }
+  }
+  discardPendingLogo(dataDir)
+  try { fs.rmSync(brandLogoFile(dataDir)); return { removed: true } } catch { return {} }
 }
 
 export const brandLogoInfo = (i: TeamIconFile): BrandLogoInfo => ({ version: i.version, width: i.width, height: i.height, size: i.bytes.byteLength })
@@ -162,8 +201,9 @@ export function brandState(db: Database, s: () => PrefillSources): BrandState {
 
 /** The address the kit's logo is served at, or null (no logo, or the one it names is gone). */
 export function logoUrlOf(fields: BrandKitFields, dataDir: string): string | null {
-  if (fields.logo === 'team-icon') { const i = readTeamIcon(dataDir); return i ? `/api/brand/logo?source=team-icon&v=${i.version}` : null }
-  if (fields.logo === 'upload') { const i = readBrandLogo(dataDir); return i ? `/api/brand/logo?source=upload&v=${i.version}` : null }
+  // the kit's own logo: no `source` (only owners and admins may name one, routes/brand.ts)
+  const i = fields.logo === 'team-icon' ? readTeamIcon(dataDir) : fields.logo === 'upload' ? readBrandLogo(dataDir) : null
+  return i ? `/api/brand/logo?v=${i.version}` : null
   return null
 }
 
@@ -179,7 +219,7 @@ export function adminBrandResponse(st: BrandState, dataDir: string, s: PrefillSo
   return {
     ...brandResponse(st, dataDir),
     prefill: st.saved ? null : { profileColors: s.profileColors.length > 0, teamIcon: s.teamIcon, teamName: !s.companyName && !!s.teamName },
-    logos: { teamIcon: readTeamIcon(dataDir)?.version ?? null, upload: readBrandLogo(dataDir)?.version ?? null },
+    logos: { teamIcon: readTeamIcon(dataDir)?.version ?? null, upload: readBrandLogo(dataDir)?.version ?? null, pending: readPendingLogo(dataDir)?.version ?? null },
     profileColors: s.profileColors.filter((c) => HEX_RE.test(c)),
     warnings: brandWarnings(st.fields),
   }

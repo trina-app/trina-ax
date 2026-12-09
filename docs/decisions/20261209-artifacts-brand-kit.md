@@ -28,21 +28,36 @@
     `--muted`, `--line`, `--panel`, `--accent`, `--cover`, `--on-cover`, `--on-brand`, `--font`) and the values a PPTX or
     DOCX writer needs (`office`: colours as `RRGGBB`, Latin and East Asian font names, embed or not, footer, page
     numbers, confidential, dark). The design's diagram says "one function, server": the server owns the kit and the
-    writers call the function, which is shared code so the web can call it too. The colour maths repeats
-    `server/src/promo-video/colors.ts` (shared code cannot import the server's); the next PR that moves the deck onto the
-    template engine may make the deck use these.
+    writers call the function, which is shared code so the web can call it too.
+  - **One colour maths** (review of #1307): the intro deck's and the promo video's colour functions
+    (`server/src/promo-video/colors.ts`, `palette.ts`: contrast, mix, onColor, towardContrast, lightenToContrast, hsl,
+    fromHsl, lightTo, usableBrand, …) moved unchanged into `shared/src/colour.ts`; the two server modules re-export them,
+    and the brand tokens are built on them, so the deck, the video and the brand kit cannot drift. Moved byte for byte,
+    so the deck's output is the same (#1305's golden test passes with the move). The tokens follow the deck's grounds:
+    on ink the accent is the brand lightened with its hue kept (`lightTo`), on a light page it is darkened when it reads
+    at 3:1 already and near-black type otherwise; "brand" needs `usableBrand` and white or near-black text at 4.5:1.
   - **Contrast:** every text colour reaches 4.5:1 on its ground. A colour that does not is moved toward contrast (toward
     black on a light page, toward white on ink), never used as it is; the brand colour itself stays as a mark (bars,
     the cover). Warnings tell the admin before saving and never block a save: the primary too light as text (with the
-    colour text uses instead), a second colour too faint on ink pages, a second colour too close to the first (RGB
+    colour text uses instead), a second colour under 3:1 on the page on any look (it is moved to 3:1, WCAG non-text
+    contrast, and the warning names the colour used), a second colour too close to the first (RGB
     distance under 48: two yellows, not a dark blue and a dark green of the same lightness), a font exports do not embed,
     and "brand" chosen for a colour that cannot carry text (the paper look is used).
-  - **Logo:** PNG, JPEG or WebP up to 1 MiB, 32–4096 px a side (the team logo's checks, `shared/src/team-icon.ts`), stored
-    as one file `<data>/brand-logo` outside the team folder. An SVG is code: the server draws it to a PNG with the
-    converters' browser, scripts off (`onboarding/svg-raster.ts`, the design's "or is rasterised"), and keeps only the
-    PNG; a server without that browser answers 503 and asks for a PNG. Never stored or served as SVG. The logo is served
-    to signed-in members at `/api/brand/logo` with `default-src 'none'; sandbox`, `nosniff`, and a refusal of requests
-    another site starts (Fetch Metadata), like `/api/files/thumb`.
+  - **Logo:** PNG, JPEG or WebP up to 1 MiB and 4096 px a side, at least 32 px on the long side and 16 px on the short
+    (the team logo's checks, `shared/src/team-icon.ts`, with a low wordmark allowed), its metadata cut (EXIF with the
+    place a photo was taken, XMP, comments: `uploads/metadata.ts cleanImage`). An SVG is code: the server draws it to a
+    PNG with the converters' browser, scripts off (`onboarding/svg-raster.ts`, the design's "or is rasterised"), and
+    keeps only the PNG, never SVG. A wide wordmark SVG is drawn large enough for a 32 px short side (up to 4096 px long).
+    Refusals say what happened: an SVG over 512 KiB (413, before drawing), every print slot busy (409, try again), a
+    server without that browser (503, upload a PNG), an SVG that cannot be drawn (400).
+  - **An upload waits for Save** (review of #1307): it is kept as `<data>/brand-logo.pending`, which only Admin › Brand's
+    preview reads. Saving the kit with logo `upload` moves it into place as `<data>/brand-logo` (one rename: members
+    see the old or the new logo); saving without `upload` removes the uploaded logo; Cancel discards the pending one
+    (`DELETE /api/admin/brand/logo`). The audit records `brand.logo` on that save. One pending file per team.
+  - **Serving the logo:** signed-in members get the kit's own logo at `/api/brand/logo` with `default-src 'none';
+    sandbox`, `nosniff`, and a refusal of requests another site starts (Fetch Metadata), like `/api/files/thumb`. Only
+    owners and admins may name a `source` (team-icon, upload, pending: the preview's choices); a member who names one
+    is refused (403), so an upload the kit does not use is never theirs to read.
   - **Who:** owners and admins read the admin view (warnings, upload state, profile colours) and write; every signed-in
     member reads the kit and its tokens and the logo (they will draw with it). Guests are not on the list yet (deny by
     default, `server/src/auth/guest-endpoints.ts`).
@@ -54,6 +69,7 @@
 - **Left out:** using the kit in any artifact (PR 2 onward), per-project kits (phase 2), shipping Noto Serif KR for
   exports (the export PR; the preview uses the system's serif until then), guests reading the kit.
 - **Tests:** `tests/unit/a-brand-kit.test.ts` (tokens and contrast for many colours and themes, warnings, prefill,
-  validation, permissions, stale version, audit, logo upload incl. SVG and its headers), `tests/security/lib/brand-cases.ts`
+  validation, permissions, stale version, audit, the logo: pending until Save, Cancel, removal on Save, sources for
+  admins only, SVG refusals and wordmarks, EXIF; one colour maths for the deck and the kit), `tests/security/lib/brand-cases.ts`
   (the permission matrix), `web/test/unit/admin-brand.test.tsx`, `web/test/e2e/admin-brand.spec.ts`.
 - **Version impact:** minor (a new admin page and new endpoints; nothing changes for existing data).

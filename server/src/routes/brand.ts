@@ -10,11 +10,11 @@ import { getTeamSettings } from '../admin/settings'
 import { readTeamIcon } from '../admin/team-icon'
 import { readCompanyProfile } from '../onboarding/profile'
 import { htmlPdfUnavailable } from '../files/html-pdf'
-import { rasteriseSvg } from '../onboarding/svg-raster'
+import { rasteriseSvg, svgAspect } from '../onboarding/svg-raster'
 import { ICON_CSP } from './web-static'
 import {
-  adminBrandResponse, BRAND_CHANGED, brandLogoInfo, brandResponse, brandState, noUploadedLogo, readBrandLogo, removeBrandLogo,
-  saveBrandKit, saveBrandLogo, staleBrand, type PrefillSources, type SvgDrawer,
+  adminBrandResponse, applyLogoChoice, BRAND_CHANGED, brandLogoInfo, brandResponse, brandState, discardPendingLogo, noUploadedLogo,
+  readBrandLogo, readPendingLogo, saveBrandKit, saveBrandLogo, staleBrand, svgDrawSide, type PrefillSources, type SvgDrawer,
 } from '../admin/brand'
 
 /** What the prefill reads, as the caller may read it (the company profile follows the skills/ folder's rules). */
@@ -29,8 +29,16 @@ function sourcesFor(ctx: AppContext, userId: string): PrefillSources {
   }
 }
 
-/** The converters' browser draws an SVG logo (onboarding/svg-raster.ts); 'unavailable' without one. */
-const drawSvg: SvgDrawer = async (svg) => (htmlPdfUnavailable() ? 'unavailable' : rasteriseSvg(svg))
+/** The converters' browser draws an SVG logo (onboarding/svg-raster.ts): 'unavailable' without one, 'busy' when every
+ * print slot is taken. A wide wordmark is drawn larger, so its short side still reaches the logo's minimum. */
+const drawSvg: SvgDrawer = async (svg) => {
+  if (htmlPdfUnavailable()) return 'unavailable'
+  const aspect = svgAspect(Buffer.from(svg).toString('utf8')) ?? 1
+  let busy = false
+  const png = await rasteriseSvg(svg, { limits: { side: svgDrawSide(aspect) }, onBusy: () => { busy = true } })
+  return png ?? (busy ? 'busy' : null)
+}
+const isManager = (role: string) => role === 'owner' || role === 'admin'
 
 export function registerBrandRoutes(kit: RouteKit, ctx: AppContext, o: { drawSvg?: SvgDrawer } = {}): void {
   const dataDir = ctx.config.dataDir
@@ -43,32 +51,29 @@ export function registerBrandRoutes(kit: RouteKit, ctx: AppContext, o: { drawSvg
 
   kit.handle(API.putAdminBrand, ({ c, body, auth }) => {
     const { version, ...input } = body
-    // "upload" names a logo that must be there; the team logo may be set later (the kit then draws none until it is)
-    if (input.logo === 'upload' && !readBrandLogo(dataDir)) noUploadedLogo(c.get('locale'))
+    // "upload" names a logo that must be there: the one saved before, or one uploaded since and waiting for this save
+    if (input.logo === 'upload' && !readPendingLogo(dataDir) && !readBrandLogo(dataDir)) noUploadedLogo(c.get('locale'))
     const r = saveBrandKit(ctx.db, input, version, auth.user.id)
     if (r === 'stale') return staleBrand(c.get('locale'))
-    if (Object.keys(r.changed).length || version === 0) {
+    // only now does an upload reach members (review of #1307); a kit without "upload" drops the uploaded logo
+    const before = readBrandLogo(dataDir)?.version ?? null
+    const logo = applyLogoChoice(dataDir, input.logo)
+    if (logo.set || logo.removed) audit(ctx.db, { actor: auth.user.id, action: 'brand.logo', target: null, detail: logo.set ? { version: logo.set, before } : { removed: true, before } })
+    if (Object.keys(r.changed).length || version === 0 || logo.set || logo.removed) {
       audit(ctx.db, { actor: auth.user.id, action: 'brand.update', target: null, detail: { version: r.version, ...r.changed } })
       ctx.services.realtime.publishEach(() => BRAND_CHANGED)
     }
     return admin(auth.user.id)
   })
 
-  kit.handle(API.putAdminBrandLogo, async ({ c, query, body, auth }) => {
-    const before = readBrandLogo(dataDir)?.version ?? null
+  // an upload waits for Save: nothing changes for members, so no audit and no notice until then
+  kit.handle(API.putAdminBrandLogo, async ({ c, query, body }) => {
     const logo = await saveBrandLogo(dataDir, body, query.type, c.get('locale'), o.drawSvg ?? drawSvg)
-    const info = brandLogoInfo(logo)
-    audit(ctx.db, { actor: auth.user.id, action: 'brand.logo', target: null, detail: { ...info, before, svg: query.type.startsWith('image/svg') } })
-    ctx.services.realtime.publishEach(() => BRAND_CHANGED)
-    return info
+    return brandLogoInfo(logo)
   })
 
-  kit.handle(API.deleteAdminBrandLogo, ({ auth }) => {
-    const before = readBrandLogo(dataDir)?.version ?? null
-    if (!removeBrandLogo(dataDir)) return
-    audit(ctx.db, { actor: auth.user.id, action: 'brand.logo', target: null, detail: { removed: true, before } })
-    ctx.services.realtime.publishEach(() => BRAND_CHANGED)
-  })
+  // Cancel: the pending upload goes; the saved logo stays
+  kit.handle(API.deleteAdminBrandLogo, () => { discardPendingLogo(dataDir) })
 
   kit.handle(API.brand, ({ auth }) => brandResponse(brandState(ctx.db, () => sourcesFor(ctx, auth.user.id)), dataDir))
 
@@ -76,8 +81,10 @@ export function registerBrandRoutes(kit: RouteKit, ctx: AppContext, o: { drawSvg
     // the logo is for this app's own pages: a request another site starts is refused (like /api/files/thumb)
     const site = c.req.header('sec-fetch-site')
     if (site !== undefined && site !== 'same-origin') fail('forbidden', undefined, { params: { reason: 'cross_site' } })
+    // naming a source (another logo than the kit's, or an upload not saved yet) is Admin › Brand's preview only
+    if (query.source && !isManager(auth.user.role)) fail('forbidden', undefined, { params: { reason: 'source' } })
     const source = query.source ?? brandState(ctx.db, () => sourcesFor(ctx, auth.user.id)).fields.logo
-    const logo = source === 'team-icon' ? readTeamIcon(dataDir) : source === 'upload' ? readBrandLogo(dataDir) : null
+    const logo = source === 'team-icon' ? readTeamIcon(dataDir) : source === 'upload' ? readBrandLogo(dataDir) : source === 'pending' ? readPendingLogo(dataDir) : null
     if (!logo) return fail('not_found')
     const current = query.v === logo.version
     return new Response(logo.bytes, {

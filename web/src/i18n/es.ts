@@ -2910,7 +2910,7 @@ export const es: Record<MessageKey, string> = {
   "brand.preview.docBody": "Esta semana subieron las consultas de clientes nuevos, y la próxima se envían tres presupuestos.",
   "brand.notSaved": "Aún no se ha guardado",
   "brand.warn.primary_contrast": "Este color es demasiado claro para texto ({ratio}:1). El texto usa {used}.",
-  "brand.warn.secondary_contrast": "El color secundario se ve mal en páginas oscuras ({ratio}:1). Se usa {used}.",
+  "brand.warn.secondary_contrast": "El color secundario se ve mal en la página ({ratio}:1). Se usa {used}.",
   "brand.warn.secondary_close": "Los dos colores son casi iguales y cuesta distinguirlos.",
   "brand.warn.font_not_embedded": "Malgun Gothic no se incrusta: los archivos se ven distintos en equipos que no la tienen.",
   "brand.warn.brand_look_unfit": "El texto se lee mal sobre este color, así que las páginas usan el tema {theme}.",

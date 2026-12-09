@@ -88,5 +88,12 @@ Built as planned, with these differences:
 - On a phone the logo upload opens the device sheet (components/DevicePick.tsx), like the team logo's.
 - The preview is a picture at fixed pixel sizes (`components/brand/BrandPreview.tsx`, added to the type-scale test's
   PICTURES), aria-hidden with one line that says what it shows.
+- Review of #1307 (head c87558ad8): an upload is pending until Save (`<data>/brand-logo.pending`), Cancel discards it,
+  a save without `upload` removes the logo; only owners and admins may name a logo `source`; the second colour reaches
+  3:1 on every look with a warning; the deck's colour functions moved unchanged into `shared/src/colour.ts` and the
+  server re-exports them (no parity test needed: one copy; #1305's golden test passes with the move); "brand" needs
+  `usableBrand`; SVG refusals name the cause (over 512 KiB, busy, no browser, not drawable) and a wide wordmark is drawn
+  with a 32 px short side; a raster logo may be 16 px on its short side; JPEG EXIF is cut (`cleanImage`); the name
+  refuses control characters.
 - Screenshots (1440 × 900, light and dark, before and after a save) come from `web/test/e2e/admin-brand.spec.ts` with
   `BRAND_SHOTS=<dir>`.

@@ -24,6 +24,7 @@ export const BRAND_SPECS: Record<string, Spec> = {
       if (r.json.kit?.primary !== '#1f6feb' || !r.json.tokens?.css?.['--brand']) throw new Error(`the saved kit is not what was sent: ${JSON.stringify(r.json).slice(0, 200)}`)
     },
   },
+  // an upload is pending until Save: it never reaches members on its own
   putAdminBrandLogo: {
     build: c => c.req('PUT', '/api/admin/brand/logo?type=image%2Fpng', undefined, { raw: LOGO, headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1' } }),
     scope: 'byLevel',
@@ -38,9 +39,10 @@ export const BRAND_SPECS: Record<string, Spec> = {
       if ('warnings' in r.json || 'logos' in r.json || 'profileColors' in r.json) throw new Error('a member reads what only Admin › Brand shows')
     },
   },
-  // the logo's bytes, or 404 when the kit has none (this world's kit has none unless an admin case set one first)
+  // the kit's own logo's bytes, or 404 when the kit has none (naming a `source` is for owners and admins only:
+  // tests/unit/a-brand-kit.test.ts)
   brandLogo: {
-    build: c => c.get('/api/brand/logo?source=upload'),
+    build: c => c.get('/api/brand/logo'),
     scope: 'shared',
     allowNotFound: true,
     check: async (r) => {
