@@ -3,7 +3,7 @@
 - Date (UTC): 2026-12-09 15:07
 - Branch: `feat/artifacts-share` (stacked on `feat/artifacts-viewer` #1312, which is stacked on
   `feat/artifacts-content-model` #1310)
-- Status: in progress
+- Status: done
 - Where: server/migrations (372), server/src/files/shares.ts (the edit level, artifact files only),
   server/src/artifacts/ (grant access in `openDoc`, restore by an editor, copy, request access), the routes and
   contract of artifact-docs and file-shares, web/src/components/FileShareDialog.tsx, web/src/pages/ArtifactView.tsx,

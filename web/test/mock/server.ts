@@ -1899,7 +1899,8 @@ export class MockServer {
   /** an artifact from a template the caller made (the team server opens it for whoever can read its file) */
   mockDoc(c: Ctx): MockArtifactDoc {
     const d = this.artifactDocs.find((x) => x.id === c.params.id)
-    if (!d || d.userId !== c.user.id) return fail('not_found', 404)
+    // its maker, or someone its file is shared with (never a guest): everyone else the 404 of a missing one
+    if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || !this.grantedFile(d.path, c.user)))) return fail('not_found', 404)
     return d
   }
   stubDownload(id: string, key: string, ext: string, type: string) {
@@ -2854,7 +2855,12 @@ export class MockServer {
       const slides = [title, v > 1 ? `이번 주 요약 (v${v})` : '이번 주 요약', '다음 주 계획'].map((x, i) => mockSlidePage(title, x, i))
       const ver = { version: v, messageId: assistant.id, askedBy: me, request: v > 1 ? '요약 제목 고쳐 줘' : `${title} 만들어 줘`, restoredFrom: null, createdAt: now(), slides }
       if (found) found.versions.push(ver)
-      else this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: `users/${userId}/Artifacts/${title}.tslides`, createdAt: now(), versions: [ver] })
+      else {
+        const docPath = `users/${userId}/Artifacts/${title}.tslides`
+        for (const f of ['users', `users/${userId}`, `users/${userId}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+        this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title }))
+        this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: docPath, createdAt: now(), versions: [ver] })
+      }
       put({ ...s1, status: 'ok', endedAt: now() })
     }
     if (/artifact|react/i.test(prompt)) {
@@ -4636,11 +4642,13 @@ export class MockServer {
     getArtifactDoc: (c) => {
       const d = this.mockDoc(c)
       const latest = d.versions.length
-      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: d.path, canEdit: true, confidential: false, outside: false, sourceChatId: d.chatId, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+      const own = d.userId === c.user.id
+      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
     },
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
-      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, kept: true })) }
+      // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id ? v.request : null, kept: true })) }
     },
     getArtifactDocPages: (c) => {
       const d = this.mockDoc(c)
@@ -4650,12 +4658,38 @@ export class MockServer {
     },
     restoreArtifactDoc: (c) => {
       const d = this.mockDoc(c)
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
       const want = Number(c.body.version)
       const old = d.versions[want - 1] ?? fail('not_found', 404)
       if (want === d.versions.length) fail('conflict', 409)
       const me = this.users.find((u) => u.id === c.user.id)
       d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides })
       return { version: d.versions.length, restoredFrom: want }
+    },
+    // 사본 만들기: the version into the caller's own My files › Artifacts, its own history from v1 (artifacts/http.ts)
+    copyArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.body.version ? Number(c.body.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const docPath = `users/${me.id}/Artifacts/${d.title} (copy).tslides`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title: d.title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title: d.title, path: docPath, createdAt: now(), versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: v.slides }] })
+      return { id, version: 1 as const }
+    },
+    // Request access on the link page: the same answer for any id (artifacts/http.ts requestArtifactDocAccess)
+    requestArtifactDocAccess: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const d = this.artifactDocs.find((x) => x.id === c.params.id)
+      if (d && d.userId !== c.user.id && !this.grantedFile(d.path, c.user) && !this.fileRequests.some((r) => r.path === d.path && r.userId === c.user.id && r.state === 'pending')) {
+        const linkId = this.fileLinkOf(d.path)
+        const r = { id: uuidv7(), linkId, path: d.path, userId: c.user.id, ownerId: d.userId, note: null, at: now(), state: 'pending' as const }
+        this.fileRequests.push(r)
+        this.note(d.userId, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      }
+      return { status: 'sent' as const, askedAt: now() }
     },
     listChatArtifactDocs: (c) => {
       if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
@@ -8159,7 +8193,7 @@ export class MockServer {
   // FILE_LINK_ASK, a pending request from Bob on Olga's users/olga/report.md, and an Activity row of each other kind);
   // {off: true}: members' sharing off; {limit: n}: the n+1th request answers 429.
   fileLinks = new Map<string, string>()
-  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string }[]>()
+  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string; /** an artifact's file only (migration 372) */ edit?: boolean }[]>()
   fileCreators = new Map<string, string>()
   /** who added each grant and when ("<path>\u0000<type>:<id>"), for Shared with me's "who · when" */
   fileGrantMeta = new Map<string, { by: string; at: string }>()
@@ -8526,18 +8560,25 @@ export class MockServer {
     // taking people off: whoever may share, and the file's owner always (files/shares.ts shareRight `stop`)
     const canStop = canShare || (u.role !== 'guest' && ownerId === u.id)
     const rows = (this.fileGrants.get(path) ?? []).flatMap((x): FileShareRow[] => {
-      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const }]
-      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name }] : [] }
+      const lvl = x.edit ? { edit: true as const } : {}
+      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const, ...lvl }]
+      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name, ...lvl }] : [] }
       const p = this.users.find((y) => y.id === x.subjectId)
-      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}) }] : []
+      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}), ...lvl }] : []
     })
+    const art = this.artifactDocs.find((d) => d.path === path)
     const linkId = [...this.fileLinks].find(([, p]) => p === path)?.[0]
     return {
       path, link: linkId ? { id: linkId, url: fileLinkUrl(linkId) } : null, canShare, canStop,
       owner: owner ? { id: owner.id, name: owner.name } : null, mine: ownerId === u.id, teamFile: !path.startsWith('users/'),
       ...(u.role === 'member' && ownerId === u.id && !this.settings.memberFileShares ? { off: true as const } : {}),
       people: canShare || this.grantedFile(path, u) || ownerId === u.id ? rows : [],
+      ...(art ? { artifact: { id: art.id } } : {}),
     }
+  }
+  /** an edit grant reaching `u` on the file at `path` (files/shares.ts: an artifact's file only) */
+  editGrant(path: string, u: User): boolean {
+    return u.role !== 'guest' && (this.fileGrants.get(path) ?? []).some((x) => x.edit && (x.subjectType === 'user' ? x.subjectId === u.id : x.subjectId === FILE_SHARE_EVERYONE ? u.status === 'active' : u.groupIds.includes(x.subjectId)))
   }
 
   private installFileShares() {
@@ -8570,11 +8611,16 @@ export class MockServer {
       }
       const list = [...(this.fileGrants.get(path) ?? [])]
       const key = (x: { subjectType: string; subjectId: string }) => `${x.subjectType}:${x.subjectId}`
-      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string }[]) {
+      // the edit level: an artifact's file only (files/shares.ts change)
+      const art = this.artifactDocs.some((d) => d.path === path)
+      const levels = (c.body.levels ?? []) as { subjectType: string; subjectId: string; edit: boolean }[]
+      if (!art && (levels.length || (c.body.add as { edit?: boolean }[]).some((x) => x.edit))) fail('validation', 400, 'Only an artifact can be shared with edit access. Other files are shared to view.', undefined, { reason: 'edit_artifact_only' })
+      for (const l of levels) { const i = list.findIndex((y) => key(y) === key(l)); if (i >= 0) list[i] = { ...list[i]!, edit: l.edit } }
+      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string; edit?: boolean }[]) {
         const u = x.subjectType === 'user' ? this.users.find((y) => y.id === x.subjectId) : null
         if (x.subjectType === 'user' && (!u || u.role === 'guest')) fail('validation', 400, undefined, undefined, { reason: 'unknown_subject' })
         if (list.some((y) => key(y) === key(x))) continue
-        list.push({ subjectType: x.subjectType, subjectId: x.subjectId })
+        list.push({ subjectType: x.subjectType, subjectId: x.subjectId, ...(art && x.edit ? { edit: true } : {}) })
         this.fileGrantMeta.set(`${path}\u0000${key(x)}`, { by: c.user.id, at: now() })
         const to = x.subjectType === 'user' ? [x.subjectId] : x.subjectId === FILE_SHARE_EVERYONE ? this.users.filter((y) => y.role !== 'guest' && y.status === 'active').map((y) => y.id) : this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []
         for (const id of to) if (id !== c.user.id) { if (c.quiet) c.quiet.add(id); else this.note(id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path, linkId: this.fileLinkOf(path) }) }

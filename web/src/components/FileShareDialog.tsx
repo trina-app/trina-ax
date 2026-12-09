@@ -20,10 +20,14 @@
 // ✕ there. Taking people off is always the owner's, also while the team switch is off; it answers with Undo.
 // A team file's list ends with its folder: "Everyone who can open <folder>", with how many where the caller may know it
 // (GET /api/files/audience), so the list is never "only the owner" for a file 18 people open (QA audit 12-02 B1).
+// An artifact's file (the server's answer has `artifact`; docs/design/artifacts.md §10.4, decision
+// docs/decisions/20261209-artifacts-share.md): each row and the new picks get Can view / Can edit (a plain file never
+// does), one grey line says what editors can do, and Copy link copies its /a/<id> page. A confidential artifact says it
+// can't be shared and offers no search.
 import { Folder, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
-import type { FileShareRow, FileShares, FolderAudience, ProjectParticipant } from '@mycel/shared/api'
+import { artifactDocUrl, type FileShareRow, type FileShares, type FolderAudience, type ProjectParticipant } from '@mycel/shared/api'
 import { api, API, ApiError, errorText, isConnectionError } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { usePeopleList } from '../store/people'
@@ -96,7 +100,12 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
   const [picks, setPicks] = useState<ProjectParticipant[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const copyLink = useCopyTeamFileLink({ inDialog: true })
+  const copyFileLink = useCopyTeamFileLink({ inDialog: true })
+  const copyHref = useCopyLink()
+  const origin = useTeamOrigin()
+  // an artifact: the level new picks get (Can view by default), and a row whose level is being saved
+  const [pickEdit, setPickEdit] = useState(false)
+  const [leveling, setLeveling] = useState<string | null>(null)
   // someone who may not share it asks its owner: the search shows only after "Ask <owner> to share it" (QA audit 12-02
   // B1: a box that looked like ordinary sharing only sent a request)
   const [asking, setAsking] = useState(false)
@@ -131,12 +140,19 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
     ...(people ?? []).filter((p) => p.guest).map((p) => `user:${p.id}`),
   ].filter(Boolean)), [me, shares, people])
 
+  const artifact = shares?.artifact
+  /** Copy link: an artifact's /a/<id> page (the link page checks who opens it, like /f/<id>); any other file its /f/<id> */
+  const copyLink = async (p: string) => {
+    if (!artifact) return copyFileLink(p)
+    if (await copyHref(`${origin}${artifactDocUrl(artifact.id)}`)) toast({ level: 'success', text: t('fileLink.copied') })
+  }
   const share = async () => {
     if (!picks.length || busy) return
     setBusy(true)
     setError(null)
     try {
-      const r = await api.call(API.putFileShares, { body: { path, add: picks, remove: [] } })
+      const add = artifact ? picks.map((p) => ({ ...p, edit: pickEdit })) : picks
+      const r = await api.call(API.putFileShares, { body: { path, add, remove: [] } })
       // (no toast: the new rows show in the list under the field)
       setShares(r)
       setPicks([])
@@ -173,6 +189,21 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
     setShares(r)
     fileSharesChanged.emit()
     removedToast(t, locale, text, r.undo, (back) => setShares(back))
+  }
+  /** an artifact's row between Can view and Can edit (PUT levels) */
+  const setLevel = async (row: FileShareRow, edit: boolean) => {
+    if (!!row.edit === edit) return
+    const key = participantKey(row)
+    setLeveling(key)
+    setError(null)
+    try {
+      setShares(await api.call(API.putFileShares, { body: { path, add: [], remove: [], levels: [{ subjectType: row.subjectType, subjectId: row.subjectId, edit }] } }))
+      fileSharesChanged.emit()
+    } catch (e) {
+      setError(refusal(e, locale, t('chat.share.saveFailed')))
+    } finally {
+      setLeveling(null)
+    }
   }
   const remove = async (row: FileShareRow) => {
     setError(null)
@@ -214,7 +245,7 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
 
   const folder = shares?.kind === 'folder'
   const paused = !!shares?.paused
-  const canShare = !!shares?.canShare && !paused
+  const canShare = !!shares?.canShare && !paused && !shares?.artifact?.confidential
   // taking people off: whoever may share, and the file's owner always (the team's switch off, edit access lost, also
   // while paused); a team file's staff too
   const mayRemove = !!shares && (shares.canShare || shares.mine || !!shares.canStop)
@@ -264,7 +295,15 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
           // the search's own words name it ("Add people or groups"): no label above it saying the same
           <ParticipantPicker options={options} value={picks} onChange={(v) => { setPicks(v); setError(null) }} placeholder={t('fileShare.add')} exclude={exclude} hideEmpty testId="file-share-picker" />
         )}
+        {shares && canShare && artifact && picks.length > 0 && (
+          <div className="flex flex-wrap items-center justify-end gap-2" data-testid="file-share-pick-level-row">
+            <LevelSelect value={pickEdit} onChange={setPickEdit} label={t('fileShare.levelNew')} testId="file-share-pick-level" />
+          </div>
+        )}
         {shares && canShare && <EveryoneLine picks={picks} folder={folder} testId="file-share-everyone-line" />}
+        {/* an artifact: what an editor can do, and what they never see (§10.4) */}
+        {artifact && !artifact.confidential && <p className="text-sm break-keep text-muted" data-testid="file-share-artifact-note">{t('fileShare.artifactNote')}</p>}
+        {artifact?.confidential && <p className="text-sm break-keep text-muted" data-testid="file-share-confidential">{t('fileShare.artifactConfidential')}</p>}
         {folder && shares.wideSavesOn && !blocked && <p className="text-sm break-keep text-muted" data-testid="file-share-wide-saves">{t('fileShare.wideSaves')}</p>}
         {shares && (
           <section aria-labelledby="file-share-with">
@@ -283,8 +322,11 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
                   icon={<Face row={row} />}
                   name={row.name}
                   meta={row.inactive ? t('fileShare.inactive') : row.title || undefined}
-                  tag={t('fileShare.canView')}
-                  li={{ 'data-testid': `file-share-row-${row.subjectType}-${row.subjectId}` }}
+                  tag={artifact && canShare ? undefined : t(row.edit ? 'fileShare.canEdit' : 'fileShare.canView')}
+                  li={{ 'data-testid': `file-share-row-${row.subjectType}-${row.subjectId}`, 'data-level': row.edit ? 'edit' : 'view' }}
+                  end={artifact && canShare ? (
+                    <LevelSelect value={!!row.edit} busy={leveling === participantKey(row)} onChange={(v) => void setLevel(row, v)} label={t('fileShare.levelFor', { name: row.name })} testId={`file-share-level-${row.subjectType}-${row.subjectId}`} />
+                  ) : undefined}
                   actions={mayRemove ? (
                     <IconButton label={t('fileShare.removeLabel', { name: row.name })} onClick={() => void remove(row)} className="touch-hit shrink-0" data-testid={`file-share-remove-${row.subjectType}-${row.subjectId}`}>
                       <X size={14} aria-hidden />
@@ -337,6 +379,17 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
         )}
       </div>
     </Modal>
+  )
+}
+
+/** An artifact grant's level: Can view or Can edit (a native select: the phone's own picker, the keyboard as everywhere). */
+function LevelSelect({ value, onChange, label, busy, testId }: { value: boolean; onChange: (edit: boolean) => void; label: string; busy?: boolean; testId: string }) {
+  const t = useT()
+  return (
+    <select aria-label={label} className="ml-auto h-8 w-auto max-w-36 shrink-0 self-center rounded-lg border border-field-border bg-surface py-0 pr-7 pl-2.5 text-sm text-ink outline-none transition focus:border-accent focus:ring-1 focus:ring-accent disabled:opacity-60 max-md:min-h-11" value={value ? 'edit' : 'view'} disabled={busy} onChange={(e) => onChange(e.target.value === 'edit')} data-testid={testId}>
+      <option value="view">{t('fileShare.canView')}</option>
+      <option value="edit">{t('fileShare.canEdit')}</option>
+    </select>
   )
 }
 

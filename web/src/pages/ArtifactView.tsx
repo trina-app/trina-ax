@@ -2,7 +2,10 @@
 // docs/decisions/20261209-artifacts-viewer.md). No side bar and no source chat beside it.
 // - Header: ← back, the title and kind, ‹ v3 / 5 › (the version shown), Download ▾ (the formats the server offers:
 //   none until exports arrive, so it is disabled with a hint), History (a side column on a computer, open by default;
-//   a bottom sheet on a phone). Share is not shown until sharing arrives: a control that never works reads as broken.
+//   a bottom sheet on a phone), Share and 사본 만들기 (decision docs/decisions/20261209-artifacts-share.md). Share opens the
+//   file's Share dialog (can view / can edit per person or group, Copy link /a/<id>) for someone the folder rules let
+//   read it; someone it was shared with gets Copy link there instead (the dialog works on a path they never see).
+//   사본 만들기 copies the version shown into their own My files › Artifacts and offers to open it.
 // - Body: the version's pages (GET /api/artifact-docs/:id/pages), drawn by the server from the checked content as
 //   static HTML, shown one at a time in the sandbox frame (the receiver /sandbox/frame; a confidential artifact outside
 //   the desktop app in the static frame, lib/artifacts.ts frameRunsScripts). Slides fit the frame (16:9, centred); a
@@ -11,13 +14,14 @@
 // - History: newest first, "v4 · 김지민 · '표를 차트로' · 2시간 전" (the request only where the server allows it), the
 //   version shown marked, Restore on older kept versions for someone who may write the file. Restore is one press
 //   with Undo in the toast (docs/decisions/20261123-do-then-undo.md); the view then follows the newest.
-// Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more); one in
-// the trash says so, with the way to Files › Trash, only to someone the server says may see it there.
+// Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
+// Request access: the server answers it the same for both, and the request names only the link. One in the trash says
+// so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, LayoutDashboard, Presentation, RotateCcw, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import type { ArtifactDocKind, ArtifactDocMeta, ArtifactDocPages, ArtifactDocVersion } from '@mycel/shared/api'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { artifactDocUrl, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
 import { isDesktop } from '../lib/desktop'
@@ -29,6 +33,8 @@ import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
 import { Tooltip } from '../components/Tooltip'
+import { openFileShare } from '../components/FileShareDialog'
+import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
@@ -48,6 +54,13 @@ export default function ArtifactView() {
   const [picked, setPicked] = useState<number | null>(null)
   const [historyOpen, setHistoryOpen] = useState<boolean | null>(null)
   const [restoring, setRestoring] = useState<number | null>(null)
+  const [copying, setCopying] = useState(false)
+  // Request access on the 404 card: null not asked, else when (the server's answer is the same for any id)
+  const [asked, setAsked] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const navigate = useNavigate()
+  const copyHref = useCopyLink()
+  const origin = useTeamOrigin()
 
   // the artifact the page shows now: a late answer for another id (/a/x, then quickly /a/y) is dropped
   const current = useRef(id)
@@ -68,7 +81,7 @@ export default function ArtifactView() {
       return null
     }
   }, [id, locale, t])
-  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); void load() }, [load])
+  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); void load() }, [load])
 
   const shown = picked ?? meta?.latest ?? null
   const showHistory = historyOpen ?? wide
@@ -96,6 +109,35 @@ export default function ArtifactView() {
     }
   }
 
+  /** Copy link: this page's address (the link page checks who opens it) */
+  const copyLink = async () => { if (await copyHref(`${origin}${artifactDocUrl(id)}`)) toast({ level: 'success', text: t('fileLink.copied') }) }
+  /** 사본 만들기: the version shown into my own files, then Open */
+  const makeCopy = async () => {
+    if (copying || !meta) return
+    setCopying(true)
+    try {
+      const r = await api.call(API.copyArtifactDoc, { params: { id }, body: shown && shown !== meta.latest ? { version: shown } : {} })
+      toast({ level: 'success', text: t('artifactDoc.copied'), ms: 10_000, action: { label: t('artifactDoc.openCopy'), run: () => navigate(artifactDocUrl(r.id)) } })
+    } catch (e) {
+      const p = isApiError(e, 'conflict') ? e.body.params : undefined
+      toast({ level: 'error', text: p?.reason === 'not_copyable' ? (typeof p.picture === 'string' ? t('artifactDoc.notCopyablePicture', { picture: p.picture }) : t('artifactDoc.notCopyable')) : errorText(e, locale, t('error.network')) })
+    } finally {
+      setCopying(false)
+    }
+  }
+  const askAccess = async () => {
+    if (asking) return
+    setAsking(true)
+    try {
+      const r = await api.call(API.requestArtifactDocAccess, { params: { id }, body: {} })
+      setAsked(r.askedAt)
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setAsking(false)
+    }
+  }
+
   if (missing) {
     return (
       <div className="flex h-full items-center justify-center bg-canvas p-4" data-testid="artifact-view-missing">
@@ -111,7 +153,11 @@ export default function ArtifactView() {
           ) : (
             <EmptyState title={t('artifactDoc.missingTitle')}>
               <p>{t('artifactDoc.missingBody')}</p>
-              <Button className="mt-4" onClick={goBack}>{t('artifactDoc.back')}</Button>
+              {asked && <p className="mt-3 text-sm text-ink" role="status" data-testid="artifact-view-asked">{t('artifactDoc.accessAsked')}</p>}
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Button onClick={goBack}>{t('artifactDoc.back')}</Button>
+                {!asked && <Button variant="primary" busy={asking} onClick={() => void askAccess()} data-testid="artifact-view-request">{t('artifactDoc.requestAccess')}</Button>}
+              </div>
             </EmptyState>
           )}
         </div>
@@ -148,6 +194,14 @@ export default function ArtifactView() {
             </span>
           </Tooltip>
         )}
+        {meta && (
+          <Tooltip label={t('artifactDoc.copyTip')} description>
+            <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-md:sr-only">{t('artifactDoc.copy')}</span></Button>
+          </Tooltip>
+        )}
+        {meta && (meta.canShare && meta.path
+          ? <Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.share')}</span></Button>
+          : <Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('rooms.menu.copyLink')}</span></Button>)}
         <Tooltip label={t('artifactDoc.history')}>
           <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
             <History size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70 max-sm:hidden">{nVersions}</span>}
