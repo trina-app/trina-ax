@@ -46,8 +46,10 @@ export const UserPrefs = z.object({
   textSize: TextSize.optional().catch(undefined),
   /** language for AI answers if different from the UI language */
   answerLocale: Locale.optional(),
-  /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine) */
-  engine: EngineId.optional(),
+  /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine). An engine this
+   * version does not know (a removed one, `local-claude` of 0.47.x) reads as absent instead of hiding the other
+   * preferences (docs/decisions/20261209-remove-local-claude-code.md). */
+  engine: EngineId.optional().catch(undefined),
   model: z.string().max(100).optional(),
   /** own default depth for new chats (빠르게 · 보통 · 꼼꼼하게); a value this version does not know reads as absent */
   effort: Effort.optional().catch(undefined),
@@ -319,8 +321,9 @@ export const Chat = z.object({
   id: Uuid7,
   projectId: Uuid7.nullable(),
   title: z.string(),
-  /** the person named the chat themselves (not the opening words of the first message, nor the AI's name for it): the
-   * desktop app's "New folder" may use the title. Absent: not named by a person, or an older server. */
+  /** the chat has a real name: the person's own, or the one the AI gave it (never the opening words of the first
+   * message): the desktop app's "New folder" may use the title. Absent: no name yet, or an older server (before 0.47.1
+   * only a person's name counted). */
   titleNamed: z.literal(true).optional(),
   engine: EngineId,
   model: z.string().nullable(),

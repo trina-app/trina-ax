@@ -89,6 +89,8 @@ const terminalOut = new Map<string, Buffer>()
 const outWindows = new Map<string, string>()
 /** chats (by id) that are in the project "Demo" besides proj-* (POST /test/project-chat) */
 const projectChats = new Set<string>()
+/** chats with a title of their own (POST /test/chat-title): the title and whether it is a real name (Chat.titleNamed) */
+const chatTitles = new Map<string, { title: string; titleNamed?: true }>()
 
 /** A small folder sync for folder-sync.spec.ts (the real routes: server/src/routes/sync.ts), off until POST
  * /test/sync-on: other tests see an older server (404). One synced folder "projects/Demo"; each send or team change is
@@ -101,6 +103,11 @@ const syncFake = {
   sends: [] as { base: string | null; files: string[]; deletes: string[] }[],
   /** media and left-out folders the changes list names (POST /test/sync-extra) */
   extra: { media: [] as { path: string; size: number; sha256: string; version: number }[], leftOut: [] as string[] },
+  /** the team folder the link names (POST /test/sync-folder; a private chat's is users/<id>/<sync>/<title>) */
+  folder: 'projects/Demo',
+  /** the changes list waits until released (POST /test/sync-hold, /test/sync-release), as a private chat's folder waits
+   * on the real server behind the person's running commands (server/src/devenv/track.ts inProjectQueue) */
+  hold: null as null | { wait: Promise<void>; release: () => void },
 }
 const syncHead = () => syncFake.points.at(-1)?.id ?? null
 function syncPoint(changed: string[], deleted: string[]) {
@@ -109,7 +116,10 @@ function syncPoint(changed: string[], deleted: string[]) {
 async function syncRoute(req: Request, url: URL): Promise<Response | null> {
   const p = url.pathname
   if (p === '/test/sync-on' && req.method === 'POST') { syncFake.on = true; return json({ ok: true }) }
-  if (p === '/test/sync-off' && req.method === 'POST') { syncFake.on = false; syncFake.files.clear(); syncFake.points = []; syncFake.sends = []; syncFake.extra = { media: [], leftOut: [] }; return json({ ok: true }) }
+  if (p === '/test/sync-hold' && req.method === 'POST') { let release = () => {}; const wait = new Promise<void>((ok) => { release = ok }); syncFake.hold = { wait, release }; return json({ ok: true }) }
+  if (p === '/test/sync-release' && req.method === 'POST') { syncFake.hold?.release(); syncFake.hold = null; return json({ ok: true }) }
+  if (p === '/test/sync-folder' && req.method === 'POST') { syncFake.folder = ((await req.json()) as { folder: string }).folder; return json({ ok: true }) }
+  if (p === '/test/sync-off' && req.method === 'POST') { syncFake.on = false; syncFake.folder = 'projects/Demo'; syncFake.hold?.release(); syncFake.hold = null; syncFake.files.clear(); syncFake.points = []; syncFake.sends = []; syncFake.extra = { media: [], leftOut: [] }; return json({ ok: true }) }
   if (p === '/test/sync-put' && req.method === 'POST') {
     const b = (await req.json()) as { path: string; text?: string; delete?: true }
     if (b.delete) { syncFake.files.delete(b.path); syncPoint([], [b.path]) } else { syncFake.files.set(b.path, Buffer.from(b.text ?? '')); syncPoint([b.path], []) }
@@ -117,10 +127,11 @@ async function syncRoute(req: Request, url: URL): Promise<Response | null> {
   }
   if (p === '/test/sync-extra' && req.method === 'POST') { const b = (await req.json()) as { media?: { path: string; size: number }[]; leftOut?: string[] }; syncFake.extra = { media: (b.media ?? []).map((m) => ({ ...m, sha256: createHash('sha256').update(m.path).digest('hex'), version: 1 })), leftOut: b.leftOut ?? [] }; return json({ ok: true }) }
   if (p === '/test/sync-state') return json({ files: Object.fromEntries([...syncFake.files].map(([k, v]) => [k, v.toString()])), sends: syncFake.sends })
+  if (p.startsWith('/api/sync/') && p.endsWith('/changes') && syncFake.hold) await syncFake.hold.wait
   if (!syncFake.on || !p.startsWith('/api/sync/')) return null
   if (p === '/api/sync/link' && req.method === 'POST') {
     if (req.headers.get('x-mycel-csrf') !== '1') return json({ error: { code: 'forbidden' } }, 403)
-    return json({ syncId: '0193c0de-0000-7000-8000-00000000d5e0', mode: 'trina', folder: 'projects/Demo', head: syncHead(), canSend: true, leftOut: [] })
+    return json({ syncId: '0193c0de-0000-7000-8000-00000000d5e0', mode: 'trina', folder: syncFake.folder, head: syncHead(), canSend: true, leftOut: [] })
   }
   if (p.endsWith('/changes')) {
     const since = url.searchParams.get('since')
@@ -242,7 +253,8 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   // the terminal pane asks for the chat's project (terminal.spec.ts): a chat named proj-* is in the project "Demo"
   if (p.startsWith('/api/chats/')) {
     const id = decodeURIComponent(p.slice('/api/chats/'.length))
-    return json({ id, title: id.startsWith('untitled-') ? '' : id, projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
+    const titled = chatTitles.get(id)
+    return json({ id, title: titled ? titled.title : id.startsWith('untitled-') ? '' : id, ...(titled?.titleNamed ? { titleNamed: true } : {}), projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
   }
   if (p === '/api/projects/0193c0de-0000-7000-8000-00000000d3e0') return json({ id: '0193c0de-0000-7000-8000-00000000d3e0', name: 'Demo' })
   if (p === '/api/me') {
@@ -340,6 +352,11 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   }
   const synced = await syncRoute(req, url)
   if (synced) return synced
+  if (p === '/test/chat-title' && req.method === 'POST') {
+    const b = (await req.json()) as { id: string; title: string; titleNamed?: boolean }
+    chatTitles.set(b.id, { title: b.title, ...(b.titleNamed ? { titleNamed: true as const } : {}) })
+    return json({ ok: true })
+  }
   if (p === '/test/project-chat' && req.method === 'POST') {
     projectChats.add(((await req.json()) as { id: string }).id)
     return json({ ok: true })

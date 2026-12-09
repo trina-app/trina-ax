@@ -75,7 +75,9 @@ function cdp(t: Target, method: string, params: Record<string, unknown> = {}): P
   })
 }
 const evaluate = async (t: Target, expression: string) => (await cdp(t, 'Runtime.evaluate', { expression, returnByValue: true }))?.result?.value
-const textOf = async (t: Target) => String((await evaluate(t, 'document.body.innerText')) ?? '')
+/** words with plain spaces (t() keeps product names together with no-break spaces) */
+const plain = (s: unknown) => typeof s === 'string' ? s.replace(/\u00a0/g, ' ') : s
+const textOf = async (t: Target) => String(plain(await evaluate(t, 'document.body.innerText')) ?? '')
 async function shot(t: Target, name: string) {
   const r = await cdp(t, 'Page.captureScreenshot', { format: 'png' })
   if (r?.data) fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(r.data, 'base64'))
@@ -122,9 +124,9 @@ async function welcomeTab(): Promise<Target | null> {
   return t
 }
 const pickOf = (t: Target) => new URL(t.url).searchParams.get('pick')
-const big = (t: Target) => evaluate(t, `document.querySelector('[data-testid=welcome-big]')?.textContent`)
-const small = (t: Target) => evaluate(t, `document.querySelector('[data-testid=welcome-other]')?.textContent`)
-const testid = (t: Target, id: string) => evaluate(t, `document.querySelector('[data-testid=${id}]')?.textContent`)
+const big = async (t: Target) => plain(await evaluate(t, `document.querySelector('[data-testid=welcome-big]')?.textContent`))
+const small = async (t: Target) => plain(await evaluate(t, `document.querySelector('[data-testid=welcome-other]')?.textContent`))
+const testid = async (t: Target, id: string) => plain(await evaluate(t, `document.querySelector('[data-testid=${id}]')?.textContent`))
 
 // ------------------------------------------------------------------ the app's pair module and a stand-in team
 const redeemed: unknown[] = []

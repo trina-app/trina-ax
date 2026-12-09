@@ -124,7 +124,8 @@ afterAll(async () => {
 
 test.skipIf(!ready)('Check in the popup turns standalone on in "Work (kim@acme.example)"', async () => {
   const popup = ((await (await fetch(`${devtools()}/json/new?chrome-extension://${DEV}/popup.html`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl
-  const text = async () => String(await evalIn(popup, 'document.querySelector("main")?.innerText ?? ""'))
+  // plain spaces: t() keeps product names together with no-break spaces
+  const text = async () => String(await evalIn(popup, 'document.querySelector("main")?.innerText ?? ""')).replace(/\u00a0/g, ' ')
   await until(async () => (await text()).includes('Use with Claude Code or Codex'), 'the first screen')
   await evalIn(popup, 'document.querySelector("[data-testid=local-check]").click()')
   await until(async () => (await text()).includes('Ready for Claude Code · Codex'), 'ready', 20_000)

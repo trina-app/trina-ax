@@ -144,7 +144,8 @@ async function evalIn(wsUrl: string, expression: string): Promise<unknown> {
 let popup: string
 let guide: string
 let popupProfile = 'Work'
-const textOf = async (ws: string) => String(await evalIn(ws, 'document.querySelector("main")?.innerText ?? ""'))
+// plain spaces: t() keeps product names together with no-break spaces
+const textOf = async (ws: string) => String(await evalIn(ws, 'document.querySelector("main")?.innerText ?? ""')).replace(/\u00a0/g, ' ')
 test('the popup offers one button: the installer for this computer; it opens the guide page', async () => {
   popup = ((await (await fetch(`${devtools()}/json/new?chrome-extension://${DEV}/popup.html`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl
   await until(async () => (await textOf(popup)).includes('Use with Claude Code or Codex'), 'the first screen')

@@ -39,8 +39,13 @@
   chats, turns and a person's prefs (a level the prefs schema cannot read would drop every preference); a person's
   default engine `local-claude` is dropped; `card_always_allow` rows `devagent:*`, `chat_card_approvals` rows
   `devagent_mode` and `proxy_tokens` of family `dev` are deleted; `engines.enabled` loses its `local-claude` key (the
-  parser ignores it as well). The store already reads an unknown engine as Claude Code, so a row an older build writes
-  after a rollback renders too.
+  parser ignores it as well); stored steps lose `approval` (its permission cards: commands, edit diffs, question answers)
+  and `changes` (its checkpoints' file lists). The store already reads an unknown engine as Claude Code, so a row an
+  older build writes after a rollback renders too.
+- **Rule, reading old rows:** `ChatStore.viewSteps` drops `approval` and `changes` from every stored step for every
+  viewer (`withoutRemovedStepFields`), so a step written by 0.47.x after a rollback never reaches the other people of a
+  chat shared later. `UserPrefs.engine` reads an unknown engine as absent (`.catch(undefined)`, as `effort` already did),
+  so a saved `local-claude` never hides the person's other preferences.
 - **Rule, versions:** pane versions 7 (`TERMINAL_BRIDGE_VERSION_DEV_AGENT`) and 8 (`_DEV_ASK`) are retired, never
   reused: desktop apps 0.47.x report them and the server compares with `>=`. The next pane version step is 9
   (`tests/unit/e-browser-tools.test.ts` pins it). The desktop app reports `TERMINAL_BRIDGE_VERSION_AUTO` (6) again, so
@@ -50,8 +55,9 @@
   wants to carry while it works on UI/UX.
 - **Left out:** removing the checkpoint refs (`refs/mycel/checkpoints/*`) a 0.47.x app may have left in a person's own
   repository; the app never touches them again and `git update-ref -d` removes them.
-- **Tests:** `tests/unit/b-remove-local-claude-migration.test.ts`, `tests/unit/b-engine-picker-t3.test.ts`,
+- **Tests:** `tests/unit/b-remove-local-claude-migration.test.ts`, `tests/unit/b-removed-step-fields.test.ts`, `tests/unit/b-engine-picker-t3.test.ts`,
   `tests/unit/e-browser-tools.test.ts`, `web/test/unit/model-picker.test.tsx`, `web/test/e2e/engine-picker-t3.spec.ts`,
-  `desktop/e2e/terminal.spec.ts`, `desktop/e2e/folder-sync.spec.ts`.
+  `desktop/e2e/terminal.spec.ts`, `desktop/e2e/folder-sync.spec.ts`, `desktop/e2e/folder-new-link.spec.ts` (#1288's sending
+  state, ported to the restored panel's question).
 - **Version impact:** minor (0.x): a shipped, off-by-default engine and its API are removed and a data migration runs;
   the admin note says what changes.

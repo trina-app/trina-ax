@@ -13,10 +13,19 @@ UPDATE chats SET engine = 'claude-code',
 UPDATE messages SET engine = 'claude-code' WHERE engine = 'local-claude';
 UPDATE turns SET engine = 'claude-code' WHERE engine = 'local-claude';
 
+-- Its steps kept its permission cards (`approval`: a command, an edit's diff, question answers) and its checkpoints'
+-- file lists (`changes`): no app reads them now, and the store never sends them (chat/store.ts withoutRemovedStepFields),
+-- so they leave the stored steps too. Each step stays an object, in its order; a row that is not a JSON array is left.
+UPDATE messages SET steps = (
+  SELECT json_group_array(CASE WHEN type = 'object' THEN json(json_remove(value, '$.approval', '$.changes')) ELSE value END)
+  FROM (SELECT key, type, value FROM json_each(messages.steps) ORDER BY key)
+) WHERE json_valid(steps) AND json_type(steps) = 'array' AND (steps LIKE '%"approval"%' OR steps LIKE '%"changes"%');
+
 -- Extra high and Max were Local Claude Code's levels; the server engines ran a stored one as High, so it stays High.
 UPDATE chats SET effort = 'thorough' WHERE effort IN ('xhigh', 'max');
 UPDATE turns SET effort = 'thorough' WHERE effort IN ('xhigh', 'max');
--- A person's default level (users.prefs): a level the prefs schema no longer reads would drop every other preference.
+-- A person's default level and engine (users.prefs): the prefs schema reads an unknown one as absent; this keeps the
+-- level they had (High) and drops the engine. Prefs that are not valid JSON are left as they are.
 UPDATE users SET prefs = json_set(prefs, '$.effort', 'thorough')
   WHERE json_valid(prefs) AND json_extract(prefs, '$.effort') IN ('xhigh', 'max');
 UPDATE users SET prefs = json_remove(prefs, '$.engine', '$.model')

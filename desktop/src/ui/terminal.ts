@@ -393,12 +393,15 @@ function ago(iso: string): string {
  * git folder */
 function linkQuestion(q: NonNullable<FolderPanelView['linkAsk']>): HTMLElement {
   const title = q.kind === 'sync-first' ? tr('sync.firstAsk', { count: String(q.count ?? 0), size: sizeText(q.bytes ?? 0), folder: teamPlace(q.folder) }) : tr('sync.bothAsk', { folder: teamPlace(q.folder) })
-  const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn${primary ? ' rc-primary' : ''}`, 'data-testid': testid, onclick: () => ui.term.linkAnswer(choice) }, label)
+  // answered, its sync runs (the team server may make it wait): Send says so and every button is off until it is done
+  const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn${primary ? ' rc-primary' : ''}`, 'data-testid': testid, disabled: !!q.sending, 'data-hold': q.sending ? 'sending' : undefined, onclick: () => ui.term.linkAnswer(choice) }, label)
+  // the pressed button says what goes on: sending (Send, Combine) or working (Use the team's files)
+  const label = (key: UiKey, choice: 'yes' | 'team') => tr(q.sending === choice ? (choice === 'yes' ? 'sync.sending' : 'sync.working') : key)
   const choices = q.kind === 'sync-first'
-    ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr(q.git ? 'link.useTrina' : 'sync.send'), 'term-link-yes', 'yes', !q.git)]
-    : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr('sync.useTeam'), 'term-link-team', 'team'), b(tr('sync.combine'), 'term-link-yes', 'yes', !q.git)]
+    ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(label(q.git ? 'link.useTrina' : 'sync.send', 'yes'), 'term-link-yes', 'yes', !q.git)]
+    : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(label('sync.useTeam', 'team'), 'term-link-team', 'team'), b(label('sync.combine', 'yes'), 'term-link-yes', 'yes', !q.git)]
   if (q.git) choices.push(b(tr('link.useGitHub'), 'term-link-github', 'github', true))
-  return h('div', { class: 'rc-block', 'data-testid': 'term-link-ask', 'data-kind': q.kind },
+  return h('div', { class: 'rc-block', 'data-testid': 'term-link-ask', 'data-kind': q.kind, 'data-sending': q.sending, 'aria-busy': q.sending ? 'true' : undefined },
     h('div', { class: 'rc-block-title' }, title),
     // who sees the files once they are sent, in one plain line (the owner, 12-09: shared project chats)
     h('div', { class: 'rc-sub', 'data-testid': 'term-link-who' }, tr('sync.whoSees')),
@@ -569,7 +572,8 @@ ui.term.onMoment((id) => {
 let panelLocked = false
 let panelLock: ReturnType<typeof setTimeout> | undefined
 function panelButtons(on: boolean) {
-  for (const b of root.querySelectorAll<HTMLButtonElement>('[data-testid="term-panel"] button:not([data-testid="term-panel-close"])')) b.disabled = !on
+  // (a button the state holds off stays off: the first-link question while its answer is sent)
+  for (const b of root.querySelectorAll<HTMLButtonElement>('[data-testid="term-panel"] button:not([data-testid="term-panel-close"]):not([data-hold])')) b.disabled = !on
 }
 function lockPanel() {
   clearTimeout(panelLock)

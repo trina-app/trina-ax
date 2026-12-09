@@ -28,6 +28,14 @@ test('483: Local Claude Code data becomes plain Claude Code data, or goes', () =
   db.query("INSERT INTO turns (id, chat_id, user_id, engine, effort) VALUES ('t-1', 'c-local', 'alice', 'local-claude', 'max')").run()
   db.query("UPDATE users SET prefs = ? WHERE id = 'alice'").run(JSON.stringify({ theme: 'dark', effort: 'max' }))
   db.query("UPDATE users SET prefs = ? WHERE id = 'bob'").run(JSON.stringify({ theme: 'light', engine: 'local-claude', model: 'claude-opus-5-5' }))
+  // prefs that are not JSON are left as they are (the reader treats them as none)
+  db.query("UPDATE users SET prefs = ? WHERE id = 'carol'").run('{theme: dark')
+  // a step of Local Claude Code with its card and its checkpoint's files, next to a plain one
+  const at = now
+  const cardStep = { id: 's1', kind: 'tool', tool: 'Bash', label: 'Run · ls', status: 'ok', startedAt: at, endedAt: at, approval: { askId: 'a1', tool: 'Bash', input: 'ls', state: 'allowed' }, changes: { before: 1, after: 2, files: [] } }
+  const plainStep = { id: 's2', kind: 'tool', tool: 'read', label: 'Read · a', status: 'ok', startedAt: at, endedAt: at, todos: [{ content: 'x', status: 'done' }] }
+  db.query("UPDATE messages SET steps = ? WHERE id = 'm-1'").run(JSON.stringify([cardStep, plainStep]))
+  db.query("UPDATE messages SET steps = ? WHERE id = 'm-2'").run('not json "approval"')
   db.query("INSERT INTO card_always_allow (user_id, kind, created_at) VALUES ('alice', 'devagent:Bash(bun test:*)', ?), ('alice', 'share', ?)").run(now, now)
   db.query("INSERT INTO chat_card_approvals (chat_id, user_id, kind, target, detail, created_at) VALUES ('c-local', 'alice', 'devagent_mode', '', '{\"mode\":\"full\"}', ?)").run(now)
   db.query("INSERT INTO proxy_tokens (token_hash, turn_id, user_id, expires_at, family) VALUES ('h-dev', 't-1', 'alice', ?, 'dev'), ('h-claude', 't-1', 'alice', ?, 'anthropic')").run(now, now)
@@ -51,6 +59,12 @@ test('483: Local Claude Code data becomes plain Claude Code data, or goes', () =
   expect(prefs('bob')).toEqual({ theme: 'light' })
   expect(UserPrefs.safeParse(prefs('alice')).success).toBe(true)
   expect(UserPrefs.safeParse(prefs('bob')).success).toBe(true)
+  expect((db.query("SELECT prefs FROM users WHERE id = 'carol'").get() as { prefs: string }).prefs).toBe('{theme: dark')
+  // the card and the file list leave the stored steps; every step stays an object, in its order
+  const steps = JSON.parse((db.query("SELECT steps FROM messages WHERE id = 'm-1'").get() as { steps: string }).steps)
+  const { approval: _ap, changes: _ch, ...cardClean } = cardStep
+  expect(steps).toEqual([cardClean, plainStep])
+  expect((db.query("SELECT steps FROM messages WHERE id = 'm-2'").get() as { steps: string }).steps).toBe('not json "approval"')
   expect(db.query("SELECT kind FROM card_always_allow WHERE user_id = 'alice'").all()).toEqual([{ kind: 'share' }])
   expect(db.query("SELECT COUNT(*) AS n FROM chat_card_approvals WHERE kind = 'devagent_mode'").get()).toEqual({ n: 0 })
   expect(db.query("SELECT family FROM proxy_tokens WHERE turn_id = 't-1'").all()).toEqual([{ family: 'anthropic' }])
