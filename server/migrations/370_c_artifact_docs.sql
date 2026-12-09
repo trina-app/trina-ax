@@ -3,7 +3,9 @@
 -- keep what the file cannot (server/src/artifacts/store.ts).
 --   artifact_docs: one row per artifact. `id` is its link id (/a/<id>, a later PR), random like file_shares.id. `path`
 --     is the file's current path, rewritten by a move in the same step as file_versions.path and file_shares.path
---     (team-files/service.ts); ino / dev are the file as last written by the tool. kind and template (id and version)
+--     (team-files/service.ts, artifacts/file-life.ts); ino / dev pin the row to the file as last written by the tool (a
+--     different file at the path never opens as this artifact). state: 'live', 'trashed' while the file waits in the
+--     trash (trash_id), 'dead' once another file took the path; purged with the trash item. kind and template (id and version)
 --     never change for the artifact's life. source_chat_id: the chat it was made in, shown to its creator only (§6.4).
 --     confidential: made in a confidential chat (§6.3). share_id: its file_shares row once it is shared (PR 7).
 --     thumb_version: the version its thumbnail was made from (PR 6). created_by and asked_by are plain ids, like
@@ -26,11 +28,14 @@ CREATE TABLE artifact_docs (
   confidential INTEGER NOT NULL DEFAULT 0,
   share_id TEXT,
   thumb_version INTEGER,
+  state TEXT NOT NULL DEFAULT 'live' CHECK (state IN ('live','trashed','dead')),
+  trash_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX artifact_docs_path ON artifact_docs(path);
 CREATE INDEX artifact_docs_creator ON artifact_docs(created_by);
+CREATE INDEX artifact_docs_trash ON artifact_docs(trash_id) WHERE trash_id IS NOT NULL;
 CREATE TABLE artifact_doc_versions (
   doc_id TEXT NOT NULL REFERENCES artifact_docs(id) ON DELETE CASCADE,
   version INTEGER NOT NULL,

@@ -98,6 +98,24 @@ describe('create, read, edit, restore', () => {
     expect((await call('alice', { action: 'read', id, version: 2 })).text).toContain('"이번 주 핵심"')
   })
 
+  test('control and direction characters in content are refused; a file broken outside the app is the outside refusal', async () => {
+    const bad = deck('en'); bad.slides[0]!.slots.title = 'Q4 \u202Ereview'
+    const r = await call('alice', { action: 'create', template: 'T0', title: 'Ctl', content: bad })
+    expect(r.text).toContain('- slides[0].slots.title: control or text-direction characters')
+    // a line break only in a slot of several lines (the cover title has two; a bullet has one line)
+    const br = deck('en'); br.slides[0]!.slots.title = 'Two\nlines'; br.slides[1]!.slots.points = ['one\ntwo']
+    const r2 = await call('alice', { action: 'create', template: 'T0', title: 'Breaks', content: br })
+    expect(r2.text).not.toContain('slides[0].slots.title')
+    expect(r2.text).toContain('- slides[1].slots.points[0]: control or text-direction characters')
+    const ok = await call('alice', { action: 'create', template: 'T0', title: 'Broken later', content: deck('en') })
+    const bid = idIn(ok.text)
+    const p = path.join(A.team, (A.ctx.db.query('SELECT path FROM artifact_docs WHERE id = ?').get(bid) as { path: string }).path)
+    fs.writeFileSync(p, '{ not json')
+    const e = await call('alice', { action: 'edit', id: bid, base: 1, patch: [{ op: 'set', path: '/slides/0/slots/title', value: 'x' }] })
+    expect(e.text).toMatch(/^Error: the file users\/alice\/Artifacts\/Broken later\.tslides was changed outside artifact_doc since version 1: nothing was saved/)
+    expect((await call('alice', { action: 'restore', id: bid, version: 1 })).text).toContain('changed outside artifact_doc')
+  })
+
   test('another person without access to My files learns nothing about it', async () => {
     const r = await call('bob', { action: 'read', id })
     expect(r.isError).toBe(true)
@@ -136,6 +154,26 @@ describe('a project chat and the scope rule (§6.4)', () => {
     expect(no.isError).toBe(true)
     expect(no.text).toContain('- slides[2].slots.photo.path: no file you can read at "users/bob/private.png"')
     expect((await add('projects/atlas/team.png')).text).toMatch(/^Saved version 3/)
+  })
+
+  test('restore is checked like an edit: a picture the restorer cannot read does not come back (review of #1310)', async () => {
+    const c = deck('en')
+    c.slides.splice(1, 0, { layout: 'picture', slots: { title: 'Private', photo: { path: 'users/bob/private.png' } } })
+    const made = await call('bob', { action: 'create', template: 'T0', title: 'Restore check', content: c }, A.turn('bob', projectChat('bob')))
+    const rid = idIn(made.text)
+    // bob takes the slide with his private picture out (v2)
+    expect((await call('bob', { action: 'edit', id: rid, base: 1, patch: [{ op: 'remove', path: '/slides/1' }] })).text).toMatch(/^Saved version 2/)
+    // dana cannot add it by edit, nor bring it back by restore
+    const no = await call('dana', { action: 'restore', id: rid, version: 1 })
+    expect(no.isError).toBe(true)
+    expect(no.text).toContain('Version 1 cannot be restored as it is.')
+    expect(no.text).toContain('- slides[1].slots.photo.path: no file you can read at "users/bob/private.png"')
+    expect(A.ctx.db.query('SELECT count(*) AS n FROM artifact_doc_versions WHERE doc_id = ?').get(rid)).toEqual({ n: 2 })
+    // bob, who can read it, may
+    expect((await call('bob', { action: 'restore', id: rid, version: 1 })).text).toMatch(/^Restored version 1 .* as version 3/)
+    // a picture in the newest version stays allowed for anyone restoring: v3 shows bob's picture again, so dana may now
+    // restore v1 (the same picture) as v4
+    expect((await call('dana', { action: 'restore', id: rid, version: 1 })).text).toMatch(/as version 4/)
   })
 
   test('someone outside the project cannot read or change it', async () => {

@@ -126,7 +126,8 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     const base = need(a.base, 'base (the version you read)', 'edit')
     const ops = need(a.patch, 'patch', 'edit')
     if (!ops.length) throw new ToolError('edit needs at least one patch operation')
-    const cur = openDoc(ctx, c, id)
+    // changed outside the tool: refused first, before its content is used (a broken file is that refusal too)
+    const cur = openDoc(ctx, c, id, undefined, { change: true })
     if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
     const t = templateOf(cur.doc)
     let next: unknown
@@ -139,9 +140,17 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   }
   // restore
   const want = need(a.version, 'version', 'restore')
+  const now = openDoc(ctx, c, id, undefined, { change: true })
+  if (want === now.latest) return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
   const old = openDoc(ctx, c, id, want)
-  if (want === old.latest) return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
-  const v = saveVersion(ctx, c, id, { base: old.latest, content: old.file.content, request: a.request, restoredFrom: want })
+  // checked like an edit, as the person restoring (review of #1310): a picture taken out since may come back only when
+  // they can read it themselves; the pictures of the newest version stay allowed
+  const t = templateOf(now.doc)
+  const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
+  const checked = await validateArtifact(t, old.file.content, groundingFor(ctx, c, kept))
+  if (!checked.ok) return { text: `Version ${want} cannot be restored as it is. ${problemsText(checked.stage, checked.problems)}
+Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
+  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request: a.request, restoredFrom: want })
   return { text: `Restored version ${want} of "${oneLine(old.file.title, 120)}" (id ${id}) as version ${v.version}; earlier versions are kept. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> v${v.version}`, structured: { id, version: v.version, restoredFrom: want } }
 }
 
