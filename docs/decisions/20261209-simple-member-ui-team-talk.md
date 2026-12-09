@@ -19,7 +19,9 @@
   panel open.
 - **Rule, 톡에 올리기:** under a finished answer of a project chat, it posts the answer into 팀 톡 as a card through the
   answer share (`chat/answer-share.ts`), with its access and provenance checks; the person's own message, mentioning
-  nobody.
+  nobody. There is one 팀 톡 per project, shared by all its AI chats, so each card links to its exact chat and answer
+  (stored on the room message); a press opens that chat at that answer, and the link goes only to a viewer who may open
+  them.
 - **Rule, answer threads:** "Reply in thread" leaves the screen; the data stays. An old thread link or notice opens the
   answer read-only, its old replies folded under it; the server refuses new replies (409 `threads_closed`).
   `answer_comments` still reads old threads when asked.
@@ -28,8 +30,10 @@
   highlighted; push path `/projects/<projectId>/talk/<messageId>` (id-only).
 - **Rule, Trina reads 팀 톡:** at the start of each turn in a chat of a project (not confidential, not a scheduled run,
   a Slack question, a template, a draft or a sub-agent), the server reads the project room through the person's own view
-  and adds one "other people's words" data block: at most 30 newest top-level messages or 6,000 characters from the last
-  14 days, files by name only, threads by count only, and a line pointing to `room_read` for older talk. It joins the
+  and adds one "other people's words" data block, never the whole history: first (a) the replies under this chat's own
+  cards (at most 10 cards, 20 replies each, 3,000 characters), then (b) the newest top-level messages from the last 14
+  days (at most 30), all within 8,000 characters; files by name only, other threads by count only, and a line pointing
+  to `room_read` for older talk. It joins the
   chat's read scope as a room source.
 - **Rule, audience:** a project chat's audience (the project's readers, guests only as the chat's creator) is within
   the room's members (the project's readers, guests by their rules), and the room's history floor is one number for
@@ -41,7 +45,9 @@
   shared project chat waits for the asker's card. Security tests `project-talk-audience` and `project-talk-injection`.
 - **Rule, 어디까지 됐는지 물어보기:** a button on the project page opens a private Trina chat in the project that reads the
   talk, the project chats she may read and recent file changes. "Open discussions" is dropped.
-- **Data:** none (the room exists, migration 430; thread tables kept).
+- **Data:** one additive migration, `484_b_talk_answer_link.sql`: `room_messages.answer_chat_id` and
+  `answer_message_id` (the card's link; set null when the chat or answer is gone). The room exists (migration 430);
+  thread tables are kept.
 - **Why:** the project already has a room whose people are the project's people; putting it beside the chat gives one
   place for "what we said" next to "what Trina made", without a new messenger or a new thread model, and Trina reading
   it by default removes the "ask her to read the room" step.
@@ -50,4 +56,4 @@
 - **Tests:** in the plan (Phase 3 panel, redirect, threads read-only, mention notices; Phase 4 limits, off cases,
   `tests/security/project-talk-audience.test.ts`, `tests/security/project-talk-injection.test.ts`; 1440/390 px on Mac,
   Windows, Linux and the phone app).
-- **Version impact:** minor (visible UI change; no data change).
+- **Version impact:** minor (visible UI change; one additive migration an older build ignores).

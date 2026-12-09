@@ -8,7 +8,7 @@
   [20261209-simple-member-ui](../../decisions/20261209-simple-member-ui.md) and
   [20261209-simple-member-ui-team-talk](../../decisions/20261209-simple-member-ui-team-talk.md) (see docs/REPOSITORY-RULES.md)
 - Version impact: this PR none (plan only). Phases 1a, 1b, 2, 3, 4: each minor (a visible UI/UX change; no setting or
-  API is removed, rooms and every old address keep working; no migration)
+  API is removed, rooms and every old address keep working; one additive migration in Phase 3)
 - [#1291](https://github.com/trina-app/trina-ax/pull/1291) **merged 2026-12-09 08:24Z** (removed Local Claude Code,
   the `DevModePicker` and the docked folder panel; took migration 483). Every line below is written against dev with it.
 
@@ -194,7 +194,12 @@ Trina is asked only in the chat box. Team talk is the project's **existing room*
 2. **톡에 올리기.** Under a finished answer of a project chat, **톡에 올리기** posts it into the project's room as a
    card, through today's answer share (`server/src/chat/answer-share.ts`, `chat/ShareToRoom.tsx`) with its two checks
    (access to linked files, provenance), its audience being every room member. It replaces "send to room" in project
-   chats; it is the person's own message and mentions nobody.
+   chats; it is the person's own message and mentions nobody. There is **one 팀 톡 per project**, shared by all of the
+   project's AI chats, so each card **links to its exact chat and answer**: the share stores them on the room message
+   (`room_messages.answer_chat_id`, `answer_message_id`, migration below), and a press on the card opens that chat at
+   that answer (`/c/<chatId>/m/<messageId>`). The link is sent only to a viewer who may open that chat and answer now
+   (`chatFor` and the hidden-answer check); others see the card without it ("원래 채팅은 볼 수 없어요"), e.g. a card from
+   a person's own unshared chat in the project.
 3. **Answer threads leave the screen.** "Reply in thread" goes from answers (`chat/Messages.tsx`). The data stays
    (`chat_thread_*`, migrations 408, 409, 417). An old thread link `/c/<chatId>/t/<messageId>` or an old thread notice
    opens the chat at that answer, read-only: its old replies folded under it ("이전 댓글 3개", open to read), no reply
@@ -223,10 +228,18 @@ Trina is asked only in the chat box. Team talk is the project's **existing room*
 
 **How it works.** At the start of a turn in a chat with a project (shared or the person's own chat in that project),
 the server reads the project room through the person's own view (`rooms/reader.ts` `readRoom`, `:712`, as
-`room_read`) and adds one block to the turn's context: the newest top-level messages, **at most 30 messages or 6,000
-characters, from the last 14 days**, oldest first, each as "name, local time: text" (cut at 500 characters), a thread
-as its reply count only, a file as its name only (never its contents), and one closing line: "Older talk: use
-room_read." Nothing is read when the room has no message in that window.
+`room_read`) and adds one block to the turn's context, filled in this order and **never the whole history**:
+
+- (a) **this chat's cards first:** the 톡에 올리기 cards whose `answer_chat_id` is this chat, newest first, at most
+  **10 cards**, each with the replies under it (its room thread), at most **20 replies per card**, within **3,000
+  characters** for all of (a);
+- (b) **then the project's recent talk:** the newest top-level messages not already in (a), at most **30 messages from
+  the last 14 days**, within the rest of the block's cap.
+
+The whole block is capped at **8,000 characters** (about 2,000 tokens). Messages show oldest first within each part, as
+"name, local time: text" cut at 500 characters; other threads show as their reply count only; a file shows as its name
+only (never its contents). One closing line says "Older talk: use room_read." Nothing is read when both parts are
+empty.
 
 **Who sees what (audience).** Content goes from the room into the chat, so the question is whether everyone who sees
 the chat may see those messages:
@@ -282,9 +295,14 @@ chat, the chat is marked only when the block holds at least one message by someo
 
 ## Data and migrations
 
-- None in any phase. `teamChat` is a `settings` key; 팀 톡 is the project room that exists (`room_project_links`,
+- Phases 1a, 1b, 2, 4: none. `teamChat` is a `settings` key; 팀 톡 is the project room that exists (`room_project_links`,
   migration 430); answer threads keep their tables and only stop taking replies; the default talk context reads the room
-  through today's reader. Migration 484 is not needed (origin/dev's highest B stays `483_b_remove_local_claude.sql`).
+  through today's reader.
+- Phase 3: one additive migration, reader 1, in B's range: origin/dev's highest B is `483_b_remove_local_claude.sql`
+  (checked 2026-12-09, #1291 merged; no open PR takes a B number), so **`484_b_talk_answer_link.sql`**:
+  `room_messages.answer_chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL` and `room_messages.answer_message_id TEXT
+  REFERENCES messages(id) ON DELETE SET NULL` (a card whose chat or answer is gone keeps its text, without the link).
+  Older cards (from before 484) have no link and only count in (b). An older build ignores the columns.
 
 ## docs/CONNECTIONS.md rows that change
 
@@ -332,7 +350,7 @@ chat, the chat is marked only when the block holds at least one message by someo
 
 Other risks:
 
-- **Talk in every turn**: the default context adds up to 6,000 characters of other people's words to each project-chat
+- **Talk in every turn**: the default context adds up to 8,000 characters of other people's words to each project-chat
   turn; the audience check, the injection rules and both security tests above; security review (Opus) before Phase 4
   merges.
 - **Cost:** the talk block adds tokens to each project-chat turn (capped as above); no turn runs that a person did not
@@ -363,12 +381,15 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
   redirect, ⌘K without the MCP tab; reverting 1a alone (1b kept) leaves no page unreachable.
 - 2: unit: the bell lists every notice table the Inbox reads; e2e: a 팀 톡 mention, an old thread notice, a scheduled
   result, a file request and a broken connector each show, open the right place and mark read.
-- 3: unit: `teamChat = hidden` never hides a project room; the talk route `/projects/<id>/talk/<messageId>` picks the
+- 3: unit: `teamChat = hidden` never hides a project room; a card stores its chat and answer and sends the link only
+  to a viewer who may open them; the talk route `/projects/<id>/talk/<messageId>` picks the
   newest chat (or a new one) and passes `notificationPath`; `sendReply` refuses with `threads_closed`; e2e: 팀 톡 panel
   (computer right panel, phone 채팅 | 팀 톡 switch), no AI in its mentions, 톡에 올리기 with both checks, an old thread
   link opens the answer read-only with replies folded, a 팀 톡 mention rings and opens the chat with the message
   highlighted, ordinary messages do not ring.
-- 4: unit: the talk block's limits (30 messages, 6,000 characters, 14 days, files by name, threads by count), off in a
+- 4: unit: the talk block's order and limits ((a) this chat's cards first: 10 cards, 20 replies each, 3,000 characters;
+  (b) 30 newest messages from 14 days; 8,000 characters in all; another chat's cards only in (b); files by name, other
+  threads by count), off in a
   confidential chat, scheduled run, Slack question, template and sub-agent; rooms marked only when someone else wrote;
   security: `tests/security/project-talk-audience.test.ts` and `tests/security/project-talk-injection.test.ts`; e2e:
   ask about something said in 팀 톡 without naming it, Trina answers from it; 어디까지 됐는지 물어보기 opens a private
@@ -386,7 +407,9 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
    is the project's existing room, shown as 팀 톡 beside the project chat (computer: right panel; phone: 채팅 | 팀 톡),
    people only. 톡에 올리기 posts an answer into it. Trina reads it by default in that project's chats. A mention in
    팀 톡 rings and opens the chat with the panel at the message. 팀 톡 shows even with `teamChat` hidden.
-   "Open discussions" is dropped; 어디까지 됐는지 물어보기 stays and reads the talk.
+   "Open discussions" is dropped; 어디까지 됐는지 물어보기 stays and reads the talk. Confirmed after: **one 팀 톡 per
+   project**, shared by all its AI chats; a 톡에 올리기 card links to its exact chat and answer; Trina reads this chat's
+   cards' replies first, then the recent talk, never the whole history.
 
 ## Not in this plan / later
 
