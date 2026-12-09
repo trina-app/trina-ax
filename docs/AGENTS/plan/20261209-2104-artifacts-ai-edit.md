@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 21:04
 - Branch: `feat/artifacts-ai-edit` (stacked on `feat/artifacts-share` #1323)
-- Status: in progress
+- Status: done
 - Where: server/migrations (373), server/src/artifacts/ (a new `edit-session.ts`, the tool's session scope in
   `tool.ts`, `store.ts` saveVersion's scope), server/src/chat/ (the restricted edit-session run: turn.ts, tools.ts,
   internal-chats.ts), the artifact-docs routes and contract, web/src/pages/ArtifactView.tsx, the i18n tables, the mock
@@ -81,4 +81,15 @@ one's own). Cancelling a queued request. Number grounding (validate.ts TODO).
 
 ## Result
 
-(filled in at the end)
+Built as planned, with one change from the first draft: on a phone the side column became a bottom bar with
+[수정 요청] and [기록], as §10.5 asks, instead of a header button, because the header ran past 390 px.
+
+- Migration 373 adds `artifact_edit_requests`. `server/src/artifacts/edit-session.ts` holds the queue, lock, limits,
+  settling and timeout. The tool's session scope is `tool.ts` `runInSession`. The restricted run is wired in
+  `chat/turn.ts` and `chat/tools.ts`.
+- Routes: `GET`/`POST /api/artifact-docs/:id/edits`, plus security matrix cases and regenerated API docs.
+- The session's tools are exactly `artifact_doc` plus the refused file tools (`read`, `write`, `edit`, `glob`, `grep`,
+  `list`). The tool descriptions are unchanged, so the prompt pins pass as they are.
+- Tests: `tests/unit/artifacts-ai-edit-api.test.ts` (15) and `tests/unit/artifacts-ai-edit-leak.test.ts` (6, fake engine
+  end to end), `web/test/unit/artifact-edit-box.test.tsx` (5), and `web/test/e2e/artifact-ai-edit.spec.ts`. All 95
+  `tests/security` suites were run one at a time.

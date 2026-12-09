@@ -9,11 +9,12 @@ import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ARTIFACT_EDIT_REQUEST_MAX, type ArtifactDocEdit } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { Button, WaitLine } from './ui'
+import { composing } from './composer/keys'
 
 /** the outcome line of a failed request, by its reason */
 const FAILED_KEY = { timeout: 'artifactDoc.edit.failedTimeout', no_change: 'artifactDoc.edit.failedNoChange', no_ai: 'artifactDoc.edit.noAi', gone: 'artifactDoc.edit.failedGone' } as const
 
-export function ArtifactEditBox({ edits, latest, sending, onSend, autoFocus }: { edits: ArtifactDocEdit[]; latest: number; sending: boolean; onSend: (text: string) => Promise<boolean>; autoFocus?: boolean }) {
+export function ArtifactEditBox({ edits, latest, sending, onSend, autoFocus, titled = true }: { edits: ArtifactDocEdit[]; latest: number; sending: boolean; onSend: (text: string) => Promise<boolean>; autoFocus?: boolean; /** false: a sheet whose own heading names it already */ titled?: boolean }) {
   const t = useT()
   const [text, setText] = useState('')
   const hintId = useId()
@@ -29,16 +30,18 @@ export function ArtifactEditBox({ edits, latest, sending, onSend, autoFocus }: {
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // ⌘/Ctrl + Enter sends; Enter alone is a new line (requests are often two lines)
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composing(e)) { e.preventDefault(); void submit() }
   }
   const who = (e: ArtifactDocEdit) => e.askedBy?.name ?? t('artifactDoc.someone')
   return (
     <section className="flex flex-col gap-2" aria-label={t('artifactDoc.edit.title')} data-testid="artifact-edit">
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2">
-        <label className="flex items-center gap-1.5 text-list-head font-list-head text-list-head-ink">
-          <Sparkles size={14} className="text-accent-text" aria-hidden />
-          {t('artifactDoc.edit.title')}
-        </label>
+        {titled && (
+          <h2 className="flex items-center gap-1.5 text-list-head font-list-head text-list-head-ink">
+            <Sparkles size={14} className="text-accent-text" aria-hidden />
+            {t('artifactDoc.edit.title')}
+          </h2>
+        )}
         <div className="rounded-xl border border-field-border bg-surface transition focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
           <textarea
             value={text}

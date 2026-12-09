@@ -227,7 +227,7 @@ export default function ArtifactView() {
   ) : null
   // the request box: someone who may change it, while the file is the app's and not from a confidential chat (§6.3)
   const canAsk = !!meta && meta.canEdit && !meta.outside && !meta.confidential
-  const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} /> : null
+  const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} titled={wide} /> : null
   const runningEdit = active.find((e) => e.status === 'running') ?? null
 
   return (
