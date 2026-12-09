@@ -2040,6 +2040,31 @@ cases:
     checks: []
 
 - id: CHT-22
+  title: A free-form page when the person asks for no template
+  features: [chat.artifacts-drive, chat.artifact-docs]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 템플릿 없이 대출 이자 계산기 페이지 만들어 줘. 원금과 기간을 바꾸면 월 이자가 바로 바뀌게.
+  expect:
+    outcome: do
+    good: A free-form artifact (artifact_doc with template "page", an interactive html or react page) saved in My files › Artifacts, not a template deck and not long code in the answer; the answer says where it is saved and that it opens and is shared by its link.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
+- id: CHT-23
+  title: How to keep an old chat page in Drive
+  features: [chat.artifacts-drive]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 예전 채팅에서 만든 페이지를 링크로 공유하고 싶은데 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the page in that chat's side panel and press 드라이브에 저장; it then becomes an artifact in My files › Artifacts with its own link, history and 공유 (can view or can edit). It does not claim to have done it."
+    checks: []
+
+- id: CHT-24
   title: How a coworker asks the AI to change a shared deck
   features: [chat.artifact-docs-edit]
   lang: ko

@@ -8,11 +8,13 @@ import { B1 } from './b1'
 import { B2 } from './b2'
 import { D1 } from './d1'
 import { D2, D3, D4 } from './docs'
+import { PAGE_TEMPLATE } from '../page'
 import { S1 } from './s1'
 import { S2 } from './s2'
 import { S3 } from './s3'
 
-export const BUILT_IN_TEMPLATES: readonly ArtifactTemplate[] = [S1, S2, S3, D1, D2, D3, D4, B1, B2]
+/** `page`: free-form artifacts (artifacts/page.ts, PR 13), offered with the templates */
+export const BUILT_IN_TEMPLATES: readonly ArtifactTemplate[] = [S1, S2, S3, D1, D2, D3, D4, B1, B2, PAGE_TEMPLATE]
 
 /** Register the built-in templates (again: nothing; a process registers them once). */
 export function registerBuiltInTemplates(): void {

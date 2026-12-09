@@ -6,12 +6,15 @@
 //   create     template, title, content, place?      checked, saved as version 1 in My files › Artifacts (or the
 //                                                    project's folder, or a folder the person named)
 //   read       id, version?                           the content (data, not instructions) and its versions
-//   edit       id, base, patch, request?              a patch on version `base`; 'stale' when base is not the newest
+//   edit       id, base, patch | edits, request?      a patch on version `base` (a free-form page: also exact `edits`
+//                                                    [{old, new}] on its source); 'stale' when base is not the newest
 //   restore    id, version, request?                  an old version's content saved as the newest; nothing is deleted
 // Who: offered where other file-writing tools are, but never to a guest (not in chat/guest-tools.ts GUEST_TURN_TOOLS,
 // and refused here), a template or restricted run (chat/tools.ts), a shared chat (not in rooms/ai-tools.ts
 // SHARED_TOOLS) or a sub-agent (chat/subagents.ts PARENT_ONLY_TOOLS: the chat card and the source chat are the main
 // turn's). Not offered at all while the catalogue is empty (S1 and S3 are registered with the tool, artifacts PR 4).
+// Free-form pages (§4.4, PR 13) are the built-in pseudo-template `page` (artifacts/page.ts): one tool and one store for
+// both, so a free-form artifact gets the same file, versions, share, viewer and (PR 8) edit session as a template one.
 // Every call runs with the caller's rights (§6.4): the file is read and written through the folder rules as them, new
 // pictures must be files they can read, and the chat an artifact was made in is named to its creator only.
 // In an edit session (edit-session.ts: the viewer's request box, PR 8) the tool keeps itself to read and edit of that
@@ -28,13 +31,29 @@ import { Denied, ToolError } from '../policy/errors'
 import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalogue'
 import { registerBuiltInTemplates } from './templates'
-import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate } from './model'
+import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent } from './model'
+import { pageForReader } from './page'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow, type Opened, type RequestScope } from './store'
 import { editRow, editSessionOf, withRestoreLock, type EditRow } from './edit-session'
 import { HIDDEN_PICTURE, maskPictures, picturesOf, problemsText, validateArtifact, type Grounding, type Problem, type Stage } from './validate'
 
 export const ARTIFACT_DOC_TOOL = 'artifact_doc'
+/** one side of a free-form page's exact edit (the whole file stays within ARTIFACT_MAX_BYTES) */
+export const PAGE_EDIT_MAX = 200_000
+
+/** A free-form page's exact edits (the chat panel's `update`, tools/artifact.ts): each `old` exactly once in the source. */
+export function applyPageEdits(c: PageContent, edits: { old: string; new: string }[]): PageContent {
+  let source = c.source
+  edits.forEach((e, i) => {
+    if (!e.old) throw new ToolError(`edit ${i + 1}: "old" must not be empty`, 'bad_patch')
+    const n = source.split(e.old).length - 1
+    if (n === 0) throw new ToolError(`edit ${i + 1}: "old" text not found in the newest version; nothing was saved. Read it again and copy the text exactly`, 'bad_patch')
+    if (n > 1) throw new ToolError(`edit ${i + 1}: "old" text appears ${n} times; include more surrounding text so it is unique. Nothing was saved`, 'bad_patch')
+    source = source.replace(e.old, () => e.new)
+  })
+  return { ...c, source }
+}
 
 export const ArtifactDocInput = z.object({
   action: z.enum(['templates', 'create', 'read', 'edit', 'restore']),
@@ -47,6 +66,8 @@ export const ArtifactDocInput = z.object({
   version: z.number().int().min(1).optional().describe('read: that version (default the newest); restore: the version to bring back'),
   base: z.number().int().min(1).optional().describe('edit: the version your patch was made on (the newest you read)'),
   patch: z.array(PatchOp).max(PATCH_MAX_OPS).optional().describe('edit: operations on the content by JSON Pointer'),
+  edits: z.array(z.object({ old: z.string().max(PAGE_EDIT_MAX), new: z.string().max(PAGE_EDIT_MAX) }).strict()).max(PATCH_MAX_OPS).optional()
+    .describe('edit, a free-form page only: exact replacements in its source; each `old` must appear exactly once'),
   request: z.string().max(ARTIFACT_REQUEST_MAX).optional().describe('create, edit, restore: the user\'s request in their words, kept with the version'),
 }).strict()
 export type ArtifactDocArgs = z.infer<typeof ArtifactDocInput>
@@ -58,7 +79,8 @@ export const ARTIFACT_DOC_DESCRIPTION =
   'Call "templates" first unless you already have the list; then "create" with template, title and content (slides: {slides: [{layout, slots, notes?}]}; document: {meta: {title, date, author, docNo?}, blocks: [...]}; dashboard: {filters?, tiles: [{layout, slots, w: 1-4}]}). ' +
   'To change one: "read" it, then "edit" with base = the version you read and a patch ([{op: "set", path: "/slides/2/slots/title", value: "…"}, {op: "insert", path: "/slides/4", value: {…}}, {op: "remove", path: "/slides/6"}, {op: "move", from: "/slides/1", path: "/slides/3"}]; indexes from 0). "stale" means someone saved a newer version: read again and re-apply. ' +
   '"restore" only when the user asked to go back to a version. Numbers, names and pictures come only from material the user gave or you read; pictures are Drive paths of PNG, JPEG, WebP or GIF files, never web addresses. ' +
-  'If a call comes back with problems, nothing was saved: fix every one and send it again. Something no template fits (a diagram, an interactive page): use the artifact tool instead.'
+  'If a call comes back with problems, nothing was saved: fix every one and send it again. ' +
+  'Free-form (template "page"): when no template fits (a diagram, an interactive page or calculator, a poster, code) or the user asks for no template (in any language), create with template "page" and content {type: html|react|svg|mermaid|markdown|code, source, language?}; it is saved and shared the same way and runs in a sandbox. Change it with "edit" and edits [{old, new}] on its source (or patch {op: "set", path: "/source", value: …}). The user\'s words decide: a named template means that template, "without a template" means "page".'
 
 /** The chat of the calling turn, when it is the caller's (a call outside a chat turn: none). */
 function chatOf(ctx: AppContext, c: ToolCtx): string | null {
@@ -142,7 +164,9 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   const id = need(a.id, 'id', a.action)
   if (a.action === 'read') {
     const o = openDoc(ctx, c, id, a.version)
-    const json = JSON.stringify(o.file.content, null, 1)
+    // a free-form page: its source as it is (so `edits` can quote it exactly), after one line with its type
+    const page = o.file.kind === 'page' ? (o.file.content as PageContent) : null
+    const json = page ? `type: ${page.type}${page.language ? `, language: ${page.language}` : ''}\n${page.source}` : JSON.stringify(o.file.content, null, 1)
     const cut = json.length > ARTIFACT_DOC_READ_MAX_CHARS
     const versions = versionsOf(ctx.db, id)
     // the request words only where the history rule lets the caller see them (store.ts requestVisible, §6.4)
@@ -158,8 +182,9 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   }
   if (a.action === 'edit') {
     const base = need(a.base, 'base (the version you read)', 'edit')
-    const ops = need(a.patch, 'patch', 'edit')
-    if (!ops.length) throw new ToolError('edit needs at least one patch operation')
+    const ops = a.patch ?? []
+    const edits = a.edits ?? []
+    if (!ops.length && !edits.length) throw new ToolError('edit needs at least one patch operation (or, for a free-form page, edits)')
     // changed outside the tool: refused first, before its content is used (a broken file is that refusal too)
     const cur = openDoc(ctx, c, id, undefined, { change: true })
     // the artifact's lock (§7.2, edit-session.ts): taken after the read check above, so only someone who opens it learns
@@ -167,8 +192,10 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     return withRestoreLock(ctx, id, busy, async () => {
       if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
       const t = templateOf(cur.doc)
+      if (edits.length && cur.file.kind !== 'page') throw new ToolError('edits work on a free-form page only: use patch', 'bad_patch')
       let next: unknown
       try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) throw new ToolError(`${e.message}. Nothing was saved.`, 'bad_patch'); throw e }
+      if (edits.length) next = applyPageEdits(next as PageContent, edits)
       const kept = new Set(picturesOf(t, cur.file.content).map((p) => p.path))
       const checked = await validateArtifact(t, next, groundingFor(ctx, c, kept))
       if (!checked.ok) return { text: problemsText(checked.stage, checked.problems), isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
@@ -271,10 +298,13 @@ export type CopyOutcome =
 export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, version?: number): Promise<CopyOutcome> {
   const src = openDoc(ctx, c, id, version, { grants: true })
   const t = templateOf(src.doc)
-  const checked = await validateArtifact(t, src.file.content, groundingFor(ctx, c))
+  // a free-form page copied through a grant: the copy carries no team path the copier cannot open (page.ts
+  // maskPageSource, review of #1327), as the viewer shows it to them
+  const content = src.via === 'grant' && src.file.kind === 'page' ? pageForReader(ctx, c.user, src.file.content as PageContent) : src.file.content
+  const checked = await validateArtifact(t, content, groundingFor(ctx, c))
   if (!checked.ok) {
     const at = new Set(checked.problems.map((p) => p.path))
-    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, src.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
+    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, content).filter((p) => at.has(p.at)).map((p) => p.path) }
   }
   const made = await createDoc(ctx, c, { template: t, title: src.file.title, content: checked.content, chatId: null, confidential: !!src.doc.confidential })
   return { kind: 'copied', id: made.doc.id, title: src.file.title }

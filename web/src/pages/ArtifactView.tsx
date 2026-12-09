@@ -20,11 +20,14 @@
 //   may change it (the owner, a folder writer, an edit grant; never a viewer), the request box above the history on a
 //   computer, a 수정 요청 button and bottom sheet on a phone (components/ArtifactEditBox.tsx). While a request runs or
 //   waits, the page asks every 1.5 s; when one ends, the newest version appears (unless an older one is being looked at).
+// - A free-form artifact (kind page, PR 13; docs/decisions/20261209-artifacts-freeform.md): /pages gives its source,
+//   which components/FreeFormFrame.tsx runs in the sandbox frame as the chat panel runs a page, with the brand's base
+//   colours and font; Download gives the version shown as an HTML file. History, restore, Share and copy as above.
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
@@ -38,13 +41,14 @@ import { EXPORT_LABEL, exportErrorKey, exportFileName, exportItems, historyWhat,
 import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
+import FreeFormFrame, { freeFormDownload } from '../components/FreeFormFrame'
 import { Tooltip } from '../components/Tooltip'
 import { openFileShare } from '../components/FileShareDialog'
 import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { ArtifactEditBox } from '../components/ArtifactEditBox'
 import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
 
-const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
+const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 
 export default function ArtifactView() {
   const { id = '' } = useParams()
@@ -173,6 +177,24 @@ export default function ArtifactView() {
     }
   }
 
+  /** A free-form artifact's Download (PR 13): the version shown as one HTML file, built here from what the viewer runs
+   * (through a grant: the server's masked source, http.ts). Saved as octet-stream, never a text/html blob of the app's
+   * origin that a client ignoring `download` could open as a document here (the chat panel's way). The PDF of
+   * script-free types comes with the export route, artifacts PR 9 */
+  const [downloading, setDownloading] = useState(false)
+  const downloadHtml = async () => {
+    if (!meta || shown === null || downloading) return
+    setDownloading(true)
+    try {
+      const p = await api.call(API.getArtifactDocPages, { params: { id }, query: { version: shown } })
+      if (!p.free) return
+      saveBlob(new Blob([freeFormDownload(p.free, meta.title)], { type: 'application/octet-stream' }), `${meta.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'artifact'} v${shown}.html`)
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setDownloading(false)
+    }
+  }
   /** Copy link: this page's address (the link page checks who opens it) */
   const copyLink = async () => { if (await copyHref(`${origin}${artifactDocUrl(id)}`)) toast({ level: 'success', text: t('fileLink.copied') }) }
   /** 사본 만들기: the version shown into my own files, then Open */
@@ -255,7 +277,14 @@ export default function ArtifactView() {
             <IconButton label={t('artifactDoc.newerVersion')} disabled={shown >= meta.latest} onClick={() => setPicked(shown + 1 >= meta.latest ? null : shown + 1)} data-testid="artifact-version-next"><ChevronRight size={16} aria-hidden /></IconButton>
           </div>
         )}
-        {meta && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
+        {meta?.kind === 'page' && (
+          <Tooltip label={t('artifactDoc.downloadHtml')} description>
+            <span className="max-sm:hidden">
+              <Button size="sm" busy={downloading} onClick={() => void downloadHtml()} aria-label={t('artifactDoc.downloadHtml')} data-testid="artifact-download"><Download size={15} aria-hidden />{t('artifactDoc.download')}</Button>
+            </span>
+          </Tooltip>
+        )}
+        {meta && meta.kind !== 'page' && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
         {meta && (
           <Tooltip label={t('artifactDoc.copyTip')} description>
             <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-md:sr-only">{t('artifactDoc.copy')}</span></Button>
@@ -471,6 +500,8 @@ function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; versi
 
   if (data && data.for === version && 'error' in data) return <div className="flex h-full items-center justify-center p-6 text-sm text-muted" data-testid="artifact-pages-error">{data.error}</div>
   if (!pages) return <PreviewLoading label={t('artifactDoc.loading')} />
+  // a free-form artifact: run in the sandbox frame, as the chat panel runs a page (components/FreeFormFrame.tsx)
+  if (pages.free) return <FreeFormFrame key={`${id}:${version}`} free={pages.free} title={meta.title} confidential={meta.confidential} />
   if (!count) return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted" data-testid="artifact-no-pages">{t('artifactDoc.noPreview')}</div>
   const page = pages.pages[at]!
   return (

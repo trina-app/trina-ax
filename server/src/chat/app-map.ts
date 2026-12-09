@@ -123,7 +123,7 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     return lines.join('\n')
   }
   // (not in a free-roam demo, above) slides, documents and dashboards (docs/design/artifacts.md): made by the AI from templates, kept as Drive files
-  if (o.artifacts) lines.push(`- Slides, documents and dashboards: the AI makes them as artifacts from the team's templates and saves each in ${q('sidebar.files')} (${ownFolderLabel(L)} › Artifacts, or the project's folder); people change one by asking the AI, and every version is kept.`)
+  if (o.artifacts) lines.push(`- Slides, documents and dashboards: the AI makes them as artifacts from the team's templates and saves each in ${q('sidebar.files')} (${ownFolderLabel(L)} › Artifacts, or the project's folder); people change one by asking the AI, and every version is kept. A page no template fits (a diagram, an interactive page) is made free-form and kept the same way.`)
   if (o.view === 'member') {
     // situation.ts's member line already names folders, groups, connected apps, plugins, AI accounts and team settings
     lines.push(`- Also the owner's or an admin's, in ${q('admin.title')}: invites, roles (admins: the owner only), a forgotten password (they make a reset link), guests, handover, usage and limits, activity log, time zone, voice input, ${o.pickModel === false ? 'who may pick their own AI model, ' : ''}system (storage, updates, backups, team address), ${q('devEnv.title')} (${DEV_ENV_WORDS}${o.devEnv ? '' : `; not on ${here}, so nobody can turn it on`}).`)

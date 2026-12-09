@@ -265,6 +265,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/intro-deck/web.ts': { why: 'Korean words that mark a company site\'s about, product, case and news pages (a pattern the server matches, not screen text)', also: /^const WANT = / },
   'server/src/artifacts/engine/html.ts': { why: 'the deck pager\'s words (ko next to en/id/ja/es)', also: /^\s*ko: \{ slide: / },
   'server/src/artifacts/templates/kit.ts': { why: 'the slide templates\' fixed words (목차, 핵심, 대외비, the status words), ko next to en', also: /^\s*ko: \{ agenda: / },
+  'server/src/artifacts/page.ts': { why: 'the free-form pseudo-template\'s name in the catalogue (ko next to en/ja/zh/es/id)' },
   'server/src/artifacts/templates/s1.ts': { why: 'the template\'s name in the catalogue (ko next to en/ja/zh/es/id)' },
   'server/src/artifacts/templates/s3.ts': { why: 'the template\'s name in the catalogue (ko next to en/ja/zh/es/id), and the Korean status words in a problem the AI reads (not screen text)', also: /no status in the table: / },
   'server/src/artifacts/templates/print.ts': { why: 'the report and dashboard templates\' fixed words (그림, 표, 목차, 결재 …), ko next to en', also: /^\s*ko: \{ figure: / },

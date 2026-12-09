@@ -29,6 +29,7 @@ import { fileSharesOf, REACHES } from '../files/shares'
 import { Denied, ToolError } from '../policy/errors'
 import { confidentialChat } from '../safe-ops/confidential'
 import { ARTIFACT_FORMAT, ARTIFACT_MAX_BYTES, ARTIFACT_REQUEST_MAX, ArtifactFileShape, KIND_EXT, type ArtifactContent, type ArtifactFile, type ArtifactTemplate } from './model'
+import { PAGE_ROW_KIND, rowKind } from './page'
 
 export interface DocRow {
   id: string; path: string; ino: number | null; dev: number | null; birth_ms: number | null
@@ -36,6 +37,8 @@ export interface DocRow {
   created_by: string; source_chat_id: string | null; confidential: number
   share_id: string | null; thumb_version: number | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null
   created_at: string; updated_at: string
+  /** migration 374: the chat page (`<chat id>/<key>`) a free-form artifact was saved from (Drive에 저장) */
+  source_artifact?: string | null
 }
 export type RequestScope = 'asker' | 'creator' | 'all'
 export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null }
@@ -47,7 +50,9 @@ const now = () => new Date().toISOString()
 /** a link id like file_shares.id: 16 random bytes, base64url */
 const newDocId = () => crypto.randomBytes(16).toString('base64url')
 
-export const docRow = (db: Database, id: string) => db.query('SELECT * FROM artifact_docs WHERE id = ?').get(id) as DocRow | null
+/** A row as the code reads it: a free-form page's row is stored as kind 'document' with template 'page' (page.ts). */
+export const asDocRow = (r: DocRow | null): DocRow | null => (r ? { ...r, kind: rowKind(r) } : null)
+export const docRow = (db: Database, id: string) => asDocRow(db.query('SELECT * FROM artifact_docs WHERE id = ?').get(id) as DocRow | null)
 export const versionsOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version').all(id) as VersionRow[]
 export const latestOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(id) as VersionRow | null
 
@@ -133,7 +138,11 @@ function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expec
   return { rel: r.rel, ino: r.st!.ino, dev: r.st!.dev, birth: birthOf(r.st!) }
 }
 
-export interface CreateInput { template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string; /** a copy keeps its source's (http.ts copyArtifactDoc) */ confidential?: boolean }
+export interface CreateInput {
+  template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string
+  /** a copy keeps its source's (http.ts copyArtifactDoc) */ confidential?: boolean
+  /** a chat page saved to Drive (artifacts/chat-page.ts): `<chat id>/<key>` */ sourceArtifact?: string
+}
 /** A new artifact: its file (version 1) and its rows. */
 export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Promise<{ doc: DocRow; version: VersionRow }> {
   const folder = await placeFolder(ctx, c, o.chatId, o.place)
@@ -144,8 +153,9 @@ export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Pr
   const id = newDocId(), at = now()
   const confidential = o.confidential || (o.chatId ? confidentialChat(ctx.db, o.chatId) : false)
   ctx.db.transaction(() => {
-    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, birth_ms, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(id, w.rel, w.ino, w.dev, w.birth, file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at)
+    // a page's row keeps the stored kind 'document' (the kind CHECK, migration 370; page.ts)
+    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, birth_ms, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at, source_artifact) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, w.rel, w.ino, w.dev, w.birth, file.kind === 'page' ? PAGE_ROW_KIND : file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at, o.sourceArtifact ?? null)
     addVersion(ctx.db, id, 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, o.chatId), turnId: c.turnId, at })
   })()
   return { doc: docRow(ctx.db, id)!, version: latestOf(ctx.db, id)! }

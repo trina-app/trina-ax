@@ -15,7 +15,7 @@ export function registerArtifactTemplate(t: ArtifactTemplate): void {
   // the display list is a 16:9 page: slides only; documents and dashboards print (model.ts PrintRenderer)
   if (t.engine && t.kind !== 'slides') throw new Error(`artifact template ${t.id}: only slides are laid out on the engine's display list`)
   if (t.print && t.kind === 'slides') throw new Error(`artifact template ${t.id}: slides are drawn by the engine, not printed`)
-  if (t.kind !== 'document' && !Object.keys(t.layouts).length) throw new Error(`artifact template ${t.id} has no layouts`)
+  if (t.kind !== 'document' && t.kind !== 'page' && !Object.keys(t.layouts).length) throw new Error(`artifact template ${t.id} has no layouts`)
   templates.set(t.id, t)
 }
 /** Tests only: take a template out again. */
@@ -60,6 +60,7 @@ export function catalogueText(kind?: ArtifactKind): string {
   if (!list.length) return kind ? `No ${kind} templates on this server yet.` : 'No templates on this server yet.'
   return list.map((t) => {
     const head = `${t.id}@${t.version} (${t.kind}) ${t.name.en} / ${t.name.ko}: ${t.use}`
+    if (t.kind === 'page') return head
     if (t.kind === 'document') return `${head}\n${blocksLine(t)}`
     const order = t.order ? `\n  order: ${[t.order.first?.length ? `first ${t.order.first.join('/')}` : '', t.order.last?.length ? `last ${t.order.last.join('/')}` : '', t.order.max ? `at most ${t.order.max}` : ''].filter(Boolean).join(', ')}` : ''
     return `${head}${order}\n${Object.entries(t.layouts).map(([n, l]) => layoutLine(n, l)).join('\n')}`
