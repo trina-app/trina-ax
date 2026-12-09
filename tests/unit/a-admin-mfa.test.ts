@@ -48,6 +48,9 @@ describe('owners and admins step up before the team\'s Google data', () => {
   let owner: Client
   let secret = ''
   let recovery: string[] = []
+  /** the code that confirmed the enrolment and its time step: replayed below as the very same string */
+  let spentCode = ''
+  let spentStep = 0
   const now = () => h.auth.now()
   beforeAll(async () => {
     h = await harness('admin-mfa', {}, { mfa: true })
@@ -84,7 +87,9 @@ describe('owners and admins step up before the team\'s Google data', () => {
     expect(fs.statSync(keyFile).mode & 0o077).toBe(0)
     const bad = await owner.try('POST', '/api/me/mfa/enrol/confirm', { code: '000000' === codeFor(secret, now()) ? '111111' : '000000' })
     expect(bad.status).toBe(400)
-    const ok = await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, now()) })
+    spentStep = stepOf(now())
+    spentCode = totpAt(base32Decode(secret), spentStep)
+    const ok = await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: spentCode })
     expect(ok.recoveryCodes).toHaveLength(10)
     recovery = ok.recoveryCodes
     // only hashes are stored
@@ -104,10 +109,14 @@ describe('owners and admins step up before the team\'s Google data', () => {
     const c = h.client()
     await c.login('olga', OWNER_PW)
     expect((await c.try('GET', ADMIN)).status).toBe(403)
-    // the code just used at the enrolment is spent (same step): refused
-    const replay = await c.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, now()) })
-    expect(replay.status).toBe(400)
-    // the next step's code is accepted (one step of drift)
+    // the code just used at the enrolment is spent: the very same code is refused, whatever the clock says now (a code
+    // made again from the clock here would belong to the next step once the 30 s window rolls, and be a new code)
+    expect((await c.try('POST', '/api/me/mfa/verify', { code: spentCode })).status).toBe(400)
+    // and still refused in the next window, while the one step of drift still reaches back to it
+    h.advance(Math.max(0, (spentStep + 1) * 30_000 - now()) + 1_000)
+    expect(stepOf(now())).toBe(spentStep + 1)
+    expect((await c.try('POST', '/api/me/mfa/verify', { code: spentCode })).status).toBe(400)
+    // a newer step's code is accepted
     h.advance(30_000)
     expect((await c.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, now()) })).ok).toBe(true)
     expect((await c.try('GET', ADMIN)).status).toBe(200)

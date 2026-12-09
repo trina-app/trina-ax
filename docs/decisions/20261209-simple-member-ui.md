@@ -42,7 +42,9 @@
 - **Rule, project rooms (owner, 2026-12-09, with Phase 1a):** a project's own room (`room_project_links.mode = 'room'`)
   is never hidden. It opens from its project's page as before, its address lights 프로젝트, it keeps its ✦ side chat, and
   the AI reads it and posts to it as it does today. `hidden` covers only general rooms (channels, groups, the everyone
-  room) and DMs; the AI's `post_to_room` refuses those while hidden.
+  room) and DMs; the AI's `post_to_room` refuses those while hidden. So, while hidden, "send to room" (under an answer,
+  a side chat's send), the share sheet and ⌘K (its rooms type, messages and room files) offer a project's rooms only,
+  and ⌘K shows no people (a person row opens a DM or the new-DM picker).
 - **Rule, one team setting (the owner decided its default rule, 2026-12-09):** `teamChat` (`shown` | `hidden`) in Admin › Team settings › General, a `settings` key (no
   migration). Its default is written once, the first time a server with this build starts: `shown` when at least 2
   different people posted real messages (not a welcome "Say hi", a system, app or AI post) in the last 30 days in

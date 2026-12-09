@@ -1,4 +1,12 @@
 {
+<<<<<<< HEAD
   "version": "0.14.3",
   "fingerprint": "e6a40ab709fb39dab2796c83fcc8c285131c8c640b8353a41cd95b4b79a9c5f4"
+||||||| d3948a4a30
+  "version": "0.14.2",
+  "fingerprint": "0cf188f0b3f022cae4246f4bbc44b4abfe12614b95b936ae7b66947a23fd0dee"
+=======
+  "version": "0.15.0",
+  "fingerprint": "311a5abcc0f0e38bdd749f83ca88a9bbf41c192df6a88b5314bea1226f215c8a"
+>>>>>>> origin/dev
 }

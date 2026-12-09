@@ -50,7 +50,7 @@ import { TYPED } from '../lib/provenance'
 import clsx from 'clsx'
 import { Bell, BookMarked, Paperclip, Cable, CalendarClock, CalendarPlus, Check, ChevronDown, CornerDownLeft, File as FileIcon, FileSearch, Folder, FolderKanban, FolderOpen, FolderPlus, Gauge, Image as ImageIcon, MessageSquare, MoreHorizontal, Plus, Shield, UserPlus, X } from 'lucide-react'
 import { menuItem, orderMenu } from './menus/entityMenu'
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { nameMatch, nearNames, parseSearch, searchWords } from '@mycel/shared'
 import { skillTitle, type Chat, type FileEntry, type Integration, type Person, type Project, type RecentRoomFiles, type Room, type RoomFileSearchHit, type RoomSearchFilters, type RoomSearchHit, type RoomSearchRoom, type RoomSearchSort, type Schedule } from '@mycel/shared/api'
@@ -58,7 +58,7 @@ import { api, API, errorText } from '../lib/api'
 import { connectionHref, CONNECTORS_HOME } from '../lib/connectors'
 import { formatRelative, listTime } from '../lib/format'
 import { markedChats, type Marker, type MarkerKind } from '../lib/sessionMarkers'
-import { pinnedFirst, plainLine, shownInLists } from '../lib/rooms'
+import { isProjectRoom, pinnedFirst, plainLine, shownInLists } from '../lib/rooms'
 import { platform } from '../lib/pwa'
 import { scheduleName } from '../lib/scheduleText'
 import { useLocale, useT, type MessageKey } from '../i18n'
@@ -357,9 +357,10 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [q, setQ] = useState('')
-  // the team hides its chat rooms (lib/teamChat.ts): no 대화 type, no rooms, people or room messages (a guest keeps theirs)
+  // the team hides its general rooms and DMs (lib/teamChat.ts): only project rooms are found (their rooms, messages and
+  // files), and no people (a person row opens a DM or the new-DM picker); a guest keeps theirs
   const roomsHidden = useRoomsHidden()
-  const [tab, setTabState] = useState<SearchType>(roomsHidden ? 'all' : scope ?? 'all')
+  const [tab, setTabState] = useState<SearchType>(scope ?? 'all')
   // the chips that are on, in the order they were turned on (Backspace in an empty box turns off the last); "This
   // conversation" is on when search opened in a room
   const [chips, setChips] = useState<Chip[]>(here ? ['here'] : [])
@@ -423,7 +424,10 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const guestAiOff = useGuestAiOff()
   const meId = useMe()?.user.id
   // rooms & people: my rooms list and the team's people, as the app has them (read now if no screen has yet)
-  const myRooms = useRooms((s) => s.rooms)
+  const everyRoom = useRooms((s) => s.rooms)
+  const myRooms = useMemo(() => (roomsHidden ? everyRoom.filter((r) => isProjectRoom(r)) : everyRoom), [everyRoom, roomsHidden])
+  /** a room this search may show something of (while hidden: a project's own room only) */
+  const roomShown = useCallback((id: string) => !roomsHidden || myRooms.some((r) => r.id === id), [roomsHidden, myRooms])
   const roomsLoaded = useRooms((s) => s.loaded)
   useEffect(() => {
     if (!useRooms.getState().loaded) void useRooms.getState().loadRooms()
@@ -496,8 +500,11 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const hitsKey = `${sort}:${key}`
   // a change of order keeps the other order's messages in sight until its own answer comes (nothing jumps under the menu)
   const hitsFresh = hits?.q === hitsKey
-  const hitsNow = hitsFresh || (hits && hits.q.slice(hits.q.indexOf(':') + 1) === key) ? hits : null
-  const roomFilesNow = roomFiles?.q === key ? roomFiles : null
+  const hitsKept = hitsFresh || (hits && hits.q.slice(hits.q.indexOf(':') + 1) === key) ? hits : null
+  const roomFilesKept = roomFiles?.q === key ? roomFiles : null
+  // (while the team hides its general rooms and DMs: what was found in a project's own room only)
+  const hitsNow = useMemo(() => (hitsKept && roomsHidden ? { ...hitsKept, items: hitsKept.items.filter((h) => roomShown(h.roomId)) } : hitsKept), [hitsKept, roomsHidden, roomShown])
+  const roomFilesNow = useMemo(() => (roomFilesKept && roomsHidden ? { ...roomFilesKept, items: roomFilesKept.items.filter((h) => roomShown(h.roomId)) } : roomFilesKept), [roomFilesKept, roomsHidden, roomShown])
   // chats by title and content, on the server
   useEffect(() => {
     if (!query || filtered) return
@@ -559,7 +566,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   }, [key, wantNames])
 
   // room messages, on the server, only on the 전체 and 대화 tabs
-  const wantMessages = !!sent && (tab === 'all' || tab === 'rooms') && !roomsHidden
+  const wantMessages = !!sent && (tab === 'all' || tab === 'rooms')
   useEffect(() => {
     setHitsShown(MESSAGES_FEW)
     setHitsMore(false)
@@ -743,7 +750,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
         const attention: Row[] = [
           ...markedChats(listLoaded ? listed : chats, { here: onScreen, cards: cardChats(requests) }).map((x) => markedRow(x.chat, x.marker)),
           // conversations with unread messages, as the 대화 list marks them (mentions first)
-          ...(roomsHidden ? [] : unreadRooms(myRooms)).map((r) => ({ ...roomRow(r, roomTitle(r)), key: `unread:${r.id}`, match: false, attention: true, sub: t('rooms.unread', { n: r.unreadCount }) })),
+          ...unreadRooms(myRooms).map((r) => ({ ...roomRow(r, roomTitle(r)), key: `unread:${r.id}`, match: false, attention: true, sub: t('rooms.unread', { n: r.unreadCount }) })),
           ...allSchedules.filter((s) => s.needsReview).map((s) => scheduleRow(s, t('search.attn.review'))),
           // an app on a computer checked from elsewhere is not a fault (lib/integrations.ts awayFromComputer), nor is a
           // check that got no clear answer ("not checked yet", docs/decisions/20261129-connector-honest-status.md)
@@ -783,7 +790,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       return out
     }
     if (tab === 'rooms') {
-      if (!filtered) push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, people ?? [], meId, query, roomTitle, ROOMS_FEW).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
+      if (!filtered) push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, roomsHidden ? [] : people ?? [], meId, query, roomTitle, ROOMS_FEW).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
       pushMessages()
       // "Files you sent" is the conversations' too: found here by its words
       push('actions', t('search.actions'), actions.filter((a) => a.key === 'act:sentFiles' && has(query, a.title, a.terms)))
@@ -798,7 +805,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       return out
     }
     // a name jump first, matched here in the lists the app has (they may load a moment after the text)
-    if (tab === 'all' && !roomsHidden) push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, people ?? [], meId, query, roomTitle).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
+    if (tab === 'all') push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, roomsHidden ? [] : people ?? [], meId, query, roomTitle).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
     // opened from Chats (a room or the list): the team's messages before my AI history (audit 12-02 #43; rooms matter
     // more there); elsewhere the AI history first, as before
     if (tab === 'all' && fromRooms) pushMessages()
@@ -920,7 +927,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   // a guest: only what they can reach (no team skills, scheduled tasks or services; 프로젝트 only with a project, 기록
   // only with AI): docs/DECISIONS.md "Search results and Open in Files for guests"
   // (no 예약 작업 type: scheduled tasks are in 더보기, docs/decisions/20261209-simple-member-ui.md; 전체 still finds them)
-  const types = guest ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && guestHasProject) || (x === 'chats' && !guestAiOff)) : SEARCH_TYPES.filter((x) => x !== 'scheduled' && !(roomsHidden && x === 'rooms'))
+  const types = guest ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && guestHasProject) || (x === 'chats' && !guestAiOff)) : SEARCH_TYPES.filter((x) => x !== 'scheduled')
   const moveTab = (d: 1 | -1) => setTab((x) => types[(Math.max(0, types.indexOf(x)) + d + types.length) % types.length]!)
   // a from:/in: that named nobody or none of my conversations (the messages' answer, or the room files' on 파일)
   const missingFilters = (wantMessages ? hitsNow?.filters : wantNames ? roomFilesNow?.filters : undefined)?.missing

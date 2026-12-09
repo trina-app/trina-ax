@@ -4,8 +4,8 @@
 // The common pattern of team chat apps, in our words and parts (the "Share to conversation" dialog's list:
 // chat/ShareToRoom.tsx): what came on top (pictures as small squares, other files by name, the text), then "Ask <AI>"
 // (a new chat only the person sees, with the files and the text in its box; nothing is sent by itself), then my
-// conversations, recent first, under a search (not while the team hides its chat rooms, lib/teamChat.ts: then "Ask"
-// alone). Until one is picked the sheet has no message field and no Send (QA
+// conversations, recent first, under a search (while the team hides its general rooms and DMs, lib/teamChat.ts: the
+// project rooms only).
 // TC-9546: a greyed Send with nothing to send it to); the shared text shows with what came. Picking one opens the
 // message field with the shared text in it and Send; Send uploads the
 // files as that conversation's files (ROOM_FILES_MAX a message: more go as further messages) and sends, then a toast says
@@ -24,6 +24,7 @@ import { appChangesTeam, changeTeamInApp } from '../lib/mobile'
 import { navigateTo } from '../lib/nav'
 import { newChatPath } from '../lib/newChat'
 import { matchRooms } from '../lib/roomRefs'
+import { isProjectRoom } from '../lib/rooms'
 import { aiName } from '../lib/tabs'
 import { handFilesToComposer } from '../lib/teamAttach'
 import { uploadFile } from '../lib/upload'
@@ -73,7 +74,7 @@ function Sheet() {
   const rooms = useRooms((s) => s.rooms)
   const loaded = useRooms((s) => s.loaded)
   const noAi = useGuestNoAi()
-  // the team hides its chat rooms (lib/teamChat.ts): "Ask <AI>" only, no rooms or DMs and no search for them
+  // the team hides its general rooms and DMs (lib/teamChat.ts): "Ask <AI>" and the project rooms only
   const roomsHidden = useRoomsHidden()
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
@@ -86,8 +87,8 @@ function Sheet() {
   const touch = useMediaQuery('(pointer: coarse), (max-width: 639.98px)')
   const files = share.files.length > 0
 
-  useEffect(() => { if (!loaded && !roomsHidden) void useRooms.getState().loadRooms() }, [loaded, roomsHidden])
-  const hits = useMemo(() => (roomsHidden ? [] : matchRooms(rooms, query, title, 50)), [rooms, query, title, roomsHidden])
+  useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
+  const hits = useMemo(() => matchRooms(roomsHidden ? rooms.filter((r) => isProjectRoom(r)) : rooms, query, title, 50), [rooms, query, title, roomsHidden])
   const room = hits.find((r) => r.id === picked && (!files || roomTakesFiles(r))) ?? null
   const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))
   const ai = aiName(t)
@@ -168,7 +169,7 @@ function Sheet() {
             </button>
           </p>
         )}
-        {!roomsHidden && <label className="relative block">
+        <label className="relative block">
           <span className="sr-only">{t('shareRoom.search')}</span>
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
           <input
@@ -179,7 +180,7 @@ function Sheet() {
             data-autofocus={touch ? undefined : ''}
             data-testid="share-in-search"
           />
-        </label>}
+        </label>
       </div>
       {/* a phone: the focus starts on the list (not the search, whose keyboard would cover it, nor ✕, whose tip would show) */}
       <ul id={`${id}-list`} role="listbox" aria-label={t('shareIn.title')} tabIndex={-1} data-autofocus={touch ? '' : undefined} className="pt-3 outline-none" data-testid="share-in-list">
@@ -192,7 +193,7 @@ function Sheet() {
             </span>
           </li>
         )}
-        {roomsHidden ? null : !loaded ? (
+        {!loaded ? (
           <li className="list-none"><Spinner className="pt-3" label={t('common.loading')} /></li>
         ) : !hits.length ? (
           query.trim() && !askShown ? <li className="list-none pt-1 text-sm text-muted">{t('shareRoom.noMatch')}</li> : null

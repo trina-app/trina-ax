@@ -477,17 +477,28 @@ describe('the tabs (docs/decisions/20261209-simple-member-ui.md)', () => {
     expect(v.find('search-tab-rooms')).not.toBeNull()
     await v.unmount()
   })
-  test('the team hides its chat rooms: no rooms type, and a name finds no rooms or people (no new-DM picker)', async () => {
+  test('the team hides its general rooms and DMs: the rooms type stays; a project room is found, a general room, its messages and people are not', async () => {
+    const PROJ = room({ kind: 'group', name: '견적 프로젝트방', projectRoom: true, activityAt: at(-1) } as never)
+    useRooms.setState({ rooms: [TEAM, DM, PROJ], loaded: true })
     useSession.setState({ status: { kind: 'signed-in', me: { ...me, team: { ...me.team, teamChat: 'hidden' } } } } as never)
     try {
       const { v, input } = await openPalette()
       await v.until(() => v.find('search-tab-all'), 'the tabs')
-      expect(v.find('search-tab-rooms')).toBeNull()
-      await v.type(input, 'ben')
+      expect(v.find('search-tab-rooms')).not.toBeNull()
+      await v.type(input, '견적')
+      const section = await v.until(() => v.find('search-section-people'), 'the project room')
+      expect(section.textContent).toContain('견적 프로젝트방')
+      // the general room "견적 요청" and its messages (the server's hits are in it) are not shown
+      expect(section.textContent).not.toContain('견적 요청')
       await v.settle(300)
-      expect(v.find('search-section-people')).toBeNull()
-      expect(asked.some((x) => x.startsWith('GET /api/room-messages'))).toBe(false)
+      expect(v.find('search-section-messages')).toBeNull()
       await v.unmount()
+      // a person's name: no person rows (they open a DM or the new-DM picker)
+      const again = await openPalette()
+      await again.v.type(again.input, 'ben')
+      await again.v.settle(300)
+      expect(again.v.find('search-section-people')).toBeNull()
+      await again.v.unmount()
     } finally {
       useSession.setState({ status: { kind: 'signed-in', me } } as never)
     }
