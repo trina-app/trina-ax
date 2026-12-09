@@ -27,6 +27,9 @@
   --c-code-bg: #14110f;
   --c-code-ink: #f6f2ea;
   --c-shadow: 0 1px 2px rgb(20 17 15 / 0.04), 0 10px 30px -10px rgb(20 17 15 / 0.14);
+  /* popups (index.css --c-shadow-pop) and the person's message bubble (1.17:1 on the canvas; c-faint on it 4.8:1) */
+  --c-shadow-pop: 0 16px 40px -18px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --c-bubble: #efe9df;
 }
 
 .dark {
@@ -54,4 +57,6 @@
   --c-code-bg: #0a0908;
   --c-code-ink: #f6f2ea;
   --c-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -10px rgb(0 0 0 / 0.6);
+  --c-shadow-pop: 0 18px 44px -18px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 8%);
+  --c-bubble: var(--c-subtle);
 }

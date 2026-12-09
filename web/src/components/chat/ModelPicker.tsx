@@ -175,13 +175,13 @@ export function ModelPicker(p: ModelPickerProps) {
       {open && (p.phone ? (
         <>
           <div aria-hidden className="fixed inset-0 z-30 bg-black/40" onClick={() => setOpen(false)} />
-          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-lg" data-testid="engine-list" data-layout="sheet">
+          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line-soft bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-pop" data-testid="engine-list" data-layout="sheet">
             <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
           </div>
         </>
       ) : (
         <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} style={fit.style} data-side={fit.side}
-          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg" data-testid="engine-list" data-layout="panel">
+          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line-soft bg-surface shadow-pop animate-pop-in" data-testid="engine-list" data-layout="panel">
           <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
         </div>
       ))}

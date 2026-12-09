@@ -174,14 +174,14 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   const fold = phone && current === 'allowances' && !page ? { browser: tabs.some((x) => x.id === 'browser'), devEnvSites: tabs.some((x) => x.id === 'dev-env-sites') } : undefined
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 md:p-6 dark:bg-black/60" onMouseDown={softClose}>
+    <div className="fixed inset-0 z-50 flex animate-scrim-in items-center justify-center bg-black/40 md:p-6 dark:bg-black/60" onMouseDown={softClose}>
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="flex h-full w-full flex-col bg-surface text-ink shadow-xl outline-none [--sticky-bg:var(--c-surface)] max-md:bg-canvas max-md:[--sticky-bg:var(--c-canvas)] max-md:pt-[var(--safe-top)] md:h-[min(760px,100%)] md:max-w-[1040px] md:rounded-2xl md:dark:ring-1 md:dark:ring-line"
+        className="flex h-full w-full flex-col bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] max-md:bg-canvas max-md:[--sticky-bg:var(--c-canvas)] max-md:pt-[var(--safe-top)] md:h-[min(760px,100%)] md:max-w-[1040px] md:animate-pop-in md:rounded-2xl md:border md:border-line-soft"
         onMouseDown={(e) => e.stopPropagation()}
         data-testid="settings-dialog"
       >

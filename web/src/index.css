@@ -38,6 +38,14 @@
   --c-code-bg: #1e1d1b;
   --c-code-ink: #ece9e3;
   --c-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px -6px rgb(0 0 0 / 0.08);
+  /* Popups (menus, the AI picker, tooltips, toasts, dialogs; docs/decisions/20261209-ui-polish-t3-chrome.md): one long,
+     soft shadow with a hairline ring, so a popup lifts off the page in both looks (Tailwind's shadow-lg, 10 % black, did
+     not show on a dark canvas), and a soft border of the ink at 10 % (computed where .dark sits, so it follows the look) */
+  --c-shadow-pop: 0 16px 40px -18px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --c-line-soft: color-mix(in srgb, var(--c-ink) 10%, transparent);
+  /* the person's own message in an AI chat: a step darker than c-subtle in light, so it shows on the canvas (at least
+     1.15:1; c-faint on it still 4.5:1), c-subtle in dark */
+  --c-bubble: #eee8dd;
   /* the ✦ Trina side panel's fill (components/rooms/SideChatPanel.tsx): a warm wash of the brand, so the private side
      chat reads as its own surface beside the room and its thread. Made from the edition's own tokens (computed on :root,
      where .dark sits): c-accent-soft with 2 % of c-accent here, c-accent-soft itself in dark (the .dark block below).
@@ -70,6 +78,8 @@
   --c-code-bg: #141311;
   --c-code-ink: #ece9e3;
   --c-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px -6px rgb(0 0 0 / 0.5);
+  --c-shadow-pop: 0 18px 44px -18px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 8%);
+  --c-bubble: var(--c-subtle);
   --c-aside: var(--c-accent-soft);
 }
 
@@ -124,21 +134,23 @@
      30px, a row's height on a computer (taller on phones and touch screens: 40–44px); `pl-row-indent` 30px, a section's rows indented
      so their icon starts under the header's words (the header's ▸ box 24px + its 6px gap). Text colour ladder for rows:
      `text-ink` (unread, the open row, headers and the fixed rows) › `text-muted` (a read row) › `text-faint` (meta).
-     Same on phones: 15px is already the phone floor for rows. */
-  --text-row: 0.9375rem; /* 15px */
+     Since 2026-12-09 (docs/decisions/20261209-ui-polish-t3-chrome.md) a computer's rows are one size, 14px, in 32px rows
+     with 2px between them, and a section's header is a quiet label (13px/500 muted) above them; phones keep their own
+     (the block below). */
+  --text-row: 0.875rem; /* 14px */
   --text-row--line-height: 1.25rem;
   --text-meta: 0.8125rem; /* 13px */
   --text-meta--line-height: 1.125rem;
-  --spacing-row: 1.875rem; /* 30px */
+  --spacing-row: 2rem; /* 32px */
   --spacing-row-indent: 1.875rem; /* 30px */
   /* the shared list pieces (components/list/List.tsx: ListRow, ListIcon, ListSection, ListHeading), on a computer; a
      phone's values are in the block after the phone sizes below, so every list (the panels, the phone tabs 대화 · 프로젝트
      · 파일 · 나 and the drawer) changes in one place */
-  --spacing-row-min: 1.875rem; /* a ListRow's least height: 30px */
+  --spacing-row-min: 2rem; /* a ListRow's least height: 32px */
   --spacing-row-page: 3rem; /* a page's main list (ListRow scale="page": a project's 트리나 기록, 팀 스킬): 48px on a
-     computer and a phone, not the panels' 30px (docs/DECISIONS.md "Page lists: page density") */
+     computer and a phone, not the panels' 32px (docs/DECISIONS.md "Page lists: page density") */
   /* the Trina history's row names (ListRow scale="history": nav/ChatItem.tsx, a task's folded runs): 14px on a computer,
-     a step under the other rows' 15px, in the rows' own 30px (docs/decisions/20261121-trina-history-like-rooms.md); a
+     as the other rows since 2026-12-09 (a step under their 15px before), in the rows' own 32px (docs/decisions/20261121-trina-history-like-rooms.md); a
      phone uses the phone row size (the block below) */
   --text-row-history: 0.875rem; /* 14px */
   --text-row-history--line-height: 1.25rem; /* 20px */
@@ -149,9 +161,10 @@
   --color-list-icon-bg: transparent;
   --color-row-read: var(--c-muted); /* a read row's name */
   --font-weight-row-read: 400;
-  --text-list-head: 0.9375rem; /* a section's header: the rows' 15px */
-  --text-list-head--line-height: 1.25rem;
-  --color-list-head-ink: var(--c-ink);
+  --text-list-head: 0.8125rem; /* a section's header: 13px, a label above the 14px rows */
+  --text-list-head--line-height: 1.125rem;
+  --color-list-head-ink: var(--c-muted);
+  --font-weight-list-head: 500;
   /* A message box's slot for a control beside the text (the clip, "+", the mic, send) and the recording bar: one text
      line's box, the reading line with 8px (py-2) above and below. The row is bottom-aligned and each control sits
      centred in its slot, so with one line the buttons and the text share one centre, and with more lines the buttons
@@ -182,7 +195,25 @@
   --color-ok-soft: var(--c-ok-soft);
   --color-code-bg: var(--c-code-bg);
   --color-code-ink: var(--c-code-ink);
+  --color-line-soft: var(--c-line-soft);
+  --color-bubble: var(--c-bubble);
+
+  /* Motion (docs/decisions/20261209-ui-polish-t3-chrome.md): a popup (a menu, the AI picker, a dialog, settings, search)
+     opens from 98 % and transparent over 150ms on a soft ease-out; its scrim fades in over 150ms; a toast rises 8px and
+     fades in over 200ms. Opening only: a popup that closes goes at once, so nothing waits on it. Under reduced motion
+     the global rule below makes each 0.01ms. `scale` (not `transform`): a popup that places itself with translate or a
+     transform keeps it. */
+  --ease-out-soft: cubic-bezier(.32, .72, 0, 1);
+  --animate-pop-in: pop-in 150ms var(--ease-out-soft) both;
+  --animate-scrim-in: scrim-in 150ms ease-out both;
+  --animate-toast-in: toast-in 200ms var(--ease-out-soft) both;
+  @keyframes pop-in { from { opacity: 0; scale: .98; } to { opacity: 1; scale: 1; } }
+  @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 }
+
+/* a popup's lift (--c-shadow-pop): menus, the AI picker, tooltips, toasts and dialogs */
+@utility shadow-pop { box-shadow: var(--c-shadow-pop); }
 
 /* Safe areas (status bar, notch, home indicator, Android's navigation bar): the page draws under them and pads itself,
    so its own backgrounds fill them in either look. env() is what iOS and recent Android WebViews report; the phone app
@@ -317,6 +348,7 @@ textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; ba
     --text-list-head: 0.8125rem; /* 13px */
     --text-list-head--line-height: 1.125rem;
     --color-list-head-ink: var(--c-faint);
+    --font-weight-list-head: 600;
   }
 }
 
@@ -431,6 +463,9 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .deck-shimmer { background-image: none; }
+  /* a popup's open (animate-pop-in, -scrim-in, -toast-in; any variant): none at all. A 0.01ms one still draws its first
+     frame (transparent, at 98 %) until the next one, where a screen reader's or a test's first look lands */
+  [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"] { animation: none !important; }
 }
 
 /* Answer typography: Tailwind typography wired to our tokens (both themes). */
@@ -452,6 +487,10 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
   --tw-prose-th-borders: var(--c-line);
   --tw-prose-td-borders: var(--c-line);
 }
+
+/* an AI answer's body text (components/Markdown.tsx size "answer"): the ink at 92 %, a touch softer than titles and bold
+   words, which stay full ink */
+.answer.answer-reading { --tw-prose-body: color-mix(in srgb, var(--c-ink) 92%, transparent); }
 
 /* highlight.js tokens (code blocks are always dark). Comments are upright: Hangul has no italic, and the browser's
    slanted Hangul reads badly. */

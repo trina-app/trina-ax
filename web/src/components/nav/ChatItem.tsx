@@ -206,7 +206,7 @@ export function useChatPeek() {
   const d = shown && data?.id === shown.chat.id ? data : null
   const card = shown
     ? createPortal(
-        <div aria-hidden className="pointer-events-none fixed z-40 w-72 rounded-xl border border-line bg-surface p-3 shadow-lg" style={{ top: shown.top, left: shown.left }} data-testid="chat-peek">
+        <div aria-hidden className="pointer-events-none fixed z-40 w-72 rounded-xl border border-line-soft bg-surface p-3 shadow-pop animate-pop-in" style={{ top: shown.top, left: shown.left }} data-testid="chat-peek">
           <PeekReason chatId={shown.chat.id} fallback={shown.chat} />
           <div className="mb-2 min-h-12 rounded-lg bg-subtle p-2.5 text-xs text-muted" data-testid="chat-peek-preview">
             {!d ? (
