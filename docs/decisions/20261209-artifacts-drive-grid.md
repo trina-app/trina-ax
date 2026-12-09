@@ -42,13 +42,16 @@
   PowerPoint file and the PDF no longer trust a two-byte prefix either (the #1310 review).
 - **A kept thumbnail is checked again on every show (review of #1315):** who reads an artifact can widen without a new
   version (a move into a shared folder, a folder share, someone joining a group that reads it). So each thumbnail keeps
-  a note of the pictures drawn into it (\`<key>.pics.json\`, written before the PNG), and every cache hit checks each of
-  them again against where the artifact is now: still readable by the asker, and \`embedNarrowerFor\` still false. One
+  a note of the pictures drawn into it (`<key>.pics.json`, written before the PNG: each picture's path and the identity
+  of the file read, device, inode, size, change and birth times), and every cache hit checks each of them again against
+  where the artifact is now: the same file still at that path (another file put there is another picture), still
+  readable by the asker, and `embedNarrowerFor` still false. Both files are written to a temporary name and renamed
+  into place, so a crash never leaves half a thumbnail. One
   that fails (or no note) makes the thumbnail be drawn again as things are now, with an empty frame where the picture
   was. A draw another request started is checked the same way before it is sent.
 - **Cache and queue:** `<data dir>/artifact-thumbs/<artifact id>/v<version>-<sha16>.png` (0700 / 0600, outside the team
-  folder); a newer version's entry replaces the older one; a failed draw is remembered for that version; entries not
-  made again for 30 days go (the Files grid's prune). `artifact_docs.thumb_version` records the version drawn. One
+  folder); a newer version's entry replaces the older one; a failed draw is remembered for that version; entries go
+  30 days after their last draw (the Files grid's prune). `artifact_docs.thumb_version` records the version drawn. One
   `ThumbQueue` serves pictures and artifacts: 2 converters at once and 20 waiting in all, more get no_preview now. A
   request cancelled while it waits leaves the queue; when every request waiting on one draw is cancelled, typst is
   stopped and nothing is remembered as failed; a request that comes after that starts a new draw instead of joining the

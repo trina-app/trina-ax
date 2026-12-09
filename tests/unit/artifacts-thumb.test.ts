@@ -265,7 +265,7 @@ const picDeck = (pic: string) => ({ slides: [
 ] }) as SlidesContent
 /** the pictures a kept thumbnail of `id` shows (its note), or null when none is kept */
 const shown = (id: string): string[] | null => {
-  try { const n = fs.readdirSync(cacheDir(id)).find((x) => x.endsWith('.pics.json')); return n ? JSON.parse(fs.readFileSync(path.join(cacheDir(id), n), 'utf8')) : null } catch { return null }
+  try { const n = fs.readdirSync(cacheDir(id)).find((x) => x.endsWith('.pics.json')); return n ? (JSON.parse(fs.readFileSync(path.join(cacheDir(id), n), 'utf8')) as { src: string }[]).map((p) => p.src) : null } catch { return null }
 }
 
 describe.skipIf(!typst)('a kept thumbnail never shows a picture to someone who cannot open it', () => {
@@ -317,6 +317,32 @@ describe.skipIf(!typst)('a kept thumbnail never shows a picture to someone who c
     const erin = await thumb(doc.path, 'erin')
     expect(erin.status).toBe(200)
     expect(shown(doc.id)).toEqual([])
+  })
+
+  test('a picture moved away and another file put at its path: the kept one is drawn again from the new file', async () => {
+    // a picture everyone reads, drawn into alice's deck in the shared folder
+    const pic = 'shared/pics/team-chart.png'
+    const abs = putTeam(pic, PNG_PIC)
+    fs.mkdirSync(path.join(A.team, 'shared', 'decks2'), { recursive: true })
+    const { doc } = await createDoc(A.ctx, { ...A.toolCtx('alice'), confirmWidening: async () => null }, { template: PIC_DECK, title: 'team chart', content: picDeck(pic), chatId: null, place: 'shared/decks2' })
+    expect((await thumb(doc.path, 'bob')).status).toBe(200)
+    const note = () => JSON.parse(fs.readFileSync(path.join(cacheDir(doc.id), fs.readdirSync(cacheDir(doc.id)).find((x) => x.endsWith('.pics.json'))!), 'utf8')) as { src: string; ino: number }[]
+    const before = note()
+    expect(before.map((p) => p.src)).toEqual([pic])
+    expect(before[0]!.ino).toBe(fs.statSync(abs).ino)
+    // the drawn file goes somewhere private; a different picture takes its path (still readable by everyone)
+    fs.mkdirSync(path.join(A.team, 'users', 'alice', 'private'), { recursive: true })
+    fs.renameSync(abs, path.join(A.team, 'users', 'alice', 'private', 'team-chart.png'))
+    const other = fs.readFileSync(path.join(import.meta.dir, '..', 'fixtures', 'exif', 'photo-text.png'))
+    putTeam(pic, Buffer.concat([other, Buffer.from('another file')]))
+    const keptPng = fs.readdirSync(cacheDir(doc.id)).find((x) => x.endsWith('.png'))!
+    const keptIno = fs.statSync(path.join(cacheDir(doc.id), keptPng)).ino
+    expect((await thumb(doc.path, 'bob')).status).toBe(200)
+    // not served as kept: drawn again, its note naming the new file at that path
+    const after = note()
+    expect(after[0]!.ino).toBe(fs.statSync(path.join(A.team, pic)).ino)
+    expect(after[0]!.ino).not.toBe(before[0]!.ino)
+    expect(fs.statSync(path.join(cacheDir(doc.id), fs.readdirSync(cacheDir(doc.id)).find((x) => x.endsWith('.png'))!)).ino).not.toBe(keptIno)
   })
 
   test('a kept thumbnail without its note of pictures is never shown as it is', async () => {

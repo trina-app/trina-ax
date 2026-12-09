@@ -13,12 +13,13 @@
 //     refused), at most a room photo's size, drawn only when its bytes are PNG, JPEG, GIF or WebP by their signature
 //     (engine/pptx.ts extOf, never the name), and only when everyone who can read the artifact can read the picture too
 //     (team-files/embed.ts embedNarrowerFor): one thumbnail is kept per version for all its readers. Anything else is an
-//     empty frame. The pictures drawn are noted next to the thumbnail (<key>.pics.json), and every show of a kept
+//     empty frame. The pictures drawn are noted next to the thumbnail (<key>.pics.json: each one's path and the identity
+//     of the file read, device, inode, size, change and birth times), and every show of a kept
 //     thumbnail checks them again against where the artifact is now: a move into a shared folder, a folder share or a
 //     new member of a group that reads it can widen who reads the artifact without a new version. A picture that would
 //     reach someone who cannot open it makes the thumbnail be drawn again (with an empty frame there).
 //   - Kept in <data dir>/artifact-thumbs/<artifact id>/v<version>-<sha>.png (0700 / 0600, outside the team folder), one per
-//     version (a newer version's replaces it), pruned with the Files grid's thumbnails after 30 days unused; the queue is
+//     version (a newer version's replaces it), pruned with the Files grid's thumbnails 30 days after the last draw; the queue is
 //     the Files grid's (rooms/team-thumbs.ts ThumbQueue: 2 at once, 20 waiting).
 import fs from 'node:fs'
 import type { Locale } from '@mycel/shared/api'
@@ -100,41 +101,62 @@ export function framePictures(page: Page, readPic: (src: string) => Uint8Array |
   return { page: { ...page, items }, pics }
 }
 
+/** The file a picture was read from: another file at the same path (moved away and replaced), or the same file
+ * written again, is another picture. */
+export interface PicId { src: string; dev: number; ino: number; size: number; mtime: number; ctime: number; birth: number }
+const picId = (src: string, st: fs.Stats): PicId => ({ src, dev: Number(st.dev), ino: Number(st.ino), size: st.size, mtime: Math.trunc(st.mtimeMs), ctime: Math.trunc(st.ctimeMs), birth: Math.trunc(st.birthtimeMs || 0) })
+const samePic = (a: PicId, b: PicId) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtime === b.mtime && a.ctime === b.ctime && a.birth === b.birth
+
 /** A picture of the artifact (`docSegs`, actual names) that the thumbnail may show: readable by the asker (not on the
  * download-only list), a regular file of at most a room photo's size, and readable by everyone who can read the
- * artifact now. Its bytes, or null. The people and the rules are loaded once for all the pictures of one draw. */
-function pictureReader(ctx: AppContext, c: ToolCtx, docSegs: readonly string[]): (src: string) => Uint8Array | null {
+ * artifact now. Its bytes, or null; `ids` keeps the identity of each file read (the very file readRegular read, pinned
+ * to the stat the check saw). The people and the rules are loaded once for all the pictures of one draw. */
+function pictureReader(ctx: AppContext, c: ToolCtx, docSegs: readonly string[]): { read: (src: string) => Uint8Array | null; ids: Map<string, PicId> } {
   const rules = ctx.files.rules()
   const narrower = embedNarrowerFor(ctx.db, rules, docSegs)
-  return (src) => {
+  const ids = new Map<string, PicId>()
+  const read = (src: string) => {
     try {
       const r = authorize(ctx.files.fx, rules, c.user, src.replace(/^\/+/, ''), 'read')
       if (!r.exists || !r.st!.isFile() || r.st!.size > TEAM_THUMB_INPUT_MAX) return null
       if (narrower(r.segs)) return null
-      return new Uint8Array(readRegular(r.abs, TEAM_THUMB_INPUT_MAX, r.st).bytes)
+      const got = readRegular(r.abs, TEAM_THUMB_INPUT_MAX, r.st)
+      ids.set(src, picId(src, got.st))
+      return new Uint8Array(got.bytes)
     } catch { return null }
   }
+  return { read, ids }
 }
 
 /** the note of the pictures a kept thumbnail shows, next to it */
 const picsNote = (png: string) => png.replace(/\.(png|jpg)$/, '.pics.json')
+const isPicId = (x: unknown): x is PicId => !!x && typeof x === 'object' && typeof (x as PicId).src === 'string' && ['dev', 'ino', 'size', 'mtime', 'ctime', 'birth'].every((k) => typeof (x as Record<string, unknown>)[k] === 'number')
 
 /** May the kept thumbnail `abs` still be shown for the artifact at `docSegs`? Every picture it shows (its note) must
- * still be readable by the asker and by everyone who reads the artifact where it is now. No note (or an unreadable
- * one): no. */
+ * still be the very file that was drawn (the same identity at its path), readable by the asker and by everyone who
+ * reads the artifact where it is now. No note, an unreadable one or one of an older shape: no. */
 export function keptStillShowable(ctx: AppContext, c: ToolCtx, docSegs: readonly string[], abs: string): boolean {
   let list: unknown
   try { list = JSON.parse(fs.readFileSync(picsNote(abs), 'utf8')) } catch { return false }
-  if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) return false
+  if (!Array.isArray(list) || !list.every(isPicId)) return false
   if (!list.length) return true
   const rules = ctx.files.rules()
   const narrower = embedNarrowerFor(ctx.db, rules, docSegs)
-  return (list as string[]).every((src) => {
+  return list.every((p) => {
     try {
-      const r = authorize(ctx.files.fx, rules, c.user, src.replace(/^\/+/, ''), 'read')
-      return !!r.exists && r.st!.isFile() && !narrower(r.segs)
+      const r = authorize(ctx.files.fx, rules, c.user, p.src.replace(/^\/+/, ''), 'read')
+      return !!r.exists && r.st!.isFile() && samePic(picId(p.src, r.st!), p) && !narrower(r.segs)
     } catch { return false }
   })
+}
+
+/** Write `data` to `abs` whole or not at all: a temporary file beside it (0600), then a rename. */
+function writeWhole(abs: string, data: string | Uint8Array) {
+  const tmp = `${abs}.${process.pid}-${Math.random().toString(36).slice(2)}.tmp`
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 })
+    fs.renameSync(tmp, abs)
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
 }
 
 export type ArtifactThumb = { abs: string; ext: ThumbExt } | 'none'
@@ -167,13 +189,14 @@ export async function artifactThumb(ctx: AppContext, thumbs: TeamThumbs, userId:
   const made = await thumbs.makeWith(doc.id, key, async (dest, signal) => {
     const first = t.engine!.layout(opened.file.content as SlidesContent).slides[0]
     if (!first) return null
-    const { page, pics } = framePictures(first, pictureReader(ctx, c, docSegs))
+    const reader = pictureReader(ctx, c, docSegs)
+    const { page, pics } = framePictures(first, reader.read)
     const out = await renderSlidePngs([page], { title: opened.file.title, lang: o.lang, read: (src) => pics.get(src) ?? null, ppi: THUMB_PPI, timeoutMs: THUMB_DRAW_MS, background: false, maxRssMiB: THUMB_RSS_MIB, signal, log: ctx.log })
     const png = out?.full[0]
     if (!png || extOf(png) !== 'png') return null
     // the note first: a thumbnail without one is never shown
-    fs.writeFileSync(`${dest}.pics.json`, JSON.stringify([...pics.keys()]), { flag: 'w', mode: 0o600 })
-    fs.writeFileSync(`${dest}.png`, png, { flag: 'w', mode: 0o600 })
+    writeWhole(`${dest}.pics.json`, JSON.stringify([...pics.keys()].map((src) => reader.ids.get(src)!)))
+    writeWhole(`${dest}.png`, png)
     return 'png'
   }, o.signal, userId)
   // a draw someone else started may have been made before a change of who reads it: checked as a kept one is
