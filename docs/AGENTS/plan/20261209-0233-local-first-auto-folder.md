@@ -11,7 +11,11 @@
 
 This is a handoff document. A developer who was not in the conversation should be able to build it from here. Every
 pointer is `file:line` on `origin/dev` at `561be744c8` (2026-12-09). Line numbers drift; search for the quoted names.
-An independent review (two passes) is folded in; its findings and how each was resolved are at the end.
+An independent review (three passes) is folded in; its findings and how each was resolved are at the end.
+
+**Read Q0 first.** The plan was written for the owner's first decision (local first, R1-R15). The analysis of a
+third option the owner raised later (server first, R16) recommends **server first as the default**, with the local
+tools only for work that needs the computer itself. PR 1 and PR 2 are needed either way.
 
 ## Goal
 
@@ -565,9 +569,94 @@ Claude Code and schema tuning does not close the gap; Anthropic confirms per-per
 on a subscription; a `.jsonl` resumes cleanly on the server with another folder and tool set. Even then B would
 replace A for Claude users only.
 
+### R16. Option C (server first) and the final recommendation
+
+The owner then floated a third option: "그냥 로컬 클로드를 다 없애고 서버에서 다 돌리게 하는건 어때? 근데 서버에서
+개발을 할려면, srt때문에 안되는건가?" And: capacity is solved by upgrading (free teams upgrade), so cost is not a
+blocker.
+
+**Option C, server first**: everything runs on the team server (`box_shell` in the srt sandbox). The laptop is used
+only when a task truly needs the computer itself: its own files outside the team folder, its apps, hardware, the
+signed-in browser (the Chrome helper already covers it), the office network. Local Claude Code is removed (or kept
+only as the off-by-default developer engine).
+
+**Short facts from the code** (the item-by-item audit "srt dev capability" below is done separately):
+- Time: a normal command 120 s by default, at most 1800 s (`server/src/devenv/tool.ts:56`, `:368`); a job 6 h, a dev
+  server 8 h (`runner.ts:73-74`, `:1612`).
+- CPU and memory: each run is a systemd unit with `MemoryMax`, `MemorySwapMax=0`, `CPUQuota` (`srt/config.ts:618-647`);
+  the team plan caps 4 CPUs, 8 GiB, 4 parallel jobs (`srt/plan.ts:40-43`); no GPU anywhere.
+- Network: "Full internet" for new teams (decision 20261207-devenv-full-default-new-teams), with the deny lists; a
+  blocked host gives one card per command (`tool.ts:469`).
+- Preview: the Preview button on a Linux server; a Mac office server gets none (`tool.ts:84-93`, `:445-451`).
+- Docker and nested containers: not available (`srt/config.ts:190`).
+- Video tools: HyperFrames, `chrome-headless-shell` and `ffmpeg` are installed by default
+  (`scripts/system/packages.json:58-66`, `:123-125`, `:156-161`): the render did not fail for missing tools.
+- Each hosted team has its own instance (no packing); a heavy render slows only that team's own runs.
+
+**Why the owner's render stopped.** A run killed at its time or memory limit does **not** stop the answer: the step
+fails, the AI gets "Stopped: the time limit (120 s) was reached." or "…ran out of memory" (`tool.ts:464-465`,
+`runner.ts:1289-1302`) and the turn goes on. A bare "중지됨" on the answer means the whole turn was stopped
+(`turn.ts:7485`): Stop pressed (pressing Stop while a typed message waits also sends it,
+`web/src/store/sendQueue.ts:346-350`), the chat or project changed, an account disabled, Local Claude Code switched
+off. Most likely: the render ran as a normal command into the 120 s limit or ran long, and Stop was pressed to ask
+"왜 서버에서?". Also found: a disk-full or other stop is reported as a bare "Stopped." (`runner.ts:1302`,
+`tool.ts:466`). R10.3 confirms it from the audit row.
+
+**srt dev capability.** (Placeholder: a separate audit of "can development on a team server feel like local
+development" — internet, installs, file system, git, dev server preview, long runs and time caps, Docker,
+interactive commands, cgroup limits, Playwright, secrets, CLIs in the sandbox, isolation between people — is folded in
+here when it lands.)
+
+**A, B and C side by side**
+
+| | A: server engine + local tools | B: stock CLI on the laptop | C: server first |
+|---|---|---|---|
+| Quality | Remote tools shaped like Claude Code's; the T3 eval decides | Best for Claude | As today: `box_shell` and file tools on the server |
+| Speed | Laptop CPU; a round trip per tool call | Laptop CPU; model calls through a proxy | Server CPU: slow on 2 vCPU, fine after an upgrade; no round trips |
+| Heavy jobs | Good on a strong laptop; the lid closes → R9 hand-off | Same, and no clean hand-off | Jobs up to 6 h survive a closed lid; no GPU, no Docker |
+| Engines | All | Claude only today; API engine not covered | All |
+| Non-developer UX, cards | Run/edit cards in Ask mode, hand-off states | Install, the CLI's own prompts | Fewest cards; nothing new |
+| Laptop closed | R9, the hardest part of this plan | The session is stuck on the laptop | Nothing to hand off |
+| Privacy | Files on the laptop until synced | Same; the person's own hooks and MCP load | Work files on the team server (already true for synced folders) |
+| Security | New laptop-wide surface (T2), `local_bash` review | Claude Code's own permission modes | One sandbox (srt), already reviewed |
+| Windows / Linux | Three OS paths for tools and shells | Per-OS installs | The same on every client |
+| Cost | Low server cost | Low | Bigger instances (the team pays by upgrading; not a blocker) |
+| Build size | PR 1-8 of this plan | Largest, and still needs A | Smallest |
+| Terms | As today | Shared subscription through a proxy is risky | As today |
+
+**Final recommendation (from this plan's analysis and the independent reviewer's, which agree): C as the default,
+with a reduced A for work that truly needs the computer, and B kept as the off-by-default developer engine.** Reasons:
+(1) it meets the owner's two real complaints, "그냥 지가 해" and "노트북 닫아도 돌면 좋다", with nothing to hand off,
+and removes R9, the hardest and riskiest part of the local-first plan; (2) it covers every engine and chat type under
+one sandbox model already reviewed, with no new laptop-wide attack surface for ordinary work; (3) it is the smallest
+build: the owner's failure is fixed on the server (say why a run stopped, run renders and builds as jobs, size the
+plan for video). On the owner's srt question: srt does not block development as such; it blocks Docker, a GPU,
+Preview on a Mac server, the person's local files and apps, and the office network.
+
+This **reverses owner decision 1** ("쓸 수 있으면 로컬을 쓰고 안되면 서버"), so it is the owner's call (Q0). What would
+change it: real users need Docker, a GPU or local toolchains often; typical inputs are large local media too costly to
+upload; customers require files to stay on the laptop; after an upgrade, server renders are still far slower than a
+laptop. In any of those cases the local-first plan (R1-R15) wins.
+
+**If the owner picks C, the PR split becomes** (each reuses the rules above):
+1. **C1: server runs never stop silently** (R10, plus the disk/other reason at `runner.ts:1302`), renders and builds
+   as jobs by default (`tool.ts:58`), the job's end shown with file cards. Minor.
+2. **C2: plan sizes for video and builds** (the plan values in `srt/plan.ts`, the upgrade path in the hosted console).
+   Minor.
+3. **C3: the prompt and memory** (R11; "Where you run" says the team server does the work and the computer only for
+   its own files, apps, browser and network; no "run heavy work on the laptop" memories; never zip to move work).
+   Minor.
+4. **C4: computer-only work without cards inside the folder**: PR 1 of this plan (auto folder, silent first link, no
+   `terminal_files` card, secrets table) and PR 2 (lean panel, run card words), because the laptop is still used for
+   its own files and apps. Minor each.
+5. **C5: reduced A**: `local_read`, `local_glob`, `local_grep` and an improved `local_bash` (R14 rules) replacing
+   `terminal_run`'s one-line limits, for computer-only work; R9.7 (a local run's end reported). Minor.
+Dropped under C: R1's automatic local-first routing, `LOCAL_READY_CALL` routing, R8's missing-program fallback, R9.1-R9.5
+(hand-off), `local_write`/`local_edit` as the default write path, the eval gate as a precondition.
+
 ## Scope
 
-In: R1-R15. Out: skills' scripts on the computer (R1.7, later); an Admin "server only" team policy (Q3); installing
+In: R1-R16. Out: skills' scripts on the computer (R1.7, later); an Admin "server only" team policy (Q3); installing
 programs on the computer (R8); folder rename after a project rename (R3.6); Auto mode for Codex/API (separate plan);
 the 올리기 bug (another agent).
 
@@ -683,6 +772,11 @@ tests; for UI the desktop e2e on macOS, Windows (the Windows QA PC, with the coo
   synced files.
 
 ## Open questions (only where the code forces a choice)
+
+- **Q0. Server first (C) or local first (A)?** Owner decision 1 says local first; the owner then floated server
+  first. Recommendation: **C as the default** with a reduced A for computer-only work and B as the optional developer
+  engine (R16). If the owner keeps local first, build PR 1-8 as written; if C, build C1-C5. PR 1 and PR 2 (no folder,
+  sync or send cards; lean panel) are needed either way and can start now.
 
 - **Q1. More Run cards in 매번 묻기.** Server runs needed no click; local runs ask unless an Always rule, the read-only
   set or Auto covers them (C20). The owner said the approval rules stay. Recommendation: keep them; show the existing
