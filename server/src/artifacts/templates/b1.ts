@@ -23,7 +23,7 @@ import { drawBars, drawChart, fmt } from './chart'
 import { Deck, R, footer, logoItem, place } from './kit'
 import { inlinePictures, langOfBoard, PRINT_WORDS } from './print'
 import { layoutTable } from './table'
-import { alpha, paletteOf } from './theme'
+import { alpha, paletteOf, type Palette } from './theme'
 
 export const B1_LAYOUTS: Record<string, Layout> = {
   kpi: { slots: {
@@ -45,6 +45,17 @@ export const B1_LAYOUTS: Record<string, Layout> = {
 }
 /** the widths a tile of each kind may take, in grid units */
 const WIDTH: Record<string, [number, number]> = { kpi: [1, 1], trend: [2, 4], breakdown: [1, 2], table: [1, 4] }
+
+/** What another dashboard template changes on B1's page (B2, artifacts PR 12): the widths of its tile kinds, the tiles
+ * B1 does not draw (kpi is B1's), and marks drawn first. */
+export interface BoardSpec {
+  width: Record<string, [number, number]>
+  /** draws a tile under its title into `box`; false: not one of its kinds */
+  tile?: (t: TileCtx) => boolean
+  decor?: (p: Palette) => Item[]
+}
+export interface TileCtx { d: Deck; layout: string; s: Record<string, unknown>; at: string; box: { x: number; y: number; w: number; h: number }; items: Item[] }
+const B1_SPEC: BoardSpec = { width: WIDTH }
 
 // ── the page ───────────────────────────────────────────────────────────────────────────────────────────────────
 const BX0 = 88, BX1 = SLIDE_W - 88, BW = BX1 - BX0
@@ -70,7 +81,7 @@ export interface BoardOut extends Rendered { issues: LayoutProblem[] }
 const directionOf = (delta: string): 'up' | 'down' | null => (/^\s*[+▲↑]/.test(delta) ? 'up' : /^\s*[-−▼↓]/.test(delta) ? 'down' : null)
 
 /** The dashboard as one page of the display list. Pure. */
-export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; title?: string } = {}): BoardOut {
+export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; title?: string } = {}, spec: BoardSpec = B1_SPEC): BoardOut {
   const pal = paletteOf(o.tokens)
   // a single page: no page number in its footer
   const d = new Deck({ ...pal, footer: { ...pal.footer, pageNumbers: false } }, langOfBoard(c), 1)
@@ -78,7 +89,7 @@ export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; titl
   const W = PRINT_WORDS[d.lang]
   const ground = p.dark ? p.paper : mix(p.paper, p.ink, 0.035)
   const card = p.dark ? p.panel : p.paper
-  const items: Item[] = []
+  const items: Item[] = spec.decor ? spec.decor(p) : []
 
   // the head: title, chips, logo
   const title = o.title ?? ''
@@ -96,7 +107,7 @@ export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; titl
   // rows of at most 4 units, in order
   const rows: { tiles: { i: number; w: number }[]; kpi: boolean }[] = []
   c.tiles.forEach((t, i) => {
-    const [lo, hi] = WIDTH[t.layout] ?? [1, 4]
+    const [lo, hi] = spec.width[t.layout] ?? [1, 4]
     if (t.w < lo || t.w > hi) d.problem(`tiles[${i}].w`, `a ${t.layout} tile is ${lo === hi ? lo : `${lo} to ${hi}`} unit${hi > 1 ? 's' : ''} wide`)
     const w = Math.max(lo, Math.min(hi, t.w))
     const last = rows.at(-1)
@@ -156,6 +167,7 @@ export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; titl
     }
     items.push(place(str(s.title), BR.tile, { x: x + PAD, y: y + 26, w: w - PAD * 2, lines: 1, color: p.ink, name: 'head' }, (r) => d.problem(`${at}.title`, r)).item)
     const box = { x: x + PAD, y: y + 26 + 56, w: w - PAD * 2, h: h - 26 - 56 - PAD + 8 }
+    if (spec.tile?.({ d, layout: t.layout, s, at, box, items })) return
     if (t.layout === 'trend') {
       const v = s.chart as ChartValue
       items.push(drawChart(d, v, box, `${at}.chart`, { area: v.type === 'line' }))
@@ -180,8 +192,8 @@ const PAGE_CSS = `html,body{background:#f2f1ee}
 @media (max-width:559px){.bd{padding:0}.one{border-radius:0;box-shadow:none}}`
 
 /** The dashboard as a static page: its one page's markup scaled to the width, no script. */
-export function boardHtml(c: DashboardContent, o: PrintOptions): string {
-  const out = layoutBoard(c, { tokens: o.tokens, title: o.title })
+export function boardHtml(c: DashboardContent, o: PrintOptions, spec: BoardSpec = B1_SPEC): string {
+  const out = layoutBoard(c, { tokens: o.tokens, title: o.title }, spec)
   const s = out.slides[0]!
   const fontLink = o.fontCss ? `<link rel="stylesheet" href="${esc(o.fontCss)}">` : ''
   const html = `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title>${fontLink}<style>${STYLE}${fontStyle(out.font)}${PAGE_CSS}</style></head>`
@@ -190,11 +202,15 @@ export function boardHtml(c: DashboardContent, o: PrintOptions): string {
   return inlinePictures(html, pics, o.read)
 }
 
-export const B1_PRINT: PrintRenderer<DashboardContent> = {
-  html: boardHtml,
-  problems: (c, o) => layoutBoard(c, o ?? {}).issues,
-  typst: (c, o) => buildTypst(layoutBoard(c, { tokens: o.tokens, title: o.title }), { title: o.title, lang: o.lang, read: o.read ?? (() => null) }),
+/** A dashboard template's outputs from its spec: the static preview, its layout problems, the typst PDF. */
+export function boardRenderers(spec: BoardSpec): PrintRenderer<DashboardContent> {
+  return {
+    html: (c, o) => boardHtml(c, o, spec),
+    problems: (c, o) => layoutBoard(c, o ?? {}, spec).issues,
+    typst: (c, o) => buildTypst(layoutBoard(c, { tokens: o.tokens, title: o.title }, spec), { title: o.title, lang: o.lang, read: o.read ?? (() => null) }),
+  }
 }
+export const B1_PRINT: PrintRenderer<DashboardContent> = boardRenderers(B1_SPEC)
 
 export const B1: ArtifactTemplate = {
   id: 'B1', version: 1, kind: 'dashboard',

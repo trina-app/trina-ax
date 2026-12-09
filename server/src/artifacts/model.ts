@@ -112,6 +112,9 @@ export interface ArtifactTemplate {
   print?: PrintRenderer
   /** documents only: the Word download (none: no Word download) */
   word?: DocxWriter
+  /** documents only: the block types this template takes (absent: BASE_BLOCKS), the ones it needs at
+   * least once, and the one its first block must be (artifacts PR 12) */
+  blocks?: { allow: readonly DocBlockType[]; require?: readonly DocBlockType[]; first?: DocBlockType }
 }
 
 // ── content ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -193,6 +196,22 @@ export type DocBlock =
   | { t: 'callout'; text: string; tone?: 'info' | 'warn' }
   | { t: 'signature'; names: string[] }
   | { t: 'pagebreak' }
+  // the blocks only some templates take (ArtifactTemplate.blocks; artifacts PR 12)
+  | { t: 'facts'; rows: { label: string; value: string }[] }
+  | { t: 'timeline'; caption?: string; items: { when: string; what: string; status?: StatusValue }[] }
+  | ({ t: 'budget'; unit?: string } & TableValue)
+  | { t: 'decisions'; items: string[] }
+  | { t: 'actions'; items: { task: string; owner: string; due: string; status: ActionStatus }[] }
+  | { t: 'steps'; items: { text: string; note?: string; warn?: string }[] }
+  | { t: 'raci'; roles: string[]; rows: { task: string; cells: string[] }[] }
+  | { t: 'revisions'; items: { version: string; date: string; author: string; change: string }[] }
+export type DocBlockType = DocBlock['t']
+/** an action item's state (D3 회의록) */
+export type ActionStatus = 'todo' | 'doing' | 'done' | 'late'
+/** the block types every document template takes (D1's set) */
+export const BASE_BLOCKS: readonly DocBlockType[] = ['heading', 'para', 'bullets', 'table', 'chart', 'callout', 'signature', 'pagebreak']
+/** a RACI cell: empty, or letters of R, A, C, I joined by "/" ("A/R") */
+export const RACI_CELL = /^(?:[RACI](?:\/[RACI])*)?$/
 export interface DocumentContent { meta: { title: string; date: string; author: string; docNo?: string }; blocks: DocBlock[] }
 export interface DashboardContent { filters?: string[]; tiles: { layout: string; slots: SlotValues; w: number }[] }
 export type ArtifactContent = SlidesContent | DocumentContent | DashboardContent
@@ -217,12 +236,28 @@ export const SHAPE = {
       z.object({ t: z.literal('callout'), text: line(600, true), tone: z.enum(['info', 'warn']).optional() }).strict(),
       z.object({ t: z.literal('signature'), names: z.array(line(40)).min(1).max(6) }).strict(),
       z.object({ t: z.literal('pagebreak') }).strict(),
+      z.object({ t: z.literal('facts'), rows: z.array(z.object({ label: line(30), value: line(300) }).strict()).min(1, 'at least 1 row').max(12, 'at most 12 rows') }).strict(),
+      z.object({ t: z.literal('timeline'), caption: line(120).optional(), items: z.array(z.object({ when: line(30), what: line(200), status: z.enum(['on-track', 'at-risk', 'late', 'done']).optional() }).strict()).min(1, 'at least 1 item').max(20, 'at most 20 items') }).strict(),
+      z.object({ t: z.literal('budget'), unit: line(30).optional(), ...tableShape([2, 8], [1, 60]) }).strict(),
+      z.object({ t: z.literal('decisions'), items: z.array(line(400)).min(1, 'at least 1 item').max(20, 'at most 20 items') }).strict(),
+      z.object({ t: z.literal('actions'), items: z.array(z.object({ task: line(200), owner: line(40), due: line(30), status: z.enum(['todo', 'doing', 'done', 'late']) }).strict()).min(1, 'at least 1 item').max(40, 'at most 40 items') }).strict(),
+      z.object({ t: z.literal('steps'), items: z.array(z.object({ text: line(400), note: line(300).optional(), warn: line(300).optional() }).strict()).min(1, 'at least 1 step').max(40, 'at most 40 steps') }).strict(),
+      z.object({ t: z.literal('raci'), roles: z.array(line(30)).min(2, 'at least 2 roles').max(8, 'at most 8 roles'), rows: z.array(z.object({ task: line(120), cells: z.array(z.string().max(7).refine((v) => RACI_CELL.test(v), 'R, A, C or I (joined by "/", e.g. "A/R"), or "" for none')) }).strict()).min(1, 'at least 1 row').max(30, 'at most 30 rows') }).strict(),
+      z.object({ t: z.literal('revisions'), items: z.array(z.object({ version: line(20), date: line(30), author: line(40), change: line(300) }).strict()).min(1, 'at least 1 revision').max(30, 'at most 30 revisions') }).strict(),
     ])).min(1, 'at least one block').max(D.blocks, `at most ${D.blocks} blocks`),
   }).strict().superRefine((v, c) => {
     // the table and chart rules the discriminated union cannot carry (a refined object is not a union member)
     v.blocks.forEach((b, i) => {
       if (b.t === 'table') tableRefine(b, c, ['blocks', i])
       if (b.t === 'chart') chartRefine(b, c, ['blocks', i])
+      if (b.t === 'budget') tableRefine(b, c, ['blocks', i])
+      if (b.t === 'raci') b.rows.forEach((r, k) => {
+        if (r.cells.length !== b.roles.length) { c.addIssue({ code: 'custom', path: ['blocks', i, 'rows', k, 'cells'], message: `${r.cells.length} cells, the block has ${b.roles.length} roles` }); return }
+        // RACI: one person answers for each task (exactly one A), and someone does it (at least one R)
+        const has = (l: string) => r.cells.filter((x) => x.split('/').includes(l)).length
+        if (has('A') !== 1) c.addIssue({ code: 'custom', path: ['blocks', i, 'rows', k, 'cells'], message: `${has('A')} roles marked A; exactly one role is accountable (A) for a task` })
+        if (has('R') < 1) c.addIssue({ code: 'custom', path: ['blocks', i, 'rows', k, 'cells'], message: 'no role marked R; at least one role does the task (R, or "A/R")' })
+      })
     })
     const charts = v.blocks.filter((b) => b.t === 'chart').length
     if (charts > D.charts) c.addIssue({ code: 'custom', path: ['blocks'], message: `${charts} charts, at most ${D.charts}` })

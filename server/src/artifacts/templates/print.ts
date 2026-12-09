@@ -14,8 +14,9 @@ import { langOfText, type Lang } from './kit'
 
 /** The fixed words of the document and the dashboard. */
 export const PRINT_WORDS = {
-  ko: { figure: '그림', table: '표', contents: '목차', docNo: '문서 번호', date: '작성일', author: '작성', approval: '결재', page: '쪽', filters: '조건', updated: '기준', none: '데이터 없음' },
-  en: { figure: 'Figure', table: 'Table', contents: 'Contents', docNo: 'Document no.', date: 'Date', author: 'Author', approval: 'Approval', page: 'Page', filters: 'Filters', updated: 'As of', none: 'No data' },
+  // the ko words of D2–D4 (artifacts PR 12) follow D1's and B1's on the same line
+  ko: { figure: '그림', table: '표', contents: '목차', docNo: '문서 번호', date: '작성일', author: '작성', approval: '결재', page: '쪽', filters: '조건', updated: '기준', none: '데이터 없음', task: '할 일', owner: '담당', due: '기한', status: '상태', version: '버전', change: '변경 내용', note: '참고', warn: '주의', raci: 'R 실행 · A 최종 책임 · C 협의 · I 공유', unit: '단위', proposal: '제안서', proposalDate: '제안일', proposer: '제안', minutes: '회의록', sop: '표준 작업 절차서', effective: '시행일', current: '현재 버전', step: '단계', decision: '결정' },
+  en: { figure: 'Figure', table: 'Table', contents: 'Contents', docNo: 'Document no.', date: 'Date', author: 'Author', approval: 'Approval', page: 'Page', filters: 'Filters', updated: 'As of', none: 'No data', task: 'Task', owner: 'Owner', due: 'Due', status: 'Status', version: 'Version', change: 'Change', note: 'Note', warn: 'Caution', raci: 'R responsible · A accountable · C consulted · I informed', unit: 'Unit', proposal: 'Proposal', proposalDate: 'Date', proposer: 'From', minutes: 'Meeting notes', sop: 'Standard operating procedure', effective: 'Effective', current: 'Current version', step: 'Step', decision: 'Decision' },
 } as const
 
 /** A document's own words: the title, headings, paragraphs, bullets and callouts (not table cells, chart labels or the
@@ -27,6 +28,12 @@ export function langOfDoc(c: DocumentContent): Lang {
     else if (b.t === 'bullets') out.push(...b.items)
     else if (b.t === 'table' && b.caption) out.push(b.caption)
     else if (b.t === 'chart' && b.title) out.push(b.title)
+    // D2–D4's blocks: the labels and running texts, not names, dates or table-like cells (artifacts PR 12)
+    else if (b.t === 'facts') out.push(...b.rows.map((r) => r.label))
+    else if (b.t === 'timeline') out.push(...(b.caption ? [b.caption] : []), ...b.items.map((it) => it.what))
+    else if (b.t === 'decisions') out.push(...b.items)
+    else if (b.t === 'steps') for (const it of b.items) out.push(it.text, ...(it.note ? [it.note] : []), ...(it.warn ? [it.warn] : []))
+    else if (b.t === 'budget' && b.caption) out.push(b.caption)
   }
   return langOfText(out.join(' '))
 }

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 19:56
 - Branch: `feat/artifacts-templates-rest` (stacked on #1318 `feat/artifacts-templates-d1-b1`)
-- Status: in progress
+- Status: done
 - Where: `server/src/artifacts/` (templates, the document block model, the catalogue). Why: the artifacts design's
   phase 1 PR 12 ([docs/design/artifacts.md](../../design/artifacts.md) §3.3, §4, §5, §8, §11)
 - Version impact: minor. The AI can make five more kinds of artifact from new built-in templates.
@@ -67,4 +67,11 @@ Out: export routes and the Download menu (#1317), a dashboard as PPTX (phase 1b)
 
 ## Result
 
-(filled in at the end)
+- S2, D2, D3, D4 and B2 registered; D1's and B1's golden hashes unchanged; the prompt pins changed only in the
+  catalogue text.
+- Tests: `tests/unit/artifacts-templates-rest.test.ts` (golden ko/en per template, rules, overflow, budget totals,
+  hostile text in HTML, typst and Word, create/read through `artifact_doc`, a real typst compile per document and the
+  dashboard), on Bun 1.3.12 and local Bun.
+- Screenshots: `bun tests/demo/artifacts-rest-shots.ts` → /tmp/artifacts-rest/.
+- Known and left: B1's KPI tile draws a unit close to a wide tabular number ("15주"); it is B1's code, unchanged here
+  so B1's hashes stay.

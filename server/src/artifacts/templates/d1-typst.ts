@@ -16,7 +16,7 @@ import type { DocumentContent, PrintOptions } from '../model'
 import { WORDS } from './kit'
 import { chartSvg, PRINT_WORDS } from './print'
 import { alpha } from './theme'
-import { CHART_BOX, cellText, type DocPlan } from './d1'
+import { CHART_BOX, FACT_W, WHEN_W, TL_GAP, cellText, toneOf, type DocPlan, type GridBlock, type Tone } from './d1'
 
 /** a checked colour as typst; anything else black */
 const col = (c: string) => `rgb(${lit(/^#[0-9a-f]{6}$/i.test(c.slice(0, 7)) ? c.slice(0, 7) : '#000000')})`
@@ -69,18 +69,59 @@ export function d1Typst(plan: DocPlan, c: DocumentContent, o: Pick<PrintOptions,
   const footer = `block(width: 100%, stroke: (top: 0.75pt + ${LINE}), inset: (top: 6pt), grid(columns: (1fr, auto, 1fr), align: (left, center, right), ${small(p.footer.text)}, ${p.footer.confidential ? `text(size: 7.9pt, fill: ${SEAL}, weight: "bold", ${lit(K.confidential)})` : '[]'}, ${p.footer.pageNumbers ? `text(size: 7.9pt, fill: ${MUTED}, weight: "bold", counter(page).display())` : '[]'}))`
 
   const out: string[] = []
-  // the cover
-  out.push(`#grid(columns: (1fr, auto), align: (left + horizon, right + horizon), ${logo ? logo(27) : '[]'}, ${c.meta.docNo ? `text(size: 9pt, fill: ${MUTED}, ${lit(`${W.docNo} ${c.meta.docNo}`)})` : '[]'})`)
-  out.push('#v(150pt)')
-  out.push(`#rect(width: 48pt, height: 4.5pt, radius: 2.25pt, fill: ${MARK})`)
-  out.push('#v(18pt)')
-  out.push(`#block(text(size: 25.5pt, weight: "extrabold", tracking: -0.03em, ${R(c.meta.title)}))`)
-  out.push('#v(1fr)')
-  out.push(`#line(length: 100%, stroke: 0.75pt + ${LINE})`)
-  out.push('#v(10pt)')
-  out.push(`#grid(columns: (auto, 1fr), column-gutter: 18pt, row-gutter: 9pt, text(size: 9.75pt, fill: ${MUTED}, ${lit(W.date)}), text(size: 9.75pt, weight: "bold", ${lit(c.meta.date)}), text(size: 9.75pt, fill: ${MUTED}, ${lit(W.author)}), text(size: 9.75pt, weight: "bold", ${lit(c.meta.author)}))`)
-  if (p.footer.confidential) out.push(`#v(12pt)\n#text(size: 9pt, weight: "extrabold", fill: ${SEAL}, tracking: 0.08em, ${lit(K.confidential)})`)
-  out.push('#pagebreak()')
+  const meta2 = (rows: readonly (readonly [string, string])[]) => `#grid(columns: (auto, 1fr), column-gutter: 18pt, row-gutter: 9pt, ${rows.map(([k, v]) => `text(size: 9.75pt, fill: ${MUTED}, ${lit(k)}), text(size: 9.75pt, weight: "bold", ${lit(v)})`).join(', ')})`
+  const conf = `#v(12pt)\n#text(size: 9pt, weight: "extrabold", fill: ${SEAL}, tracking: 0.08em, ${lit(K.confidential)})`
+  const style = plan.style.cover
+  if (style === 'report') {
+    // the cover
+    out.push(`#grid(columns: (1fr, auto), align: (left + horizon, right + horizon), ${logo ? logo(27) : '[]'}, ${c.meta.docNo ? `text(size: 9pt, fill: ${MUTED}, ${lit(`${W.docNo} ${c.meta.docNo}`)})` : '[]'})`)
+    out.push('#v(150pt)')
+    out.push(`#rect(width: 48pt, height: 4.5pt, radius: 2.25pt, fill: ${MARK})`)
+    out.push('#v(18pt)')
+    out.push(`#block(text(size: 25.5pt, weight: "extrabold", tracking: -0.03em, ${R(c.meta.title)}))`)
+    out.push('#v(1fr)')
+    out.push(`#line(length: 100%, stroke: 0.75pt + ${LINE})`)
+    out.push('#v(10pt)')
+    out.push(meta2([[W.date, c.meta.date], [W.author, c.meta.author]]))
+    if (p.footer.confidential) out.push(conf)
+    out.push('#pagebreak()')
+  } else if (style === 'proposal') {
+    // a band in the cover colour over the top of the page (into the margins), the title at its foot
+    const ON = col(p.onCover), ONM = col(p.onCoverMuted)
+    out.push(`#place(top + left, dx: -22mm, dy: -25mm, block(width: 210mm, height: 128mm, fill: ${col(p.cover)}, inset: (x: 22mm, top: 25mm, bottom: 14mm), {
+ grid(columns: (1fr, auto), text(size: 9pt, weight: "extrabold", tracking: 0.24em, fill: ${ONM}, upper(${lit(W.proposal)})), ${c.meta.docNo ? `text(size: 9pt, fill: ${ONM}, ${lit(`${W.docNo} ${c.meta.docNo}`)})` : '[]'})
+ place(bottom + left, block(width: 100%, {
+  rect(width: 48pt, height: 4.5pt, radius: 2.25pt, fill: ${ON})
+  v(14pt)
+  text(size: 25.5pt, weight: "extrabold", tracking: -0.03em, fill: ${ON}, ${runs(c.meta.title, ON)})
+ }))
+}))`)
+    out.push('#v(1fr)')
+    out.push(`#grid(columns: (1fr, auto), align: (left + bottom, right + bottom), ${'block(' + meta2([[W.proposalDate, c.meta.date], [W.proposer, c.meta.author]]).slice(1) + ')'}, ${logo ? logo(27) : '[]'})`)
+    if (p.footer.confidential) out.push(conf)
+    out.push('#pagebreak()')
+  } else if (style === 'sop') {
+    const rev = c.blocks.find((b) => b.t === 'revisions')
+    const version = rev && rev.t === 'revisions' ? rev.items.at(-1)!.version : ''
+    const rows: [string, string][] = [...(c.meta.docNo ? [[W.docNo, c.meta.docNo] as [string, string]] : []), ...(version ? [[W.current, version] as [string, string]] : []), [W.effective, c.meta.date], [W.author, c.meta.author]]
+    out.push(`#grid(columns: (1fr, auto), align: (left + horizon, right + horizon), ${logo ? logo(27) : '[]'}, text(size: 9pt, weight: "extrabold", tracking: 0.2em, fill: ${ACCENT}, upper(${lit(W.sop)})))`)
+    out.push('#v(110pt)')
+    out.push(`#rect(width: 48pt, height: 4.5pt, radius: 2.25pt, fill: ${MARK})`)
+    out.push('#v(18pt)')
+    out.push(`#block(text(size: 25.5pt, weight: "extrabold", tracking: -0.03em, ${R(c.meta.title)}))`)
+    out.push('#v(1fr)')
+    out.push(`#table(columns: (${Math.round(FACT_W * 0.75)}pt, 1fr), inset: (x: 7.5pt, y: 6pt), fill: (x, y) => if x == 0 { ${PANEL} } else { none },
+ stroke: (x, y) => (bottom: 0.75pt + ${LINE}, top: if y == 0 { 1.1pt + ${INK} } else { none }),
+ ${rows.map(([k, v]) => `text(size: 9pt, fill: ${MUTED}, ${lit(k)}), text(size: 9.4pt, weight: "bold", ${lit(v)})`).join(',\n ')})`)
+    if (p.footer.confidential) out.push(conf)
+    out.push('#pagebreak()')
+  } else {
+    // a memo: no cover sheet; the kind, the logo, the title and who wrote it, over a rule
+    out.push(`#block(width: 100%, stroke: (bottom: 1.5pt + ${INK}), inset: (bottom: 12pt), below: 14pt, grid(columns: (1fr, auto), row-gutter: 6pt, align: (left + top, right + top),
+ text(size: 9pt, weight: "extrabold", tracking: 0.2em, fill: ${ACCENT}, upper(${lit(W.minutes)})), grid.cell(rowspan: 2, ${logo ? logo(21) : '[]'}),
+ text(size: 19.5pt, weight: "extrabold", tracking: -0.03em, ${R(c.meta.title)}),
+ grid.cell(colspan: 2, text(size: 9pt, fill: ${MUTED}, [] + ${[`${W.date} ${c.meta.date}`, `${W.author} ${c.meta.author}`, ...(c.meta.docNo ? [`${W.docNo} ${c.meta.docNo}`] : [])].map((x) => lit(x)).join(' + h(12pt) + ')}${p.footer.confidential ? ` + h(12pt) + text(fill: ${SEAL}, weight: "extrabold", ${lit(K.confidential)})` : ''}))))`)
+  }
   // the contents
   if (plan.toc.length) {
     out.push(`#block(width: 100%, stroke: (bottom: 1.5pt + ${INK}), inset: (bottom: 9pt), below: 14pt, text(size: 15pt, weight: "extrabold", tracking: -0.02em, ${lit(W.contents)}))`)
@@ -143,13 +184,84 @@ export function d1Typst(plan: DocPlan, c: DocumentContent, o: Pick<PrintOptions,
       }
       case 'pagebreak':
         out.push('#pagebreak()')
+        return
+      case 'facts':
+        out.push(`#table(columns: (${Math.round(FACT_W * 0.75)}pt, 1fr), inset: (x: 7.5pt, y: 5pt), fill: (x, y) => if x == 0 { ${PANEL} } else { none },
+ stroke: (x, y) => (bottom: 0.75pt + ${LINE}, top: if y == 0 { 1.1pt + ${INK} } else { none }),
+ ${b.rows.map((r) => `text(size: 9pt, fill: ${MUTED}, weight: "bold", ${lit(r.label)}), text(size: 9.4pt, weight: "semibold", [] + ${lit(r.value)})`).join(',\n ')})
+#v(6pt)`)
+        return
+      case 'timeline': {
+        const any = b.items.some((it) => it.status)
+        const rows = b.items.map((it) => {
+          const tone = it.status ? toneOf(p, it.status) : null
+          const dot = col(tone ? tone.dot : p.mark)
+          const filled = it.status === 'done' || it.status === 'late'
+          return `text(size: 9pt, weight: "bold", fill: ${ACCENT}, ${lit(it.when)}), align(center, move(dy: 2.5pt, circle(radius: 4pt, fill: ${filled ? dot : col(p.paper)}, stroke: 2pt + ${dot}))), ${R(it.what)}${any ? `, ${it.status ? chip(it.status, WORDS[plan.lang].status[it.status]) : '[]'}` : ''}`
+        })
+        out.push(`#block(above: 12pt, below: 14pt, {
+ ${b.caption ? `block(below: 8pt, sticky: true, text(size: 9pt, weight: "bold", ${lit(b.caption)}))` : ''}
+ grid(columns: (${Math.round(WHEN_W * 0.75)}pt, ${Math.round(TL_GAP * 0.75)}pt, 1fr${any ? ', auto' : ''}), row-gutter: 9pt, column-gutter: 0pt,
+  ${rows.join(',\n  ')})
+})`)
+        return
+      }
+      case 'decisions':
+        out.push(`#block(above: 8pt, below: 14pt, stroke: (top: 1.1pt + ${INK}), table(columns: (22pt, 1fr), inset: (x: 4pt, y: 6pt), stroke: (x, y) => (bottom: 0.75pt + ${LINE}), align: (left + horizon, left + horizon),
+ ${b.items.map((it, i) => `box(width: 15pt, height: 15pt, radius: 3.5pt, fill: ${MARK}, align(center + horizon, text(size: 8.6pt, weight: "extrabold", fill: ${col(p.paper)}, ${lit(String(i + 1))}))), ${R(it)}`).join(',\n ')}))`)
+        return
+      case 'steps':
+        out.push(`#block(above: 8pt, below: 14pt, grid(columns: (24pt, 1fr), column-gutter: 9pt, row-gutter: 11pt,
+ ${b.items.map((it, i) => {
+    const parts = [`par(${R(it.text)})`]
+    if (it.note) parts.push(`block(width: 100%, fill: ${PANEL}, inset: (x: 9pt, y: 6pt), radius: 5pt, text(size: 9.4pt, [] + text(weight: "bold", ${lit(W.note)}) + h(6pt) + ${R(it.note)}))`)
+    if (it.warn) { const t = p.status['at-risk']; parts.push(`block(width: 100%, fill: ${col(t.fill)}, inset: (x: 9pt, y: 6pt), radius: (right: 5pt), stroke: (left: 2.25pt + ${col(t.dot)}), text(size: 9.4pt, [] + text(weight: "bold", fill: ${SEAL}, ${lit(W.warn)}) + h(6pt) + ${R(it.warn)}))`) }
+    return `circle(radius: 11pt, stroke: 1.5pt + ${MARK}, align(center + horizon, text(size: 10.5pt, weight: "extrabold", fill: ${ACCENT}, ${lit(String(i + 1))}))), block(breakable: false, { ${parts.join('\n  v(4pt)\n  ')} })`
+  }).join(',\n ')}))`)
+        return
+      case 'grid':
+        out.push(gridTypst(b))
+        return
     }
   })
+
+  /** a status chip: the tone's fill, its word in the tone's text colour */
+  function chip(t: Tone, word: string): string {
+    const c = toneOf(p, t)
+    return `box(fill: ${col(c.fill)}, inset: (x: 6pt, y: 2pt), radius: 6pt, text(size: 8pt, weight: "bold", fill: ${col(c.text)}, ${lit(word)}))`
+  }
+  /** a table-like block (budget, action items, RACI, revisions) */
+  function gridTypst(b: GridBlock): string {
+    const cols = b.widths.map((w) => `${Math.round(w * 1000) / 1000}fr`).join(', ')
+    const al = `(${b.align.map((a) => (a === 'r' ? 'right + top' : a === 'c' ? 'center + top' : 'left + top')).join(', ')},)`
+    const cell = (c: { text: string; chip?: Tone; raci?: 'A' | 'R' | 'CI'; strong?: boolean }) => {
+      if (c.chip) return chip(c.chip, c.text)
+      if (c.raci === 'A') return `box(fill: ${col(onWhite(alpha(p.mark, 0.14)))}, inset: (x: 5pt, y: 1.5pt), radius: 4pt, text(weight: "extrabold", fill: ${ACCENT}, ${lit(c.text)}))`
+      if (c.raci === 'R') return `text(weight: "extrabold", ${lit(c.text)})`
+      if (c.raci === 'CI') return `text(fill: ${MUTED}, ${lit(c.text)})`
+      return c.strong ? `text(weight: "bold", [] + ${lit(c.text)})` : `[] + ${lit(c.text)}`
+    }
+    const head = b.columns.map((h) => `table.cell(text(size: 9pt, weight: "bold", ${lit(h)}))`).join(', ')
+    const body = b.rows.map((r) => r.map(cell).join(', ')).join(',\n  ')
+    const total = b.total ? `,\n  ${b.total.map((c) => `table.cell(fill: ${PANEL}, ${cell(c)})`).join(', ')}` : ''
+    const n = b.rows.length + 1
+    const cap = b.no || b.caption || b.unit ? `block(below: 7pt, sticky: true, grid(columns: (1fr, auto), text(size: 9pt, weight: "bold", [] + ${b.no ? `text(fill: ${ACCENT}, ${lit(`${W.table} ${b.no}.`)})` : '[]'} + ${b.caption ? `" " + ${lit(b.caption)}` : '[]'}), ${b.unit ? `text(size: 8.6pt, fill: ${MUTED}, ${lit(`${W.unit}: ${b.unit}`)})` : '[]'}))` : ''
+    return `#block(above: 14pt, below: 14pt, {
+ ${cap}
+ set text(size: 9.4pt)
+ table(columns: (${cols}), inset: (x: 7.5pt, y: 5pt), align: (x, y) => ${al}.at(x),
+  fill: (x, y) => if y == 0 { ${PANEL} } else { none },
+  stroke: (x, y) => (bottom: 0.75pt + ${LINE}, top: if y == 0 or (${b.total ? 'true' : 'false'} and y == ${n}) { 1.1pt + ${INK} } else { none }),
+  table.header(${head}),
+  ${body}${total})
+ ${b.legend ? `v(4pt)\n text(size: 8pt, fill: ${MUTED}, ${lit(b.legend)})` : ''}
+})`
+  }
 
   const source = `#set document(title: ${lit(o.title)}, author: (${lit(c.meta.author)},), date: none)
 #set page(paper: "a4", margin: (top: 25mm, bottom: 22mm, x: 22mm), header-ascent: 35%, footer-descent: 35%,
  header: context { if here().page() > 1 { ${header} } },
- footer: context { if here().page() > 1 { ${footer} } })
+ footer: context { ${plan.style.cover === 'memo' ? footer : `if here().page() > 1 { ${footer} }`} })
 #set text(font: ${fontsOf(o.lang, p.font)}, size: 10.5pt, fill: ${INK}, lang: ${lit(o.lang)}, hyphenate: false)
 #set par(leading: 0.95em, spacing: 1.15em, justify: false)
 #set list(indent: 4pt, body-indent: 8pt, spacing: 0.8em)
