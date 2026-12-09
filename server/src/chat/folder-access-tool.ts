@@ -127,7 +127,7 @@ const say = (k: keyof typeof FOLDER_TEXT, L: Locale, v: Record<string, string | 
 
 // ---------------- where it runs ----------------
 const NONE = 'Nothing was changed in who can open the folder'
-const SCREEN = 'Admin › Folder permissions, or Share on the folder in Files'
+const SCREEN = 'Admin › Folder permissions, or Share on the folder in Drive'
 /** a folder that is not there and one the person may not see read the same, on purpose (T18) */
 const NOT_FOUND = refusal({ done: NONE, why: { kind: 'failed', what: 'no team folder of that name was found, or the user cannot open it (the same answer for both, on purpose)' }, next: 'check the folder\'s path with list, or ask the user which folder they mean' })
 
@@ -532,7 +532,7 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     if (!seen) return { reason: 'not_found', text: NOT_FOUND }
     const path = seen
     const segs = path.split('/')
-    if (segs[0] === 'users') return { reason: 'personal_folder', path, text: refusal({ done: NONE, why: { kind: 'mode', mode: 'a folder in someone\'s own files', why: 'folder access rules apply to team folders only' }, next: 'a folder in the user\'s own files is shared from Share on the folder in Files' }) }
+    if (segs[0] === 'users') return { reason: 'personal_folder', path, text: refusal({ done: NONE, why: { kind: 'mode', mode: 'a folder in someone\'s own files', why: 'folder access rules apply to team folders only' }, next: 'a folder in the user\'s own files is shared from Share on the folder in Drive' }) }
     if (inZone(path) || (segs.length === 1 && isProjectsName(segs[0]!))) return { reason: 'project', path, text: refusal({ done: NONE, why: { kind: 'mode', mode: 'a project\'s folder', why: 'its members are changed on the project\'s page' }, next: 'use change_project_members, or the user changes them on the project\'s page' }) }
     if (segs[0]!.toLowerCase() === 'skills') return { reason: 'skills', path, text: refusal({ done: NONE, why: { kind: 'mode', mode: 'the team skills folder', why: 'who may change the team\'s skills is picked on Admin › Members (skill managers)' }, next: 'the user can pick skill managers on Admin › Members' }) }
     // a shared chat: its result names the folder and who gains or

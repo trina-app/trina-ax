@@ -15,7 +15,7 @@ Anggota tidak bisa langsung menambahkan skill tim, tetapi bisa mengusulkannya. P
 
 1. Di bawah jawaban AI yang Anda sukai, arahkan penunjuk ke jawaban itu dan tekan tombol penanda **Usulkan sebagai skill**
    (namanya muncul saat Anda mengarahkan penunjuk). Untuk file di folder Anda sendiri, pilih **⋯** › **Usulkan sebagai
-   skill** di barisnya di **File**.
+   skill** di barisnya di **Drive**.
 2. Jendela **Usulkan sebagai skill tim** terbuka. Periksa **Nama skill** (menjadi `/nama` di chat), **Deskripsi (satu
    kalimat)**, dan **Langkah**, lalu pilih **Folder** tempat skill itu disimpan.
 3. Tekan **Usulkan**.
@@ -89,7 +89,7 @@ Proyek tim di `projects/<project>/` bisa punya skill sendiri di folder `skills/`
 
 :::steps
 #### Buat foldernya
-Hanya pengelola skill. Di **File**, buka **Skill tim** lalu tekan **Folder baru** di bilah alat, ketik nama skill, lalu
+Hanya pengelola skill. Di **Drive**, buka **Skill tim** lalu tekan **Folder baru** di bilah alat, ketik nama skill, lalu
 tekan **Buat**: ini membuat `skills/<name>/`. Namanya memakai huruf kecil (dalam bahasa apa pun), angka, dan tanda hubung tunggal, tanpa spasi, titik, atau huruf kapital, dan harus sama dengan nama folder.
 
 #### Tulis SKILL.md

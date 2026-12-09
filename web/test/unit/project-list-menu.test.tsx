@@ -435,9 +435,9 @@ describe('members only (docs/DECISIONS.md "Project contents only for members")',
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       const words = { days: 14, files: ko('files.title'), trash: ko('files.trash') }
       expect(dialog.textContent).toContain(ko('projects.trashBodyDays', words))
-      expect(ko('projects.trashBodyDays', words)).toBe('멤버는 이 프로젝트의 파일과 공유 채팅을 열 수 없어요. 파일 › 휴지통에 14일 동안 남고, 그동안 관리자나 만든 사람이 되돌릴 수 있어요.')
-      expect(translate('en', 'projects.trashBodyDays', { days: 14, files: 'Files', trash: 'Trash' })).toBe("Members can't open its files or shared chats. It stays in Files › Trash for 14 days, where an admin or its creator can restore it.")
-      expect(translate('en', 'projects.trashBodyDays', { days: 1, files: 'Files', trash: 'Trash' })).toContain('for 1 day,')
+      expect(ko('projects.trashBodyDays', words)).toBe('멤버는 이 프로젝트의 파일과 공유 채팅을 열 수 없어요. 드라이브 › 휴지통에 14일 동안 남고, 그동안 관리자나 만든 사람이 되돌릴 수 있어요.')
+      expect(translate('en', 'projects.trashBodyDays', { days: 14, files: 'Drive', trash: 'Trash' })).toBe("Members can't open its files or shared chats. It stays in Drive › Trash for 14 days, where an admin or its creator can restore it.")
+      expect(translate('en', 'projects.trashBodyDays', { days: 1, files: 'Drive', trash: 'Trash' })).toContain('for 1 day,')
       expect(dialog.textContent).not.toContain('30')
     } finally {
       await m.unmount()

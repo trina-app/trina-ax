@@ -326,7 +326,7 @@ describe('delete_files and the AI\'s own files', () => {
 // in My files › Projects.'"; web projects.deletePersonal): the folder is the person's own, so it stays, and the Files
 // screen lists it there. Not a leftover.
 describe('deleting a personal project (QA TC-7338)', () => {
-  test('only the project goes: its files stay in the person\'s own folder and the Files screen lists them', async () => {
+  test('only the project goes: its files stay in the person\'s own folder and Drive lists them', async () => {
     const p = await h.api('alice').call(API.createProject, { body: { name: 'Keep Files', scope: 'personal', instructions: '' } })
     expect(p.folderPath.startsWith('users/alice/projects/')).toBe(true)
     fs.writeFileSync(path.join(abs(p.folderPath), 'c.txt'), 'c\n')
