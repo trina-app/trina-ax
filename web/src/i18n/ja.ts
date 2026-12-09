@@ -2063,7 +2063,7 @@ export const ja: Record<MessageKey, string> = {
   // Activity (pages/Activity.tsx): the notices as a page of their own, like Slack's
   'feed.tab.all': 'すべて',
   "feed.tab.calls": "自分宛て",
-  "feed.callsEmpty": "自分へのメンションや、頼んだことへの返事はここに表示されます。",
+  "feed.callsEmpty": "自分へのメンションやDM、頼んだことへの返事はここに表示されます。",
   "feed.callsUnread": "自分宛ての未読通知{count, plural, one {#件} other {#件}}",
   'feed.unreads': '未読',
   'feed.markAllRead': 'すべて既読にする',
@@ -2363,7 +2363,7 @@ export const ja: Record<MessageKey, string> = {
   'notifications.scheduleFailure': "定期タスクが失敗・停止、または問題が発生",
   'notifications.connectionReconnect': "接続にログインが必要",
   'notifications.skillSuggestions': "チームスキルの提案と審査結果",
-  "notifications.preferenceHint": "イベントをオフにすると、新しい通知が停止します。既存の通知は通知一覧に残ります。",
+  "notifications.preferenceHint": "イベントをオフにすると、新しい通知が停止します。既存の通知は一覧に残ります。",
   'notifications.unread': "未読の通知{count, plural, one {#件} other {#件}}",
   'notifications.empty': "通知はまだありません。",
   'notifications.markRead': "既読にする",

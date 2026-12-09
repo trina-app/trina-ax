@@ -2091,7 +2091,7 @@ export const ko = {
   // Activity (pages/Activity.tsx): the notices as a page of their own, like Slack's
   'feed.tab.all': '전체',
   "feed.tab.calls": "나를 부른 것",
-  "feed.callsEmpty": "나를 멘션하거나 내가 물어본 것에 답이 오면 여기에 보여요.",
+  "feed.callsEmpty": "나를 멘션하거나 DM을 보내거나, 내가 물어본 것에 답이 오면 여기에 보여요.",
   "feed.callsUnread": "나를 부른 알림 {count}개",
   'feed.unreads': '안 읽음',
   'feed.markAllRead': '모두 읽음 표시',

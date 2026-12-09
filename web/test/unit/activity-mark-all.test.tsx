@@ -78,7 +78,7 @@ async function open(search: string): Promise<Mounted> {
 }
 const unreadRows = (m: Mounted) => m.container.ownerDocument!.body.querySelectorAll('[data-unread]').length
 
-test('나를 부른 것 (an old ?tab=mentions link picks it): one call for the tab; its row and dot read at once, the thread reply and the app\'s notice stay; gone when nothing is left', async () => {
+test('나를 부른 것 (an old ?tab=mentions link picks it): one call for the tab; its rows (the mention and the DM\'s reply) and dot read at once, the app\'s notice stays; gone when nothing is left', async () => {
   inbox = fresh()
   const m = await open('?tab=mentions')
   try {
@@ -88,7 +88,7 @@ test('나를 부른 것 (an old ?tab=mentions link picks it): one call for the t
     await m.until(() => !m.find('activity-tab-calls-unread'), 'the dot gone')
     expect(sent).toEqual([{ tab: 'calls' }])
     expect(m.find('activity-mark-all-read')).toBeNull()
-    expect(inbox.filter((x) => !x.readAt)).toHaveLength(2)
+    expect(inbox.filter((x) => !x.readAt).map((x) => x.code)).toEqual(['connection.reconnect'])
   } finally { await m.unmount() }
 })
 
@@ -133,7 +133,8 @@ test('an old link to 대화\'s 멘션·스레드 (?in=chats) opens the one Activ
 })
 
 test('nothing unread in the tab: no button', async () => {
-  inbox = fresh().map((x) => (x.code === 'room.mention' ? { ...x, readAt: minute(0) } : x))
+  // the mention and the DM's reply read: nothing calls me
+  inbox = fresh().map((x) => (x.room ? { ...x, readAt: minute(0) } : x))
   const m = await open('?tab=mentions')
   try {
     await m.settle(50)

@@ -1,7 +1,7 @@
 // How many Inbox notices I have not read: two counts for the whole window, read once and again when the server says the
 // Inbox changed (or after a reconnect, or a change of what I may open). 알림 is one place with every notice
 // (docs/decisions/20261209-simple-member-ui-2.md): its number on the rail and the phone's tab counts only the unread rows
-// of 나를 부른 것 (`calls`: mentions of me, Trina's answers to my asks); any other unread row makes a dot (`unread`, every
+// of 나를 부른 것 (`calls`: mentions of me, DMs, Trina's answers to my asks); any other unread row makes a dot (`unread`, every
 // unread row). Loaded while at least one of them is on screen.
 import { useEffect } from 'react'
 import { create } from 'zustand'

@@ -469,19 +469,24 @@ test('a DM with a file is a DM like any other (QA TC-f2-b02): its notice and pus
   expect((await rooms(nora.client)).find((r) => r.id === dm.id)?.unreadCount).toBe(2)
 })
 
-test('나를 부른 것 (calls, docs/decisions/20261209-simple-member-ui-2.md): 알림 counts only mentions of me and Trina\'s answers to my asks; "Mark all as read" of it reads those alone', async () => {
+test('나를 부른 것 (calls, docs/decisions/20261209-simple-member-ui-2.md): 알림 counts only mentions of me, DMs to me and Trina\'s answers to my asks; "Mark all as read" of it reads those alone', async () => {
   const { mia, nora, n, team, send, reply, rows } = await setup()
   const root = await send(nora.client, team.id, 'nora asks')
   const m = await send(mia.client, team.id, '@NORA look', { mentions: [nora.id] })
   await reply(mia.client, team.id, root.id, 'mia answers')
   n.connectionReconnect(nora.id, crypto.randomUUID())
+  // a reply to nora in her DM with mia: a DM's row calls her (as Slack counts DMs)
+  const dm = await mia.client.call('POST', '/api/rooms', { kind: 'dm', userId: nora.id })
+  const dmRoot = await send(nora.client, dm.id, 'nora asks in the DM')
+  await reply(mia.client, dm.id, dmRoot.id, 'mia answers in the DM')
   // a scheduled task of nora's ran: Trina's answer to her own ask
   ;(n as unknown as { record: (u: string, e: string, s: string, at: string, always: boolean) => boolean }).record(nora.id, 'schedule.failure', crypto.randomUUID(), new Date().toISOString(), true)
   const all = n.list(nora.id, {})
-  // four unread rows: the mention and the answer call her; the thread reply and the app's notice only make a dot
-  expect([all.unreadCount, all.callsUnreadCount]).toEqual([4, 2])
-  expect((await nora.client.call('GET', '/api/notifications?limit=1')).callsUnreadCount).toBe(2)
-  expect(await nora.client.call('POST', '/api/notifications/read', { tab: 'calls' })).toEqual({ read: 2 })
+  // five unread rows: the mention, the DM's reply and the answer call her; the channel thread's reply and the app's
+  // notice only make a dot
+  expect([all.unreadCount, all.callsUnreadCount]).toEqual([5, 3])
+  expect((await nora.client.call('GET', '/api/notifications?limit=1')).callsUnreadCount).toBe(3)
+  expect(await nora.client.call('POST', '/api/notifications/read', { tab: 'calls' })).toEqual({ read: 3 })
   const after = n.list(nora.id, {})
   expect([after.unreadCount, after.callsUnreadCount]).toEqual([2, 0])
   expect(after.items.filter((x) => !x.readAt).map((x) => x.code).sort()).toEqual(['connection.reconnect', 'room.dm'])

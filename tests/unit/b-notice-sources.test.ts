@@ -59,9 +59,13 @@ describe('나를 부른 것 (calls)', () => {
   test('Trina answering my ask is a call', () => {
     for (const code of ANSWER_CODES) expect(activityTabHas({ code } as never, 'calls')).toBe(true)
   })
-  test('a plain reply, a DM message, a thread reply without a mention and the app’s own notices are not', () => {
+  test('a message to me in a DM or a group DM is a call, as Slack counts DMs with mentions', () => {
+    expect(activityTabHas({ ...room('message'), room: { id: 'r', from: 'A', kind: 'dm', reason: 'message' } } as never, 'calls')).toBe(true)
+    expect(activityTabHas({ ...room('reply'), room: { id: 'r', from: 'A', kind: 'dm', reason: 'reply', thread: 'm1' } } as never, 'calls')).toBe(true)
+    expect(activityTabHas({ ...room('message'), room: { id: 'r', from: 'A', kind: 'group', reason: 'message' } } as never, 'calls')).toBe(true)
+  })
+  test('a plain reply in a channel\'s thread, a thread reply without a mention and the app’s own notices are not', () => {
     expect(activityTabHas(room('reply'), 'calls')).toBe(false)
-    expect(activityTabHas({ ...room('message'), room: { id: 'r', from: 'A', kind: 'dm', reason: 'message' } } as never, 'calls')).toBe(false)
     expect(activityTabHas({ code: 'chat.thread_reply', chatThread: { mention: false } } as never, 'calls')).toBe(false)
     for (const code of ['chat.shared', 'file.shared', 'project.joined', 'connection.reconnect', 'file.access_requested']) expect(activityTabHas({ code } as never, 'calls')).toBe(false)
   })

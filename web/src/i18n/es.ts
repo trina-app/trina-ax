@@ -2063,7 +2063,7 @@ export const es: Record<MessageKey, string> = {
   // Activity (pages/Activity.tsx): the notices as a page of their own, like Slack's
   'feed.tab.all': 'Todo',
   "feed.tab.calls": "Para mí",
-  "feed.callsEmpty": "Aquí aparecen las menciones a usted y las respuestas a lo que pidió.",
+  "feed.callsEmpty": "Aquí aparecen las menciones a usted, sus mensajes directos y las respuestas a lo que pidió.",
   "feed.callsUnread": "{count, plural, one {# aviso para usted} other {# avisos para usted}}",
   'feed.unreads': 'No leídos',
   'feed.markAllRead': 'Marcar todo como leído',
@@ -2363,7 +2363,7 @@ export const es: Record<MessageKey, string> = {
   'notifications.scheduleFailure': "Tarea programada fallida, detenida o con problemas",
   'notifications.connectionReconnect': "La conexión requiere iniciar sesión",
   'notifications.skillSuggestions': "Sugerencias de habilidades del equipo y resultados de su revisión",
-  "notifications.preferenceHint": "Desactivar un evento detiene las nuevas notificaciones. Las existentes permanecen en Avisos.",
+  "notifications.preferenceHint": "Desactivar un evento detiene las nuevas notificaciones. Las que ya tiene siguen en la lista.",
   'notifications.unread': "{count, plural, one {# notificación sin leer} other {# notificaciones sin leer}}",
   'notifications.empty': "Aún no hay notificaciones.",
   'notifications.markRead': "Marcar como leída",

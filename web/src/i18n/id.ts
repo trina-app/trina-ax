@@ -2091,7 +2091,7 @@ export const id: Record<MessageKey, string> = {
   // Activity (pages/Activity.tsx): the notices as a page of their own, like Slack's
   'feed.tab.all': 'Semua',
   "feed.tab.calls": "Untuk Anda",
-  "feed.callsEmpty": "Sebutan untuk Anda dan jawaban atas permintaan Anda muncul di sini.",
+  "feed.callsEmpty": "Sebutan untuk Anda, DM Anda, dan jawaban atas permintaan Anda muncul di sini.",
   "feed.callsUnread": "{count} notifikasi untuk Anda belum dibaca",
   'feed.unreads': 'Belum dibaca',
   'feed.markAllRead': 'Tandai semua dibaca',

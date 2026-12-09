@@ -21,7 +21,8 @@
     the Inbox lists), newest first, under day headings 오늘 / 어제 / a date, on the computer's panel as on the phone's
     page. A row opens its place, as before. Same words on the same day still fold into one row.
   - **Filters: 전체 · 나를 부른 것**, nothing else (no "⋯", no 안 읽음 switch). 나를 부른 것 (`calls`) = a mention of me
-    (an @mention or @everyone in a room, a mention in a thread under a shared chat's answer) + Trina's answer to my own
+    (an @mention or @everyone in a room, a mention in a thread under a shared chat's answer) + a direct or group DM's
+    row (as Slack counts DMs with mentions; the coordinator's review, 2026-12-10) + Trina's answer to my own
     ask (`ANSWER_CODES`: a scheduled task's run, success or failure; a request whose jobs ended while its answer ran).
     One rule, `activityTabHas(item, 'calls')` in `shared/src/api/notifications.ts`, for the list, the server's count
     and "Mark all as read". Old links: `?tab=mentions` opens 나를 부른 것; `dms`, `threads`, `trina`, `requests` open
@@ -31,6 +32,8 @@
   - **Number and dot.** 알림's number (rail, phone tab) = unread rows of 나를 부른 것 (`callsUnreadCount`, a new optional
     field of `GET /api/notifications`). With none of those but other unread notices, a dot. A conversation's own number
     stays on 대화방 as before.
+- **Note on DMs:** a plain DM message is still not an 알림 row (server `rooms/inbox.ts`; it counts on the DM's own
+  row in 대화방 / More). What 알림 lists from a DM (a mention, a reply in a thread I follow there) now calls me.
 - **Why:** a member's notices are mostly "something happened" (a share, someone joined, a reply in a thread they
   follow). Counting them all made the number noise; Drive, Notion and ChatGPT count only what is for you and keep the
   rest in a feed by day. Six filters and a switch were more than members use.

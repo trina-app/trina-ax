@@ -440,7 +440,7 @@ export type InboxNotification = z.infer<typeof InboxNotification>
 export const ActivityTab = z.enum(['all', 'dms', 'mentions', 'threads', 'calls'])
 export type ActivityTab = z.infer<typeof ActivityTab>
 /** Trina's answer to something I asked her, as a notice: a scheduled task's run (it is mine: its result is for me), a
- * request whose jobs ended while its answer ran. Under `calls` with the mentions of me. (An answer in my own AI chat,
+ * request whose jobs ended while its answer ran. Under `calls` with the mentions of me and the DMs' rows. (An answer in my own AI chat,
  * chat.answer_done, is pushed only and never listed: the chat list's markers show it.) */
 export const ANSWER_CODES: readonly string[] = ['schedule.success', 'schedule.failure', 'dev_env.job', 'dev_env.box']
 /** Which tabs a notice shows under besides All: a direct or group chat's under DMs, an @mention (or @everyone) under
@@ -450,8 +450,9 @@ export const ANSWER_CODES: readonly string[] = ['schedule.success', 'schedule.fa
  * tab read with it (POST /api/notifications/read), so both follow one rule. */
 export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | 'chatThread'>, tab: ActivityTab): boolean {
   if (tab === 'all') return true
-  // 나를 부른 것: someone mentioned me, or Trina answered what I asked her (the 알림 number counts only these)
-  if (tab === 'calls') return ANSWER_CODES.includes(item.code) || activityTabHas(item, 'mentions')
+  // 나를 부른 것: someone mentioned me, wrote to me in a direct or group DM (as Slack counts DMs with mentions), or
+  // Trina answered what I asked her (the 알림 number counts only these)
+  if (tab === 'calls') return ANSWER_CODES.includes(item.code) || activityTabHas(item, 'mentions') || activityTabHas(item, 'dms')
   if (item.code === 'chat.thread_reply') return tab === 'threads' || (tab === 'mentions' && !!item.chatThread?.mention)
   const room = item.room
   if (!room || (item.code !== 'room.dm' && item.code !== 'room.mention')) return false

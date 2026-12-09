@@ -1184,7 +1184,7 @@ export class Notifications {
     const { t } = db.query(`SELECT COUNT(*) t FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).get(userId, cutoff) as { t: number }
     const roomUnreadCount = counted.filter((r) => !r.muted).length + t
     // 나를 부른 것 (calls): the unread rows the list's filter shows (activityTabHas, the same rule), 알림's number
-    // (docs/decisions/20261209-simple-member-ui-2.md): Trina's answers to my asks, and the mentions of me among the
+    // (docs/decisions/20261209-simple-member-ui-2.md): Trina's answers to my asks, and the mentions of me and the DMs' rows among the
     // conversation rows (a room's, or a thread's under a shared chat's answer)
     const { a } = db.query(`SELECT COUNT(*) a FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND event_type IN (${ANSWER_CODES.map(() => '?').join(',')})`).get(userId, cutoff, ...ANSWER_CODES) as { a: number }
     const threadCalls = (db.query('SELECT * FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND mention_id IS NOT NULL').all(userId, cutoff) as Row[])

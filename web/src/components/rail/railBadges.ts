@@ -7,7 +7,7 @@
 //   once a message mentions me, in a thread too; plain messages there only make its row bold), not how many messages.
 //   A followed thread's reply without a mention counts nowhere here (docs/decisions/20261119-room-unread-after-read.md):
 //   it is a notice in 활동.
-// - 알림 (활동 before): the unread rows that call me, 나를 부른 것 (mentions of me, Trina's answers to my asks;
+// - 알림 (활동 before): the unread rows that call me, 나를 부른 것 (mentions of me, DMs, Trina's answers to my asks;
 //   store/inbox.ts useActivityCounts), as a number; with none of those but other unread notices, a dot. The same mark
 //   as the phone's 알림 tab (docs/decisions/20261209-simple-member-ui-2.md).
 // - 프로젝트: how many projects have something for me, as 대화 counts conversations (not messages): an unread thread

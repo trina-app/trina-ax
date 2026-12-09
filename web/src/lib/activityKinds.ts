@@ -1,6 +1,6 @@
 // The filters of 알림 (the computer's list beside the rail, components/panels/ActivityPanel.tsx, and the phone's page,
 // pages/Activity.tsx; docs/decisions/20261209-simple-member-ui-2.md): two, 전체 · 나를 부른 것, no "⋯" and no 안 읽음
-// switch. 나를 부른 것 (`calls`) is the shared rule (activityTabHas): a mention of me, or Trina's answer to my own ask
+// switch. 나를 부른 것 (`calls`) is the shared rule (activityTabHas): a mention of me, a direct or group DM's row, or Trina's answer to my own ask
 // (a scheduled task's run, a request's end). "Mark all as read" on the server reads the same rows. The kinds below give
 // a notice of the app's own its icon only.
 import { activityTabHas, ANSWER_CODES, type InboxNotification } from '@mycel/shared/api'

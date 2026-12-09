@@ -27,7 +27,7 @@ In:
   안 읽음 switch); a row opens its place, as today; "모두 읽음" kept, for either filter.
 - **Count:** the rail item and the phone tab show a number = unread rows of 나를 부른 것; with none of those but other
   unread rows, a dot. 나를 부른 것 = a mention of me (a room @mention or @everyone, a mention in a shared chat's answer
-  thread) + Trina's answer to my own ask (`schedule.success`, `schedule.failure`, `dev_env.job`, `dev_env.box`: the old
+  thread) + a direct or group DM's row (as Slack counts DMs; review 2026-12-10) + Trina's answer to my own ask (`schedule.success`, `schedule.failure`, `dev_env.job`, `dev_env.box`: the old
   "트리나가 한 일" filter). One rule in `shared/src/api/notifications.ts` (`activityTabHas(item, 'calls')`), used by
   the list, by the server's count (`callsUnreadCount`) and by "Mark all as read" (`tab: 'calls'`).
 - **Old links:** `/activity` stays the route; `?tab=mentions` opens 나를 부른 것, any other old `?tab=` opens 전체.
@@ -60,7 +60,7 @@ the activity/rail/phone e2e specs; a walk on a local dev server with a fictional
 
 ## Result
 
-Built as planned. 나를 부른 것 = mentions of me + Trina's answers to my asks (`ANSWER_CODES`); the number counts those
+Built as planned. 나를 부른 것 = mentions of me + DM rows + Trina's answers to my asks (`ANSWER_CODES`); the number counts those
 only, any other unread notice makes a dot. Phone: 알림 stays a bottom tab in 활동's place (the brief for this phase; the
 umbrella plan's "bell at the top right" is not built). No delivery dispatcher (Phase 5). Walked on a local dev server
 with a fictional team at 1440 and 390, light and dark.

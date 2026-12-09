@@ -15,6 +15,8 @@ function inbox(): Item[] {
     { ...base(1, 'room.mention', 3), room: { id: id(390), from: '민준', fromId: 'minjun', kind: 'team', name: '디자인 리뷰', reason: 'mention', message: id(590), preview: '@Olga 시안 확인 부탁해요', count: 2, people: 1, at: ago(3) } },
     { ...base(2, 'room.dm', 20), room: { id: id(391), from: '서연', fromId: 'seoyeon', kind: 'dm', name: null, reason: 'reply', thread: id(700), message: id(591), preview: '회의 자료 올렸어요', count: 1, people: 1, at: ago(20) } },
     { ...base(3, 'room.mention', 60), room: { id: id(392), from: '지호', fromId: 'jiho', kind: 'team', name: '마케팅', reason: 'everyone', message: id(592), preview: '@전체 내일 오전 회의', count: 1, people: 1, at: ago(60) } },
+    // the app's own notice: under 전체 only
+    { ...base(4, 'connection.reconnect', 90), link: 'connections' },
   ]
 }
 /** the same tab rule as shared activityTabHas */
@@ -22,8 +24,11 @@ const inTab = (x: Item, tab: string) => {
   if (tab === 'all') return true
   const r = x.room
   if (!r) return false
-  if (tab === 'dms') return r.kind === 'dm' || r.kind === 'group'
-  if (tab === 'mentions' || tab === 'calls') return x.code === 'room.mention' || r.reason === 'mention' || r.reason === 'everyone'
+  const mention = x.code === 'room.mention' || r.reason === 'mention' || r.reason === 'everyone'
+  const dm = r.kind === 'dm' || r.kind === 'group'
+  if (tab === 'mentions') return mention
+  // 나를 부른 것: the mentions and the DMs' rows (Trina's answers too; none here)
+  if (tab === 'calls') return mention || dm
   return !!r.thread
 }
 async function routeInbox(page: Page) {
@@ -72,10 +77,11 @@ for (const [name, viewport, mobile] of SIZES) {
     await expect(page.getByTestId('activity-tab-calls-unread')).toHaveCount(0)
     await expect(button).toHaveCount(0)
     expect(sent).toEqual([{ tab: 'calls' }])
-    // 전체 keeps the rest: the reply in a thread, and its button
+    // 전체 keeps the rest: the app's notice, and its button
     await page.getByTestId('activity-tab-all').click()
     await expect(button).toBeVisible()
-    await expect(page.locator('[data-testid="notification-room-row"][data-unread]')).toHaveCount(1)
+    await expect(page.locator('[data-testid="notification-room-row"][data-unread]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="activity"] [data-unread]')).toHaveCount(1)
     if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme })
       // the tabs' colours move with a transition: let it end before the picture
@@ -83,7 +89,7 @@ for (const [name, viewport, mobile] of SIZES) {
       await page.screenshot({ path: `${dir}/mark-all-${name}-${scheme}-all.png` })
     }
     await button.click()
-    await expect(page.locator('[data-testid="notification-room-row"][data-unread]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="activity"] [data-unread]')).toHaveCount(0)
     await expect(button).toHaveCount(0)
     expect(sent).toEqual([{ tab: 'calls' }, { tab: 'all' }])
     if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
@@ -109,7 +115,8 @@ test('1440 wide, 알림\'s list: "Mark all as read" reads 나를 부른 것 only
   const panel = page.getByTestId('activity-panel')
   const button = panel.getByTestId('activity-panel-mark-all')
   await expect(panel.getByTestId('activity-chip-calls')).toHaveAttribute('aria-pressed', 'true')
-  await expect(panel.getByTestId('activity-panel-row')).toHaveCount(2)
+  // the two mentions and the DM's reply
+  await expect(panel.getByTestId('activity-panel-row')).toHaveCount(3)
   await expect(button).toBeVisible()
   if (process.env.SHOTS) for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
@@ -121,6 +128,7 @@ test('1440 wide, 알림\'s list: "Mark all as read" reads 나를 부른 것 only
   await expect(button).toHaveCount(0)
   expect(sent).toEqual([{ tab: 'calls' }])
   await panel.getByTestId('activity-chip-all').click()
+  // the app's notice is left
   await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(1)
   await button.click()
   await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(0)

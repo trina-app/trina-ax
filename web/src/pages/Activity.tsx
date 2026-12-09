@@ -244,7 +244,7 @@ function ActivityPage() {
       setList(keepPendingReads([...fresh, ...older], previous))
       setEnd(older.length ? cursorRef.current : inbox.nextCursor)
       setServerUnread(inbox.unreadCount)
-        setServerCalls(callsCount(inbox))
+      setServerCalls(callsCount(inbox))
       setError(null)
     } catch (e) { if (generation === life.current && seq === sequence.current) setError(errorText(e, locale, t('error.network'))) }
     finally { if (generation === life.current) setEnded((n) => n + 1) }
