@@ -1,7 +1,7 @@
 # The folder panel floats at the top right of the chat, as T3 Code's thread details card, as tall as its content
 
 - Date: 2026-12-09
-- Status: accepted
+- Status: superseded by [20261209-remove-local-claude-code](20261209-remove-local-claude-code.md)
 - Supersedes: "Rule, the place" and "Rule, the look" of [20261208-folder-side-panel](20261208-folder-side-panel.md)
   (its sections, Git, the folder rules, the moment and Open in Finder stay)
 - Branch: fix/folder-panel-floating (plan: [docs/AGENTS/plan/20261209-0134-folder-panel-floating.md](../AGENTS/plan/20261209-0134-folder-panel-floating.md))

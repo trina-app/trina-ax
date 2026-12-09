@@ -1380,8 +1380,6 @@ export const SKILL_TOOL_LIMIT: Record<EngineId, OutputLimit> = {
   'claude-code': { tokens: SKILL_TOOL_TOKENS },
   codex: { tokens: 8_000 },
   api: { chars: API_TOOL_OUTPUT_MAX - 4_000 },
-  // (Local Claude Code has none of our tools: the person's own CLI runs with its own)
-  'local-claude': { tokens: SKILL_TOOL_TOKENS },
 }
 /** The longest start of `s` of at most `max` tokens, counted as files/vision.ts textTokens does (4 ASCII characters a
  * token, any other character a token). */

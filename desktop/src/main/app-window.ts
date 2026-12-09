@@ -50,8 +50,7 @@ import { FindBar } from './find-bar'
 import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
 import { chatOfUrl } from '../common/terminal'
-import type { DevAgentHttp } from '../common/dev-agent'
-import { anchoredRect, cardRect, cardResized, floatPanelRect, type Box } from '../common/run-card-place'
+import { anchoredRect, cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -144,11 +143,8 @@ export class AppWindow {
   readonly chrome: WebContentsView
   /** the team address above the team's sign-in pages, drawn by the app (hostbar.html): a page cannot fake it */
   readonly hostbar: WebContentsView
-  /** the run card over the team page (ui/terminal.ts; docs/decisions/20261206-terminal-pane-removed.md) */
+  /** the run card and the folder panel over the team page (ui/terminal.ts; docs/decisions/20261206-terminal-pane-removed.md) */
   readonly term: WebContentsView
-  /** the folder panel, docked on the right of the team page or a sheet over it (folder-panel.html, the same script;
-   * docs/decisions/20261208-folder-side-panel.md) */
-  readonly side: WebContentsView
   /** Cmd/Ctrl+F: the find bar over the view it searches (main/find-bar.ts) */
   readonly findBar: FindBar
   app?: WebContentsView
@@ -327,8 +323,7 @@ export class AppWindow {
     this.chrome = new WebContentsView({ webPreferences: uiPrefs })
     this.hostbar = new WebContentsView({ webPreferences: uiPrefs })
     this.term = new WebContentsView({ webPreferences: uiPrefs })
-    this.side = new WebContentsView({ webPreferences: uiPrefs })
-    for (const v of [this.shell, this.chrome, this.hostbar, this.term, this.side]) {
+    for (const v of [this.shell, this.chrome, this.hostbar, this.term]) {
       guardUiView(v.webContents)
       // a right-click in the app's own text fields (the invite link box, the browser's address): the edit items
       attachContextMenu(v.webContents, { window: this.win, locale: o.locale, allowedOrigins: () => [] })
@@ -429,23 +424,8 @@ export class AppWindow {
     })
     // loaded again: the question's moment starts again (review L3)
     this.term.webContents.on('did-finish-load', () => this.cardMoved(true))
-    // the folder panel: transparent where its sheet's scrim is (a narrow window), its page paints the rest
-    this.side.setBackgroundColor('#00000000')
-    void this.side.webContents.loadURL(`${UI_ORIGIN}/folder-panel.html`)
-    this.side.webContents.on('render-process-gone', () => {
-      setTimeout(() => { if (!this.side.webContents.isDestroyed()) void this.side.webContents.loadURL(`${UI_ORIGIN}/folder-panel.html`) }, 500)
-    })
-    this.side.webContents.on('did-finish-load', () => { if (this.sideShown) this.o.terminal?.markPanelShown() })
-    // the sheet (a narrow window) closes when the person clicks elsewhere; the docked panel stays, as T3 Code's (Escape,
-    // its ✕ and the chip close both)
-    // only for a click on the team page: never while the window lost the keys (Change's folder dialog, another app) or
-    // while the panel asks its first-link question (review of #1282)
-    this.side.webContents.on('blur', () => setTimeout(() => {
-      const t = this.o.terminal
-      if (!t?.panelOpen || !this.sideShown || this.sideInline || t.panelAsking) return
-      if (this.win.isDestroyed() || !this.win.isFocused() || !this.app || this.app.webContents.isDestroyed() || !this.app.webContents.isFocused()) return
-      t.openPanel(false)
-    }, 0))
+    // the folder panel closes when the person clicks elsewhere (Escape and the chip again close it too)
+    this.term.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && !this.o.terminal.state().ask) this.o.terminal.openPanel(false) })
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
@@ -460,7 +440,7 @@ export class AppWindow {
       this.saveWindow()
       // close the views while the window still exists (WebContentsView contents are not closed with it)
       this.disposeTeam()
-      for (const v of [this.shell, this.chrome, this.hostbar, this.term, this.side]) if (!v.webContents.isDestroyed()) v.webContents.close()
+      for (const v of [this.shell, this.chrome, this.hostbar, this.term]) if (!v.webContents.isDestroyed()) v.webContents.close()
       this.findBar.dispose()
       debug('window closed, team disposed')
     })
@@ -1413,22 +1393,6 @@ export class AppWindow {
     }
   }
 
-  /** Local Claude Code (main/dev-agent.ts): the team server through the team page's own session, fixed to the team and
-   * address shown now; once the window shows another team or address every request is refused (a run never talks to
-   * another team). Only `/api/` paths, POST with the CSRF header, never a redirect. */
-  devAgentHttp(): DevAgentHttp | null {
-    const app = this.app, origin = this.currentOrigin, team = this.team?.id
-    if (!app || !origin || !team) return null
-    const session = app.webContents.session
-    return {
-      post: (path, body, headers, signal) => {
-        if (!path.startsWith('/api/') || path.includes('..') || this.team?.id !== team || this.currentOrigin !== origin || this.app !== app) return Promise.reject(new Error('the team window changed'))
-        const b = typeof body === 'string' ? body : Buffer.from(body.buffer, body.byteOffset, body.byteLength)
-        return session.fetch(origin + path, { method: 'POST', body: b as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { ...headers, [CSRF_HEADER]: '1' }, ...(signal ? { signal } : {}) })
-      },
-    }
-  }
-
   /** The team server for the folder sync (main/sync/engine.ts), through the team page's own session at the address the
    * page is on now: the sync routes, the upload sessions and the file download. Only `/api/` paths; a change carries
    * the CSRF header; never a redirect. The address is the team window's own, never one a call or a page names. */
@@ -1874,8 +1838,6 @@ export class AppWindow {
       hide(this.app)
       hide(this.hostbar)
       hide(this.term)
-      hide(this.side)
-      this.sideShown = false
       this.pane?.setBounds(null)
       show(this.shell, { x: 0, y: 0, width: w, height: h })
       this.placeFind()
@@ -1893,12 +1855,8 @@ export class AppWindow {
     const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0
     if (top) show(this.hostbar, { x: 0, y: 0, width: col, height: top })
     else hide(this.hostbar)
-    // the folder panel floats over the page's top right (the page keeps the column); the page is a child first, so the
-    // panel goes above it
-    if (!views.children.includes(this.app)) views.addChildView(this.app)
-    const page = this.placeSide({ x: 0, y: top, width: col, height: Math.max(0, h - top) }, show, hide)
-    show(this.app, page)
-    this.placeCard(page, show, hide)
+    show(this.app, { x: 0, y: top, width: col, height: Math.max(0, h - top) })
+    this.placeCard({ x: 0, y: top, width: col, height: Math.max(0, h - top) }, show, hide)
     this.pane?.setBounds(pw ? { x: w - pw, y: 0, width: pw, height: h } : null)
     this.placeFind()
     this.sendPaneWidth()
@@ -1907,8 +1865,10 @@ export class AppWindow {
 
   // --------------------------------------------------------------- the run card and the folder panel
 
-  /** the page's composer, as the page said (its own CSS pixels): only its x and width are taken for the card (review B2) */
+  /** the page's composer and folder chip, as the page said (its own CSS pixels): only x and width of the composer are
+   * taken for the card, and the chip's box only places the panel (review B2) */
   private composer: Box | null = null
+  private chipBox: Box | null = null
   /** the composer's Auto pill, in the page's CSS pixels, while the mode sheet it opened shows: the sheet goes beside it
    * (anchoredRect). null: the sheet came from elsewhere (a run card's link) and is placed like a run card. */
   private autoPill: Box | null = null
@@ -1946,67 +1906,17 @@ export class AppWindow {
   /** what showsChat said at the last navigation: a change places or hides the card (F4) */
   private wasChat = false
 
-  /** Open (or, from the chip again, close) the folder panel for the shown chat (the chip: `box`) or, from the app menu,
-   * for every chat (null). It floats at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md). */
+  /** Open the folder panel under the page's chip (its box) or, from the app menu, for every chat (null). */
   openFolderPanel(box: Box | null) {
     const term = this.o.terminal
     if (!term || this.mode !== 'team' || !this.app) return
-    if (term.panelOpen && box) { term.openPanel(false); return }
-    // while a question shows, the page cannot move the keyboard away from the card (review M2)
+    // while a question shows, the page cannot put anything over the card nor move the keyboard into it (review M2)
     if (term.state().ask) return
-    this.chip = box && box.height > 0 ? box : null
+    if (term.panelOpen && box) { term.openPanel(false); return }
+    this.chipBox = box
     term.openPanel(box ? 'chat' : 'all')
     this.layout()
-    if (this.sideShown) this.keysTo(this.side, 'folder panel')
-  }
-
-  /** the folder panel's view is on screen; inline (a wide column: it stays open when the keyboard leaves it) or, in a
-   * narrow column, T3 Code's popover (it closes then) */
-  private sideShown = false
-  private sideInline = false
-  /** the chip's box the panel was opened from (the page's CSS pixels), or null (the app menu) */
-  private chip: Box | null = null
-  /** the height the panel's page asked for (its content) */
-  private sideWant = 0
-
-  /** The panel's page asks for this height (its content changed): only its height follows. */
-  panelSize(height: number) {
-    if (!Number.isFinite(height)) return
-    const h = Math.round(Math.max(0, Math.min(4000, height)))
-    if (h === this.sideWant) return
-    this.sideWant = h
-    this.layout()
-  }
-
-  /** The folder panel floats at the top right of the column (the window less the browser pane), over the team page, as
-   * T3 Code's thread details card: 280 px, 12 px from the right and under the chat's header, as tall as its content and
-   * never over the composer (common/run-card-place.ts floatPanelRect). The page keeps the whole column. It shows while a
-   * chat is shown (the app menu's panel for every chat: on any page). Returns the team page's box. */
-  private placeSide(column: Electron.Rectangle, show: (v: WebContentsView, r: Electron.Rectangle) => void, hide: (v?: WebContentsView) => void): Electron.Rectangle {
-    const term = this.o.terminal
-    const open = !!term?.panelOpen && (term.panelOpen === 'all' || this.showsChat())
-    if (!term || !open) {
-      if (this.sideShown && this.side.webContents.isFocused() && this.app) this.keysTo(this.app, 'folder panel closed')
-      this.sideShown = false
-      hide(this.side)
-      return column
-    }
-    const zoom = this.app?.webContents.isDestroyed() ? 1 : (this.app?.webContents.getZoomFactor() ?? 1)
-    const scale = (b: Box | null): Box | null => (b ? { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom } : null)
-    const l = floatPanelRect(column, scale(this.chip), scale(this.composer), this.sideWant)
-    const views = this.win.contentView
-    // its buttons count a moment after it was placed or moved (review M1); a height that follows its content moves no
-    // button, so it does not start the moment again
-    const was = this.side.getBounds()
-    const moved = !this.sideShown || was.x !== l.rect.x || was.y !== l.rect.y || was.width !== l.rect.width || !views.children.includes(this.side)
-    // above the team page; the run card is added above it in placeCard
-    const at = views.children.indexOf(this.side)
-    if (at >= 0 && this.app && at < views.children.indexOf(this.app)) views.removeChildView(this.side)
-    show(this.side, l.rect)
-    this.sideShown = true
-    this.sideInline = l.inline
-    if (moved) term.markPanelShown()
-    return column
+    this.focusCard('folder panel')
   }
 
   /** The keyboard to the card's view; a question's moment starts again with it (review M2: a key cannot land on a
@@ -2046,7 +1956,7 @@ export class AppWindow {
     // the empty page, two thirds down and attached to nothing); only the mode sheet a tap on the pill opened shows
     // wherever that pill is
     const away = !!s?.ask && (s.ask.kind !== 'auto-mode' || !!s.ask.autoFirst) && !this.showsChat()
-    if (!term || !s || !s.ask || away) {
+    if (!term || !s || (!s.ask && !s.panel) || away) {
       this.cardAt = null
       // a hidden question takes no press until it is placed again (its moment starts then)
       if (away) { this.cardMarked = ''; term?.markShown(null) }
@@ -2056,7 +1966,7 @@ export class AppWindow {
     const zoom = this.app?.webContents.isDestroyed() ? 1 : (this.app?.webContents.getZoomFactor() ?? 1)
     const scale = (b: Box | null): Box | null => (b ? { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom } : null)
     let rect: Electron.Rectangle
-    {
+    if (s.ask) {
       const winKey = `${column.width}x${column.height}`
       // the mode sheet a tap on the pill opened: beside the pill (its height follows its content there too)
       const pill = s.ask.kind === 'auto-mode' && !s.ask.autoFirst ? scale(this.autoPill) : null
@@ -2066,6 +1976,10 @@ export class AppWindow {
         this.cardAt = { ...this.cardAt, rect: pill ? anchoredRect(column, pill, this.cardWant) : cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
       }
       rect = this.cardAt.rect
+    } else {
+      this.cardAt = null
+      this.cardMarked = ''
+      rect = panelRect(column, scale(this.chipBox), this.cardWant)
     }
     const views = this.win.contentView
     const moved = JSON.stringify(this.term.getBounds()) !== JSON.stringify(rect) || !views.children.includes(this.term)
@@ -2073,7 +1987,9 @@ export class AppWindow {
     if (views.children.includes(this.term) && views.children.at(-1) !== this.term) views.removeChildView(this.term)
     show(this.term, rect)
     // a new head question (one that waited behind another, at the same place) or a move: its moment starts now (M3)
-    if (moved || this.cardMarked !== s.ask.id) { this.cardMarked = s.ask.id; term.markShown(s.ask.id) }
+    if (s.ask && (moved || this.cardMarked !== s.ask.id)) { this.cardMarked = s.ask.id; term.markShown(s.ask.id) }
+    // the folder panel: its own moment (M1)
+    if (!s.ask && s.panel && moved) term.markPanelShown()
   }
 
   /** A chat's project and title (the run card's "Asked in the chat '…'" and the folder that chat's run starts in). */
@@ -2131,7 +2047,6 @@ export class AppWindow {
    * it back to the page when it goes. */
   sendTerm(channel: string, payload: unknown) {
     this.send(this.term, channel, payload)
-    this.send(this.side, channel, payload)
     if (channel !== 'term:state' || !this.o.terminal) return
     const s = payload as { ask: { id: string } | null; panel: unknown }
     const now = `${s.ask?.id ?? ''}/${s.panel ? 1 : 0}`
@@ -2141,7 +2056,7 @@ export class AppWindow {
     this.layout()
     if (this.mode !== 'team' || !this.app || this.win.isDestroyed()) return
     if (s.ask && !had.startsWith(`${s.ask.id}/`) && this.win.isFocused()) this.focusCard('run card')
-    else if (!s.ask && this.term.webContents.isFocused()) this.keysTo(this.app, 'run card closed')
+    else if (!s.ask && !s.panel && this.term.webContents.isFocused()) this.keysTo(this.app, 'run card closed')
   }
   private termLaid = '/0'
 
@@ -2281,7 +2196,7 @@ export class AppWindow {
   /** the window's views on screen that could have the keyboard */
   private shownViews(): WebContentsView[] {
     const children = this.win.contentView.children
-    return [this.shell, this.chrome, this.hostbar, this.app, this.term, this.side, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
+    return [this.shell, this.chrome, this.hostbar, this.app, this.term, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
   }
 
   /** the window has the focus and no dialog or right-click menu of the app is open over it */
@@ -2290,7 +2205,7 @@ export class AppWindow {
   }
 
   private keysTo(view: WebContentsView, why: string) {
-    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : view === this.term ? 'terminal' : view === this.side ? 'folder panel' : 'browser tab'
+    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : view === this.term ? 'terminal' : 'browser tab'
     debug('keyboard to', name, why)
     this.giving = view
     try {
@@ -2361,7 +2276,6 @@ export class AppWindow {
     this.send(this.chrome, 'ui:locale', payload)
     this.send(this.hostbar, 'ui:locale', payload)
     this.send(this.term, 'ui:locale', payload)
-    this.send(this.side, 'ui:locale', payload)
     this.findBar.localeChanged(payload)
     this.updateTitle()
   }

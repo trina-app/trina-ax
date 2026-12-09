@@ -1,7 +1,7 @@
 // A small list that opens from a button (the composer's AI list, "retry with another model"): where it fits in the
 // window. It opens on its preferred side when its whole height fits there, else on the other side when it fits there,
 // else on the side with more room, capped to that room with its own scroll. Never past the window's edges (the composer
-// high on a tall Home cut the list's top off under the desktop app's title bar: Local Claude Code QA 12-08).
+// high on a tall Home cut the list's top off under the desktop app's title bar: QA 12-08).
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 /** the gap between the button and the list, and the room kept free at the window's edges, in CSS pixels */

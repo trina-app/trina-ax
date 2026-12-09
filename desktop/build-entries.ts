@@ -19,7 +19,7 @@ export const BUNDLE_ENTRIES: readonly (readonly [entry: string, out: string, tar
 ]
 
 /** the screens' pages under src/ui/ (the product name goes into their <title>) */
-export const UI_PAGES = ['welcome.html', 'pane.html', 'hostbar.html', 'findbar.html', 'consent.html', 'local-confirm.html', 'terminal.html', 'folder-panel.html'] as const
+export const UI_PAGES = ['welcome.html', 'pane.html', 'hostbar.html', 'findbar.html', 'consent.html', 'local-confirm.html', 'terminal.html'] as const
 
 /** copied as they are: [from under desktop/, to under dist/] */
 export const COPIED: readonly (readonly [from: string, to: string])[] = [

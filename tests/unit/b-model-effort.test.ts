@@ -149,7 +149,7 @@ describe('depth as engine flags', () => {
   test('Codex: model_reasoning_effort low / medium / high (the launch without a depth sends none; a chat turn always passes one, below)', () => {
     const conf = { bin: 'codex', codexHome: '/h', agentHome: '/a', catalog: '/cat.json', model: 'm1', auth: 'agent-own' as const }
     const setting = (a: string[]) => a.find((x) => x.startsWith('model_reasoning_effort='))
-    expect(CODEX_REASONING).toEqual({ quick: 'low', normal: 'medium', thorough: 'high', xhigh: 'high', max: 'high' })
+    expect(CODEX_REASONING).toEqual({ quick: 'low', normal: 'medium', thorough: 'high' })
     expect(setting(codexArgs(conf, { effort: 'quick' }))).toBe('model_reasoning_effort="low"')
     expect(setting(codexArgs(conf, { effort: 'normal' }))).toBe('model_reasoning_effort="medium"')
     expect(setting(codexArgs(conf, { effort: 'thorough' }))).toBe('model_reasoning_effort="high"')

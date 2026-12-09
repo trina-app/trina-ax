@@ -1,7 +1,7 @@
 # Local Claude Code gets the team's tools of its chat, served by the server engine's own handler
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: superseded by [20261209-remove-local-claude-code](20261209-remove-local-claude-code.md)
 - Supersedes: none (widens [20261208-dev-mode-local-claude](20261208-dev-mode-local-claude.md): the turn's `dev` token now
   also admits that turn's team tool route; every other rule of it stays)
 - Branch: feat/local-claude-team-tools. Plan:

@@ -58,7 +58,7 @@ import { auditSight } from '../admin/audit-sight'
 import { listSkillChanges } from '../skills/changes'
 import { addressOf, hasStoredApiKey, readApiEngine, writeApiEngine } from '../engine/api-agent'
 import { apiVisionOf } from '../engine/api-vision'
-import { getChatRuntime, stopLocalClaudeTurns } from '../chat/runtime'
+import { getChatRuntime } from '../chat/runtime'
 import { registerCredentialRoutes } from './credentials'
 import { registerTeamLinkRoutes } from './team-links'
 import { assertConcurrencyAllowed, concurrencyMax } from '../system/limits'
@@ -375,8 +375,6 @@ export const adminRoutes: RouteModule = {
       const enabled = { ...enginesEnabled(ctx.db), ...body.enabled }
       const def = body.defaultEngine ?? s.defaultEngine
       if (!enabled[def] || (def === 'codex' && codexOffHere(ctx))) fail('conflict', msg('engineDisabled', locale))
-      // Local Claude Code answers only private chats sent from the desktop app: never the team default
-      if (body.defaultEngine === 'local-claude') fail('validation', undefined, { fields: { 'body.defaultEngine': 'Local Claude Code cannot be the team default' } })
       if (body.defaultEngine === 'codex' && codexIsBeta(ctx)) fail('conflict', msg('codexBetaDefault', locale))
       if (body.memberChoice) {
         const groups = new Set(listGroups(ctx).map((g) => g.id))
@@ -403,8 +401,6 @@ export const adminRoutes: RouteModule = {
         ...(body.defaultEffort !== undefined ? { defaultEffort: body.defaultEffort } : {}),
       })
       audit(ctx.db, { actor: auth.user.id, action: 'engines.update', target: null, detail: body as Record<string, unknown> })
-      // Local Claude Code switched off: its running turns stop now (the CLI on someone's computer must not go on)
-      if (before.enabled['local-claude'] && !enginesEnabled(ctx.db)['local-claude']) stopLocalClaudeTurns(ctx)
       const after = getTeamSettings(ctx.db)
       if (JSON.stringify(before) !== JSON.stringify({ enabled: enginesEnabled(ctx.db), memberChoice: memberChoice(ctx), defaultEngine: after.defaultEngine, defaultModel: after.defaultModel, defaultEffort: after.defaultEffort ?? null, limitFallback: limitFallbackOn(ctx) }))
         ctx.services.realtime.publishEach(() => ENGINE_CHOICE_CHANGED)
