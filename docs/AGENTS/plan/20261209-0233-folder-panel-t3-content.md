@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 02:33
 - Branch: `feat/folder-panel-t3-content`
-- Status: in progress
+- Status: done
 - Where: `desktop/src/ui` (terminal.ts, ui.css), `shared` i18n. Why: the folder panel is the desktop app's own view
   (docs/REPOSITORY-RULES.md).
 - Version impact: patch, the same panel and the same actions in another layout; no protocol change.
@@ -63,4 +63,7 @@ folder-side-panel, terminal, terminal-ai, folder-sync; unit e-git-summary, e-run
 
 ## Result
 
-(at the end)
+Built as planned, in `desktop/src/ui/terminal.ts` (blocks), `ui.css`, and a small main-process message
+(`term:panel-room`, `floatPanelRect`'s `room`) for the density. Differs: the app menu's panel keeps "Nothing is
+running" (it is opened to see what runs); the folder row's main part also opens the folder; running rows have no time
+(not known). Decision: [20261209-folder-panel-t3-content](../../decisions/20261209-folder-panel-t3-content.md).
