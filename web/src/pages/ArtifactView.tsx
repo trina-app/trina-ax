@@ -200,8 +200,8 @@ export default function ArtifactView() {
           </Tooltip>
         )}
         {meta && (meta.canShare && meta.path
-          ? <Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.share')}</span></Button>
-          : <Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('rooms.menu.copyLink')}</span></Button>)}
+          ? <Tooltip label={t('artifactDoc.share')}><Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.share')}</span></Button></Tooltip>
+          : <Tooltip label={t('rooms.menu.copyLink')}><Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('rooms.menu.copyLink')}</span></Button></Tooltip>)}
         <Tooltip label={t('artifactDoc.history')}>
           <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
             <History size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70 max-sm:hidden">{nVersions}</span>}

@@ -177,7 +177,7 @@ export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, wa
 export type CopyOutcome =
   | { kind: 'problems'; stage: Stage; problems: Problem[]; pictures: string[] }
   | { kind: 'copied'; id: string; title: string }
-/** "사본 만들기" (docs/decisions/20261209-artifacts-share.md): version `version` (default the newest) of an artifact the
+/** Make a copy (docs/decisions/20261209-artifacts-share.md): version `version` (default the newest) of an artifact the
  * caller can open (also through a grant) becomes a new artifact in their own My files › Artifacts, with its own history
  * from v1, no request words, no source chat, and the source's `confidential`. Checked like a new artifact with the
  * copier's own rights: a picture they cannot read themselves is not copied (nothing of the source counts as kept). */

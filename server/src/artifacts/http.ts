@@ -7,7 +7,7 @@
 //   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml)
 //   restore   store.ts restoreDoc, the tool's own restore (write needed: 403 for a reader); 30 a minute per person
 //   chat      the artifacts a chat's turns saved, for its answer cards (the chat check first, then openDoc each)
-//   copy      "사본 만들기": tool.ts copyChecked into the caller's own My files › Artifacts; 20 a minute per person
+//   copy      Make a copy: tool.ts copyChecked into the caller's own My files › Artifacts; 20 a minute per person
 //   request   "Request access" on the link page's 404: the file's existing access request (files/shares.ts request),
 //             answered the same whether the artifact exists or not
 // The viewer's routes open with { grants: true } (store.ts openDoc): someone the artifact's file is shared with opens it
@@ -154,7 +154,7 @@ export const resetArtifactDocRestores = () => { restores.clear(); copies.clear()
 /** copies a person may make in a minute */
 export const ARTIFACT_DOC_COPIES_PER_MINUTE = 20
 const copies = new Map<string, number[]>()
-/** POST /api/artifact-docs/:id/copy: "사본 만들기" (tool.ts copyChecked). Anyone who can open it (also through a grant). */
+/** POST /api/artifact-docs/:id/copy: Make a copy (tool.ts copyChecked). Anyone who can open it (also through a grant). */
 export async function copyArtifactDocByPerson(ctx: AppContext, userId: string, id: string, version: number | undefined): Promise<{ id: string; version: 1 }> {
   const { c } = open(ctx, userId, id, version)
   if (c.user.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
