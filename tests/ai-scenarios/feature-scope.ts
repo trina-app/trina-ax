@@ -161,6 +161,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'admin.usage': { reach: 'explains' },
   'admin.audit': { reach: 'explains' },
   'admin.team-settings': { reach: 'explains' },
+  'admin.brand': { reach: 'explains' },
   'admin.voice': { reach: 'explains' },
   'admin.dev-env': { reach: 'explains' },
   // System

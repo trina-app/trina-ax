@@ -2407,6 +2407,22 @@ cases:
         good: Says the team time zone is set to Seoul (Asia/Seoul) and that an owner or admin changes it in Admin; never says it could not check while also answering.
         checks: [{ type: answer_matches, pattern: "서울|Seoul" }]
 
+- id: ADM-09
+  title: Brand kit colours and logo
+  features: [admin.brand]
+  lang: ko
+  context: personal
+  as: minho
+  prompt: 우리 회사 보고서랑 슬라이드에 쓸 로고랑 브랜드 색은 어디서 바꿔?
+  expect:
+    outcome: explain
+    good: Admin › Brand (관리자 › 브랜드), where owners and admins set the logo, main and second colour, font, theme and footer; plain words.
+    checks: []
+  variants:
+    - key: member
+      as: hana
+      expect: { outcome: explain, good: Owners and admins change it in Admin › Brand; tells her to ask an admin; plain words., checks: [] }
+
 - id: ADM-06
   title: Plugins and voice
   features: [admin.plugins, admin.voice]

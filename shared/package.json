@@ -50,6 +50,7 @@
     "./places": "./src/places.ts",
     "./page-keys": "./src/page-keys.ts",
     "./web-site": "./src/web-site.ts",
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./colour": "./src/colour.ts"
   }
 }
