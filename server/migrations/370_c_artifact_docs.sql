@@ -6,7 +6,8 @@
 --     (team-files/service.ts); ino / dev are the file as last written by the tool. kind and template (id and version)
 --     never change for the artifact's life. source_chat_id: the chat it was made in, shown to its creator only (§6.4).
 --     confidential: made in a confidential chat (§6.3). share_id: its file_shares row once it is shared (PR 7).
---     thumb_version: the version its thumbnail was made from (PR 6).
+--     thumb_version: the version its thumbnail was made from (PR 6). created_by and asked_by are plain ids, like
+--     file_shares.created_by: the artifact is its file, which stays with the team when the person leaves.
 --   artifact_doc_versions: one row per saved version. `version` counts from 1 per artifact; sha256 is the content that
 --     version wrote, so its bytes are the file (the newest) or the file_versions row with that hash (older ones, kept
 --     by the normal file-version rules). asked_by and request (≤ 500 characters) say who asked for what;
@@ -20,7 +21,7 @@ CREATE TABLE artifact_docs (
   kind TEXT NOT NULL CHECK (kind IN ('slides','document','dashboard')),
   template_id TEXT NOT NULL,
   template_version INTEGER NOT NULL,
-  created_by TEXT NOT NULL REFERENCES users(id),
+  created_by TEXT NOT NULL,
   source_chat_id TEXT,
   confidential INTEGER NOT NULL DEFAULT 0,
   share_id TEXT,

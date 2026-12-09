@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 10:59
 - Branch: `feat/artifacts-content-model` (stacked on `feat/artifacts-template-engine`, PR #1305)
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts/ (new: model, validation, catalogue, store, tool), server/migrations/, the tool wiring
   (tools/index.ts, chat/tools.ts, chat/subagents.ts, rooms/ai-tools.ts, step labels), the app map. Why: the artifacts
   design (PR #1300, `docs/design/artifacts.md` §3, §4, §6.4, §9, §11 PR 3)
@@ -30,11 +30,11 @@ In:
 - **Catalogue** (`catalogue.ts`): `registerArtifactTemplate`. Production registers none (PR 4 adds S1, S3), so the tool is
   not offered. Tests register a minimal test-only template (`tests/lib/artifact-test-template.ts`) with an engine layout
   so the HTML escaping is tested end to end.
-- **Tables** (migration 710, additive): `artifact_docs` (id = link id, path, ino, dev, kind, template id and version,
+- **Tables** (migration 370, additive): `artifact_docs` (id = link id, path, ino, dev, kind, template id and version,
   created_by, source_chat_id, confidential, share_id, thumb_version, created_at, updated_at) and `artifact_doc_versions`
   (doc_id, version, file sha256, asked_by, request ≤ 500, restored_from, turn_id, created_at). A move keeps the row (the
-  same move step that moves `file_versions` and `file_shares`). 710, not 709: the parallel brand-kit PR is likely to take
-  709; a gap is harmless, two files with one number stop the server.
+  same move step that moves `file_versions` and `file_shares`). 370: the next free number in component C's range
+  (300–399; `bun run check:migrations`), clear of #681's 367 and the brand kit's 144.
 - **Drive write** (`store.ts`): the file is `{ format, kind, template, brandKit, content }` JSON, written with
   `FileService.writeBytes` (folder-rule write check, limits, type check, `file_versions` row of the earlier content,
   file events). Place: `users/<me>/Artifacts/` from a person's own chat, `<project folder>/Artifacts/` from a project
@@ -59,7 +59,7 @@ grid thumbnails (PR 6), edit grants and share (PR 7), edit session, lock and que
 
 1. This plan.
 2. Model, validation, catalogue, test template; unit tests (Korean and English fixtures, overflow cases).
-3. Migration 710 and the store (Drive write, versions, move hook); tests.
+3. Migration 370 and the store (Drive write, versions, move hook); tests.
 4. The tool and its wiring and gating; tests (create/read/edit/restore, stale, owner / project member / guest).
 5. App map line, step label, decision file; typecheck, check:prepush, check:docs, check:i18n, unit tests, intro-deck
    golden test, tests/security from a short worktree.

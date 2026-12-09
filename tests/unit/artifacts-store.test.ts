@@ -1,4 +1,4 @@
-// Artifacts as Drive files (docs/design/artifacts.md §3.1, §3.2; artifacts PR 3): migration 710, the file written
+// Artifacts as Drive files (docs/design/artifacts.md §3.1, §3.2; artifacts PR 3): migration 370, the file written
 // through the team-files write path (file_versions keeps each replaced version), versions read back by their hash, and
 // the row that follows its file when it moves.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -14,9 +14,9 @@ let A: CApp
 beforeAll(async () => { A = await makeCApp('artifacts-store'); useTestTemplates() })
 afterAll(async () => { dropTestTemplates(); await A.close() })
 
-describe('migration 710', () => {
+describe('migration 370', () => {
   test('is the only migration with its number, and adds the two tables with their columns', () => {
-    expect(fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.startsWith('710_'))).toEqual(['710_c_artifact_docs.sql'])
+    expect(fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.startsWith('370_'))).toEqual(['370_c_artifact_docs.sql'])
     const cols = (t: string) => (A.ctx.db.query(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
     expect(cols('artifact_docs')).toEqual(['id', 'path', 'ino', 'dev', 'kind', 'template_id', 'template_version', 'created_by', 'source_chat_id', 'confidential', 'share_id', 'thumb_version', 'created_at', 'updated_at'])
     expect(cols('artifact_doc_versions')).toEqual(['doc_id', 'version', 'sha256', 'size', 'asked_by', 'request', 'restored_from', 'turn_id', 'created_at'])

@@ -2,7 +2,7 @@
 // docs/decisions/20261209-artifacts-content-model.md). Its JSON (`{ format, kind, template, brandKit, title, content }`)
 // is written through the team-files write path, FileService.writeBytes, never around it: the folder rules' write check
 // as the person whose turn it is, the size limits, the produced-type check, file events, and the file_versions row
-// that keeps the content it replaces. artifact_docs / artifact_doc_versions (migration 710) keep what the file cannot.
+// that keeps the content it replaces. artifact_docs / artifact_doc_versions (migration 370) keep what the file cannot.
 //
 // Where a new artifact goes (§3.1, decision 20261117-ai-save-my-files-default):
 //   a person's own chat (or no chat)  users/<me>/Artifacts/
