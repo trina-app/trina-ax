@@ -236,7 +236,7 @@ rooms rail item, when `teamChat = shown`, is **대화방**; a Trina chat stays *
    [20261130-qa1130-project-room-count](../../decisions/20261130-qa1130-project-room-count.md)), with the badge rule of
    item 2. **Trina does not read it by default**; only a chat's own 동료 대화 is read by default (`room_read` on request
    stays, with its card). Its apps: see the CONNECTIONS row below.
-8. Copy under the 동료 대화's box: "사람들끼리 나누는 대화예요. 트리나에게는 왼쪽 채팅에서 물어보세요." (all six languages).
+8. Copy under the 동료 대화's box: "이 채팅을 같이 보는 사람만 봐요 · 트리나는 읽기만 해요" (all six languages).
 9. `docs/ASKS.md`: none (no new card). `changes/simple-member-ui-talk.md`.
 
 ### Phase 4: the project page: 프로젝트 대화 and 어디까지 됐는지 물어보기
