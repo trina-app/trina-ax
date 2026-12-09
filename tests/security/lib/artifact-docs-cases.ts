@@ -1,12 +1,14 @@
 // The artifact viewer's routes (server/src/routes/artifact-docs.ts; decision docs/decisions/20261209-artifacts-viewer.md):
 // alice's artifact is a Drive file in users/alice/Artifacts/, made by the artifact_doc store from a test template, its
 // title and first slide carrying her canary, with two versions. Only alice reads it (the folder rules of users/alice:
-// never the owner or admins); everyone else gets the 404 of a missing artifact and never a byte of it. Her chat's
-// answer cards are hers alone, like the chat. A copy (Make a copy) is hers alone too; Request access answers every
-// signed-in person the same body (decision docs/decisions/20261209-artifacts-share.md), never with her canary.
+// never the owner or admins); everyone else gets the 404 of a missing artifact and never a byte of it, its downloads
+// included. Her chat's answer cards are hers alone, like the chat. A copy (Make a copy) is hers alone too; Request
+// access answers every signed-in person the same body (decision docs/decisions/20261209-artifacts-share.md), never
+// with her canary.
 import { TurnFiles } from '../../../server/src/files/service'
 import { createDoc, docRow, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
+import { resetArtifactExportCounts } from '../../../server/src/artifacts/export'
 import { artifactTemplate } from '../../../server/src/artifacts/catalogue'
 import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../../lib/artifact-test-template'
 import type { Spec } from './cases'
@@ -71,6 +73,13 @@ export const ARTIFACT_DOC_SPECS: Record<string, Spec> = {
   getArtifactDoc: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}`)), scope: 'users-alice', check: onlyAlice },
   listArtifactDocVersions: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}/versions`)), scope: 'users-alice', check: onlyAlice },
   getArtifactDocPages: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}/pages?version=1`)), scope: 'users-alice', check: onlyAlice },
+  // a download (artifacts/export.ts): the PowerPoint file of her v1, built as the requester; alice only, everyone else
+  // the 404 of a missing artifact with none of its bytes (no attachment)
+  exportArtifactDoc: { build: (c, w) => withTemplates(async () => { resetArtifactExportCounts(); return c.get(`/api/artifact-docs/${await aliceDoc(w)}/export/pptx?version=1`) }), scope: 'users-alice',
+    check: (r, w, who) => {
+      onlyAlice(r, w, who)
+      if (who === 'memberIn' && !r.text.startsWith('PK')) throw new Error('alice did not get a PowerPoint file')
+    } },
   // a restore writes her file: alice only (each of her runs adds a version); everyone else learns nothing
   restoreArtifactDoc: { build: (c, w) => withTemplates(async () => { resetArtifactDocRestores(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/restore`, { version: 1 }) }), scope: 'users-alice', check: onlyAlice },
   // a copy reads her artifact: alice only (each of her runs makes a copy in her own files)

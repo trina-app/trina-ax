@@ -4651,7 +4651,7 @@ export class MockServer {
       const d = this.mockDoc(c)
       const latest = d.versions.length
       const own = d.userId === c.user.id
-      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
     },
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
@@ -4698,6 +4698,16 @@ export class MockServer {
         this.note(d.userId, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
       }
       return { status: 'sent' as const, askedAt: now() }
+    },
+    // a download (server/src/artifacts/export.ts): a few bytes under the server's name "<title> v<n>.<ext>"
+    exportArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      if (!d.versions[n - 1]) fail('not_found', 404)
+      const f = c.params.format
+      if (f !== 'pptx' && f !== 'pdf') fail('not_found', 404)
+      const type = f === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf'
+      return new Response(`mock ${f}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${d.title} v${n}.${f}`)}` } })
     },
     listChatArtifactDocs: (c) => {
       if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)

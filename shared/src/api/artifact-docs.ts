@@ -6,11 +6,12 @@
 // with 403 cross_site, like /api/files/thumb.
 import { z } from 'zod'
 import { IsoTime } from './common'
-import { endpoint } from './endpoint'
+import { endpoint, stream } from './endpoint'
 
 export const ArtifactDocKind = z.enum(['slides', 'document', 'dashboard'])
 export type ArtifactDocKind = z.infer<typeof ArtifactDocKind>
-/** The formats a download can be (PR 9 fills the list; empty until then). */
+/** The formats a download can be: PowerPoint and PDF of slides, PDF of documents and dashboards with a print renderer,
+ * Word of documents whose template has a Word writer (artifacts/export.ts exportFormats). */
 export const ArtifactDocExport = z.enum(['pptx', 'pdf', 'docx'])
 export type ArtifactDocExport = z.infer<typeof ArtifactDocExport>
 
@@ -38,6 +39,7 @@ export const ArtifactDocMeta = z.object({
   outside: z.boolean(),
   /** the chat it was made in: its creator only (§6.4); null for everyone else */
   sourceChatId: z.string().nullable(),
+  /** what this server can build for it now (Download ▾): empty when none (no renderer for the template yet) */
   exports: z.array(ArtifactDocExport),
   createdAt: IsoTime,
   updatedAt: IsoTime,
@@ -92,5 +94,6 @@ export const ARTIFACT_DOCS = {
   restoreArtifactDoc: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/restore', auth: 'user', owner: 'C', body: z.object({ version: z.number().int().min(1) }), response: z.object({ version: z.number().int().min(1), restoredFrom: z.number().int().min(1) }), summary: 'Bring an old version of an artifact back as its newest (a new version; nothing is deleted). Needs write on its file (403 for a reader, 404 for someone who cannot read it); 30 a minute per person; 409 reason outside when the file was changed outside the artifact tools, stale when another save came first.' }),
   copyArtifactDoc: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/copy', auth: 'user', owner: 'C', body: z.object({ version: z.number().int().min(1).optional() }).strict(), response: z.object({ id: z.string(), version: z.literal(1) }), summary: 'Make my own copy: one version (default the newest) of an artifact the caller can open, also through a share, becomes a new artifact in their own My files › Artifacts, with its own history from v1, no request words and no source chat. Checked with the copier\'s own rights: 409 not_copyable when it shows a picture they cannot read. 404 as for a missing one; guests 403; 20 a minute per person. Audited (artifact.copy).' }),
   requestArtifactDocAccess: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/request', auth: 'user', owner: 'C', body: z.object({}).strict(), response: z.object({ status: z.literal('sent'), askedAt: IsoTime }), summary: 'Request access from the link page /a/<id>: the file\'s owner (or the team owner and admins for a team file) gets the existing access request notice. Answers sent alike for an unknown, trashed, confidential or already-open artifact, so it never tells one exists; the request names the link only. Guests 403; 20 requests an hour per person (429). The same Fetch Metadata rule as the artifact.' }),
+  exportArtifactDoc: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/export/:format', query: z.object({ version: z.coerce.number().int().min(1).optional() }), response: stream(false), summary: 'Download one version of an artifact (default the newest) as PowerPoint (pptx), PDF or Word (docx), built on the server from its checked content and kept per version. The same read check as the artifact (404 as for a missing one; a version no longer kept: 404 version_gone) and the same Fetch Metadata rule. Pictures the caller cannot read are drawn as empty frames. A format this server cannot build for it: 404 reason no_export. 20 builds per person in 10 minutes (a kept file is free): 429; the build queue full: 503 reason busy. An attachment named "<title> v<n>.<ext>".' }),
   listChatArtifactDocs: endpoint({ ...IdParam, path: '/api/chats/:id/artifact-docs', response: z.object({ items: z.array(ArtifactDocCard) }), summary: 'The artifacts made or changed in an own chat, for its answer cards: title, kind, the version the chat saved and the answer it belongs to. Only artifacts the caller can still open.' }),
 } as const

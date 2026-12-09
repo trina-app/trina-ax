@@ -51,11 +51,22 @@ export const docRow = (db: Database, id: string) => db.query('SELECT * FROM arti
 export const versionsOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version').all(id) as VersionRow[]
 export const latestOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(id) as VersionRow | null
 
-/** A file name from the title: no path or reserved characters, no control or direction characters (an RLO would show
- * "report\u202Eexe.tslides" as another extension), at most 80 characters. */
+/** Characters that never belong in a name: control characters, the direction marks and overrides (an RLO would show
+ * "report\u202Eexe.tslides" as another extension, U+061C is Arabic's), the zero-width ones, the line and paragraph
+ * separators and the byte-order mark. */
+const NAME_JUNK = /[\u0000-\u001f\u007f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g
+/** The first `n` characters by code point: never half of an emoji (a lone surrogate makes encodeURIComponent throw). */
+export const codePoints = (s: string, n: number) => Array.from(s.toWellFormed()).slice(0, n).join('')
+/** Windows' reserved device names: "CON.pptx" cannot be saved there under any extension */
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
+/** A file name from the title: no path or reserved characters, no control, direction or zero-width characters, at most 80
+ * characters (code points), no leading dots, no trailing dot or space, and never a Windows device name. */
 export function fileTitle(title: string): string {
-  const t = title.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^[.\s]+/, '').trim()
-  return t || 'Artifact'
+  const cut = codePoints(title.toWellFormed().replace(NAME_JUNK, ' ').replace(/[/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim(), 80)
+  const t = cut.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '').trim()
+  if (!t) return 'Artifact'
+  return RESERVED.test(t.split('.')[0]!.trim()) ? `_${t}` : t
 }
 
 /** The folder a new artifact goes to (see the header). Throws when the person may not write there. */
@@ -127,7 +138,7 @@ export interface CreateInput { template: ArtifactTemplate; title: string; conten
 export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Promise<{ doc: DocRow; version: VersionRow }> {
   const folder = await placeFolder(ctx, c, o.chatId, o.place)
   const rel = freeName(ctx, c, folder, o.title, KIND_EXT[o.template.kind])
-  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: o.title.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || fileTitle(o.title), content: o.content }
+  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: codePoints(o.title.toWellFormed().replace(NAME_JUNK, ' ').replace(/\s+/g, ' ').trim(), 120).trim() || fileTitle(o.title), content: o.content }
   const data = fileBytes(file)
   const w = writeFile(ctx, c, rel, data, null)
   const id = newDocId(), at = now()
