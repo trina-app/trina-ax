@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 19:19
 - Branch: `feat/shared-chat-people-3b` (on top of `feat/shared-chat-people-3a`, #1321; merges after it)
-- Status: in progress
+- Status: done (PR open; merges after #1321)
 - Where: web (the chat page, its messages, the composer, the chat's menu, the old thread panel), the web mock server
   and e2e, AI-scenario cases. Why: Phase 3b of [20261209-0655-simple-member-ui](20261209-0655-simple-member-ui.md),
   the owner's decisions [20261210-shared-chat-group-chat](../../decisions/20261210-shared-chat-group-chat.md) and
@@ -78,4 +78,17 @@ guest, the level menu, private chats unchanged, at 1440 and 390.
 
 ## Result
 
-Filled in at the end.
+- Built as scoped: people messages on each side, the ✦ tag, the switch (Tab, per chat; the mark alone at phone
+  width; none in a chat only I see), Ask Trina, 답장 with jump and 최신으로, the mention list, Trina answered ↑, 대기 중
+  · N, 복사 · 답장 · ⋯, edit/delete, 읽음 N, the notice level menu, read-only threads, CHT-13/14.
+- Found on the way: a people-message page read while a send was on its way dropped it; a scroll of the messages
+  closed menus of the box (MenuButton now closes only for a list that holds its button); a menu with no button was
+  closed by any scroll.
+- 3a after its security fixes (269d35d830) merged in: regenerate, edit and card answers show the server's guest-AI-off
+  line through the same error text as a send; a withheld quote reads with the withheld-answer wording; a fork's frozen
+  quote stays a static copy with no jump.
+- Gaps left for 3a: a queued Trina send keeps no quote or mentions; there is no 좋아요 API (싫어요 is the problem
+  report, shown where the team allows it); `notifyLevel` is the level in force, not my own choice versus the default;
+  `share-words.ts` still describes comments under answers.
+- Guests see only their own chat in their project (server/src/chat/shared.ts), so the guest flow is a guest's own
+  project chat that its members see.
