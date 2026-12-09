@@ -148,7 +148,7 @@ describe('Rail', () => {
       expect(stops.map((a) => a.getAttribute('data-testid'))).toEqual(['team-menu', 'rail-ai', 'rail-files', 'rail-projects', 'rail-chats', 'rail-activity', 'rail-more', 'account-menu'])
       const names = ['트리나', ko('sidebar.files'), ko('projects.title'), ko('tabs.chats'), ko('inbox.title'), ko('more.title')]
       stops.slice(1, 7).forEach((a, i) => expect(a.textContent).toContain(names[i]!))
-      // shown: 더보기 carries no rooms mark (채팅 does)
+      // shown: 더보기 carries no rooms mark (대화방 does)
       expect(m.container.querySelector('[data-testid="rail-more-mark"]')).toBeNull()
       expect(m.get('rail-chats').getAttribute('aria-current')).toBe('page')
       expect(m.get('rail-ai').getAttribute('aria-current')).toBeNull()
@@ -165,7 +165,7 @@ describe('Rail', () => {
     }
   })
 
-  test('the team hides its chat rooms: no 채팅; a room\'s address lights 더보기, which carries the rooms\' dot; the tab bar has no 채팅', async () => {
+  test('the team hides its chat rooms: no 대화방; a room\'s address lights 더보기, which carries the rooms\' dot; the tab bar has no 대화방', async () => {
     const base = me('member')
     useSession.setState({ status: { kind: 'signed-in', me: { ...base, team: { ...base.team, teamChat: 'hidden' } } } } as never)
     useRooms.setState({ rooms: [room({ kind: 'group', unreadCount: 2 })], loaded: true, failed: null })

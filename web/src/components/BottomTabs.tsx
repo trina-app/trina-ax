@@ -1,6 +1,6 @@
 // The phone tab bar (below 768 px; Layout.tsx, and the Settings dialog; docs/decisions/20261201-phone-activity-tab.md,
 // docs/decisions/20261209-simple-member-ui.md): 트리나 (the AI: its list first, a new chat behind its button), 파일 (the
-// team folder's places), 프로젝트 (every project, panels/ProjectsPanel.tsx), 채팅 (rooms, DMs and group chats; only while
+// team folder's places), 프로젝트 (every project, panels/ProjectsPanel.tsx), 대화방 (rooms, DMs and group chats; only while
 // the team shows its rooms, lib/teamChat.ts) and 활동 (every notice, pages/Activity.tsx): the computer rail's places in
 // its order (lib/rail.ts). 더보기 and Settings open from the photo (MeButton.tsx, pages/More.tsx). 나 is no tab: the person's
 // photo at the right of each tab's own top bar opens it (MeButton.tsx). lib/tabs.ts says which tab an address belongs
@@ -68,7 +68,7 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
   const attention = useAttention()
   // a guest: no 파일, no 프로젝트 without one, no 대화 for a guest in a project with none (components/GuestView.tsx)
   const guestHidden = useGuestHidden()
-  // the team hides its chat rooms (lib/teamChat.ts): no 채팅 tab; rooms and DMs are in 더보기 (the photo's page)
+  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 tab; rooms and DMs are in 더보기 (the photo's page)
   const roomsHidden = useRoomsHidden()
   // 트리나's mark counts the AI chats of the chat list: read it whichever tab opens first, as the rail does
   const chatsLoaded = useChats((s) => s.chatsLoaded)

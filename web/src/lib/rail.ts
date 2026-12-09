@@ -13,10 +13,10 @@ import { oldChatsActivity } from './screens'
 import { projectOfRoomNow, roomsHiddenNow } from './teamChat'
 
 export type RailItem = 'ai' | 'chats' | 'projects' | 'files' | 'activity' | 'more'
-/** every place, in the rail's order top to bottom: the phone's tabs (트리나 · 파일 · 프로젝트, then 채팅 while the team
+/** every place, in the rail's order top to bottom: the phone's tabs (트리나 · 파일 · 프로젝트, then 대화방 while the team
  * shows its rooms), 활동, and 더보기 at the rail's bottom (docs/decisions/20261209-simple-member-ui.md) */
 export const RAIL_ITEMS: readonly RailItem[] = ['ai', 'files', 'projects', 'chats', 'activity', 'more']
-/** The places in the rail's list (더보기 is drawn on its own at the bottom): 채팅 only while the team shows its rooms
+/** The places in the rail's list (더보기 is drawn on its own at the bottom): 대화방 only while the team shows its rooms
  * (lib/teamChat.ts); hidden, rooms and DMs are in 더보기. */
 export function railItems(roomsHidden: boolean): RailItem[] {
   return RAIL_ITEMS.filter((i) => i !== 'more' && !(roomsHidden && i === 'chats'))
@@ -99,7 +99,7 @@ export const RAIL_STATE_KEY = 'rail'
 export function railState(state: unknown): RailItem | null {
   const v = state && typeof state === 'object' ? (state as Record<string, unknown>)[RAIL_STATE_KEY] : null
   if (typeof v !== 'string' || !(RAIL_ITEMS as readonly string[]).includes(v)) return null
-  // (a 채팅 entry kept from before the team hid its rooms: 더보기, where they are now)
+  // (a 대화방 entry kept from before the team hid its rooms: 더보기, where they are now)
   return v === 'chats' && roomsHiddenNow() ? 'more' : (v as RailItem)
 }
 

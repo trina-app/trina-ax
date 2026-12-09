@@ -8533,7 +8533,7 @@ export const zh: Record<MessageKey, string> = {
   "more.title": "更多",
   "more.rooms": "聊天室和私信",
   "more.skills": "技能",
-  "more.roomsHint": "团队的聊天室在这里。",
+  "more.roomsHint": "聊天室和私信在这里。",
   "more.pick": "请从列表中选择。",
   "more.claudeNone": "这台电脑上没有最近的 Claude Code 会话。",
   "memberWelcome.allSetHintAi": "{ai} 随时都在这里。",

@@ -46,7 +46,7 @@ export function Rail({ showList }: { showList: boolean }) {
   const rooms = useRooms((s) => s.rooms)
   const notices = useActivityUnread()
   const projects = useProjectsMark()
-  // the team hides its chat rooms (lib/teamChat.ts): no 채팅 place; 더보기, where they are, carries their mark as a dot
+  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 place; 더보기, where they are, carries their mark as a dot
   const roomsHidden = useRoomsHidden()
   const roomsMark = chatsMark(roomsHidden ? rooms.filter((r) => !isProjectRoom(r)) : rooms)
   const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: roomsMark, projects, files: null, activity: activityMark(notices), more: roomsHidden && roomsMark ? { kind: 'dot' } : null }

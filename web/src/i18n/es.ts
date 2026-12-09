@@ -8561,7 +8561,7 @@ export const es: Record<MessageKey, string> = {
   "more.title": "Más",
   "more.rooms": "Salas de chat y mensajes directos",
   "more.skills": "Habilidades",
-  "more.roomsHint": "Las salas de chat de su equipo están aquí.",
+  "more.roomsHint": "Las salas de chat y los mensajes directos están aquí.",
   "more.pick": "Elija algo de la lista.",
   "more.claudeNone": "No hay sesiones recientes de Claude Code en este ordenador.",
   "memberWelcome.allSetHintAi": "{ai} está aquí cuando lo necesite.",

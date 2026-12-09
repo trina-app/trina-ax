@@ -1,11 +1,11 @@
 // 더보기 (docs/decisions/20261209-simple-member-ui.md, plan docs/AGENTS/plan/20261209-0655-simple-member-ui.md Phase 1a):
 // the places a member rarely needs, in one list. On a computer it is the rail's last place and this panel beside it; on
 // a phone the photo in each tab's top bar opens it as a page (pages/More.tsx), with Settings and Sign out under it.
-// Its rows: 채팅방 · DM (only while the team hides its chat rooms, lib/teamChat.ts: they are not in the rail then),
+// Its rows: 대화방 · DM (only while the team hides its chat rooms, lib/teamChat.ts: they are not in the rail then),
 // 예약 작업 and 스킬 (never a guest's; no scheduled tasks in a free-roam demo), and in the desktop app "Claude Code에서
 // 이어하기" (the recent Claude Code sessions of this computer, which left Home: pages/More.tsx). While a room is on screen
 // (an old /rooms/<id> link, a notice) and the rooms are hidden, every room of mine is listed under the rows
-// (panels/RoomsByKind.tsx), as the 채팅 panel would list them.
+// (panels/RoomsByKind.tsx), as the 대화방 panel would list them.
 import clsx from 'clsx'
 import { BookMarked, CalendarClock, Hash, SquareTerminal } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
@@ -75,7 +75,7 @@ export function MorePanel() {
       top={
         <>
           {rows.map((r) => (
-            // 채팅방 · DM stays lit on any room's page; the others on their own pages; Claude Code only on /more itself
+            // 대화방 · DM stays lit on any room's page; the others on their own pages; Claude Code only on /more itself
             <NavLink key={r.id} to={r.to} end={r.id === 'claude'} className={({ isActive }) => clsx(panelRowActive({ isActive: isActive || (r.id === 'rooms' && inRooms) }))} data-testid={r.testId}>
               <span className="text-muted">{r.icon}</span> <span className="truncate">{r.label}</span>
               {countOf(r)}

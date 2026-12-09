@@ -250,7 +250,7 @@ export function useScreenName(): (to: string) => string | null {
     }
     const settings = settingsPageName(pathname, t)
     if (settings) return settings
-    // (the rooms' list while the team hides its rooms is More's 채팅방·DM, named as its row: lib/teamChat.ts)
+    // (the rooms' list while the team hides its rooms is More's 대화방·DM, named as its row: lib/teamChat.ts)
     if (pathname === '/rooms' && roomsHiddenNow()) return t('more.rooms')
     const key = TITLES.find(([re]) => re.test(pathname))?.[1]
     return key ? t(key) : null

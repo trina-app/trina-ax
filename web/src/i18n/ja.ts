@@ -8561,7 +8561,7 @@ export const ja: Record<MessageKey, string> = {
   "more.title": "その他",
   "more.rooms": "チャットルームとDM",
   "more.skills": "スキル",
-  "more.roomsHint": "チームのチャットルームはここにあります。",
+  "more.roomsHint": "チャットルームとDMはここにあります。",
   "more.pick": "一覧から選んでください。",
   "more.claudeNone": "このコンピューターに最近の Claude Code セッションはありません。",
   "memberWelcome.allSetHintAi": "{ai}はいつでもここにいます。",

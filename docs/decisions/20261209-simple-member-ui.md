@@ -11,7 +11,7 @@
   Team chat rooms are hidden. Team talk about work moves to comments on AI answers, with @트리나 in the
   thread ([20261209-simple-member-ui-comments](20261209-simple-member-ui-comments.md)).
 - **Rule, places:** Trina (chats), Files, Projects, and one **More** place (computer: the rail's last item; phone: the
-  avatar menu, with Settings). 채팅 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 채팅 only when
+  avatar menu, with Settings). 대화방 (Chats) only while the team shows rooms. Phone: three bottom tabs, plus 대화방 only when
   rooms are shown. Activity becomes a **bell** in the top bar with every notice it has today, filters 전체 · 나를 부른 것
   and an 안 읽음 switch.
 - **Rule, the box:** attach, mic, "/" skills, who sees it. The engine/model/effort picker only for a member whom Admin ›
@@ -23,7 +23,7 @@
   Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded "More"
   group: Export, Allowances, Browser, AI apps (Trina AX MCP).
 - **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
-  Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 채팅 rail item and phone tab
+  Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 대화방 rail item and phone tab
   cover both rooms and DMs, and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
   there.

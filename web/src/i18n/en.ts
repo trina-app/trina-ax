@@ -8610,7 +8610,7 @@ export const en: Record<MessageKey, string> = {
   "more.title": "More",
   "more.rooms": "Chat rooms and DMs",
   "more.skills": "Skills",
-  "more.roomsHint": "Your team's chat rooms are here.",
+  "more.roomsHint": "Chat rooms and DMs are here.",
   "more.pick": "Pick something from the list.",
   "more.claudeNone": "No recent Claude Code sessions on this computer.",
   "memberWelcome.allSetHintAi": "{ai} is here whenever you need it.",

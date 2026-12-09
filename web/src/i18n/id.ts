@@ -8605,7 +8605,7 @@ export const id: Record<MessageKey, string> = {
   "more.title": "Lainnya",
   "more.rooms": "Ruang obrolan dan DM",
   "more.skills": "Skill",
-  "more.roomsHint": "Ruang obrolan tim Anda ada di sini.",
+  "more.roomsHint": "Ruang obrolan dan DM ada di sini.",
   "more.pick": "Pilih sesuatu dari daftar.",
   "more.claudeNone": "Tidak ada sesi Claude Code terbaru di komputer ini.",
   "memberWelcome.allSetHintAi": "{ai} ada di sini kapan pun Anda butuhkan.",

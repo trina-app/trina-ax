@@ -28,13 +28,13 @@ describe('who it applies to', () => {
 })
 
 describe('the rail and the tabs', () => {
-  test('hidden: 트리나 · 파일 · 프로젝트 · 활동 (더보기 at the bottom); shown: 채팅 after 프로젝트', () => {
+  test('hidden: 트리나 · 파일 · 프로젝트 · 활동 (더보기 at the bottom); shown: 대화방 after 프로젝트', () => {
     expect(railItems(true)).toEqual(['ai', 'files', 'projects', 'activity'])
     expect(railItems(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
     expect(phoneTabs(true)).toEqual(['ai', 'files', 'projects', 'activity'])
     expect(phoneTabs(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
   })
-  test('an old /rooms/<id> link lights 더보기 while hidden, 채팅 while shown', () => {
+  test('an old /rooms/<id> link lights 더보기 while hidden, 대화방 while shown', () => {
     for (const p of ['/rooms', '/rooms/r1', '/rooms/r1/t/m1', '/rooms/r1/m/m2']) {
       expect(railOf(p, '', true)).toBe('more')
       expect(railOf(p, '', false)).toBe('chats')
@@ -42,7 +42,7 @@ describe('the rail and the tabs', () => {
     // scheduled tasks and skills are 더보기's either way; a chat stays 트리나's
     for (const p of ['/more', '/scheduled', '/scheduled/s1', '/skills']) expect(railOf(p, '', false)).toBe('more')
     expect(railOf('/c/x', '', true)).toBe('ai')
-    // a 채팅 entry kept from before the switch lights 더보기
+    // a 대화방 entry kept from before the switch lights 더보기
     signIn(me('member', 'hidden'))
     expect(railState({ rail: 'chats' })).toBe('more')
   })
@@ -99,7 +99,7 @@ describe('a project\'s own room is never hidden (owner, 2026-12-09)', () => {
     expect(screenOf(`/rooms/${projectRoom.id}`)).toMatchObject({ tab: 'projects', parent: `/projects/${PROJECT}` })
     expect(screenOf(`/rooms/${general.id}`)).toMatchObject({ tab: null, parent: '/rooms' })
   })
-  test('shown: both are 채팅\'s, as before', () => {
+  test('shown: both are 대화방\'s, as before', () => {
     signIn(me('member'))
     useRooms.setState({ rooms: [projectRoom, general], loaded: true })
     expect(railOf(`/rooms/${projectRoom.id}`)).toBe('chats')

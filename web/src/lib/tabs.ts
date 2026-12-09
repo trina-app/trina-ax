@@ -30,7 +30,7 @@ const under = (path: string, base: string) => path === base || path.startsWith(`
  * chats; the team folder's Trash is `/files?view=trash`, 파일's), and an outside AI app's consent page */
 const AI_PAGES = ['/scheduled', '/skills', '/trash', '/connectors/authorize', '/browser-ask']
 
-/** The bar's tabs this person has (a guest's are cut further by components/GuestView.tsx useGuestHidden): no 채팅 while
+/** The bar's tabs this person has (a guest's are cut further by components/GuestView.tsx useGuestHidden): no 대화방 while
  * the team hides its chat rooms (lib/teamChat.ts; rooms and DMs are in 더보기, the photo's page). */
 export function phoneTabs(roomsHidden: boolean): Tab[] {
   return PHONE_TABS.filter((t) => !(roomsHidden && t === 'chats'))
