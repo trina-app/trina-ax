@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 09:15
 - Branch: `docs/artifacts-design`
-- Status: in progress
+- Status: done
 - Where: `docs/design/artifacts.md` and `docs/decisions/`. Why: the owner wants the direction written down and reviewed
   before any code (see docs/REPOSITORY-RULES.md).
 - Version impact: none. Docs only, no product code.
@@ -43,4 +43,7 @@ are listed in it.
 
 ## Result
 
-Filled in at the end.
+The design doc `docs/design/artifacts.md` and the proposed decision
+`docs/decisions/20261209-artifacts-direction.md`. One change from the brief: PPTX stays on our own writer
+(`server/src/intro-deck/pptx.ts`), not PptxGenJS, because the repo already rejected PptxGenJS for Hangul (doc §8).
+The PR link is in the PR itself.
