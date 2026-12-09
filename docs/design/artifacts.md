@@ -32,8 +32,10 @@ asking the AI again, and downloaded as PowerPoint, PDF or Word.
 - No public web publishing. A link opens only for people who already have access (see §6).
 - No imported third-party template packs. Slidesgo and SlidesCarnival forbid redistribution inside a product, and
   "free with credits" decks have the same problem.
-- No change to free-form chat artifacts (`html`, `react`, `svg`, `mermaid`, `markdown`, `code`). They stay as they
-  are, in the chat panel. Templates are a new kind beside them, not a replacement.
+- Free-form chat artifacts (`html`, `react`, `svg`, `mermaid`, `markdown`, `code`) stay. Templates are the default
+  for slides, documents and dashboards; free-form is the fallback for what no template fits (owner decision
+  2026-12-09). Until PR 13 they stay as they are, in the chat panel; PR 13 gives them the same Drive file, link,
+  sharing and versions as template artifacts (§4.4).
 
 ---
 
@@ -219,7 +221,15 @@ The repair rounds count toward the turn's normal limits. A failed edit leaves th
 
 - Something no template fits (a diagram, an interactive calculator, a poster): the AI keeps using the free-form
   `artifact` tool in the chat panel, as today.
-- The template picker (§10.5) ends with "템플릿 없이 (free-form)". It makes a chat artifact, not a Drive artifact.
+- The template picker (§10.5) ends with "템플릿 없이 (free-form)". Until PR 13 it makes a chat artifact; from PR 13 a
+  free-form artifact is a Drive artifact too.
+- **One system for both (PR 13, owner decision 2026-12-09):** a free-form artifact is saved as a Drive file of its own
+  kind (for example `.tpage`: its source and type, sandbox rules unchanged), gets a `/a/<id>` link, the same share
+  dialog (view / edit), version history and AI edits by editors. The differences: the brand kit is applied as base
+  colours and font only (no guaranteed layout), downloads are HTML and PDF (no editable PPTX or DOCX), and the
+  viewer runs it in the existing script sandbox (`/sandbox/frame`), never as static pages.
+- The AI picks: a request that fits a template uses one (or asks which); one that needs interaction or a unique
+  layout is free-form; the person's explicit words win ("템플릿 없이", "보고서 템플릿으로").
 - A dashboard tile may hold one free-form **chart spec** (a small Recharts JSON subset). Never code.
 - Phase 1 never makes a free-form PPTX.
 
@@ -583,6 +593,7 @@ common deck). Then S2, D2, D3, D4 and B2 follow inside phase 1 once the pipeline
 | 10 | D1 보고서 and B1 KPI dashboard | L | |
 | 11 | Template picker in chat | S | UI: owner review |
 | 12 | The rest: S2, D2, D3, D4, B2 | L | Can run in parallel |
+| 13 | Free-form artifacts as Drive artifacts: own file kind, `/a/<id>`, share, versions, AI edits, HTML/PDF download; the old chat-panel artifacts migrate on open | M | After PR 7. Security review (script sandbox in the viewer) |
 
 **Test plan:** unit tests per validator and layout (fixtures in Korean and English, overflow cases). The visual diff
 of HTML vs PPTX vs PDF per layout. Permission tests: viewer vs editor vs guest vs admin, Everyone, a move to a
