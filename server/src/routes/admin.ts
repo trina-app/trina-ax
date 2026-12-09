@@ -61,6 +61,7 @@ import { apiVisionOf } from '../engine/api-vision'
 import { getChatRuntime } from '../chat/runtime'
 import { registerCredentialRoutes } from './credentials'
 import { registerTeamLinkRoutes } from './team-links'
+import { registerBrandRoutes } from './brand'
 import { assertConcurrencyAllowed, concurrencyMax } from '../system/limits'
 import { checkApiEngineUrl, checkApiEngineUrlForAdmin } from '../system/egress'
 import { feature } from '../system/deployment'
@@ -420,6 +421,8 @@ export const adminRoutes: RouteModule = {
     // ---------------- AI connections (server/src/credentials, routes/credentials.ts) ----------------
     registerCredentialRoutes(kit, ctx)
     registerTeamLinkRoutes(kit, ctx)
+    // the team's brand kit: Admin › Brand and what members draw with (admin/brand.ts)
+    registerBrandRoutes(kit, ctx)
 
     // ---------------- budgets, settings, usage, audit ----------------
     kit.handle(API.listBudgets, () => ({ items: listBudgets(ctx.db) }))

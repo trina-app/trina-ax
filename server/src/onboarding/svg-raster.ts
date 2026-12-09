@@ -98,6 +98,8 @@ export interface SvgRasterOptions {
   signal?: AbortSignal
   limits?: Partial<typeof SVG_RASTER_LIMITS>
   workBase?: string
+  /** called when every print slot is taken (the result is then null): a caller that tells a person can say "busy" */
+  onBusy?: () => void
 }
 
 /** The SVG drawn as a PNG with a see-through background, or null (not an SVG, too large, no shape, no browser, a busy
@@ -110,7 +112,7 @@ export async function rasteriseSvg(svgBytes: Uint8Array, o: SvgRasterOptions = {
   const browser = o.browser === undefined ? (htmlPdfUnavailable() ? null : findPdfBrowser()) : o.browser
   if (!browser || o.signal?.aborted) return null
   const release = tryRenderSlot(`svg-raster:${++draws}`)
-  if (!release) return null
+  if (!release) { o.onBusy?.(); return null }
   let work: string | null = null
   try {
     work = makeWorkDir(path.join(o.workBase ?? os.tmpdir(), 'work'))
