@@ -67,7 +67,9 @@ In:
   Connectors (Google first, the rest behind "More services"), Memory, Usage, Apps, About; AI providers while the admin
   allows members' own accounts (as today).
 - **One "More" place** (computer: a rail item at the bottom; phone: a row in the avatar menu) holds: Chat rooms and DMs
-  (while rooms are hidden), Scheduled, Skills ("/" stays in the box) and, on the desktop app, Continue from Claude Code.
+  (only while rooms are hidden), 예약 작업 (Scheduled), 스킬 (Skills; "/" stays in the box) and, on the desktop app,
+  Continue from Claude Code. **With rooms shown**, the 채팅 rail item and phone tab cover both rooms and DMs, and More
+  holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
   Settings keeps Export, Allowances, Browser and AI apps (Trina AX MCP) in a folded "More" group at the end of its list.
 - **Hidden with rooms:** every room entry point listed above (Phase 1a).
 - **Moved to Admin:** the team's Ask/Auto default (already there; members keep only the switch the admin allows), AI
@@ -176,10 +178,17 @@ Revertible alone. Server change: only the weekly suggestion (step 4); the rest i
    (`threads.ts:438`); a file thread uses an **id-only path `/ft/<threadId>`**, because a push path may hold only plain
    id segments (`mobile/src/protocol.ts:356-357`, same rule in `shared/src/cloud-protocol/push-gateway.ts`). New web
    route `ft/:threadId` asks the server for the thread (through `fileThreadAccess`) and opens the file's view with it.
-4. **@트리나**: see "The thread turn" below.
+4. **@트리나**: see "The thread turn" below. The mention picker's AI entry is always **first**, and its name comes from
+   i18n per language (@트리나 in Korean, @Trina in English, the AI's name in the other four), like `aiName`
+   (`web/src/lib/tabs.ts`). A **guest** gets it only when their AI is on: the guest's own AI choice `guestAi`
+   (`none | team | own`, `shared/src/api/common.ts:100-104`), set on the guest's invite and changed by an owner or admin
+   in Admin › Guests; with `none` the picker leaves Trina out and shows one line: "AI isn't turned on for you. Ask an
+   admin." (the server refuses the turn either way). A failed @트리나 turn shows **Retry** only to the person who asked,
+   because it runs on their account and access; the others see "트리나가 답하지 못했어요".
 5. **해결하기 / 해결됨 (Resolve).** Anyone who may post resolves a thread. Resolving starts **no AI turn**: the
-   **결론 한 줄** (outcome line, ≤ 280 characters) starts empty and is optional, with a **트리나에게 부탁** button that,
-   pressed, runs a thread turn asking Trina to propose the line (the person edits it before saving). A resolved thread
+   **결론 한 줄** (outcome line, ≤ 280 characters) starts empty and is optional. Beside it an optional
+   **트리나에게 부탁** button: only when the person presses it does a thread turn run, **on that person's usage** and
+   access, to propose the line; the person edits it before saving. A resolved thread
    folds to that line under the answer or on the file ("해결됨 · Mina: 대표 직인으로"); Reopen brings it back.
    `answer_comments` returns the line too.
 6. Copy under the box: "Everyone who can open this file sees comments." / "Everyone in this chat sees comments."
@@ -340,7 +349,8 @@ apps and the **phone app**, and click **every exit** (back, close, Esc, the phon
   request and a broken connector each show, open the right place and mark read; inline reply posts once.
 - 3: unit: `fileThreadAccess` (no access → 404; moved file keeps its thread; trash → read-only), `/ft/<id>` push path
   passes `notificationPath` and opens the file; resolve/reopen with and without 트리나에게 부탁; the thread turn's
-  hidden chat (usage, audit, taint); rules (a), (d), (e), (f); security: `tests/security/thread-turn-comment-injection.test.ts`
+  hidden chat (usage, audit, taint); rules (a), (d), (e), (f); the picker's AI entry first and named per language;
+  Retry only for the asker; a guest with `guestAi = none` gets no AI entry, the one line, and a refused turn; security: `tests/security/thread-turn-comment-injection.test.ts`
   and a file thread whose guest cannot open what the asker reads (b); e2e: comment on an answer and a file, @person
   notice → item with thread open, @트리나 answers with a card for the asker only, resolve folds to the outcome line.
 - 4: unit: the open-discussions route returns only threads the person sees; e2e: 나를 부른 것 chip; 어디까지 됐는지

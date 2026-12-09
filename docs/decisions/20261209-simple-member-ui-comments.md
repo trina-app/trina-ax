@@ -32,10 +32,14 @@
   files they can't open; (e) the reply shows in the thread only when the turn ends; while a card waits, only the asker
   sees it, the others see that Trina waits for them; (f) one thread turn per thread at a time, later ones queued (at
   most 3 waiting).
+  The picker's AI entry is always first, named per language from i18n (@트리나, @Trina). Only the asker can retry a
+  failed turn (it runs on their account). A guest gets the entry only when their own AI choice (`guestAi`, set on the
+  invite, changed in Admin › Guests) is not `none`; otherwise the picker leaves Trina out and says why in one line.
   Off (트리나 is not in the mention list): a confidential chat, safe ops, a guest whose AI is off, a person with no AI,
   a scheduled run; never for a sub-agent.
 - **Rule, 해결하기 / 해결됨:** anyone who may post resolves a thread. It starts no AI turn: the 결론 한 줄 (outcome line)
-  starts empty and is optional, with a 트리나에게 부탁 button that asks Trina to propose it. The thread folds to that line
+  starts empty and is optional; an optional 트리나에게 부탁 button, only when pressed, runs a turn on the presser's usage
+  to propose it. The thread folds to that line
   on the answer or the file; Reopen brings it back. `answer_comments` returns the line too.
 - **Rule, the project page:** 아직 안 끝난 댓글 (unresolved threads the person sees on the project's chats and files, a
   나를 부른 것 chip) and 어디까지 됐는지 물어보기, which opens a private Trina chat that reads them. No summary without a press.

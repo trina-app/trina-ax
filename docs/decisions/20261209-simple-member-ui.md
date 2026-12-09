@@ -22,8 +22,9 @@
 - **Rule, Settings:** Profile, Security, Notifications, Connectors (Google first, the rest behind "More services"),
   Memory, Usage, Apps, About, and AI providers while the team allows members' own accounts (as today). A folded "More"
   group: Export, Allowances, Browser, AI apps (Trina AX MCP).
-- **Rule, More:** Chat rooms and DMs (while hidden), Scheduled, Skills, and on the desktop app Continue from Claude Code,
-  the same on Mac, Windows and Linux.
+- **Rule, More:** Chat rooms and DMs (only while hidden), 예약 작업 (Scheduled), 스킬 (Skills), and on the desktop app
+  Continue from Claude Code, the same on Mac, Windows and Linux. With rooms shown, the 채팅 rail item and phone tab
+  cover both rooms and DMs, and More holds only 예약 작업 and 스킬 (+ Continue from Claude Code on the desktop app).
 - **Rule, moved to Admin:** dev env sites, guest invites, room apps; the team's Ask/Auto default and AI providers stay
   there.
 - **Rule, removed from the screen (the server and every old address stay):** Away and presence dots, history sections
