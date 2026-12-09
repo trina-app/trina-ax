@@ -77,6 +77,17 @@ const ownLevel = (db: Database, userId: string, chatId: string): ChatNotifyLevel
   const r = db.query('SELECT (SELECT level FROM chat_notify_levels WHERE chat_id = ?1 AND user_id = ?2) AS level, EXISTS (SELECT 1 FROM chat_mutes WHERE chat_id = ?1 AND user_id = ?2) AS muted').get(chatId, userId) as { level: ChatNotifyLevel | null; muted: number }
   return withLegacyMute(r.level, !!r.muted)
 }
+/** Where a level came from (Chat.notifyLevelSource), by the same rule as levelFrom. */
+export type ChatNotifyLevelSource = 'own' | 'room_default' | 'kind_default'
+export function levelSourceFrom(own: ChatNotifyLevel | null | undefined, prefs: Pick<Preferences, 'roomLevel'> | null | undefined): ChatNotifyLevelSource {
+  if (own) return 'own'
+  return prefs?.roomLevel === 'none' || prefs?.roomLevel === 'all' ? 'room_default' : 'kind_default'
+}
+/** My level in this chat now and where it comes from (Chat.notifyLevel, Chat.notifyLevelSource). */
+export function levelWithSource(db: Database, userId: string, r: Pick<ChatRow, 'id' | 'shared_at' | 'project_id' | 'people_shared_at'>): { level: ChatNotifyLevel; source: ChatNotifyLevelSource } {
+  const own = ownLevel(db, userId, r.id), prefs = getPreferences(db, userId)
+  return { level: levelFrom(own, prefs, r), source: levelSourceFrom(own, prefs) }
+}
 /** My level in this chat now (own → room default → kind). */
 export function levelOf(db: Database, userId: string, r: Pick<ChatRow, 'id' | 'shared_at' | 'project_id' | 'people_shared_at'>): ChatNotifyLevel {
   return levelFrom(ownLevel(db, userId, r.id), getPreferences(db, userId), r)

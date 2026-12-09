@@ -384,6 +384,9 @@ export const AddQueuedBody = z.object({
   upload: z.literal(true).optional(),
   /** an upload's own time of writing (kept for the order); otherwise the server's time */
   createdAt: IsoTime.optional(),
+  /** as SendMessageBody: the message it quotes (checked now and again when it is sent) and the people it mentions */
+  replyTo: ReplyTo.optional(),
+  mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
 }).refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
 export type AddQueuedBody = z.infer<typeof AddQueuedBody>
 export const EditQueuedBody = z.object({ content: z.string().max(MESSAGE_TEXT_MAX) })

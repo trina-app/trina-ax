@@ -127,6 +127,25 @@ describe('a chat shared with people: 모든 메시지 by default', () => {
     expect(db().query('SELECT 1 FROM chat_mutes WHERE chat_id = ? AND user_id = ?').get(peopleChat, 'bob')).toBeNull()
   })
 
+  test('Chat.notifyLevelSource says where the level comes from: the chat\'s kind, my room default, my own choice', async () => {
+    db().query('DELETE FROM chat_notify_levels WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob')
+    db().query('DELETE FROM chat_mutes WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob')
+    savePreferences(db(), 'bob', { roomLevel: 'direct' })
+    expect(await view('bob', peopleChat)).toMatchObject({ notifyLevel: 'all', notifyLevelSource: 'kind_default' })
+    expect(await view('bob', projectChat)).toMatchObject({ notifyLevel: 'mentions', notifyLevelSource: 'kind_default' })
+    savePreferences(db(), 'bob', { roomLevel: 'none' })
+    expect(await view('bob', peopleChat)).toMatchObject({ notifyLevel: 'off', notifyLevelSource: 'room_default' })
+    await h.api('bob').call(API.setChatNotifyLevel, { params: { id: peopleChat }, body: { level: 'mentions' } })
+    expect(await view('bob', peopleChat)).toMatchObject({ notifyLevel: 'mentions', notifyLevelSource: 'own' })
+    await h.api('bob').call(API.setChatNotifyLevel, { params: { id: peopleChat }, body: { level: null } })
+    savePreferences(db(), 'bob', { roomLevel: 'direct' })
+    // a chat of one person has neither
+    const own = await h.api('bob').call(API.createChat, { body: {} })
+    const mine = await view('bob', own.id)
+    expect(mine.notifyLevel).toBeUndefined()
+    expect(mine.notifyLevelSource).toBeUndefined()
+  })
+
   test('a mute or unmute made by an older build (a rollback) counts after the upgrade: the levels table and chat_mutes are read together', async () => {
     const at = new Date().toISOString()
     const forget = () => { db().query('DELETE FROM chat_notify_levels WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob'); db().query('DELETE FROM chat_mutes WHERE chat_id = ? AND user_id = ?').run(peopleChat, 'bob') }
