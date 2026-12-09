@@ -306,3 +306,23 @@ describe('a shell that starts slowly', () => {
     expect(text(r)).toContain('built')
   }, 40_000)
 })
+
+describe('projectLinked (a new chat\'s box: docs/decisions/20261209-coding-chat-local-claude.md)', () => {
+  test('yes only for a project of the shown team whose linked folder is there; never the path', () => {
+    const t = host()
+    expect(t.projectLinked('p1')).toBe(false)
+    const work = linked(t)
+    expect(t.projectLinked('p1')).toBe(true)
+    expect(t.projectLinked('p2')).toBe(false)
+    // another team's page: its projects, not this one's
+    t.setContext('other', null)
+    expect(t.projectLinked('p1')).toBe(false)
+    t.setContext('team', 'chat1')
+    expect(t.projectLinked('p1')).toBe(true)
+    // the folder gone: no
+    rmSync(work, { recursive: true, force: true })
+    expect(t.projectLinked('p1')).toBe(false)
+    // not an id
+    expect(t.projectLinked('../x')).toBe(false)
+  })
+})

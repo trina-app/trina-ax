@@ -27,7 +27,7 @@
     on Home has no folder yet and starts as before.
 - **Rule, admin off:** Local Claude Code off (not in GET /api/engines `local`): nothing changes, the server's Claude.
 - **Rule, where it cannot run:** a Local Claude Code chat opened in a browser, on a phone, in an older desktop app or
-  after it stopped being only mine: readable; the box holds the text with one line, "This chat runs on Local Claude
+  after it stopped being only mine, while Local Claude Code is on for the person: readable; the box holds the text with one line, "This chat runs on Local Claude
   Code, in the desktop app on the computer that has its folder. Continue it there, or pick another AI to go on here."
   (`devAgent.elsewhere`, every locale). It is never switched by itself; picking another engine is the person's choice.
 - **Rule, the mode:** a chat with no mode set reads Auto-edit when it has no earlier Local Claude Code answer, Ask when

@@ -260,8 +260,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const shownChoice = coding ? codingChoice(chatChoice, models[LOCAL]) : chatChoice
   const localChat = localHere && shownChoice.engine === LOCAL
   // a Local Claude Code chat where it cannot run (a browser, a phone, an older desktop app, a chat no longer only mine):
-  // readable, never switched by itself; the box says where it goes on (or pick another AI to go on here)
-  const localElsewhere = !!chat && !chat.deletedAt && chat.engine === LOCAL && !localHere
+  // readable, never switched by itself; the box says where it goes on (or pick another AI to go on here). The admin
+  // turned it off (not in `local`): as before, the server's answer says so
+  const localElsewhere = !!chat && !chat.deletedAt && chat.engine === LOCAL && !localHere && localEngines.includes(LOCAL)
   // its permission mode: in the AI picker's footer (docs/decisions/20261208-engine-picker-t3-style.md)
   const devMode = useDevMode(localChat ? chatId : null)
   const [claudeOpen, setClaudeOpen] = useState<string | null>(null)
