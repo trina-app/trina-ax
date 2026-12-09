@@ -20,7 +20,8 @@ Out: anything else in Files.
 
 ## Steps
 
-1. Add `touch-hit` to the toggle's buttons.
+1. Add `touch-hit` to the toggle's buttons, and 4 px between them on a phone (with 2 px the grid button's box
+   covered the list button's edge: 42 px measured).
 2. Run `phone-targets.spec.ts` and `bun run check:prepush`.
 
 ## Decisions
@@ -37,4 +38,5 @@ None: phones only (below 768 px), a hit area, no layout change.
 
 ## Result
 
-The toggle's buttons carry `touch-hit`; phone-targets passes. PR: see the branch's pull request.
+The toggle's buttons carry `touch-hit`, 4 px apart on a phone; phone-targets.spec.ts passes (38). PR: see the
+branch's pull request.
