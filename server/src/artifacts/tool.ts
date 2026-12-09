@@ -113,7 +113,7 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     const cut = json.length > ARTIFACT_DOC_READ_MAX_CHARS
     const versions = versionsOf(ctx.db, id)
     // the request words only where the history rule lets the caller see them (store.ts requestVisible, §6.4)
-    const list = versions.slice(-30).map((v) => `v${v.version} · ${oneLine(nameOf(ctx, v.asked_by), 60)}${v.restored_from ? ` · back to v${v.restored_from}` : ''}${requestVisible(ctx.db, o.doc, v, c.user.id) ? ` · "${oneLine(v.request!, 120)}"` : ''} · ${v.created_at}`).join('\n')
+    const list = versions.slice(-30).map((v) => `v${v.version} · ${oneLine(nameOf(ctx, v.asked_by), 60)}${v.restored_from ? ` · back to v${v.restored_from}` : ''}${requestVisible(o.doc, v, c.user.id) ? ` · "${oneLine(v.request!, 120)}"` : ''} · ${v.created_at}`).join('\n')
     // §6.4: the chat behind it is its creator's only; for anyone else the artifact has no chat
     const mine = o.doc.created_by === c.user.id
     const head = `Artifact "${oneLine(o.file.title, 120)}" (id ${id}, ${o.file.kind}, template ${o.file.template.id}@${o.file.template.version}) at ${o.doc.path}. Showing version ${o.version} of ${o.latest}${mine && o.doc.source_chat_id ? `; made in your chat ${o.doc.source_chat_id}` : ''}.${o.outside ? ' The file was changed outside artifact_doc after the newest version: edits are refused until the user saves it from the app again.' : ''}`

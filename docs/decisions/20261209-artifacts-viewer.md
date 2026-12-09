@@ -50,7 +50,9 @@
     and when. Who may read the words is decided **when the version is saved**, from the chat of the turn that asked
     (`requestScopeAt`), and stored as `artifact_doc_versions.request_scope` (migration 371: `asker`, `creator`, `all`).
     It is never looked up again at read time, so it fails closed: a purged confidential chat, a missing turn, or a row
-    with no scope (saved before 371) shows the words to the asker only (review of #1312). The request words are shown:
+    with no scope (saved before 371) shows the words to the asker only (review of #1312). A chat that becomes
+    confidential after a version was saved keeps that version's stored scope: accepted on purpose (the words were
+    already readable to that audience when they were saved). The request words are shown:
     - to the person who asked, always;
     - for a request made in the source chat, to its creator only;
     - for a request made in a confidential chat, or with no chat to tell, to its asker only;

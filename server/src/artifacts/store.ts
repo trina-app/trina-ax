@@ -207,7 +207,7 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
  * (requestScopeAt): 'all' everyone, 'creator' the asker and the artifact's creator, 'asker' or none (an older row) the
  * asker only. Nothing is looked up again here, so it never fails open. The tool's `read` and the viewer's history both go
  * through this, so an editor's AI never reads the creator's chat. */
-export function requestVisible(_db: Database, doc: DocRow, v: VersionRow, viewerId: string): boolean {
+export function requestVisible(doc: DocRow, v: VersionRow, viewerId: string): boolean {
   if (!v.request) return false
   if (v.asked_by && v.asked_by === viewerId) return true
   if (v.request_scope === 'all') return true

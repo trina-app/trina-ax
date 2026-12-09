@@ -168,15 +168,38 @@ describe('the request scope is decided when a version is saved, and fails closed
     expect((await get(`/api/artifact-docs/${atlas}/versions`, 'dana')).body.items.find((x: { version: number }) => x.version === 3).request).toBe('use the merger numbers')
   })
 
-  test('no turn, or a row with no scope (saved before migration 371): the asker only', async () => {
-    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'No turn', content: deck('en'), chatId: null, request: 'my private words' })
+  // both on a falcon artifact (alice writes there, bob only reads), so only the stored scope can hide the words: no
+  // source-chat or confidential rule applies to them
+  const bobSees = async (id: string, version: number) => {
+    const h = (await get(`/api/artifact-docs/${id}/versions`, 'bob')).body.items.find((x: { version: number }) => x.version === version)
+    const t = await runArtifactDoc(A.ctx, { action: 'read', id }, A.toolCtx('bob'))
+    return { history: h.request as string | null, tool: t.text }
+  }
+
+  test('a version saved with no turn: the asker only', async () => {
+    const chatF = projectChat('alice', 'p-falcon')
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'No turn', content: deck('en'), chatId: chatF, request: 'my private words' })
+    expect(doc.path.startsWith('projects/falcon/')).toBe(true)
     expect(versionsOf(A.ctx.db, doc.id)[0]!.request_scope).toBe('asker')
-    // falcon: bob reads it; a version with a request and no recorded scope stays alice's
-    const f = versionsOf(A.ctx.db, falcon)
-    A.ctx.db.query("UPDATE artifact_doc_versions SET request = 'older words', request_scope = NULL WHERE doc_id = ? AND version = ?").run(falcon, f[1]!.version)
-    const r = await get(`/api/artifact-docs/${falcon}/versions`, 'bob')
-    expect(r.body.items.find((x: { version: number }) => x.version === f[1]!.version).request).toBeNull()
-    expect((await get(`/api/artifact-docs/${falcon}/versions`, 'alice')).body.items.find((x: { version: number }) => x.version === f[1]!.version).request).toBe('older words')
+    const seen = await bobSees(doc.id, 1)
+    expect(seen.history).toBeNull()
+    expect(seen.tool).not.toContain('my private words')
+    expect((await get(`/api/artifact-docs/${doc.id}/versions`, 'alice')).body.items[0].request).toBe('my private words')
+  })
+
+  test('a row with no scope (saved before migration 371), asked outside the source chat: the asker only', async () => {
+    const chatF = projectChat('alice', 'p-falcon')
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice', A.turn('alice', chatF)), { template: TEST_SLIDES, title: 'Older row', content: deck('en'), chatId: chatF })
+    // version 2 asked from another chat of alice's (neither the source chat nor confidential), its scope then cleared
+    const other = A.toolCtx('alice', A.turn('alice', A.chat('alice')))
+    const v2 = deck('en'); v2.slides[0]!.slots.title = 'Older row v2'
+    saveVersion(A.ctx, other, doc.id, { base: 1, content: v2, request: 'older words' })
+    expect(versionsOf(A.ctx.db, doc.id)[1]!.request_scope).toBe('all')
+    A.ctx.db.query('UPDATE artifact_doc_versions SET request_scope = NULL WHERE doc_id = ? AND version = 2').run(doc.id)
+    const seen = await bobSees(doc.id, 2)
+    expect(seen.history).toBeNull()
+    expect(seen.tool).not.toContain('older words')
+    expect((await get(`/api/artifact-docs/${doc.id}/versions`, 'alice')).body.items[0].request).toBe('older words')
   })
 })
 

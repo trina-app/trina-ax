@@ -90,7 +90,7 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
   const items = versionsOf(ctx.db, id).reverse().map((v) => ({
     version: v.version,
     askedBy: nameOf(v.asked_by),
-    request: requestVisible(ctx.db, o.doc, v, userId) ? v.request : null,
+    request: requestVisible(o.doc, v, userId) ? v.request : null,
     restoredFrom: v.restored_from,
     kept: versionKept(ctx.db, o.doc, v, o.latest),
     createdAt: v.created_at,
