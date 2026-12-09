@@ -145,6 +145,7 @@ test('the chip floats the folder panel at the top right; the page keeps its widt
     await expect(side.getByTestId('term-running-section')).toHaveCount(0)
     await expect(side.getByTestId('term-claude-sessions')).toHaveCount(0)
     await expect(side.getByTestId('term-running-none')).toHaveCount(0)
+    await expect(side.getByTestId('term-agents')).toHaveCount(0)
     await expect(side.locator('section.fp-section')).toHaveCount(2)
 
     // pictures: dark, wide and narrow
@@ -191,6 +192,84 @@ test('the chip floats the folder panel at the top right; the page keeps its widt
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
     await expect.poll(async () => (await boxes(app)).panel).toBeNull()
     await expect.poll(() => page.evaluate(() => (window as any).chips.at(-1)?.open)).toBeUndefined()
+  } finally {
+    await close(app)
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// docs/decisions/20261209-folder-panel-agents.md: a Local Claude Code run's sub-agents (read from the CLI's own lines; here
+// given through the e2e hook) as T3 Code's Lineage section: after Git, "Agents · N running", the running ones with their
+// time, the finished ones under "Earlier agents N" (collapsed); a row asks the team page to open that sub-task's step.
+test('the folder panel shows the run\'s sub-agents as T3\'s Lineage; a row opens its step on the page', async () => {
+  test.setTimeout(120_000)
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'teamax-agents-')))
+  const folder = join(base, 'trina-local-claude-test')
+  mkdirSync(folder)
+  writeFileSync(join(folder, 'index.html'), '<h1>Old</h1>\n')
+  g(folder, 'init', '-q', '-b', 'main')
+  g(folder, 'add', '.')
+  g(folder, 'commit', '-q', '-m', 'first')
+  writeFileSync(join(folder, 'index.html'), '<h1>New</h1>\n<p>login</p>\n')
+  const userData = newUserData('en')
+  writeFileSync(join(userData, 'teams.json'), JSON.stringify({ version: 1, lastTeamId: TEAM, teams: [{ id: TEAM, origin: ACME, label: 'acme', addedAt: new Date().toISOString(), lastOpenedAt: null, direct: null }] }))
+  writeFileSync(join(userData, 'terminal.json'), JSON.stringify({ v: 3, projects: { [`${TEAM}/${PROJECT}`]: folder }, rules: {} }))
+  const app = await launch(userData, { MYCEL_DESKTOP_TEST_SHELL: '/bin/sh', MYCEL_DESKTOP_TEST_SUB_AGENTS: '1' })
+  try {
+    const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
+    await setSize(app, 1440, 900)
+    const chat = uuid7()
+    await fake('/test/project-chat', { id: chat })
+    await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe('trina-local-claude-test')
+    await page.evaluate(() => { (window as any).opened = []; (window as any).mycelDesktop.terminalChat.onAgentStepOpen((id: string) => (window as any).opened.push(id)) })
+    const now = Date.now()
+    const list = [
+      { id: 'toolu_a1', title: 'Find where the login page reads the session cookie', status: 'running', startedAt: now - 5 * 60_000 },
+      { id: 'toolu_a2', title: 'Read the routes', parentId: 'toolu_a1', status: 'running', startedAt: now - 42_000 },
+      { id: 'toolu_a3', title: 'Check the hero copy against the brief', status: 'done', startedAt: now - 9 * 60_000, endedAt: now - 7 * 60_000 },
+      { id: 'toolu_a4', title: 'Run the unit tests', status: 'failed', startedAt: now - 8 * 60_000, endedAt: now - 6 * 60_000 },
+      { id: 'toolu_a5', title: 'Summarise the diff', status: 'done', startedAt: now - 6 * 60_000, endedAt: now - 5.5 * 60_000 },
+      // left out: a row of another shape
+      { id: '../x', title: 'bad', status: 'running', startedAt: now },
+    ]
+    await app.evaluate((_e, [c, l]) => (globalThis as any).__mycelTestSubAgents(c, 'turn-1', l), [chat, list] as [string, unknown[]])
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 1200, y: 10, width: 160, height: 28 }))
+    const side = await panelView(app)
+    await expect(side.getByTestId('term-agents')).toBeVisible()
+    // after Git, before Running (none here): the sections in order
+    await expect.poll(() => side.evaluate(() => [...document.querySelectorAll('section.fp-section')].map((x) => x.getAttribute('data-testid')))).toEqual(['term-computer-section', 'term-git', 'term-agents'])
+    await expect(side.getByTestId('term-agents').locator('.fp-heading')).toHaveText('Agents · 2 running')
+    // the running ones (the child indented), their time on the right
+    await expect(side.getByTestId('term-agent')).toHaveCount(2)
+    await expect(side.locator('[data-agent="toolu_a1"]')).toContainText('Find where the login page reads the session cookie')
+    await expect(side.locator('[data-agent="toolu_a1"] .fp-agent-time')).toHaveText('5m')
+    await expect(side.locator('[data-agent="toolu_a2"]')).toHaveClass(/fp-agent-nested/)
+    await expect(side.locator('[data-agent="toolu_a2"] .fp-agent-time')).toHaveText(/^4\ds$/)
+    // the finished ones folded under "Earlier agents 3"
+    await expect(side.getByTestId('term-agents-earlier')).toHaveText('Earlier agents3')
+    await expect(side.getByTestId('term-agents-earlier')).toHaveAttribute('aria-expanded', 'false')
+    await expect(side.locator('[data-agent="../x"]')).toHaveCount(0)
+    mkdirSync(OUT, { recursive: true })
+    await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark' })
+    for (const p of app.windows()) if (p.url().startsWith('mycel-ui:')) await p.emulateMedia({ colorScheme: 'dark' })
+    await chatPage(page, true)
+    await side.getByTestId('term-agents-earlier').click()
+    await expect(side.getByTestId('term-agent')).toHaveCount(5)
+    await expect(side.locator('[data-agent="toolu_a3"] .fp-agent-time')).toHaveText('2m')
+    await expect(side.locator('[data-agent="toolu_a4"]')).toContainText('Failed')
+    await page.waitForTimeout(1300)
+    await windowShot(app, join(OUT, 'agents-dark-wide.png'))
+    await side.getByTestId('term-panel').screenshot({ path: join(OUT, 'agents-panel-dark.png') })
+    // a row: the team page is asked to open that sub-task's step (only ids the panel shows for this chat)
+    await side.locator('[data-agent="toolu_a1"]').click()
+    await expect.poll(() => page.evaluate(() => (window as any).opened)).toEqual(['toolu_a1'])
+    // the turn's end: every row finished, no heading (a lone "Earlier agents" row names itself)
+    await app.evaluate((_e, [c, l]) => (globalThis as any).__mycelTestSubAgents(c, 'turn-1', l), [chat, list.slice(0, 5).map((a) => ({ ...a, status: a.status === 'running' ? 'done' : a.status, endedAt: a.endedAt ?? Date.now() }))] as [string, unknown[]])
+    await expect(side.getByTestId('term-agents').locator('.fp-heading')).toHaveCount(0)
+    // another chat: none
+    await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), uuid7())
+    await expect(side.getByTestId('term-agents')).toHaveCount(0)
   } finally {
     await close(app)
     rmSync(base, { recursive: true, force: true })

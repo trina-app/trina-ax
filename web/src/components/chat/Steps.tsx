@@ -26,7 +26,8 @@
 // Search Engine · 12 calls") that opens to each call's input (docs/decisions/20261124-step-key-input.md).
 import clsx from 'clsx'
 import { AudioLines, Brain, Check, Lightbulb, ChevronDown, ChevronRight, CircleAlert, CircleDashed, CircleMinus, CirclePause, CircleStop, Clock, FileSearch, Film, Globe, Info, Loader2, MessageCircleQuestion, Monitor, Presentation, Shapes, SquareTerminal, Workflow, Wrench } from 'lucide-react'
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { stepFocus, stepWanted } from '../../lib/stepFocus'
 import type { IntegrationList } from '@mycel/shared/api'
 import { connectionKeyOf, connectionOfKey, logoOfConnection } from '../../lib/connectionLogo'
 import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
@@ -279,6 +280,14 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
   const place = runHead ? { ...placed, label: runRest(placed.label, runHead) } : placed
   const [open, setOpen] = useState(false)
   const subtask = step.tool === 'agent'
+  // the desktop folder panel's sub-agent row: this sub-task (or one of its own) opens
+  useEffect(() => {
+    if (!subtask) return
+    const mine = (id: string | null) => !!id && (id === step.id || kids.some((k) => k.id === id))
+    // (drawn just after the request: the folded list opened for it)
+    if (mine(stepWanted())) setOpen(true)
+    return stepFocus.on((id) => { if (mine(id)) setOpen(true) })
+  }, [subtask, step.id, kids])
   // the AI's thinking text (QA AP-033): closed until the person opens it, like claude.ai
   const thinking = step.kind === 'thinking'
   // a read of a video or an audio file ("Watch video · …") shows a film / sound icon
@@ -577,6 +586,8 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
   const t = useT()
   const locale = useLocale()
   const [open, setOpen] = useState(false)
+  // the desktop folder panel's sub-agent row: the folded list that holds its step opens
+  useEffect(() => stepFocus.on((id) => { if (all.some((s) => s.id === id)) setOpen(true) }), [all])
   // a demo server's replayed answer: its note is no step of the work (shown in the opened list only)
   const note = all.find((s) => s.tool === DEMO_REPLAY_STEP)
   // the to-do list is its own card under the steps (TodoCard.tsx), not a row of them; an engine getting a tool ready

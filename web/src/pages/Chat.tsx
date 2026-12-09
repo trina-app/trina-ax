@@ -36,6 +36,7 @@ import { api, API, errorText, isApiError } from '../lib/api'
 import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProject, refusalKey, refusalReason, shareBlockOf, shareKindOf, sharedRights } from '../lib/sharedChat'
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
+import { showStep } from '../lib/stepFocus'
 import { FolderChip } from '../components/chat/FolderChip'
 import { ClaudeSessionReview, sendClaudeSession } from '../components/chat/ClaudeSessionReview'
 import { rememberChat } from '../lib/teamAttach'
@@ -261,6 +262,13 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     if (!bridge?.onClaudeSessionOpen) return
     return bridge.onClaudeSessionOpen((id) => setClaudeOpen(id))
   }, [claudeSessions, chatId])
+  // the desktop folder panel's sub-agent row (docs/decisions/20261209-folder-panel-agents.md): its sub-task step opens
+  // and scrolls into view (the panel sends only ids it shows for this chat)
+  useEffect(() => {
+    const bridge = chat && isDesktop() ? desktop()?.terminalChat : undefined
+    if (!bridge?.onAgentStepOpen) return
+    return bridge.onAgentStepOpen((id) => showStep(id))
+  }, [!!chat, chatId])
   // no title yet while the chat is read: nothing, not "Untitled" (that is a chat without one)
   const title = chat ? chat.title || t('chat.untitled') : loading ? '' : t('chat.untitled')
   useEffect(() => {

@@ -12,6 +12,7 @@
 // Only this page answers a run (main.ts fromTerm); the team page cannot.
 import { fileListText, RISK_LINES_MAX, RISK_WHAT_MAX, ruleStart, TERM_ASK_LOCK_MS, type FolderPanelView, type RiskLine, type RunQuestion, type RunRisk, type TermState } from '../common/terminal'
 import type { UiKey } from '../common/i18n'
+import { elapsedParts, type SubAgentView } from '../common/sub-agents'
 import { h, locale, onLocaleChange, tr, ui } from './dom'
 
 const root = document.getElementById('root')!
@@ -42,6 +43,7 @@ const ICONS: Record<string, string> = {
   chevronUp: 'M6 15l6-6 6 6',
   openFolder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h6M15 15h6v6M21 15l-7 7',
   session: 'M4 5h16v11H9l-5 4z',
+  bot: 'M12 8V4H8M4 8h16v12H4zM2 14h2M20 14h2M15 13v2M9 13v2',
 }
 function icon(name: keyof typeof ICONS, cls = 'rc-icon'): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -376,7 +378,7 @@ const openKey = (): UiKey => /Mac/i.test(navigator.platform) ? 'panel.openFinder
 
 /** What the person opened in the card (the folder's menu, a list's "Show N more"): kept while the panel is open, so a
  * new state drawn under it keeps it; forgotten when it closes. */
-const opened = new Set<'menu' | 'files' | 'claude' | 'running'>()
+const opened = new Set<'menu' | 'files' | 'claude' | 'running' | 'agents'>()
 /** T3's density: `compact` when the whole card is taller than the room it has (main/app-window.ts placeSide sends the
  * room): the session and running lists show their first rows and "Show N more". */
 type Density = 'full' | 'compact'
@@ -399,7 +401,7 @@ function capped(key: 'claude' | 'running', rows: HTMLElement[], density: Density
 
 /** The blocks of the card, in their order (T3's ThreadDetailsPanel / threadDetailsItems): each returns its section, or
  * null when it has nothing to show. The card only puts them in order. */
-const BLOCKS: ((p: FolderPanelView, d: Density) => HTMLElement | null)[] = [workspaceBlock, (p) => (p.git && !p.all ? gitBlock(p.git) : null), claudeBlock, runningBlock]
+const BLOCKS: ((p: FolderPanelView, d: Density) => HTMLElement | null)[] = [workspaceBlock, (p) => (p.git && !p.all ? gitBlock(p.git) : null), agentsBlock, claudeBlock, runningBlock]
 
 /** The folder panel (docs/decisions/20261209-folder-panel-t3-content.md): a card floating at the top right of the chat,
  * as tall as its content, laid out as T3 Code's thread details card: no title row, its blocks with no headings but a
@@ -466,6 +468,68 @@ function gitBlock(g: NonNullable<FolderPanelView['git']>): HTMLElement | null {
   }
   return section('term-git', tr('panel.git'), null, rows)
 }
+
+/** T3's compact elapsed time ("42s", "5m", "1.5h") in the panel's words */
+function elapsed(ms: number): string {
+  const e = elapsedParts(ms)
+  return tr(e.unit === 's' ? 'panel.elapsedS' : e.unit === 'm' ? 'panel.elapsedM' : 'panel.elapsedH', { n: e.n })
+}
+
+/** A sub-agent's row (T3's lineage row, ThreadRelationshipsControl.tsx / ThreadRelationshipIcon.tsx): its icon with a
+ * status dot, its description cut with an ellipsis, the time on the right (elapsed while it runs, its duration once
+ * done, "Failed" when it failed); a sub-agent's own sub-agent indented. A press: the team page opens its step. No Stop:
+ * the CLI runs its sub-agents inside one process (docs/decisions/20261209-folder-panel-agents.md). */
+function agentRow(a: SubAgentView, nested: boolean): HTMLElement {
+  const status = a.status === 'running' ? tr('panel.agentRunning') : a.status === 'failed' ? tr('panel.agentFailed') : tr('panel.agentDone')
+  const title = a.title || tr('panel.agentUntitled')
+  const time = a.status === 'failed'
+    ? h('span', { class: 'fp-agent-time fp-agent-failed' }, tr('panel.agentFailed'))
+    : h('span', { class: 'fp-agent-time', ...(a.status === 'running' ? { 'data-start': String(a.startedAt) } : {}) }, elapsed((a.endedAt ?? Date.now()) - a.startedAt))
+  return h('button', { type: 'button', class: `fp-row fp-agent${nested ? ' fp-agent-nested' : ''}`, 'data-testid': 'term-agent', 'data-agent': a.id, 'data-status': a.status, title: `${title} · ${status}`, onclick: () => ui.term.agentOpen(a.id) },
+    h('span', { class: 'fp-agent-icon' }, icon('bot', 'fp-row-icon'), h('span', { class: `fp-agent-dot fp-agent-dot-${a.status}`, 'aria-hidden': 'true' })),
+    h('span', { class: 'fp-row-label' }, title),
+    a.status === 'failed' ? time : h('span', { class: 'fp-row-meta' }, time))
+}
+
+/** rows in the CLI's order, each sub-agent's own sub-agents under it (indented when its parent is in the same list) */
+function agentRows(list: SubAgentView[]): HTMLElement[] {
+  const ids = new Set(list.map((a) => a.id))
+  const out: HTMLElement[] = []
+  const add = (parent: string | undefined, depth: number) => {
+    for (const a of list) if ((a.parentId && ids.has(a.parentId) ? a.parentId : undefined) === parent) { out.push(agentRow(a, depth > 0)); if (depth < 3) add(a.id, depth + 1) }
+  }
+  add(undefined, 0)
+  return out
+}
+
+/** The turn's sub-agents (T3's Lineage section): the running ones, then the finished ones under "Earlier agents N",
+ * collapsed (T3's "Previous agents"). The heading counts the running ones and is left out with none running (a lone
+ * "Earlier agents" row names itself, as T3's). None: no section. */
+function agentsBlock(p: FolderPanelView): HTMLElement | null {
+  const list = p.all ? [] : p.agents ?? []
+  if (!list.length) return null
+  const running = list.filter((a) => a.status === 'running')
+  const earlier = list.filter((a) => a.status !== 'running')
+  const rows: HTMLElement[] = agentRows(running)
+  if (earlier.length) {
+    const open = opened.has('agents')
+    rows.push(h('button', { type: 'button', class: 'fp-row fp-earlier', 'data-testid': 'term-agents-earlier', 'aria-expanded': String(open), onclick: () => { if (open) opened.delete('agents'); else opened.add('agents'); renderSide() } },
+      icon('bot', 'fp-row-icon'), h('span', { class: 'fp-row-label' }, tr('panel.agentsEarlier')),
+      open ? null : h('span', { class: 'fp-row-meta' }, String(earlier.length)),
+      icon('chevronDown', `fp-row-icon fp-chev${open ? '' : ' fp-chev-closed'}`)))
+    if (open) rows.push(...agentRows(earlier))
+  }
+  return section('term-agents', tr('panel.agents'), running.length ? tr('panel.agentsRunning', { n: String(running.length) }) : null, rows)
+}
+
+/** the running sub-agents' times move once a second (only their text: the card is not drawn again) */
+setInterval(() => {
+  if (!SIDE) return
+  for (const el of root.querySelectorAll<HTMLElement>('.fp-agent-time[data-start]')) {
+    const t = elapsed(Date.now() - Number(el.dataset.start))
+    if (el.textContent !== t) el.textContent = t
+  }
+}, 1000)
 
 /** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md): a click asks the team page
  * to open that session's review. None: no section. */

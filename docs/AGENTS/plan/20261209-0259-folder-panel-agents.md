@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 02:59
 - Branch: `feat/folder-panel-agents`
-- Status: in progress
+- Status: done
 - Where: `desktop` (main/dev-agent.ts, main/terminal.ts, the panel's page), `web` (Steps). Why: the folder panel is the
   desktop app's own view; the step it points at is on the team page (docs/REPOSITORY-RULES.md).
 - Version impact: minor, a new panel section and a new optional bridge event; no protocol break.
@@ -41,7 +41,7 @@ engines (the page's steps; later, through the bridge); a hover card.
 
 ## Decisions
 
-`docs/decisions/<date>-folder-panel-agents.md`.
+[docs/decisions/20261209-folder-panel-agents.md](../../decisions/20261209-folder-panel-agents.md).
 
 ## Risks
 
@@ -56,4 +56,7 @@ engines (the page's steps; later, through the bridge); a hover card.
 
 ## Result
 
-(at the end)
+Built as planned. The list comes from the CLI's own lines (`common/sub-agents.ts`, DevAgent `onSubAgents`), is kept per
+chat in main/terminal.ts and goes to the panel as `FolderPanelView.agents`; a row's press goes to the page as
+`terminalChat.onAgentStepOpen` (web: `lib/stepFocus.ts`, Steps). Added: an unpacked-only e2e hook
+(`MYCEL_DESKTOP_TEST_SUB_AGENTS`) since the e2e has no Claude Code. Agents come before Claude Code sessions too.

@@ -109,6 +109,8 @@ const bridge: DesktopBridge = {
           claudeSummaryById: (id: string) => ipcRenderer.invoke('bridge:terminal-claude-summary-by-id', String(id)),
           linkClaudeSessionFolder: (chatId: string, id: string) => ipcRenderer.invoke('bridge:terminal-claude-link', String(chatId), String(id)),
           onClaudeSessionOpen: (cb: (id: string) => void) => on('bridge:terminal-claude-open')((id) => typeof id === 'string' && cb(id)),
+          /** the folder panel's sub-agent: the step of that sub-task (its id: the CLI's tool call id) */
+          onAgentStepOpen: (cb: (id: string) => void) => on('bridge:terminal-agent-open')((id) => typeof id === 'string' && id.length <= 100 && cb(id)),
         },
       }
     : {}),

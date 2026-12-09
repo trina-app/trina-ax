@@ -109,6 +109,8 @@ contextBridge.exposeInMainWorld('mycelUi', {
     /** the folder panel's Open in Finder / Explorer / Files: the linked folder as the app knows it */
     reveal: () => ipcRenderer.send('ui:term-reveal'),
     claudeOpen: (id: string) => ipcRenderer.send('ui:term-claude-open', String(id)),
+    /** the folder panel's sub-agent: the team page opens its step */
+    agentOpen: (id: string) => ipcRenderer.send('ui:term-agent-open', String(id)),
     syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
     /** GitHub mode: the repository picked on the card ("owner/name"), with the line the card showed */
     pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),

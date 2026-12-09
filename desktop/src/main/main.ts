@@ -26,6 +26,8 @@
  *   MYCEL_DESKTOP_TEST_PASSWORD_STORE  Linux: gnome-libsecret | kwallet5 | kwallet6, the keyring Chromium uses (Playwright's
  *                              Electron loader sets --password-store=basic, Electron's fixed-key fallback, which "Apps on
  *                              your computer" refuses to seal settings with)
+ *   MYCEL_DESKTOP_TEST_SUB_AGENTS  1 (unpacked only): globalThis.__mycelTestSubAgents(chatId, turnId, list) gives the folder
+ *                              panel a Local Claude Code run's sub-agents, as main/dev-agent.ts onSubAgents does (e2e)
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -491,7 +493,9 @@ const devCheckpoints = localEngines && terminal.available ? new DevCheckpoints({
     return r.response === 0
   },
 }) : null
-const devAgent = localEngines && terminal.available ? new DevAgent({ userData: app.getPath('userData'), engines: localEngines, log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), ...(devCheckpoints ? { checkpoints: devCheckpoints } : {}) }) : null
+const devAgent = localEngines && terminal.available ? new DevAgent({ userData: app.getPath('userData'), engines: localEngines, log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), ...(devCheckpoints ? { checkpoints: devCheckpoints } : {}), onSubAgents: (chatId, turnId, list) => terminal.setSubAgents(chatId, turnId, list) }) : null
+// (e2e, unpacked only: a run's sub-agents with no Claude Code installed; the list is checked as any other)
+if (!app.isPackaged && process.env.MYCEL_DESKTOP_TEST_SUB_AGENTS === '1') (globalThis as unknown as { __mycelTestSubAgents?: unknown }).__mycelTestSubAgents = (chatId: string, turnId: string, list: unknown) => terminal.setSubAgents(chatId, turnId, list)
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
@@ -754,6 +758,11 @@ function registerIpc() {
     if (!fromPanel(e) || typeof id !== 'string' || id.length > 100 || !terminal.claudeShown(id) || !win?.app) return
     if (!win.app.webContents.isDestroyed()) win.app.webContents.send('bridge:terminal-claude-open', id)
     terminal.openPanel(false)
+  })
+  // the folder panel's sub-agent (one it shows for the chat on screen): the team page scrolls to its step and opens it
+  ipcMain.on('ui:term-agent-open', (e, id: unknown) => {
+    if (!fromPanel(e) || typeof id !== 'string' || id.length > 100 || !terminal.agentShown(id) || !win?.app) return
+    if (!win.app.webContents.isDestroyed()) win.app.webContents.send('bridge:terminal-agent-open', id)
   })
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))

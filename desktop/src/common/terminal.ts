@@ -3,6 +3,7 @@
 // main process side is main/terminal.ts, the app's own run card and folder panel ui/terminal.ts, the pty helper
 // desktop/native/term (mycel-term).
 import { shellKind, type ShellKind } from '@mycel/shared/shell-words'
+import type { SubAgentView } from './sub-agents'
 
 /** who opened a tab: only the AI does since the pane is gone ('person' stays for tabs of an older start) */
 export type TermOwner = 'person' | 'ai'
@@ -205,6 +206,9 @@ export interface FolderPanelView {
   computer?: string
   /** the linked folder's git repository (main/git-summary.ts); absent: not a repository, not read yet, or no git */
   git?: GitSummary
+  /** the sub-agents of the chat's newest Local Claude Code turn on this computer, read from the CLI's own output
+   * (common/sub-agents.ts; docs/decisions/20261209-folder-panel-agents.md); absent: none */
+  agents?: SubAgentView[]
 }
 
 export type GitFileKind = 'M' | 'A' | 'D' | 'R' | 'U' | '??'

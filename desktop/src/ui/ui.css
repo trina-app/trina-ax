@@ -2425,3 +2425,73 @@ button.fp-row:disabled {
   padding-left: 14px;
 }
 
+/* The turn's sub-agents (docs/decisions/20261209-folder-panel-agents.md), as T3 Code's lineage rows
+   (ThreadRelationshipsControl.tsx, ThreadRelationshipIcon.tsx): a 16px icon with an 8px status dot at its lower right
+   (a 2px ring in the card's colour), the title cut with an ellipsis, the time in 11px tabular muted on the right; a
+   sub-agent's own sub-agent 26px in (T3's ps-6.5). */
+:root {
+  --agent-run: #2563eb;
+  --agent-ok: #15803d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --agent-run: #60a5fa;
+    --agent-ok: #4ade80;
+  }
+}
+.fp-agent-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.fp-agent-dot {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+.fp-agent-dot-running {
+  background: var(--agent-run);
+}
+.fp-agent-dot-done {
+  background: var(--agent-ok);
+}
+.fp-agent-dot-failed {
+  background: var(--danger);
+}
+.fp-agent-nested {
+  padding-left: 26px;
+}
+.fp-agent-time {
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.fp-agent-failed {
+  flex: none;
+  padding-left: 8px;
+  color: var(--danger);
+}
+/* "Earlier agents N": its count while folded, its chevron turned to the side (T3's Previous agents) */
+.fp-earlier .fp-row-meta {
+  font-size: 12px;
+}
+.fp-chev {
+  transition: transform 150ms ease-out;
+}
+.fp-chev-closed {
+  transform: rotate(-90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fp-chev {
+    transition: none;
+  }
+}

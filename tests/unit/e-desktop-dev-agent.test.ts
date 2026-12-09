@@ -3,6 +3,7 @@
 // prompt tool's MCP answers, the version check and the event batches; then the runner with a FAKE `claude` (a bun
 // script that records its folder, argv and environment, calls the forwarder and the approve tool, and prints
 // stream-json) against a fake team server: never the real Anthropic API.
+import type { SubAgentView } from '../../desktop/src/common/sub-agents'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -226,6 +227,15 @@ process.stdin.on('end', async () => {
   const r = { cwd: process.cwd(), args, msg, pid: process.pid, env: { key: process.env.ANTHROPIC_API_KEY, auth: process.env.ANTHROPIC_AUTH_TOKEN ?? null, oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, base } }
   fs.writeFileSync(rec, JSON.stringify(r))
   if (msg === 'SLEEP') { await new Promise((ok) => setTimeout(ok, 60000)); return }
+  if (msg === 'AGENTS') {
+    // the Agent tool: a sub-agent, its own sub-agent, the child's end, then the parent's; then the CLI ends
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_a1', name: 'Agent', input: { description: 'Find the login page', prompt: 'p', subagent_type: 'Explore' } }] }, parent_tool_use_id: null })
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_a2', name: 'Agent', input: { description: 'Read the routes' } }] }, parent_tool_use_id: 'toolu_a1' })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a2', is_error: true, content: 'x' }] }, parent_tool_use_id: 'toolu_a1' })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a1', content: 'found' }] }, parent_tool_use_id: null, tool_use_result: { status: 'completed' } })
+    out({ type: 'result', subtype: 'success', session_id: 'sess-1' })
+    return
+  }
   if (msg === 'TEAM') {
     // the team's tools: the second MCP server of the config, through the forwarder; the context file
     const teamUrl = JSON.parse(fs.readFileSync(mcpFile, 'utf8')).mcpServers.mycel_team?.url ?? null
@@ -297,7 +307,7 @@ function fakeTeam(o: { ask?: () => object } = {}) {
   return { http, calls, events }
 }
 
-function setup(o: { heartbeatMs?: number; renewMs?: number } = {}) {
+function setup(o: { heartbeatMs?: number; renewMs?: number; onSubAgents?: (chat: string, turn: string, list: SubAgentView[]) => void } = {}) {
   const bin = tmp(), userData = tmp(), folder = path.join(tmp(), 'shop')
   fs.mkdirSync(folder)
   fs.writeFileSync(path.join(bin, 'fake.cjs'), FAKE)
@@ -414,6 +424,25 @@ describe('the runner (fake claude, fake team)', () => {
     expect(after).toBe('closed')
   })
 
+  test.skipIf(process.platform === 'win32')('the sub-agents of the run, from the CLI\'s own lines, to the folder panel (onSubAgents)', async () => {
+    const lists: { chat: string; turn: string; list: SubAgentView[] }[] = []
+    const { agent, folder } = setup({ onSubAgents: (chat, turn, list) => lists.push({ chat, turn, list }) })
+    const team = fakeTeam()
+    await agent.run('call-a', runArgs({ message: 'AGENTS' }), { http: team.http, folder: { folder } })
+    await until(() => !!doneOf(team.events))
+    expect(lists.every((l) => l.chat === CHAT && l.turn === TURN)).toBe(true)
+    // started, its child started, the child failed, the parent done: one list each time it changed
+    expect(lists.map((l) => l.list.map((a) => `${a.id}:${a.status}`).join(','))).toEqual([
+      'toolu_a1:running',
+      'toolu_a1:running,toolu_a2:running',
+      'toolu_a1:running,toolu_a2:failed',
+      'toolu_a1:done,toolu_a2:failed',
+    ])
+    const last = lists.at(-1)!.list
+    expect(last[0]).toMatchObject({ title: 'Find the login page' })
+    expect(last[1]).toMatchObject({ title: 'Read the routes', parentId: 'toolu_a1' })
+    expect(last.every((a) => typeof a.startedAt === 'number' && typeof a.endedAt === 'number')).toBe(true)
+  })
   test.skipIf(process.platform === 'win32')('a no on the card reaches the CLI as a deny', async () => {
     const { agent, folder, record } = setup()
     const team = fakeTeam({ ask: () => ({ behavior: 'deny', message: 'The user said no.' }) })

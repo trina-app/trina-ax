@@ -31,6 +31,7 @@ import { folderEmpty, GitHubFolders, type GitHubFolderState, type GitHubInfo } f
 import { cloneLine, commitOnly, movesCodeStrict, pullsThenRuns } from '../common/github-mode'
 import { autoFloor, exactOnly, throughGitDir, verdictRuns, writeProtected, writeRefused, type TermAutoMode } from '../common/terminal-auto'
 import { safeWrite } from './sync/write'
+import { subAgentsOf, type SubAgentView } from '../common/sub-agents'
 import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/terminal-tools'
 import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
 import { TERMINAL_VERDICT_PATH, TerminalVerdictRecord } from '@mycel/shared/api/terminal-auto'
@@ -1249,8 +1250,31 @@ export class TerminalHost {
       ...(root && this.available ? this.claudeView(root) : {}),
       ...(root && !f.missing ? this.gitView(root) : {}),
       ...(this.o.computerName ? { computer: this.o.computerName() } : {}),
+      ...(!all && this.agentsOf(this.chat).length ? { agents: this.agentsOf(this.chat) } : {}),
       all,
     }
+  }
+
+  /** the sub-agents of each chat's newest Local Claude Code turn on this computer (main/dev-agent.ts onSubAgents), the
+   * last few chats only */
+  private agents = new Map<string, { turnId: string; list: SubAgentView[] }>()
+  private agentsOf(chat: string): SubAgentView[] {
+    return chat ? this.agents.get(chat)?.list ?? [] : []
+  }
+  /** A Local Claude Code run's sub-agents changed (a new turn of the chat replaces the last one's). */
+  setSubAgents(chatId: string, turnId: string, raw: unknown) {
+    if (typeof chatId !== 'string' || !chatId || typeof turnId !== 'string') return
+    const list = subAgentsOf(raw)
+    const had = this.agents.get(chatId)
+    if (!list.length && !had) return
+    this.agents.delete(chatId)
+    this.agents.set(chatId, { turnId, list })
+    while (this.agents.size > 20) this.agents.delete(this.agents.keys().next().value!)
+    if (this.panelOpen && chatId === this.chat) this.tell()
+  }
+  /** a sub-agent the folder panel shows now for the chat on screen (its click asks the page to open its step) */
+  agentShown(id: string): boolean {
+    return !!this.panelOpen && this.panelOpen !== 'all' && this.panelSettled() && this.agentsOf(this.chat).some((x) => x.id === id)
   }
 
   /** the folder panel's Git section of the linked folder (main/git-summary.ts): read when the panel opens, the folder

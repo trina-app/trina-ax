@@ -625,6 +625,9 @@ export interface DesktopBridge {
     linkClaudeSessionFolder?(chatId: string, id: string): Promise<boolean>
     /** the folder panel asks the page to open the review of a session of the shown chat's folder */
     onClaudeSessionOpen?(cb: (id: string) => void): () => void
+    /** the folder panel's sub-agent row was pressed: open that sub-task's step (its id) and scroll to it
+     * (docs/decisions/20261209-folder-panel-agents.md) */
+    onAgentStepOpen?(cb: (id: string) => void): () => void
   }
   /**
    * Local Claude Code checkpoints (docs/decisions/20261208-local-claude-checkpoints.md): a turn's full diff and its

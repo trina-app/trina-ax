@@ -25,6 +25,7 @@ import type { EngineLaunch } from '../common/local-engine'
 import { REWIND_MIN_CLI } from '@mycel/shared/api/dev-checkpoints'
 import { withRewind } from '../common/checkpoints'
 import { rewindFlagOk, type DevAgentCheckpointHooks } from './dev-checkpoints'
+import { SubAgentTracker, type SubAgentView } from '../common/sub-agents'
 
 /** what the runner needs of main/local-engines.ts (the same search, environment, checks and stop as the Chrome engines) */
 export interface DevAgentEngines {
@@ -52,6 +53,10 @@ export interface DevAgentDeps {
   renewMs?: number
   /** the folder's checkpoints before and after each run (main/dev-checkpoints.ts) */
   checkpoints?: DevAgentCheckpointHooks
+  /** the run's sub-agents changed (read from the CLI's own lines: common/sub-agents.ts); the folder panel shows them */
+  onSubAgents?: (chatId: string, turnId: string, list: SubAgentView[]) => void
+  /** tests: the clock */
+  now?: () => number
 }
 
 /** the call's context the window checked: the team, the person signed in (never ids from the call), the chat's folder */
@@ -248,6 +253,9 @@ export class DevAgent {
       } finally { clearTimeout(t); run.aborts.delete(c) }
     }, { ...this.d.pipe, onGone: (why) => { this.log('local claude events refused', why); this.stop(run.turnId, 'the team server ended the turn') } })
     let sessionId: string | undefined
+    const agents = new SubAgentTracker()
+    const now = this.d.now ?? Date.now
+    const tellAgents = () => { try { this.d.onSubAgents?.(run.chatId, run.turnId, agents.list()) } catch {} }
     const dec = new StringDecoder('utf8')
     let buf = ''
     const take = (s: string) => {
@@ -258,6 +266,7 @@ export class DevAgent {
         buf = buf.slice(i + 1)
         if (!line.trim()) continue
         sessionId = sessionIdOf(line) ?? sessionId
+        if (this.d.onSubAgents && agents.push(line, now())) tellAgents()
         pipe.line(line)
       }
     }
@@ -280,6 +289,7 @@ export class DevAgent {
       take(dec.end() + '\n')
       const tail = errTail.trim().split('\n').slice(-3).join('\n').slice(-480)
       const error = run.stopped ? run.stopped : code !== 0 ? (tail || (signal ? `ended by ${signal}` : `exit ${code ?? '?'}`)) : undefined
+      if (this.d.onSubAgents && agents.end(!error, now())) tellAgents()
       // the folder's checkpoint after the run and what changed go first (main/dev-checkpoints.ts), then the end
       void (this.d.checkpoints?.after(run.turnId, team).catch(() => {}) ?? Promise.resolve()).then(() => pipe.end({ exitCode: code, ...(sessionId ? { sessionId } : {}), cliVersion, ...(error ? { error: error.slice(0, 500) } : {}) }))
         .catch(() => {})

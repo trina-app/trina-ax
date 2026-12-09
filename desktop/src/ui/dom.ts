@@ -182,6 +182,8 @@ export interface MycelUi {
     reveal(): void
     /** the folder panel's Claude Code session: the team page opens its review */
     claudeOpen(id: string): void
+    /** the folder panel's sub-agent: the team page scrolls to its step and opens it */
+    agentOpen(id: string): void
     /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */
     syncMedia(): void
     /** GitHub mode's repository list: Use this repository ("owner/name", one the card showed) */
