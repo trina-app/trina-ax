@@ -36,8 +36,12 @@ function aliceDoc(w: World): Promise<string> {
   return made
 }
 
-/** the team path of alice's artifact file (the Files grid's thumbnail case: routes/files.ts thumb) */
-export async function aliceDocPath(w: World): Promise<string> { return docRow(w.inst.ctx.db, await aliceDoc(w))!.path }
+/** The Files grid's thumbnail of alice's artifact file (the matrix case `thumb`: routes/files.ts thumb, artifacts/thumb.ts),
+ * asked with the test templates registered for that request only, as every case here (the draw lays the deck out with
+ * its template). */
+export function thumbOfAliceDoc<R>(c: { get: (url: string) => Promise<R> }, w: World): Promise<R> {
+  return withTemplates(async () => c.get('/api/files/thumb?' + new URLSearchParams({ path: docRow(w.inst.ctx.db, await aliceDoc(w))!.path }).toString()))
+}
 
 let teamMade: Promise<string> | null = null
 /** an artifact alice saved from Team plan's shared chat (alice and erin see the chat) into her own folder, which only she

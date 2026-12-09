@@ -22,7 +22,7 @@ import { ROOM_CATEGORY_SPECS } from './room-categories-cases'
 import { SLACK_SPECS } from './slack-cases'
 import { PROMO_VIDEO_SPECS } from './promo-video-cases'
 import { INTRO_DECK_SPECS } from './intro-deck-cases'
-import { ARTIFACT_DOC_SPECS, aliceDocPath } from './artifact-docs-cases'
+import { ARTIFACT_DOC_SPECS, thumbOfAliceDoc } from './artifact-docs-cases'
 import { renderAvailable } from '../../../server/src/artifacts/engine/raster'
 import { SKILL_SHARE_SPECS } from './skill-share-cases'
 import { ONBOARDING_FILES_SPECS } from './onboarding-files-cases'
@@ -649,7 +649,7 @@ export const SPECS: Record<string, Spec> = {
   // the Files grid's thumbnail (routes/files.ts thumb), here of alice's artifact (artifacts/thumb.ts: the first page of
   // its newest version): nobody but alice gets anything of users/alice; alice gets a PNG where typst is installed, else
   // 503 no_preview. Her text file's case (no thumbnail for a text file) is in tests/unit/c-files-thumb.test.ts.
-  thumb: { build: async (c, w) => c.get('/api/files/thumb?' + new URLSearchParams({ path: await aliceDocPath(w) }).toString()), scope: 'users-alice',
+  thumb: { build: (c, w) => thumbOfAliceDoc(c, w), scope: 'users-alice',
     check: (r, _w, who) => {
       if (who === 'memberIn') {
         if (renderAvailable()) { if (r.status !== 200 || r.headers.get('content-type') !== 'image/png') throw new Error(`alice's artifact thumbnail: ${r.status}`) }
