@@ -77,7 +77,9 @@ async function shot(p: Page, name: string) {
     try { await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }); return } catch (e) { if (i >= 5) throw e; await Bun.sleep(1000) }
   }
 }
-const text = (p: Page) => p.evaluate(() => document.body.innerText)
+/** the page's words with plain spaces (t() keeps product names together with no-break spaces) */
+const plain = (s: string) => s.replace(/\u00a0/g, ' ')
+const text = async (p: Page) => plain(await p.evaluate(() => document.body.innerText))
 
 /** a fresh folder pair; the browser's own Local State names the profile "Work" */
 function fresh(name: string) {
@@ -113,8 +115,8 @@ test('1. nothing on this computer: one tab asks whether they have a team, Claude
   expect(new URL(p.url()).searchParams.get('pick')).toBe('ask')
   const body = await text(p)
   expect(body).toContain('Do you have a Trina AX team?')
-  expect(await p.locator('[data-testid=welcome-big]').innerText()).toBe('Use with Claude Code or Codex')
-  expect(await p.locator('[data-testid=welcome-other]').innerText()).toBe('I have a team invite or address')
+  expect(plain(await p.locator('[data-testid=welcome-big]').innerText())).toBe('Use with Claude Code or Codex')
+  expect(plain(await p.locator('[data-testid=welcome-other]').innerText())).toBe('I have a team invite or address')
   expect(body).toContain('Not now')
   await shot(p, '1-none-choice-tab')
   // exactly one tab of ours, and no "Connected"
@@ -154,8 +156,8 @@ test('2. only the Claude Code / Codex connector: Claude Code big', async () => {
   await startBrowser(ud, home)
   const p = await welcomeTab()
   expect(new URL(p.url()).searchParams.get('pick')).toBe('local')
-  expect(await p.locator('[data-testid=welcome-big]').innerText()).toBe('Use with Claude Code or Codex')
-  expect(await p.locator('[data-testid=welcome-other]').innerText()).toBe('Connect to your Trina AX team')
+  expect(plain(await p.locator('[data-testid=welcome-big]').innerText())).toBe('Use with Claude Code or Codex')
+  expect(plain(await p.locator('[data-testid=welcome-other]').innerText())).toBe('Connect to your Trina AX team')
   expect(await text(p)).toContain('This computer is set up for Claude Code and Codex')
   await shot(p, '2-local-only-claude-code-big')
   expect(extPages('pair.html').length).toBe(0)
@@ -197,8 +199,8 @@ test('3. the desktop app is here but did not open the store page: Claude Code an
     await startBrowser(ud, home)
     const p = await welcomeTab()
     expect(new URL(p.url()).searchParams.get('pick')).toBe('team')
-    expect(await p.locator('[data-testid=welcome-local]').innerText()).toBe('Use with Claude Code or Codex')
-    expect(await p.locator('[data-testid=welcome-team]').innerText()).toBe('Connect to your Trina AX team')
+    expect(plain(await p.locator('[data-testid=welcome-local]').innerText())).toBe('Use with Claude Code or Codex')
+    expect(plain(await p.locator('[data-testid=welcome-team]').innerText())).toBe('Connect to your Trina AX team')
     // the same weight: Claude Code first, the same class and size, neither one the filled primary
     const box = async (id: string) => p.locator(`[data-testid=${id}]`).evaluate((b) => {
       const r = b.getBoundingClientRect()

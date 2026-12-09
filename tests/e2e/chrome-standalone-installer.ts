@@ -63,7 +63,8 @@ function evalIn(ws: string, expression: string): Promise<unknown> {
     s.onerror = () => { clearTimeout(t); resolve(undefined) }
   })
 }
-const textOf = async (ws: string) => String(await evalIn(ws, 'document.querySelector("main")?.innerText ?? ""'))
+// plain spaces: t() keeps product names together with no-break spaces
+const textOf = async (ws: string) => String(await evalIn(ws, 'document.querySelector("main")?.innerText ?? ""')).replace(/\u00a0/g, ' ')
 
 function mcp() {
   const p = spawn(program, ['mcp'], { env, stdio: ['pipe', 'pipe', 'inherit'] })
@@ -137,7 +138,7 @@ try {
   check(fs.readFileSync(path.join(work, 'claude-calls.txt'), 'utf8').includes(`mcp add --scope user trina-chrome -- ${program} mcp`), `Claude Code${WIN ? ' (npm .cmd)' : ''} got the MCP server`)
   // "Remove from this computer" in the popup, as a person does it: the helper runs the uninstall while Chrome runs
   await evalIn(popup, 'location.reload()')
-  const click = (label: string) => evalIn(popup, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(label)}); b?.click(); return !!b })()`)
+  const click = (label: string) => evalIn(popup, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.replace(/\\u00a0/g, ' ') === ${JSON.stringify(label)}); b?.click(); return !!b })()`)
   await until(async () => (await textOf(popup)).includes('Stop using with Claude Code'), 'popup ready')
   check(await click('Stop using with Claude Code · Codex') === true, 'Stop using asks first')
   await until(async () => (await textOf(popup)).includes('remove it from this computer too'), 'the question')
