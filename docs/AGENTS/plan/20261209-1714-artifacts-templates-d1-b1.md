@@ -1,0 +1,84 @@
+# Artifacts templates D1 (보고서) and B1 (KPI 대시보드)
+
+- Date (UTC): 2026-12-09 17:14
+- Branch: `feat/artifacts-templates-d1-b1`
+- Status: in progress
+- Where: `server/src/artifacts/` (templates, validate, model's print seam). Why: the artifacts design's phase 1 PR 10
+  ([docs/design/artifacts.md](../../design/artifacts.md) §3.3, §4, §5, §8, §11)
+- Version impact: minor. The AI can make a report document and a KPI dashboard from two new built-in templates.
+
+## Goal
+
+People ask in chat for a report or a KPI dashboard and get a branded one, the same way S1 and S3 give decks. The AI
+writes checked content (blocks for the report, tiles for the dashboard), never markup, and the server draws it.
+
+## Scope
+
+In:
+- **D1 보고서** (document): a cover (logo, title, date, author, document number), a table of contents, numbered
+  headings (1, 1.1, 1.1.1), paragraphs, bullet lists, tables ("표 n."), charts as figures ("그림 n."), callouts,
+  a signature row, page breaks; a running header with the logo and the title, and a footer with the brand footer
+  text, "대외비" and page numbers. A4 portrait.
+  - HTML preview: static, no script, a column of A4 sheets for the screen.
+  - PDF: the same HTML for print, with Paged.js inline (page boxes, running header and footer, page numbers, and page
+    numbers in the table of contents through `target-counter`). Our own HTML only: every string escaped.
+  - DOCX: `docx` (dolanmiu, MIT): Word heading styles, a TOC field, real tables with a header row, native charts
+    (the existing `tools/office-chart.ts` writer, editable data), the logo in the header and the footer with page
+    numbers. Fixed dates and part names, so the same content gives the same entries.
+- **B1 KPI 대시보드** (dashboard): one 16:9 page on the engine's display list (1920 × 1080) laid out by the template:
+  a head (title, filters as chips, logo), KPI tiles (value, delta with its direction, label), a trend chart (line with
+  an area under it, or bars), a breakdown (horizontal bars, or a donut) and a top-N table, packed on a 4-unit grid
+  (`w` 1–4). HTML preview: the page's static markup (no pager script). PDF: typst from the same list (§8 allows print
+  or typst; typst is already the deck's and is deterministic). Light and dark follow the brand kit's look.
+- Charts and tables reuse #1314's code (`templates/chart.ts`, `templates/table.ts`): the same bounds, `niceAxis`
+  guards and fitted labels. New: horizontal bars and an area under a line, both optional, so S1 and S3 stay as they
+  are (their golden hashes do not move).
+- Validation as strict as S1/S3: the print templates report layout problems with exact paths (`blocks[3].rows[2][1]`,
+  `tiles[4].slots.chart.labels[0]`, `tiles[2].w`), the page budget (D1 ≤ 40 pages, B1 one page), and pictures by
+  their magic bytes (`extOf`) when they are inlined or written to DOCX.
+- The fixed words follow the visible language (`langOf` over the document's or dashboard's own text, not table
+  cells, chart labels or names).
+- Register D1 and B1 in the catalogue; re-record the prompt pins (`PIN_RECORD=1`): only the catalogue text changes.
+- New dependencies: `docx` and `pagedjs` (both MIT), in server/package.json, NOTICE and docs/THIRD-PARTY-NOTICES.md.
+
+Out: export routes, caching and the Download menu (PR 9 wires these renderers); the viewer (#1312 is not on dev); a
+dashboard as PPTX (phase 1b); Noto Serif KR embedded anywhere (named, as in S1/S3).
+
+## Steps
+
+1. Plan (this file).
+2. Model seam: `PrintRenderer` gets `problems()` (layout problems for validate.ts) and the print outputs; validate.ts
+   calls it after the fit step, as it does `engine.problems` for slides.
+3. `templates/print.ts`: shared print helpers (A4 grid in px, CSS tokens from the palette, chart items to inline SVG,
+   pictures inlined by sniffed type), and `langOf` per kind on one `langOfText`.
+4. `templates/d1.ts` (layout check, HTML, print HTML) and `templates/d1-docx.ts` (DOCX).
+5. `templates/b1.ts` (layout on the display list, HTML, typst PDF source).
+6. Register, catalogue, prompt pins.
+7. Tests: golden hashes per layout in Korean and English (HTML strings, display list, typst source, DOCX entries),
+   overflow and bounds cases, `langOf`, the DOCX's headings / tables / footer, create and read through `artifact_doc`;
+   on `bunx bun@1.3.12` and local Bun.
+8. Screenshots for the owner in /tmp/artifacts-d1b1/: the HTML preview, every PDF page, the DOCX through LibreOffice.
+9. Decision file, `changes/artifacts-templates-d1-b1.md`, NOTICE and third-party notices.
+
+## Decisions
+
+- `docs/decisions/20261209-artifacts-templates-d1-b1.md`: D1 prints from HTML with Paged.js (scripts on only for our
+  own escaped HTML); B1 is laid out on the display list and printed by typst; D1 is always on paper (it prints), B1
+  follows the kit's look; DOCX charts are native through the make_file chart writer.
+
+## Risks
+
+- No migration. No new tool (the tool lists stay). Server code keeps Korean only in allow-listed word tables.
+- Paged.js runs scripts in the print browser: only on HTML this server made from checked content (all text escaped,
+  no content markup), and only when PR 9 turns the print on; the preview never runs it.
+- The DOCX is checked by reading it back (headings, tables, footer) and by a LibreOffice render for the owner; Word on
+  Windows and a Mac is PR 9's manual check.
+
+## Tests
+
+`bun run typecheck`, `bun run check:prepush`, `bun run check:docs`, `bun run check:i18n`,
+`tests/unit/artifacts-templates-d1b1.test.ts`, the S1/S3 and tool tests, the prompt pin test, on Bun 1.3.12 and local.
+
+## Result
+
+Filled in at the end.
