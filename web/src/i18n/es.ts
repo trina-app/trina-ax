@@ -2512,7 +2512,6 @@ export const es: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "Elige para cada perfil si la IA pregunta antes de usar un sitio nuevo y si puede buscar en el historial. Los sitios de bancos y pagos siempre preguntan, y las páginas del equipo y las direcciones de este ordenador nunca se abren.",
   "settings.chrome.everyOnNote": "Todos los perfiles, conectados ahora o más adelante, usan todos los sitios sin preguntar. Para limitar un perfil, elige \"Solo los sitios de la lista\" en ese perfil.",
   "settings.chrome.modeAllEvery": "Permitir todos los sitios (todos los perfiles)",
-  "settings.chrome.historyShort": "Historial",
   "settings.chrome.more": "Más opciones de {name}",
   "settings.chrome.linkedByApp": "Se conectó el perfil \"{label}\".",
   "settings.chrome.storeOpened": "Pulse “Añadir a Chrome” en la pestaña que se abrió. {product} se conecta solo justo después.",

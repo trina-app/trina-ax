@@ -2512,7 +2512,6 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "AIが新しいサイトを使う前に確認するか、閲覧履歴を検索するかをプロフィールごとに決めます。銀行・決済サイトは常に確認し、チームのページとこのコンピュータのアドレスは開きません。",
   "settings.chrome.everyOnNote": "接続済みのプロフィールも、これから接続するプロフィールも、確認せずにすべてのサイトを使います。1つのプロフィールだけ絞るには、そのプロフィールで「リストのサイトだけ」を選んでください。",
   "settings.chrome.modeAllEvery": "すべてのサイトを許可(全体の設定)",
-  "settings.chrome.historyShort": "履歴",
   "settings.chrome.more": "{name}のその他の設定",
   "settings.chrome.linkedByApp": "プロフィール「{label}」を接続しました。",
   "settings.chrome.storeOpened": "開いたタブで「Chrome に追加」を押してください。そのまま {product} が接続されます。",

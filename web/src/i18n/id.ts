@@ -2540,7 +2540,6 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "Atur untuk setiap profil apakah AI bertanya dulu sebelum memakai situs baru, dan apakah AI boleh mencari di riwayat penjelajahan. Situs bank dan pembayaran selalu ditanyakan, dan halaman tim serta alamat komputer ini tidak pernah dibuka.",
   "settings.chrome.everyOnNote": "Semua profil, yang terhubung sekarang maupun nanti, memakai semua situs tanpa bertanya. Untuk membatasi satu profil, pilih \"Hanya situs dalam daftar\" di profil itu.",
   "settings.chrome.modeAllEvery": "Izinkan semua situs (semua profil)",
-  "settings.chrome.historyShort": "Riwayat",
   "settings.chrome.more": "Lainnya untuk {name}",
   "settings.chrome.linkedByApp": "Profil \"{label}\" terhubung.",
   "settings.chrome.storeOpened": "Tekan “Tambahkan ke Chrome” di tab yang terbuka. {product} langsung terhubung sendiri.",

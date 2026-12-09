@@ -18,8 +18,9 @@ shows a doubled name ("lab.example.edu (mina@lab.example.edu)"), a big Disconnec
 In:
 - "Connected browsers" header with the explanations once, the "any profile" switch beside it.
 - One row per profile: status dot, the name (the profile part of the label, the account apart and muted when it
-  differs), the site choice, a short "History" switch, and a disclosure button that opens the rest inline: the mode's
-  one-line hint, the site list with Add site, Rename and Disconnect.
+  differs), the site choice, and a disclosure button that opens the rest inline: the mode's one-line hint, the site
+  list with Add site, the history search switch with its line, Rename and Disconnect (owner, after the first walk: the
+  history switch is not on the closed row).
 - While the "any profile" switch is on, the row's choice reads "All sites (all profiles)" (narrowing to listed sites
   stays possible, as today).
 - Rows wrap to two lines in a narrow column (container query).

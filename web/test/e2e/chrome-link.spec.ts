@@ -131,13 +131,18 @@ test('Settings › AI browser: one compact row per profile in every state; More 
   await expect(more).toHaveAttribute('aria-expanded', 'true')
   await expect(rows.first().getByTestId('chrome-link-site')).toHaveText('naver.com')
   await expect(rows.first().getByTestId('chrome-link-disconnect')).toBeVisible()
-  // the short History switch saves the profile's choice
-  await rows.nth(2).getByTestId('chrome-link-history-place').getByText('방문 기록', { exact: true }).click()
+  // history search is not on the closed row: under More, a labeled switch that saves the profile's choice
+  await expect(rows.nth(2).getByTestId('chrome-link-history')).toHaveCount(0)
+  await rows.nth(2).getByTestId('chrome-link-more').click()
+  await rows.nth(2).getByTestId('chrome-link-history-place').getByText('방문 기록에서 페이지 찾기', { exact: true }).click()
   await expect(rows.nth(2).getByTestId('chrome-link-history')).toBeChecked()
   await expect.poll(async () => ((await (await page.request.get('/api/chrome/links')).json()) as { links: { history?: boolean }[] }).links[2]!.history).toBe(true)
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
-    const r = await new AxeBuilder({ page }).include('[data-testid="chrome-link"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+    // colours measured at their end value, not in the middle of a theme fade (as a11y.spec.ts does)
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))))
+    const r =await new AxeBuilder({ page }).include('[data-testid="chrome-link"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
     expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${scheme}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`)).toEqual([])
   }
   expect(realErrors(errors)).toEqual([])

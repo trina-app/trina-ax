@@ -235,10 +235,16 @@ describe('Settings › AI browser › Your Chrome', () => {
     const html = view({ links })
     expect(html).toContain('data-testid="chrome-links-title"')
     expect(html.split(inMarkup(translate('en', 'settings.chrome.connectedDesc'))).length - 1).toBe(1)
-    // the history switch is a short label on each row; its long words are for screen readers only
-    expect(html.match(/data-testid="chrome-link-history"/g)?.length).toBe(3)
-    expect(html.match(/>History</g)?.length).toBe(3)
-    for (const m of html.match(/<span id="chrome-history-[^"]+-desc" class="([^"]*)"/g) ?? []) expect(m).toContain('sr-only')
+    // closed rows: no history switch (owner: not important enough for every row); it is a labeled row under More, with
+    // its line, above Rename and Disconnect
+    expect(html).not.toContain('data-testid="chrome-link-history"')
+    const open = view({ links }, false, undefined, ['l2'])
+    expect(open.match(/data-testid="chrome-link-history"/g)?.length).toBe(1)
+    expect(open).toContain(`<label for="chrome-history-l2" class="text-sm font-medium text-ink">${translate('en', 'settings.chrome.history')}</label>`)
+    expect(open).toMatch(new RegExp(`<p id="chrome-history-l2-desc"[^>]*>${inMarkup(translate('en', 'settings.chrome.historyDesc')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p>`))
+    expect(open.indexOf('data-testid="chrome-link-history"')).toBeLessThan(open.indexOf('data-testid="chrome-link-rename"'))
+    // an older server (no `history`): no row
+    expect(view({ links: [link()] }, false, undefined, ['l1'])).not.toContain('data-testid="chrome-link-history"')
     // the choice's line is shown only in an opened row
     expect(html).not.toContain('data-testid="chrome-link-panel"')
     expect(html.split(inMarkup(translate('en', 'settings.chrome.askEachOn'))).length - 1).toBe(3)

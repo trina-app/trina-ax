@@ -2541,7 +2541,6 @@ export const ko = {
   "settings.chrome.connectedDesc": "AI가 새 사이트를 쓸 때 묻는 방식과 방문 기록 찾기를 프로필마다 정해요. 은행·결제 사이트는 늘 묻고, 팀 페이지와 이 컴퓨터 주소는 열지 않아요.",
   "settings.chrome.everyOnNote": "지금 연결한 프로필과 앞으로 연결할 프로필 모두 묻지 않고 모든 사이트를 써요. 한 프로필만 좁히려면 그 프로필에서 '정한 사이트만'을 고르세요.",
   "settings.chrome.modeAllEvery": "모든 사이트 허용 (전체 설정)",
-  "settings.chrome.historyShort": "방문 기록",
   "settings.chrome.more": "{name} 더 보기",
   "settings.chrome.linkedByApp": "'{label}' 프로필을 연결했어요.",
   "settings.chrome.storeOpened": "열린 탭에서 'Chrome에 추가'를 누르면 {product}가 바로 연결돼요.",

@@ -5,8 +5,8 @@
 // Each browser profile the person linked is one compact row (a person may link several, one per identity: work mail,
 // personal; the owner has about ten: docs/decisions/20261209-browsers-list-rows.md): a dot for Connected or Not
 // connected (docs/decisions/20261207-browser-two-states.md; not connected: its words, when it was last used and what to
-// do), its name with the account apart, its site choice, a short History switch, and a button that opens the rest under
-// the row: the choice's line, the sites, Rename and Disconnect (no question: Connect again is one click in that profile).
+// do), its name with the account apart, its site choice, and a button that opens the rest under the row: the
+// choice's line, the sites, History search, Rename and Disconnect (no question: Connect again is one click in that profile).
 // The explanations are once, above the rows. Each row has one site choice: ask for each site (the default), allow all sites
 // (docs/decisions/20261129-chrome-profile-allow-all.md; not offered, with one line, while the team does not allow it),
 // only listed sites. Under it, unless all sites are allowed, the profile's sites as removable chips and "Add site" (the
@@ -339,9 +339,9 @@ export function linkName(l: Pick<ChromeLink, 'label' | 'email'>): string {
 }
 
 /** One linked profile, one row (owner 12-09: about ten profiles on one screen): its state as a dot (words when it is not
- * connected), its name, the account apart and muted, its one site choice, a short "History" switch, and a button that
- * opens the rest under the row: the choice's one line, the sites with Add site, Rename and Disconnect. In a narrow column
- * the choice and the switch go to a second line (container query). The explanations are once, above the rows. */
+ * connected), its name, the account apart and muted, its one site choice, and a button that opens the rest under the
+ * row: the choice's one line, the sites with Add site, History search (a labeled switch), Rename and Disconnect. In a
+ * narrow column the choice goes to a second line (container query). The explanations are once, above the rows. */
 function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen, computers = false }: { link: ChromeLink; every?: boolean; computers?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
   const t = useT()
   const locale = useLocale()
@@ -438,14 +438,6 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
             {(allOffered || mode === 'all') && <option value="all">{t(every ? 'settings.chrome.modeAllEvery' : 'settings.chrome.modeAll')}</option>}
             <option value="listed">{t('settings.chrome.modeListed')}</option>
           </select>
-          {/* the AI may search this profile's history (search_browser_history; an older server says nothing) */}
-          {l.history !== undefined && (
-            <span className="flex shrink-0 items-center gap-2" data-testid="chrome-link-history-place">
-              <label htmlFor={`chrome-history-${l.id}`} className="text-meta whitespace-nowrap text-muted">{t('settings.chrome.historyShort')}</label>
-              <span id={`chrome-history-${l.id}-desc`} className="sr-only">{`${t('settings.chrome.history')}: ${t('settings.chrome.historyDesc')}`}</span>
-              <Switch id={`chrome-history-${l.id}`} external describedBy={`chrome-history-${l.id}-desc`} checked={l.history} disabled={saving} label={t('settings.chrome.history')} onChange={(v) => void onPatch(l, { history: v })} testId="chrome-link-history" />
-            </span>
-          )}
         </div>
         <IconButton label={t('settings.chrome.more', { name: shown })} aria-expanded={open} aria-controls={panelId} className="[grid-area:more]" onClick={() => setOpen(!open)} data-testid="chrome-link-more">
           <ChevronDown size={16} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} aria-hidden />
@@ -511,6 +503,17 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
                   <Plus size={12} aria-hidden /> {t('settings.chrome.addSite')}
                 </TextAction>
               )}
+            </div>
+          )}
+          {/* the AI may search this profile's history (search_browser_history; an older server says nothing): a labeled
+              row here, not on the closed row (owner 12-09: it is not that important) */}
+          {l.history !== undefined && (
+            <div className="flex items-start justify-between gap-4 border-t border-line pt-2.5" data-testid="chrome-link-history-place">
+              <div className="min-w-0">
+                <label htmlFor={`chrome-history-${l.id}`} className="text-sm font-medium text-ink">{t('settings.chrome.history')}</label>
+                <p id={`chrome-history-${l.id}-desc`} className="mt-0.5 text-meta break-keep text-muted">{t('settings.chrome.historyDesc')}</p>
+              </div>
+              <Switch id={`chrome-history-${l.id}`} external describedBy={`chrome-history-${l.id}-desc`} checked={l.history} disabled={saving} label={t('settings.chrome.history')} onChange={(v) => void onPatch(l, { history: v })} testId="chrome-link-history" />
             </div>
           )}
           {/* the quiet actions of the profile: Rename, and Disconnect (no question: Connect again is one click there) */}

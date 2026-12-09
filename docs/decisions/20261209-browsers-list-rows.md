@@ -15,9 +15,11 @@
   - One row per profile: a dot for its state (filled: Connected, its word for screen readers and on hover; a ring and
     the words when Not connected, with the one thing to do under the row), the name (the profile part of the label,
     "Personal" of "Personal (ann@x.com)"), the account and browser small and muted (the account only when the name is
-    not it), the site choice, a short "History" switch (its full name and line for screen readers), and a More button.
+    not it), the site choice and a More button. Nothing else on the closed row (owner, after the first walk: History
+    search is not important enough for every row).
   - More opens the rest **under the row** (a disclosure, `aria-expanded`), not a floating menu: the choice's one line,
-    the sites with Add site, Rename, and Disconnect as a quiet destructive button. A menu cannot hold the site field and
+    the sites with Add site, "Search browsing history" as a labeled switch with its line, Rename, and Disconnect as a
+    quiet destructive button. A menu cannot hold the site field and
     its chips, and a list hidden in a menu is worse than today. "Only listed sites" opens by itself (the list is that
     setting); with none yet, the closed row says that every site is blocked.
   - While "any profile" is on, a row's "all" reads "Allow all sites (all profiles)". It is **not** locked: narrowing one
