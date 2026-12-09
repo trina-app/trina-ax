@@ -6,7 +6,15 @@
 // has its headings, tables, charts and footer; pictures go in only by their bytes; the artifact_doc tool creates both
 // and reads them back. Made-up companies and people only (tests/lib/artifact-d1b1-fixtures.ts).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import zlib from 'node:zlib'
 import { makeHandler } from '../../server/src/mcp/protocol'
+import { which } from '../../server/src/config'
+import { pdfPageCount } from '../../server/src/files/html-pdf'
+import { pretendardDir } from '../../server/src/artifacts/engine/fonts'
+import { renderAvailable } from '../../server/src/artifacts/engine/raster'
 import { artifactDocPages } from '../../server/src/artifacts/http'
 import { artifactTemplate, catalogueText } from '../../server/src/artifacts/catalogue'
 import { flat } from '../../server/src/artifacts/engine/display'
@@ -120,18 +128,117 @@ describe('D1 and B1: every block and tile, golden', () => {
     expect(B1_PRINT.html(b1Board('ko'), o)).not.toContain('<script')
   })
 
-  test('content never becomes typst markup or code', () => {
+  // review of #1318: every field the typst source carries, and a colour that is no colour
+  const PROBE = '") #panic("x") ] #eval("1") \\ $x$ <lab> @ref #link("http://x") */ //'
+  const hostile = (): DocumentContent => ({
+    meta: { title: `*${PROBE}*`, date: PROBE, author: PROBE, docNo: PROBE },
+    blocks: [
+      { t: 'heading', level: 1, text: PROBE },
+      { t: 'heading', level: 2, text: `*${PROBE}*` },
+      { t: 'heading', level: 3, text: PROBE },
+      { t: 'para', text: `${PROBE}\n*${PROBE}*` },
+      { t: 'bullets', items: [PROBE, `*${PROBE}*`] },
+      { t: 'table', caption: PROBE, columns: [PROBE, 'n'], rows: [[PROBE, 1], ['서울', PROBE]] },
+      { t: 'chart', type: 'bar', title: PROBE, labels: [PROBE, 'b'], series: [{ name: PROBE, values: [1, 2] }] },
+      { t: 'callout', text: PROBE, tone: 'warn' },
+      { t: 'callout', text: `*${PROBE}*` },
+      { t: 'signature', names: [PROBE, '팀장'] },
+      { t: 'pagebreak' },
+      { t: 'para', text: 'end' },
+    ],
+  })
+  const hostileTokens = () => tokensOf({ primary: 'red") #panic("c', secondary: '#12b886") #eval("2', footer: PROBE })
+  /** the source with every string literal emptied: what typst reads as markup and code */
+  const outsideLiterals = (src: string) => src.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+  test('content never becomes typst markup or code: every field, the footer and a bad colour', () => {
+    const t = D1_PRINT.typst!(hostile(), { tokens: hostileTokens(), lang: 'en', title: PROBE, read })
+    const outside = outsideLiterals(t.source)
+    for (const bad of ['panic', 'eval', 'link(', 'http', '$x', '<lab>', '@ref', '*/', '//', 'red', '\\ ']) expect(outside).not.toContain(bad)
+    // the probe is there, as data: whole as one escaped literal in the fields set as one string (the document and header
+    // title, date, author, footer, caption, cells, a signature name; a running text is split into its words)
+    const literal = '"\\") #panic(\\"x\\") ] #eval(\\"1\\") \\\\ $x$ <lab> @ref #link(\\"http://x\\") */ //"'
+    expect(t.source.split(literal).length - 1).toBeGreaterThanOrEqual(10)
+    expect(t.source).toContain('"#panic(\\"x\\")"')
+    // colours only as checked rgb("#rrggbb")
+    for (const m of t.source.matchAll(/rgb\(("[^"]*")\)/g)) expect(m[1]).toMatch(/^"#[0-9a-f]{6}"$/i)
+    // the chart's SVG: the probe escaped as text, no markup of its own
+    const svg = new TextDecoder().decode(t.files.find(([n]) => n.endsWith('.svg'))![1])
+    expect(svg).not.toContain('<lab>')
+    expect(svg).toContain('&lt;lab&gt;')
+  })
+  test('the old probe in the title, a paragraph and a cell', () => {
     const doc = d1Doc('en')
     const evil = '#import "/etc/passwd": * ") #panic("x") ]#eval("1") \\ $x$ <l> @r'
     doc.meta.title = evil.slice(0, 60)
     doc.blocks[1] = { t: 'para', text: evil }
     ;(doc.blocks[10] as { rows: (string | number)[][] }).rows[0]![0] = '"]) #panic("x")'
-    const src = D1_PRINT.typst!(doc, { lang: 'en', title: '") #panic("t' }).source
-    // every quote of the content is escaped inside a string literal, so no #panic( stands outside one
-    const outside = src.replace(/"(?:[^"\\]|\\.)*"/g, '""')
-    expect(outside).not.toContain('panic')
-    expect(outside).not.toContain('import')
-    expect(outside).not.toContain('eval')
+    const outside = outsideLiterals(D1_PRINT.typst!(doc, { lang: 'en', title: '") #panic("t' }).source)
+    for (const bad of ['panic', 'import', 'eval']) expect(outside).not.toContain(bad)
+  })
+
+  // the real typst (skipped where it or the bundled Pretendard is missing): the fixture compiles to its pages with the
+  // running header and footer, and the hostile document compiles too (an escape would be a typst error or a panic)
+  const typstPdf = (doc: { source: string; files: [string, Uint8Array][] }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd1-typst-'))
+    try {
+      fs.writeFileSync(path.join(dir, 'main.typ'), doc.source)
+      for (const [n, b] of doc.files) fs.writeFileSync(path.join(dir, n), b)
+      const bin = process.env.MYCEL_TYPST_BIN ?? which('typst')!
+      const r = Bun.spawnSync([bin, 'compile', '--font-path', pretendardDir()!, '--root', dir, path.join(dir, 'main.typ'), path.join(dir, 'out.pdf')], { stderr: 'pipe' })
+      if (r.exitCode !== 0) throw new Error(`typst failed: ${r.stderr.toString().slice(-800)}`)
+      const pdf = fs.readFileSync(path.join(dir, 'out.pdf'))
+      const pdftotext = which('pdftotext')
+      const text = pdftotext ? Bun.spawnSync([pdftotext, '-layout', path.join(dir, 'out.pdf'), '-']).stdout.toString() : null
+      return { pdf, text }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }
+  /** every character a PDF's fonts map back to Unicode (typst writes a ToUnicode map for the glyphs it used) */
+  const usedChars = (pdf: Buffer) => {
+    const out = new Set<string>()
+    const raw = pdf.toString('latin1')
+    for (const m of raw.matchAll(/stream\r?\n/g)) {
+      const start = m.index! + m[0].length
+      const end = raw.indexOf('endstream', start)
+      let body: Buffer
+      try { body = zlib.inflateSync(pdf.subarray(start, end)) } catch { continue }
+      const t = body.toString('latin1')
+      if (!t.includes('beginbfchar') && !t.includes('beginbfrange')) continue
+      for (const h of t.matchAll(/<([0-9A-Fa-f]{4,})>\s*(?=[\r\n<])/g)) {
+        const hex = h[1]!
+        for (let i = 0; i + 4 <= hex.length; i += 4) out.add(String.fromCharCode(Number.parseInt(hex.slice(i, i + 4), 16)))
+      }
+    }
+    return out
+  }
+  test.skipIf(!renderAvailable())('the D1 fixture compiles with the real typst: six A4 pages, the header and the footer on them', () => {
+    const title = 'Quarterly review Zephyr'
+    const { pdf, text } = typstPdf(D1_PRINT.typst!(d1Doc('en'), { tokens: tokensOf({ footer: 'Hanbit Solutions · internal' }), lang: 'en', title, read }))
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
+    expect(pdfPageCount(pdf)).toBe(6)
+    expect(pdf.toString('latin1')).toMatch(/\/MediaBox\s*\[0 0 595\.\d+ 841\.\d+\]/)
+    if (text) {
+      const pages = text.split('\f').filter((p) => p.trim())
+      expect(pages.length).toBe(6)
+      // not on the cover; on every page after it: the title, the footer, the confidential mark and the page number
+      expect(pages[0]).not.toContain(title)
+      pages.slice(1).forEach((p, i) => {
+        expect(p).toContain(title)
+        expect(p).toContain('Hanbit Solutions · internal')
+        expect(p).toContain('Confidential')
+        expect(p).toMatch(new RegExp(`\\b${i + 2}\\s*$`))
+      })
+      expect(pages[1]).toContain('Contents')
+      expect(pages[1]).toMatch(/Summary[\s.\u2060]+3/)
+    } else {
+      // no pdftotext here: the header's and footer's characters are among the glyphs the PDF uses
+      const used = usedChars(pdf)
+      for (const ch of new Set([...'Zephyr Hanbit Confidential'.replace(/ /g, '')])) expect(used.has(ch)).toBe(true)
+    }
+  })
+  test.skipIf(!renderAvailable())('the hostile document compiles too, to pages that show the probe as text', () => {
+    const { pdf, text } = typstPdf(D1_PRINT.typst!(hostile(), { tokens: hostileTokens(), lang: 'en', title: PROBE, read }))
+    expect(pdfPageCount(pdf)).toBeGreaterThanOrEqual(3)
+    if (text) expect(text).toContain('#panic("x")')
   })
 
   test('text from the content is escaped everywhere', async () => {
