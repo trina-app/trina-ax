@@ -13,9 +13,9 @@ This is a handoff document. A developer who was not in the conversation should b
 pointer is `file:line` on `origin/dev` at `561be744c8` (2026-12-09). Line numbers drift; search for the quoted names.
 An independent review (three passes) is folded in; its findings and how each was resolved are at the end.
 
-**Read Q0 first.** The plan was written for the owner's first decision (local first, R1-R15). The analysis of a
-third option the owner raised later (server first, R16) recommends **server first as the default**, with the local
-tools only for work that needs the computer itself. PR 1 and PR 2 are needed either way.
+**Read Q0 first.** The owner later floated server first (option C, R16). With the server sandbox's real limits
+(audited in R16), the recommendation stays **local first (A) as the default, with the team server as its fallback**;
+PR 1 and PR 2 are needed either way.
 
 ## Goal
 
@@ -584,7 +584,7 @@ only as the off-by-default developer engine).
 - Time: a normal command 120 s by default, at most 1800 s (`server/src/devenv/tool.ts:56`, `:368`); a job 6 h, a dev
   server 8 h (`runner.ts:73-74`, `:1612`).
 - CPU and memory: each run is a systemd unit with `MemoryMax`, `MemorySwapMax=0`, `CPUQuota` (`srt/config.ts:618-647`);
-  the team plan caps 4 CPUs, 8 GiB, 4 parallel jobs (`srt/plan.ts:40-43`); no GPU anywhere.
+  the hosted plans give Team 3 GiB / 1.5 CPU / 2 runs at a time (item 8 below); no GPU anywhere.
 - Network: "Full internet" for new teams (decision 20261207-devenv-full-default-new-teams), with the deny lists; a
   blocked host gives one card per command (`tool.ts:469`).
 - Preview: the Preview button on a Linux server; a Mac office server gets none (`tool.ts:84-93`, `:445-451`).
@@ -602,57 +602,77 @@ off. Most likely: the render ran as a normal command into the 120 s limit or ran
 "왜 서버에서?". Also found: a disk-full or other stop is reported as a bare "Stopped." (`runner.ts:1302`,
 `tool.ts:466`). R10.3 confirms it from the audit row.
 
-**srt dev capability.** (Placeholder: a separate audit of "can development on a team server feel like local
-development" — internet, installs, file system, git, dev server preview, long runs and time caps, Docker,
-interactive commands, cgroup limits, Playwright, secrets, CLIs in the sandbox, isolation between people — is folded in
-here when it lands.)
+**srt dev capability** (a separate read-only audit, origin/dev `f42d457dd0`, 2026-12-09: "can development on a team
+server feel like local development?"). Overall: **about 60% of local development** — a good AI workbench for install,
+build, test and render tasks, not a developer's own environment. How every run works: the engine has no Bash;
+`box_shell` → the server → srt (bubblewrap and a site proxy) inside `trina-dev@<runId>.service`, as the account `axrun`
+(`server/src/devenv/tool.ts:4-5`, `srt/runner.ts:1-5`, `scripts/dev-env/srt/devenv-run.service.in:21,26,34`).
 
-**A, B and C side by side**
+| # | Item | Verdict | Where it stops (file:line) | Effort to fix |
+|---|---|---|---|---|
+| 1 | Internet, packages | Partly | Default sites are npm, PyPI, GitHub (`shared/src/dev-env-domains.ts:6-13`); crates.io, bun, apt mirrors need "all sites" or a site card. New teams have "all sites" on; older teams keep it off. IP literals, local names and the team server stay blocked (`srt-full.mjs:24-43`). The deny record covers ordinary commands only; a job or dev server that hits a blocked site fails with no card (`srt-full.mjs:80-90`). No root, so **no apt** (`devenv-run.service.in:48,69-70`). `npm i -g` and `uv tool install` go to the run home (`srt/config.ts:546-551,595-600`); `pip --user` is off (`srt/git-guard.ts:52`). In shared chats the home is new for every command (`config.ts:117-120`). | small (deny record for jobs) / large (apt, root) |
+| 2 | File system | Partly | Writable: the team folders the person can open now, the run home, the chat work folder (`config.ts:330`, `runner.ts:7-10`); system folders read-only (`config.ts:184`); hidden: the base folder, `data/` `secrets/` `config/` `agent/` `team/.system`, other people's `users/`, secrets in `/etc` (`config.ts:189-202,321`). `skills/` read-only. | none |
+| 3 | git | Partly | https clone works; **push fails**: "a run holds no credentials today" (`tool.ts:10-12`); credential helpers, askpass and hooks are forced off (`git-guard.ts:26-53`); no SSH keys. | large (a per-command credential helper; the "hole 2" slot is already there) |
+| 4 | Dev server and preview | Partly, in practice blocked | A run can listen on `localhost:3000` and the next command of the chat reaches it (`config.ts:339`, `runner.ts:25`). The Preview button needs `MYCEL_DEV_PREVIEW_ORIGIN` (`server/src/devenv/preview.ts:36-39`), which **no image or installer sets** (tests only), so the AI is told there is no Preview (`tool.ts:72`). Even with it, WebSockets are refused, so no HMR (`preview.ts:17,122`). Dev servers stop after 8 h and after 10 min under 2% CPU (`runner.ts:74`, `:1625-1638`). | small (wildcard domain, env value) / medium (WebSocket proxy) |
+| 5 | Long processes | Partly | Command at most 30 min (`tool.ts:56`, `srt/queue.ts:25-27`); job 6 h, dev server 8 h (`runner.ts:73-74`, `:1612`); systemd limit 29400 s (`devenv-run.service.in:41`). Jobs survive a server restart (`runner.ts:27`). No tmux-like sessions. | medium |
+| 6 | Docker, databases | **Blocked** | No root or capabilities; `/run` and `/etc/docker` hidden (`config.ts:190,202`); `socket(AF_UNIX)` denied by srt's seccomp (`config.ts:536`), so **postgres (Unix socket) and Docker are out**; redis or sqlite over TCP or files can run as jobs. | large (a rootless container or microVM runtime per team) |
+| 7 | Interactive programs | **Blocked** | stdin is `ignore` (`srt/system.ts:316,582`); `TERM=dumb`, `CI=1` (`config.ts:587-588`). No TUIs; prompts need `-y` flags. | large |
+| 8 | CPU, memory, disk | Partly (cgroups) | Plans: Starter 1536 MiB / 1.5 CPU / 1 run at a time, **Team 3072 MiB / 1.5 CPU / 2**, Business 6144 MiB / 3 CPU / 3 (`scripts/image/files/mycel-devenv-boot:15-22`), from a root-owned `dev-env.json` the server cannot raise (`srt/plan.ts:42-44,72-81`); swap 0, so a run over its memory is **OOM-killed** (`devenv.slice.in:7-11`); one file at most 4 GiB, 4096 open files (`run-wrap:48-49`); all runs stop when the disk is low (`runner.ts:1577-1578`). | small (plan numbers) |
+| 9 | Test tools | Partly | One browser, chrome-headless-shell (`config.ts:538-545,602-606`); Debian chromium dies on the Unix-socket rule (`srt/box-browser.ts:2`); jest, vitest, pytest work. | small |
+| 10 | `.env`, secrets | Partly | The run's environment is a fixed list (`config.ts:555-610`, `run-wrap:42` `env -i`); **no secrets store for `box_shell`**; a project's `.env` is visible to every member and the AI who opens the folder; only connector programs get a secret channel (`stdio-bridge.mjs:16-21`). | medium |
+| 11 | claude/codex CLIs inside the sandbox | Partly, not advised | Installable, but api.anthropic.com needs "all sites", no stdin to sign in, a key would sit in the command text; by design "engine and model tokens never enter a run" (`tool.ts:4-5`); a shared team key raises the terms question. | medium |
+| 12 | Several people in one project | Partly (works well) | A home per person and folder (`config.ts:115-120`); one command at a time per folder (`runner.ts:13`); who changed what is recorded (`tool.ts:7-9`); repo hooks never run. The run slots (Team: 2) are shared by the whole team: a command waits up to 5 min, a dev server gets "Preview is full" (`runner.ts:13-20`). | none / small |
+| 13 | Why a render stops | — | (a) as an ordinary command: 120 s default, 1800 s max (`tool.ts:56,368`, `queue.ts:27`); (b) a job: 6 h; (c) **OOM kill at the plan's memory (Team 3 GiB, swap 0)**; (d) an output file over 4 GiB (SIGXFSZ, `run-wrap:48`); (e) low disk stops every run (`runner.ts:1577`); (f) folder access or network changed (`runner.ts:1600,1606`); (g) shorter command time while an update waits (`tool.ts:602-605`); (h) `TasksMax`. A CPU cap only slows. | — |
+
+Largest gaps: git push and secrets (medium, the "hole 2" slot); no Preview in production (small to enable, medium for
+HMR); no root, Docker, Unix sockets or stdin (a different runtime: large). The audit also notes the owner's direction
+of 2026-12-01, "왠만하면 터미널(본인들의 환경에서) 돌리도록 할꺼야": growing the server sandbox to local level runs
+against it.
+
+**The owner's render, narrowed.** With Chrome and ffmpeg in a Team plan's 3 GiB and no swap, an OOM kill (c) is as
+likely as the 120 s command cap (a). Either way the step failed with a reason only the AI read; a bare "중지됨" on the
+whole answer then came from the turn being stopped (above). The run logs (the `dev_env.command` audit row's
+`result.signal`, R10.3) on that server decide which; this plan could not read them.
+
+**A, B and C side by side** (with the audit's facts; the first judgement, made with the validator's 8 GiB / 4 CPU
+limits instead of the real plans, favoured C and is withdrawn)
 
 | | A: server engine + local tools | B: stock CLI on the laptop | C: server first |
 |---|---|---|---|
-| Quality | Remote tools shaped like Claude Code's; the T3 eval decides | Best for Claude | As today: `box_shell` and file tools on the server |
-| Speed | Laptop CPU; a round trip per tool call | Laptop CPU; model calls through a proxy | Server CPU: slow on 2 vCPU, fine after an upgrade; no round trips |
-| Heavy jobs | Good on a strong laptop; the lid closes → R9 hand-off | Same, and no clean hand-off | Jobs up to 6 h survive a closed lid; no GPU, no Docker |
+| Quality for development | The person's own setup through `local_*` (R14); the T3 eval decides | Best for Claude, own setup | About 60% of local: no push, no secrets, no Postgres or Docker, no interactive programs, no Preview in production |
+| Speed | The laptop's CPU; a round trip per tool call | The laptop's CPU; model calls through a proxy | Team plan 1.5 CPU, 2 run slots shared by the whole team; no plan above 4 CPU / 8 GiB (`srt/plan.ts:40-43`) |
+| Heavy jobs | Good on the laptop; a closed lid → R9 | Same, no clean hand-off | OOM risk at 3 GiB with no swap; survives a closed lid; queues behind teammates |
 | Engines | All | Claude only today; API engine not covered | All |
-| Non-developer UX, cards | Run/edit cards in Ask mode, hand-off states | Install, the CLI's own prompts | Fewest cards; nothing new |
-| Laptop closed | R9, the hardest part of this plan | The session is stuck on the laptop | Nothing to hand off |
-| Privacy | Files on the laptop until synced | Same; the person's own hooks and MCP load | Work files on the team server (already true for synced folders) |
-| Security | New laptop-wide surface (T2), `local_bash` review | Claude Code's own permission modes | One sandbox (srt), already reviewed |
-| Windows / Linux | Three OS paths for tools and shells | Per-OS installs | The same on every client |
-| Cost | Low server cost | Low | Bigger instances (the team pays by upgrading; not a blocker) |
-| Build size | PR 1-8 of this plan | Largest, and still needs A | Smallest |
+| Non-developer UX, cards | Run cards in Ask mode (Q1); hand-off lines | Install; the CLI's own prompts | Fewest cards |
+| Laptop closed | R9 (the session stays on the server; only tools move) | Session stuck on the laptop | Nothing to hand off |
+| Privacy | Files on the laptop and the synced team folder | Same, plus the person's own hooks and MCP | Work files on the team server |
+| Security | New laptop-side surface (T2), `local_bash` review | Claude Code's own permission modes | One reviewed sandbox |
+| Windows / Linux | Three OS paths | Per-OS installs | Same on every client |
+| Build size | PR 1-8 | Largest, and still needs A | Small for documents and renders; medium to large to reach local-dev parity (credentials slot, Preview, another runtime for Docker and sockets) |
+| Owner direction | Matches 12-01 "본인들의 환경에서" and Rule 2 | Matches 12-01 | Against both |
 | Terms | As today | Shared subscription through a proxy is risky | As today |
 
-**Final recommendation (from this plan's analysis and the independent reviewer's, which agree): C as the default,
-with a reduced A for work that truly needs the computer, and B kept as the off-by-default developer engine.** Reasons:
-(1) it meets the owner's two real complaints, "그냥 지가 해" and "노트북 닫아도 돌면 좋다", with nothing to hand off,
-and removes R9, the hardest and riskiest part of the local-first plan; (2) it covers every engine and chat type under
-one sandbox model already reviewed, with no new laptop-wide attack surface for ordinary work; (3) it is the smallest
-build: the owner's failure is fixed on the server (say why a run stopped, run renders and builds as jobs, size the
-plan for video). On the owner's srt question: srt does not block development as such; it blocks Docker, a GPU,
-Preview on a Mac server, the person's local files and apps, and the office network.
+**Final recommendation (this plan and the independent reviewer agree): A as the default, C as its fallback, B as the
+off-by-default developer engine.** The server engine with local tools works on the person's computer whenever the
+desktop app is usable (R1-R15). The team server does the work when there is no computer: the laptop closed or asleep
+(R9), web or phone, shared-without-desktop, scheduled and Slack runs, and work the person leaves running ("자기 전에
+돌려놔", R1.6). A server render or build always runs as a job and always says why it stopped (R10). Reasons:
+1. The server's gaps are built into the sandbox, so upgrading does not close them: no root, Docker, Unix sockets, stdin
+   or push credentials. The laptop has all of them, and A reaches them with nothing to install.
+2. Capacity is capped and shared: Team 1.5 CPU, 3 GiB, no swap, 2 run slots for the whole team, and no plan above
+   4 CPU / 8 GiB. A render or big build is faster and less likely to die on the laptop, and does not block teammates.
+3. It fits the owner's 12-01 direction and Rule 2 and keeps C's strengths as the fallback: work goes on when the laptop
+   closes, because the session stays on the server and only the tools move.
 
-This **reverses owner decision 1** ("쓸 수 있으면 로컬을 쓰고 안되면 서버"), so it is the owner's call (Q0). What would
-change it: real users need Docker, a GPU or local toolchains often; typical inputs are large local media too costly to
-upload; customers require files to stay on the laptop; after an upgrade, server renders are still far slower than a
-laptop. In any of those cases the local-first plan (R1-R15) wins.
+What would change it: real use is mostly documents and office tasks on small inputs with rare renders (then C by
+default, A for developers and computer-bound work); the T3 eval shows `local_*` clearly worse; the R9 hand-off proves
+unreliable; the sandbox gains Unix sockets, credentials and Preview and plans rise well above 4 CPU / 8 GiB.
 
-**If the owner picks C, the PR split becomes** (each reuses the rules above):
-1. **C1: server runs never stop silently** (R10, plus the disk/other reason at `runner.ts:1302`), renders and builds
-   as jobs by default (`tool.ts:58`), the job's end shown with file cards. Minor.
-2. **C2: plan sizes for video and builds** (the plan values in `srt/plan.ts`, the upgrade path in the hosted console).
-   Minor.
-3. **C3: the prompt and memory** (R11; "Where you run" says the team server does the work and the computer only for
-   its own files, apps, browser and network; no "run heavy work on the laptop" memories; never zip to move work).
-   Minor.
-4. **C4: computer-only work without cards inside the folder**: PR 1 of this plan (auto folder, silent first link, no
-   `terminal_files` card, secrets table) and PR 2 (lean panel, run card words), because the laptop is still used for
-   its own files and apps. Minor each.
-5. **C5: reduced A**: `local_read`, `local_glob`, `local_grep` and an improved `local_bash` (R14 rules) replacing
-   `terminal_run`'s one-line limits, for computer-only work; R9.7 (a local run's end reported). Minor.
-Dropped under C: R1's automatic local-first routing, `LOCAL_READY_CALL` routing, R8's missing-program fallback, R9.1-R9.5
-(hand-off), `local_write`/`local_edit` as the default write path, the eval gate as a precondition.
+**Improvements to C that this plan still wants, since C is the fallback** (small, server-only, can ship first):
+renders and builds as jobs by default (`tool.ts:58`); R10's stop reasons, including disk and other stops now reported
+as a bare "Stopped." (`runner.ts:1302`); a job that hits a blocked site says so (`srt-full.mjs:80-90`); the plan's
+memory for video (Team 3 GiB is tight for Chrome and ffmpeg). Larger C work (push credentials in the "hole 2" slot,
+production Preview, a runtime for Docker and sockets) is out of this plan.
 
 ## Scope
 
@@ -685,7 +705,9 @@ a visible change is minor). Each PR ships alone without breaking the ones before
    docs/CONNECTIONS.md (the desktop terminal bullet at line 91: commands run on the asker's computer first; a project's
    files are copied to each member's computer that works on it). README "One team brain" after it ships. Decision
    `<date>-local-first-runs.md`. Version: **minor**.
-6. **PR 6: server stops say why** (server + web). R10, all app languages (en, ko, ja, es, zh, id). Starts with R10.3.
+6. **PR 6: server stops say why** (server + web; small and server-only, may ship first). R10, all app languages (en,
+   ko, ja, es, zh, id), and R16's C improvements: renders and builds as jobs by default, disk and other stops with a
+   reason (`runner.ts:1302`), a job that hits a blocked site says so, the plan memory for video. Starts with R10.3.
    Version: **minor** (new visible words).
 7. **PR 7: the laptop closes mid-run, and runs that end later** (desktop + server + web). R9.1-R9.5 (keep awake,
    heartbeat, `computer_gone`, take over with a new output name, hold sends after reconnect, app quit, the `handoff`
@@ -773,11 +795,10 @@ tests; for UI the desktop e2e on macOS, Windows (the Windows QA PC, with the coo
 
 ## Open questions (only where the code forces a choice)
 
-- **Q0. Server first (C) or local first (A)?** Owner decision 1 says local first; the owner then floated server
-  first. Recommendation: **C as the default** with a reduced A for computer-only work and B as the optional developer
-  engine (R16). If the owner keeps local first, build PR 1-8 as written; if C, build C1-C5. PR 1 and PR 2 (no folder,
-  sync or send cards; lean panel) are needed either way and can start now.
-
+- **Q0. Local first (A) or server first (C)?** The owner floated server first after deciding local first.
+  Recommendation: **keep local first (A) as the default, with C as the fallback** (R16: the server sandbox is about 60%
+  of local development, capped at Team 1.5 CPU / 3 GiB / 2 shared slots, and no upgrade lifts its built-in limits).
+  Build PR 1-8; the small C improvements in R16 ship first. PR 1 and PR 2 are needed either way.
 - **Q1. More Run cards in 매번 묻기.** Server runs needed no click; local runs ask unless an Always rule, the read-only
   set or Auto covers them (C20). The owner said the approval rules stay. Recommendation: keep them; show the existing
   "자동 모드로 바꿀까요?" offer at the person's first local run (Claude Code engine); Codex and API rely on 항상 허용
