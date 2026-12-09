@@ -12,8 +12,11 @@
 //   - Pictures in the page: each read with the asker's rights (the folder rules; a file on the download-only list is
 //     refused), at most a room photo's size, drawn only when its bytes are PNG, JPEG, GIF or WebP by their signature
 //     (engine/pptx.ts extOf, never the name), and only when everyone who can read the artifact can read the picture too
-//     (team-files/embed.ts embedNarrower): one thumbnail is kept per version for all its readers. Anything else is an
-//     empty frame.
+//     (team-files/embed.ts embedNarrowerFor): one thumbnail is kept per version for all its readers. Anything else is an
+//     empty frame. The pictures drawn are noted next to the thumbnail (<key>.pics.json), and every show of a kept
+//     thumbnail checks them again against where the artifact is now: a move into a shared folder, a folder share or a
+//     new member of a group that reads it can widen who reads the artifact without a new version. A picture that would
+//     reach someone who cannot open it makes the thumbnail be drawn again (with an empty frame there).
 //   - Kept in <data dir>/artifact-thumbs/<artifact id>/v<version>-<sha>.png (0700 / 0600, outside the team folder), one per
 //     version (a newer version's replaces it), pruned with the Files grid's thumbnails after 30 days unused; the queue is
 //     the Files grid's (rooms/team-thumbs.ts ThumbQueue: 2 at once, 20 waiting).
@@ -24,7 +27,7 @@ import { TurnFiles, type ToolCtx } from '../files/service'
 import { readRegular } from '../files/store'
 import { authorize } from '../policy/authorize'
 import { TEAM_THUMB_INPUT_MAX, TeamThumbs, type ThumbPlace } from '../rooms/team-thumbs'
-import { embedNarrower } from '../team-files/embed'
+import { embedNarrowerFor } from '../team-files/embed'
 import type { ThumbExt } from '../uploads/image'
 import { artifactTemplate } from './catalogue'
 import type { Item, Page } from './engine/display'
@@ -37,6 +40,8 @@ import { openDoc, type DocRow } from './store'
 export const ARTIFACT_THUMBS: ThumbPlace = { dir: 'artifact-thumbs', id: /^[A-Za-z0-9_-]{16,32}$/ }
 /** a draw's wall-clock limit (one page: typst takes well under a second) */
 export const THUMB_DRAW_MS = 20_000
+/** typst's memory cap for one thumbnail (one small page) */
+const THUMB_RSS_MIB = 1024
 /** 640 px wide: the slide's 1920 at 48 ppi (raster.ts slidePx) */
 const THUMB_PPI = 48
 /** an empty frame where a picture is left out: the ground's own grey, no border */
@@ -95,19 +100,41 @@ export function framePictures(page: Page, readPic: (src: string) => Uint8Array |
   return { page: { ...page, items }, pics }
 }
 
-/** A picture of the artifact `rel` (team path, actual names) that the thumbnail may show: readable by the asker (not
- * on the download-only list), a regular file of at most a room photo's size, and readable by everyone who can read the
- * artifact. Its bytes, or null. */
+/** A picture of the artifact (`docSegs`, actual names) that the thumbnail may show: readable by the asker (not on the
+ * download-only list), a regular file of at most a room photo's size, and readable by everyone who can read the
+ * artifact now. Its bytes, or null. The people and the rules are loaded once for all the pictures of one draw. */
 function pictureReader(ctx: AppContext, c: ToolCtx, docSegs: readonly string[]): (src: string) => Uint8Array | null {
   const rules = ctx.files.rules()
+  const narrower = embedNarrowerFor(ctx.db, rules, docSegs)
   return (src) => {
     try {
       const r = authorize(ctx.files.fx, rules, c.user, src.replace(/^\/+/, ''), 'read')
       if (!r.exists || !r.st!.isFile() || r.st!.size > TEAM_THUMB_INPUT_MAX) return null
-      if (embedNarrower(ctx.db, rules, docSegs, r.segs)) return null
+      if (narrower(r.segs)) return null
       return new Uint8Array(readRegular(r.abs, TEAM_THUMB_INPUT_MAX, r.st).bytes)
     } catch { return null }
   }
+}
+
+/** the note of the pictures a kept thumbnail shows, next to it */
+const picsNote = (png: string) => png.replace(/\.(png|jpg)$/, '.pics.json')
+
+/** May the kept thumbnail `abs` still be shown for the artifact at `docSegs`? Every picture it shows (its note) must
+ * still be readable by the asker and by everyone who reads the artifact where it is now. No note (or an unreadable
+ * one): no. */
+export function keptStillShowable(ctx: AppContext, c: ToolCtx, docSegs: readonly string[], abs: string): boolean {
+  let list: unknown
+  try { list = JSON.parse(fs.readFileSync(picsNote(abs), 'utf8')) } catch { return false }
+  if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) return false
+  if (!list.length) return true
+  const rules = ctx.files.rules()
+  const narrower = embedNarrowerFor(ctx.db, rules, docSegs)
+  return (list as string[]).every((src) => {
+    try {
+      const r = authorize(ctx.files.fx, rules, c.user, src.replace(/^\/+/, ''), 'read')
+      return !!r.exists && r.st!.isFile() && !narrower(r.segs)
+    } catch { return false }
+  })
 }
 
 export type ArtifactThumb = { abs: string; ext: ThumbExt } | 'none'
@@ -129,20 +156,28 @@ export async function artifactThumb(ctx: AppContext, thumbs: TeamThumbs, userId:
   const latest = ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? AND version = ?').get(doc.id, opened.latest) as { sha256: string } | null
   if (!latest) return 'none'
   const key = `v${opened.latest}-${latest.sha256.slice(0, 16)}`
-  const have = thumbs.cached(doc.id, key)
-  if (have) return have
-  if (!renderAvailable()) return 'none'
   const docSegs = authorize(ctx.files.fx, ctx.files.rules(), c.user, opened.doc.path, 'read').segs
+  const have = thumbs.cached(doc.id, key)
+  if (have) {
+    if (keptStillShowable(ctx, c, docSegs, have.abs)) return have
+    // a picture in it would now reach someone who cannot open it (or it has no note): drawn again as things are now
+    thumbs.forget(doc.id, key)
+  }
+  if (!renderAvailable()) return 'none'
   const made = await thumbs.makeWith(doc.id, key, async (dest, signal) => {
     const first = t.engine!.layout(opened.file.content as SlidesContent).slides[0]
     if (!first) return null
     const { page, pics } = framePictures(first, pictureReader(ctx, c, docSegs))
-    const out = await renderSlidePngs([page], { title: opened.file.title, lang: o.lang, read: (src) => pics.get(src) ?? null, ppi: THUMB_PPI, timeoutMs: THUMB_DRAW_MS, signal, log: ctx.log })
+    const out = await renderSlidePngs([page], { title: opened.file.title, lang: o.lang, read: (src) => pics.get(src) ?? null, ppi: THUMB_PPI, timeoutMs: THUMB_DRAW_MS, background: false, maxRssMiB: THUMB_RSS_MIB, signal, log: ctx.log })
     const png = out?.full[0]
     if (!png || extOf(png) !== 'png') return null
+    // the note first: a thumbnail without one is never shown
+    fs.writeFileSync(`${dest}.pics.json`, JSON.stringify([...pics.keys()]), { flag: 'w', mode: 0o600 })
     fs.writeFileSync(`${dest}.png`, png, { flag: 'w', mode: 0o600 })
     return 'png'
-  }, o.signal)
+  }, o.signal, userId)
+  // a draw someone else started may have been made before a change of who reads it: checked as a kept one is
+  if (made && !keptStillShowable(ctx, c, docSegs, made.abs)) return 'none'
   if (!made) return 'none'
   try { ctx.db.query('UPDATE artifact_docs SET thumb_version = ? WHERE id = ?').run(opened.latest, doc.id) } catch { /* only a note */ }
   return made

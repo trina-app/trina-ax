@@ -69,6 +69,8 @@ export function teamThumbPossible(name: string, size: number): boolean {
 export const thumbKey = (st: Pick<fs.Stats, 'dev' | 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'>): string => `${st.dev}-${st.ino}-${st.size}-${Math.trunc(st.mtimeMs)}-${Math.trunc(st.ctimeMs)}`
 /** requests that may wait for a converter; more get no thumbnail now (the picture asks again on its next show) */
 export const WAITING_MAX = 20
+/** draws one person may wait on at once (makeWith: artifacts in a long folder), so one person cannot take the queue */
+export const PER_PERSON_MAX = 8
 /** the converter's memory cap for one thumbnail (the image converters' own, files/vision.ts) */
 const THUMB_RSS_MIB = CONVERT_RSS_MIB
 
@@ -112,6 +114,8 @@ interface Job { p: Promise<Made>; ac: AbortController; n: number }
 export class TeamThumbs {
   private making = new Map<string, Promise<Made>>()
   private jobs = new Map<string, Job>()
+  /** draws each person waits on now (makeWith `who`) */
+  private asking = new Map<string, number>()
   constructor(private dataDir: string, private log?: { debug: (msg: string, o?: Record<string, unknown>) => void }, private place: ThumbPlace = ROOM_THUMBS, readonly queue: ThumbQueue = new ThumbQueue()) {}
 
   root() { return path.join(this.dataDir, this.place.dir) }
@@ -232,16 +236,22 @@ export class TeamThumbs {
    * queue, or `draw`'s own signal fires so it stops (a cancelled draw is not remembered as failed). null also when the
    * queue is full (not remembered).
    */
-  async makeWith(fileId: string, key: string, draw: (dest: string, signal: AbortSignal) => Promise<ThumbExt | null>, signal?: AbortSignal): Promise<Made> {
+  async makeWith(fileId: string, key: string, draw: (dest: string, signal: AbortSignal) => Promise<ThumbExt | null>, signal?: AbortSignal, who?: string): Promise<Made> {
     const have = this.cached(fileId, key)
     if (have) return have
     if (this.failed(fileId, key) || signal?.aborted) return null
+    // one person (a long folder scrolled by) waits for at most PER_PERSON_MAX draws at once: the rest of the queue stays
+    // for everyone else (more get none now, not remembered)
+    if (who && (this.asking.get(who) ?? 0) >= PER_PERSON_MAX) return null
     const k = `${fileId}/${key}`
     let job = this.jobs.get(k)
+    // a draw every asker left is stopping: never joined, a new one starts instead
+    if (job?.ac.signal.aborted) job = undefined
     if (!job) {
       if (!this.queue.room()) return null
       const ac = new AbortController()
-      const p = (async (): Promise<Made> => {
+      const mine: Job = { p: null as unknown as Promise<Made>, ac, n: 0 }
+      mine.p = (async (): Promise<Made> => {
         if (!(await this.queue.slot(ac.signal))) return null
         try {
           const dir = this.dir(fileId)
@@ -253,15 +263,27 @@ export class TeamThumbs {
           for (const n of fs.readdirSync(dir)) if (!n.startsWith(`${key}.`)) fs.rmSync(path.join(dir, n), { force: true })
           return made ? this.cached(fileId, key) : null
         } finally { this.queue.release() }
-      })().finally(() => this.jobs.delete(k))
-      job = { p, ac, n: 0 }
-      this.jobs.set(k, job)
+      })().finally(() => { if (this.jobs.get(k) === mine) this.jobs.delete(k) })
+      job = mine
+      this.jobs.set(k, mine)
     }
     const j = job
     j.n++
-    if (!signal) return j.p
+    if (who) this.asking.set(who, (this.asking.get(who) ?? 0) + 1)
     const gone = () => { if (--j.n <= 0) j.ac.abort() }
-    signal.addEventListener('abort', gone, { once: true })
-    try { return await j.p } finally { signal.removeEventListener('abort', gone) }
+    signal?.addEventListener('abort', gone, { once: true })
+    try { return await j.p } finally {
+      signal?.removeEventListener('abort', gone)
+      if (who) { const n = (this.asking.get(who) ?? 1) - 1; if (n > 0) this.asking.set(who, n); else this.asking.delete(who) }
+    }
+  }
+
+  /** What is kept for version `key` of entry `fileId` goes (its picture, its notes, a remembered failure): drawn again
+   * on its next show. */
+  forget(fileId: string, key: string) {
+    try {
+      const dir = this.dir(fileId)
+      for (const n of fs.readdirSync(dir)) if (n.startsWith(`${key}.`)) fs.rmSync(path.join(dir, n), { force: true })
+    } catch { /* nothing kept */ }
   }
 }

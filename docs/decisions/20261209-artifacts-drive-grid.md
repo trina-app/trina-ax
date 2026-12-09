@@ -36,23 +36,31 @@
   the request is cancelled.
 - **Pictures in a thumbnail:** each picture the page uses is read as the person asking (folder rules; a download-only
   file refused), at most a room photo's size, and drawn only when (1) its bytes start with the full PNG, JPEG, GIF or
-  WebP signature and (2) everyone who can read the artifact can read the picture too (`embedNarrower`), because one
-  thumbnail per version is kept for all its readers. Anything else becomes an empty frame of its size. The engine's
-  `extOf` is now that same full-signature sniff, so the PowerPoint file and the PDF no longer trust a two-byte prefix
-  either (the #1310 review).
+  WebP signature and (2) everyone who can read the artifact can read the picture too (\`embedNarrowerFor\`: the people
+  and the reader check loaded once per draw), because one thumbnail per version is kept for all its readers. Anything
+  else becomes an empty frame of its size. The engine's \`extOf\` is now that same full-signature sniff, so the
+  PowerPoint file and the PDF no longer trust a two-byte prefix either (the #1310 review).
+- **A kept thumbnail is checked again on every show (review of #1315):** who reads an artifact can widen without a new
+  version (a move into a shared folder, a folder share, someone joining a group that reads it). So each thumbnail keeps
+  a note of the pictures drawn into it (\`<key>.pics.json\`, written before the PNG), and every cache hit checks each of
+  them again against where the artifact is now: still readable by the asker, and \`embedNarrowerFor\` still false. One
+  that fails (or no note) makes the thumbnail be drawn again as things are now, with an empty frame where the picture
+  was. A draw another request started is checked the same way before it is sent.
 - **Cache and queue:** `<data dir>/artifact-thumbs/<artifact id>/v<version>-<sha16>.png` (0700 / 0600, outside the team
   folder); a newer version's entry replaces the older one; a failed draw is remembered for that version; entries not
   made again for 30 days go (the Files grid's prune). `artifact_docs.thumb_version` records the version drawn. One
   `ThumbQueue` serves pictures and artifacts: 2 converters at once and 20 waiting in all, more get no_preview now. A
   request cancelled while it waits leaves the queue; when every request waiting on one draw is cancelled, typst is
-  stopped and nothing is remembered as failed.
+  stopped and nothing is remembered as failed; a request that comes after that starts a new draw instead of joining the
+  stopping one. One person waits for at most 8 draws at once (a long folder scrolled by), so the rest of the queue stays
+  for everyone else. typst runs with a 1 GiB memory cap and the 20 s wall clock even inside background work (never the
+  background run's tripled limit).
 - **Left out:** a thumbnail for documents and dashboards (with their renderer, PR 10), the ⋯ menu's 공유 and 받기 (PR 7,
-  PR 9), artifact cards in 최근 파일 and Shared with me. A picture whose rights narrow after a version was drawn stays in
-  that version's thumbnail until the next version (the thumbnail is a small picture for people who can read the
-  artifact, whose content names the picture already).
+  PR 9), artifact cards in 최근 파일 and Shared with me.
 - Tests: `tests/unit/artifacts-thumb.test.ts` (slides drawn, documents and dashboards none, one entry per version, only
   the newest drawn, owner / project member / non-member / guest / quarantined, Fetch Metadata, the sniff and the empty
-  frame, the queue and cancelled requests, the listing's mark); the security matrix case `thumb` (alice's artifact);
+  frame, the queue, cancelled requests and the per-person limit, the listing's mark; a kept picture never reaching a new
+  reader after a move into a shared folder, a folder share or a group join); the security matrix case `thumb` (alice's artifact);
   `web/test/unit/files-view.test.ts` (sections); `web/test/e2e/artifacts-grid.spec.ts` (grid, card and row open
   `/a/<id>`, screenshots).
 - Version impact: minor (a new grid section and artifact thumbnails through an existing route).

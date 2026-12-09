@@ -14,6 +14,13 @@ import type { Page } from '../../server/src/artifacts/engine/display'
 import { ThumbQueue, TeamThumbs, WAITING_MAX } from '../../server/src/rooms/team-thumbs'
 import { imageSize } from '../../server/src/uploads/image'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
+import { registerArtifactTemplate, unregisterArtifactTemplate, artifactTemplate } from '../../server/src/artifacts/catalogue'
+import type { ArtifactTemplate, SlidesContent } from '../../server/src/artifacts/model'
+import type { Item } from '../../server/src/artifacts/engine/display'
+import { componentC } from '../../server/src/team-files/component'
+import { newLinkId } from '../../server/src/files/shares'
+import { saveFolderId } from '../../server/src/files/folder-id'
+import { PER_PERSON_MAX } from '../../server/src/rooms/team-thumbs'
 import { deck, dropTestTemplates, TEST_BOARD, TEST_DOC, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
 
 setDefaultTimeout(60_000)
@@ -39,7 +46,7 @@ beforeAll(async () => {
   const d = await createDoc(A.ctx, ca, { template: TEST_BOARD, title: 'KPI', content: { tiles: [{ layout: 'kpi', w: 1, slots: { label: '매출', value: { value: 12, label: '억 원' } } }] } as never, chatId: null })
   board = d.doc.id; boardPath = d.doc.path
 })
-afterAll(async () => { dropTestTemplates(); await A.close() })
+afterAll(async () => { dropTestTemplates(); unregisterArtifactTemplate('TP'); await A.close() })
 
 const q = (p: string) => '/api/files/thumb?' + new URLSearchParams({ path: p }).toString()
 const thumb = (p: string, as?: Person, headers: Record<string, string> = {}) => A.req(q(p), { as, headers })
@@ -93,7 +100,8 @@ describe('the cache, one per version', () => {
     const c = A.toolCtx('alice')
     const { doc } = await createDoc(A.ctx, c, { template: TEST_SLIDES, title: 'versions', content: deck('en'), chatId: null })
     expect((await thumb(doc.path, 'alice')).status).toBe(200)
-    const [v1] = fs.readdirSync(cacheDir(doc.id))
+    const pngs = (id: string) => fs.readdirSync(cacheDir(id)).filter((n) => n.endsWith('.png'))
+    const [v1] = pngs(doc.id)
     expect(v1).toMatch(/^v1-[0-9a-f]{16}\.png$/)
     const st1 = fs.statSync(path.join(cacheDir(doc.id), v1!))
     expect((await thumb(doc.path, 'alice')).status).toBe(200)
@@ -105,13 +113,15 @@ describe('the cache, one per version', () => {
     const v2 = deck('en'); v2.slides[0]!.slots.title = 'Second version'
     saveVersion(A.ctx, c, doc.id, { base: 1, content: v2 })
     expect((await thumb(doc.path, 'alice')).status).toBe(200)
-    const after = fs.readdirSync(cacheDir(doc.id))
+    const after = pngs(doc.id)
     expect(after).toHaveLength(1)
     expect(after[0]).toMatch(/^v2-[0-9a-f]{16}\.png$/)
     // the route takes a path, never a version: asking for version 1 still gets the newest
     const old = await A.req(q(doc.path) + '&version=1', { as: 'alice' })
     expect(old.status === 200 || old.status === 400).toBe(true)
-    expect(fs.readdirSync(cacheDir(doc.id))).toEqual(after)
+    expect(pngs(doc.id)).toEqual(after)
+    // its note of pictures goes with it: one version kept
+    expect(fs.readdirSync(cacheDir(doc.id)).filter((n) => n.endsWith('.pics.json'))).toHaveLength(1)
   })
 })
 
@@ -230,5 +240,125 @@ describe('the listing marks artifacts', () => {
     expect(byName.get('KPI.tboard')).toEqual({ id: board, kind: 'dashboard', version: 1 })
     const top = await A.json('/api/files/tree?path=users%2Falice', { as: 'alice' })
     expect((top.body.entries as { name: string; artifact?: unknown }[]).find((e) => e.name === 'fake.tslides')?.artifact).toBeUndefined()
+  })
+})
+
+// A test template that draws every picture of the deck on its first page, so the thumbnail shows them.
+const PIC_DECK: ArtifactTemplate = {
+  ...TEST_SLIDES, id: 'TP',
+  engine: {
+    ...TEST_SLIDES.engine!, id: 'TP',
+    layout(c: SlidesContent) {
+      const base = TEST_SLIDES.engine!.layout(c)
+      const pics: Item[] = c.slides.flatMap((sl) => Object.values(sl.slots)).filter((v): v is { path: string } => !!v && typeof v === 'object' && typeof (v as { path?: unknown }).path === 'string')
+        .map((v, i) => ({ t: 'image', x: 960 + i * 20, y: 300, w: 800, h: 600, src: v.path, natural: { width: 800, height: 600 }, crop: { x: 0, y: 0, w: 800, h: 600 }, radius: 0 }))
+      return { slides: base.slides.map((p, i) => (i === 0 ? { ...p, items: [...p.items, ...pics] } : p)) }
+    },
+  },
+}
+const PNG_PIC = fs.readFileSync(path.join(import.meta.dir, '..', 'fixtures', 'exif', 'photo-text.png'))
+const putTeam = (rel: string, bytes: Uint8Array) => { const abs = path.join(A.team, ...rel.split('/')); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, bytes); return abs }
+const picDeck = (pic: string) => ({ slides: [
+  { layout: 'cover', slots: { title: '급여 현황' } },
+  { layout: 'picture', slots: { title: '차트', photo: { path: pic } } },
+  { layout: 'closing', slots: { title: '끝' } },
+] }) as SlidesContent
+/** the pictures a kept thumbnail of `id` shows (its note), or null when none is kept */
+const shown = (id: string): string[] | null => {
+  try { const n = fs.readdirSync(cacheDir(id)).find((x) => x.endsWith('.pics.json')); return n ? JSON.parse(fs.readFileSync(path.join(cacheDir(id), n), 'utf8')) : null } catch { return null }
+}
+
+describe.skipIf(!typst)('a kept thumbnail never shows a picture to someone who cannot open it', () => {
+  beforeAll(() => { if (!artifactTemplate('TP')) registerArtifactTemplate(PIC_DECK) })
+
+  test('the deck moved into a shared folder without a new version: drawn again with an empty frame', async () => {
+    const pic = 'users/alice/private/salary-chart.png'
+    putTeam(pic, PNG_PIC)
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: PIC_DECK, title: '급여 move', content: picDeck(pic), chatId: null })
+    const first = await thumb(doc.path, 'alice')
+    expect(first.status).toBe(200)
+    const withChart = new Uint8Array(await first.arrayBuffer())
+    expect(shown(doc.id)).toEqual([pic])
+    const to = 'shared/decks/급여 move.tslides'
+    fs.mkdirSync(path.join(A.team, 'shared', 'decks'), { recursive: true })
+    componentC(A.ctx).files.move('alice', doc.path, to, 'fail', { confirm: true })
+    const bob = await thumb(to, 'bob')
+    expect(bob.status).toBe(200)
+    expect(Buffer.from(new Uint8Array(await bob.arrayBuffer())).equals(Buffer.from(withChart))).toBe(false)
+    expect(shown(doc.id)).toEqual([])
+  })
+
+  test('its folder shared with someone: the kept one is checked again and drawn without the picture', async () => {
+    const pic = 'users/alice/private/salary-2.png'
+    putTeam(pic, PNG_PIC)
+    const dir = 'users/alice/share-me'
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: PIC_DECK, title: '급여 share', content: picDeck(pic), chatId: null, place: dir })
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    expect(shown(doc.id)).toEqual([pic])
+    const id = newLinkId(), at = new Date().toISOString()
+    A.ctx.db.query("INSERT INTO file_shares (id, path, ino, dev, owner_id, state, created_by, created_at, kind, folder_id) VALUES (?,?,?,?,?,'live',?,?,'folder',?)").run(id, dir, 0, 0, 'alice', 'alice', at, saveFolderId(A.ctx.files.fx, dir.split('/')))
+    A.ctx.db.query("INSERT INTO file_share_grants (share_id, subject_type, subject_id, role, granted_by, granted_at, via) VALUES (?, 'user', 'bob', 'view', 'alice', ?, 'dialog')").run(id, at)
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    expect(shown(doc.id)).toEqual([])
+  })
+
+  test('someone joins a group that reads the deck but not the picture: they never get the kept picture', async () => {
+    const pic = 'groups/finance/pics/budget-chart.png'
+    putTeam(pic, PNG_PIC)
+    // deckview reads the decks folder only; nobody is in it yet
+    A.ctx.db.query("INSERT INTO groups (id, name) VALUES ('deckview', 'Deck viewers')").run()
+    A.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_decks', 'groups/finance/decks')").run()
+    A.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_decks', 'f_decks', 'group', 'deckview', 'read')").run()
+    const { doc } = await createDoc(A.ctx, { ...A.toolCtx('bob'), confirmWidening: async () => null }, { template: PIC_DECK, title: 'budget', content: picDeck(pic), chatId: null, place: 'groups/finance/decks' })
+    expect((await thumb(doc.path, 'bob')).status).toBe(200)
+    expect(shown(doc.id)).toEqual([pic])
+    expect((await thumb(doc.path, 'erin')).status).toBe(404)
+    A.ctx.db.query("INSERT INTO group_members VALUES ('deckview', 'erin')").run()
+    const erin = await thumb(doc.path, 'erin')
+    expect(erin.status).toBe(200)
+    expect(shown(doc.id)).toEqual([])
+  })
+
+  test('a kept thumbnail without its note of pictures is never shown as it is', async () => {
+    const { doc } = await createDoc(A.ctx, A.toolCtx('alice'), { template: TEST_SLIDES, title: 'no note', content: deck('en'), chatId: null })
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    const note = fs.readdirSync(cacheDir(doc.id)).find((x) => x.endsWith('.pics.json'))!
+    fs.rmSync(path.join(cacheDir(doc.id), note))
+    expect((await thumb(doc.path, 'alice')).status).toBe(200)
+    expect(shown(doc.id)).toEqual([])
+  })
+})
+
+describe('the queue is fair', () => {
+  test('one person waits for at most PER_PERSON_MAX draws; someone else still gets one', async () => {
+    const t = new TeamThumbs(A.data, undefined, ARTIFACT_THUMBS, new ThumbQueue())
+    const ac = new AbortController()
+    const hold = (_d: string, signal: AbortSignal) => new Promise<null>((r) => signal.addEventListener('abort', () => r(null)))
+    const mine = Array.from({ length: PER_PERSON_MAX }, (_, i) => t.makeWith(`C${String(i).padStart(21, 'C')}`, 'v1-0', hold, ac.signal, 'alice'))
+    let drew = false
+    expect(await t.makeWith('DDDDDDDDDDDDDDDDDDDDDD', 'v1-0', async () => { drew = true; return null }, undefined, 'alice')).toBeNull()
+    expect(drew).toBe(false)
+    const other = t.makeWith('EEEEEEEEEEEEEEEEEEEEEE', 'v1-0', async () => { drew = true; return null }, undefined, 'bob')
+    ac.abort()
+    await Promise.all(mine)
+    await other
+    expect(drew).toBe(true)
+  })
+
+  test('a request after every asker left a draw starts a new draw, never joins the stopping one', async () => {
+    const t = new TeamThumbs(A.data, undefined, ARTIFACT_THUMBS, new ThumbQueue())
+    const id = 'FFFFFFFFFFFFFFFFFFFFFF'
+    const a = new AbortController()
+    let release!: () => void
+    const slow = (_d: string, _s: AbortSignal) => new Promise<null>((r) => { release = () => r(null) })
+    const p1 = t.makeWith(id, 'v1-0', slow, a.signal)
+    await Bun.sleep(1)
+    a.abort()
+    let second = false
+    const p2 = t.makeWith(id, 'v1-0', async () => { second = true; return null })
+    release()
+    await p1
+    await p2
+    expect(second).toBe(true)
   })
 })

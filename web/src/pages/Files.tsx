@@ -1571,7 +1571,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
   const menuTrigger = useRef<HTMLButtonElement | null>(null)
   const folder = e.type === 'folder'
   // a folder that is a project the person can see shows the project icon (and says so to screen readers)
-  const Icon = project?.kind === 'open' ? FolderKanban : e.artifact ? (ARTIFACT_KINDS[e.artifact.kind]?.icon ?? FileIcon) : ICONS[iconKind(e.name, folder)]
+  const Icon = project?.kind === 'open' ? FolderKanban : e.artifact && !e.downloadOnly ? (ARTIFACT_KINDS[e.artifact.kind]?.icon ?? FileIcon) : ICONS[iconKind(e.name, folder)]
   const dim = e.access === 'none'
   // what a dimmed row says: "Members only" on a team project's folder that opens its page, else that it is only passed
   // through
