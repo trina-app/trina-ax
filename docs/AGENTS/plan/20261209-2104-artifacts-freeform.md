@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 21:04
 - Branch: `feat/artifacts-freeform` (stacked on `feat/artifacts-share` #1323)
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts/ (the `page` kind: model, catalogue, validate, store, tool, http), server/migrations
   (374), server/src/chat/prompt.ts and the `artifact` tool's create, the artifacts route (save a chat page to Drive),
   shared/src/api/artifact-docs.ts and artifacts.ts, web/src/pages/ArtifactView.tsx, web/src/components/ArtifactPanel.tsx,
@@ -24,8 +24,9 @@ Share dialog (view / edit), history and restore, and AI edits. The viewer runs i
   `{ type, source, language? }`. Create, read, edit (patch `set /source`, or exact `edits` [{old, new}] like the old tool),
   restore and copy go through the same store, validation, version rows, share and (PR 8) edit-session path as every
   template. Two tools writing the same Drive kind would be two systems. The old `artifact` tool stays for pages already
-  in a chat and where `artifact_doc` is not offered (guests, shared chats, sub-agents, restricted runs); its `create` of a
-  new page is refused with "use artifact_doc template page" when the turn has `artifact_doc`.
+  in a chat and where `artifact_doc` is not offered (guests, shared chats, sub-agents, restricted runs). Where both are
+  offered, the instructions and both tool descriptions send a new page to `artifact_doc` (no hard block: the tool cannot
+  see the turn's tool list; see the decision).
 - **The person's words win**: "템플릿 없이" (or interaction, a unique layout) means `page`; "보고서 템플릿으로" means a
   template. Said in the prompt rule and the tool text; prompt pins re-recorded.
 - **No table rebuild.** `artifact_docs.kind` has `CHECK (kind IN ('slides','document','dashboard'))` and migrations are
@@ -63,7 +64,7 @@ Out: PDF route (PR 9 / #1317), AI edit session UI (PR 8), thumbnails for pages, 
 
 - tests/unit/artifacts-freeform-api.test.ts: create / read / edit / restore of a page; access for the owner, a project
   member, a non-member, a guest and a grant reader; `/pages` returns `free` (never pages HTML); the share download refused;
-  `artifact` create redirected; Drive에 저장 (once, then the same id; another person's chat refused).
+  Drive에 저장 (once, then the same id; another person's chat refused).
 - web unit: the viewer builds the sandbox document with brand variables; the panel's Drive에 저장 button.
 - web e2e on the mock: the AI makes a page, it opens at `/a/<id>` in the sandbox frame, share with view.
 - tests/security one suite at a time; typecheck, check:prepush, check:docs, check:i18n.

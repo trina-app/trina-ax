@@ -11,6 +11,7 @@ import { translate, useLocaleStore, type MessageKey } from '../../src/i18n'
 import ArtifactPanel, { DeckGetButton } from '../../src/components/ArtifactPanel'
 import { TYPE_LABEL } from '../../src/components/artifactLabels'
 import { useSession } from '../../src/store/session'
+import { useChats } from '../../src/store/chats'
 import { FakeElement, FakeEvent, installDom, mount as mountUi, removeDom, type FakeDocument, type Mounted } from './dom-host'
 
 const ID = '01900000-0000-7000-8000-0000000000d1'
@@ -66,6 +67,9 @@ beforeEach(() => {
       const items = [...artifacts.values()].filter((a) => a.chatId === list[1]).map(({ content, ...a }) => ({ key: a.key, versions: [{ ...a, size: content.length }] }))
       return json({ items })
     }
+    // Drive에 저장 (artifacts PR 13): the first press makes the artifact, a later one answers the same
+    const drive = /^POST \/api\/artifacts\/([^/]+)\/drive$/.exec(call)
+    if (drive) return json({ id: 'D'.repeat(22), created: calls.filter((c) => c === call).length === 1 })
     const one = /^GET \/api\/artifacts\/([^/]+)$/.exec(call)
     if (one && artifacts.has(one[1]!)) return json(artifacts.get(one[1]!))
     // the chat itself (is it confidential?): left unanswered, so the panel's body waits and only its header is tested
@@ -207,6 +211,35 @@ describe('the artifact panel', () => {
 
   test('the deck: only [받기 ▾]; no code tab, no copy, no page download, no type label, no "save to the team folder"', async () => {
     expect(await header(DECK_ARTIFACT_KEY, ID)).toEqual({ copy: false, pageDownload: false, saveToTeam: false, codeTab: false, typeLabel: false, deckGet: true })
+  })
+
+  test('a page of my own chat offers 드라이브에 저장: one press saves this version, then Open', async () => {
+    const chatId = uuidv7(), id = uuidv7()
+    const before = useChats.getState().chats
+    useChats.setState({ chats: [{ id: chatId, confidential: false, shared: false }] } as never)
+    try {
+      artifacts.set(id, { id, chatId, messageId: null, key: 'calc', version: 1, type: 'html', title: 'Calc', language: null, content: '<h1>Calc</h1>', createdAt: '2026-11-06T00:00:00.000Z' })
+      const m = await mount(<ArtifactPanel chatId={chatId} artifactKey="calc" onClose={() => {}} />)
+      const offer = await m.until(() => m.find('artifact-drive-offer'), 'the offer')
+      expect(offer.textContent).toContain(say('artifact.drive.offer'))
+      await m.click('artifact-drive-save')
+      await m.until(() => m.find('artifact-drive-open'), 'Open')
+      expect(calls).toContain(`POST /api/artifacts/${id}/drive`)
+      expect(m.get('artifact-drive-offer').textContent).toContain(say('artifact.drive.done'))
+    } finally { useChats.setState({ chats: before } as never) }
+  })
+
+  test('a shared chat\'s page never offers it', async () => {
+    const chatId = uuidv7(), id = uuidv7()
+    const before = useChats.getState().chats
+    useChats.setState({ chats: [{ id: chatId, confidential: false, shared: true }] } as never)
+    try {
+      artifacts.set(id, { id, chatId, messageId: null, key: 'calc', version: 1, type: 'html', title: 'Calc', language: null, content: '<h1>Calc</h1>', createdAt: '2026-11-06T00:00:00.000Z' })
+      const m = await mount(<ArtifactPanel chatId={chatId} artifactKey="calc" onClose={() => {}} />)
+      await m.until(() => calls.includes(`GET /api/artifacts/${id}`), 'the content')
+      await m.settle(50)
+      expect(m.find('artifact-drive-offer')).toBeNull()
+    } finally { useChats.setState({ chats: before } as never) }
   })
 
   test('the promo video keeps "save to the team folder" and gets no deck button', async () => {

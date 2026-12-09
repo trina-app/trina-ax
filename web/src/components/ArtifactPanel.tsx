@@ -13,7 +13,7 @@
 import { APP } from '../lib/provenance'
 import clsx from 'clsx'
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FolderInput, HardDriveUpload, History, Info, Loader2, Presentation, RotateCcw, Shapes, X } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { navigateTo } from '../lib/nav'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { artifactDocUrl, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, type ArtifactSummary, type ArtifactType, type IntroDeckInfo, type PromoVideoInfo } from '@mycel/shared/api'
 import { api, API, errorText, saveBlob, startDownload } from '../lib/api'
@@ -65,7 +65,6 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
   const scripts = useFrameScripts(chatId)
   // a shared chat: other people open its artifacts, so they get no team scripts (lib/frame-scripts.ts withhold)
   const sharedChat = useSharedChat(chatId)
-  const navigate = useNavigate()
   // Drive에 저장: the artifact it became (this panel's page), and whether a save is running
   const [drive, setDrive] = useState<{ key: string; id: string } | null>(null)
   const [toDrive, setToDrive] = useState(false)
@@ -160,7 +159,7 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
     try {
       const r = await api.call(API.saveArtifactToDrive, { params: { id: artifact.id }, body: {} })
       setDrive({ key: artifactKey, id: r.id })
-      toast({ level: 'success', text: r.created ? t('artifact.drive.saved') : t('artifact.drive.already'), ms: 10_000, action: { label: t('artifact.drive.open'), run: () => navigate(artifactDocUrl(r.id)) } })
+      toast({ level: 'success', text: r.created ? t('artifact.drive.saved') : t('artifact.drive.already'), ms: 10_000, action: { label: t('artifact.drive.open'), run: () => navigateTo(artifactDocUrl(r.id)) } })
     } catch (e) {
       const reason = (e as { body?: { params?: { reason?: unknown } } }).body?.params?.reason
       toast({ level: 'error', text: reason === 'too_large' ? t('artifact.drive.tooLarge') : errorText(e, locale, t('error.network')) })
@@ -270,7 +269,7 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
           <HardDriveUpload size={14} className="shrink-0 text-accent-text" aria-hidden />
           <span className="min-w-0 flex-1 text-ink">{drive?.key === artifactKey ? t('artifact.drive.done') : t('artifact.drive.offer')}</span>
           {drive?.key === artifactKey ? (
-            <Button size="sm" variant="secondary" onClick={() => navigate(artifactDocUrl(drive.id))} data-testid="artifact-drive-open"><ArrowUpRight size={13} aria-hidden /> {t('artifact.drive.open')}</Button>
+            <Button size="sm" variant="secondary" onClick={() => navigateTo(artifactDocUrl(drive.id))} data-testid="artifact-drive-open"><ArrowUpRight size={13} aria-hidden /> {t('artifact.drive.open')}</Button>
           ) : (
             <Button size="sm" variant="primary" busy={toDrive} onClick={() => void saveToDrive()} data-testid="artifact-drive-save">{t('artifact.drive.save')}</Button>
           )}

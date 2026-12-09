@@ -14,6 +14,9 @@
 // - History: newest first, "v4 · 김지민 · '표를 차트로' · 2시간 전" (the request only where the server allows it), the
 //   version shown marked, Restore on older kept versions for someone who may write the file. Restore is one press
 //   with Undo in the toast (docs/decisions/20261123-do-then-undo.md); the view then follows the newest.
+// - A free-form artifact (kind page, PR 13; docs/decisions/20261209-artifacts-freeform.md): /pages gives its source,
+//   which components/FreeFormFrame.tsx runs in the sandbox frame as the chat panel runs a page, with the brand's base
+//   colours and font; Download gives the version shown as an HTML file. History, restore, Share and copy as above.
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
