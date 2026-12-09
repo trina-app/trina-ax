@@ -14,6 +14,7 @@ import { LOCAL_RUN_PREFIX, LOCAL_RUNS_MAX } from '../../shared/src/chrome-local'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
 import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
+import { markTab } from './title-mark'
 
 export interface Run {
   id: string
@@ -289,11 +290,22 @@ export async function hereRun(r: Run, target: { windowId: number; tabId: number 
   await save()
 }
 
+/** A panel run's tabs get their real title back (title-mark.ts): those whose debugger is still on; the others' mark
+ * ends by itself (PERSONAL_MARK_MS). A background run's window closes with its tabs: nothing to do. */
+async function unmarkRun(r: Run, ids: number[]): Promise<void> {
+  if (!r.personal) return
+  await Promise.race([
+    Promise.all([...new Set([...ids, ...(r.adopted ?? [])])].map((id) => { const st = tabState(id); return st ? markTab(st, null) : undefined })),
+    new Promise((res) => setTimeout(res, LET_GO_MS)),
+  ])
+}
+
 /** A panel run ends: its group goes (the tabs stay where they are, the person's own and the ones the AI opened). */
 async function ungroupRun(r: Run): Promise<void> {
-  if (r.groupId === null) return
+  if (r.groupId === null) return unmarkRun(r, [])
   const tabs = await chrome.tabs.query({ groupId: r.groupId }).catch(() => [] as chrome.tabs.Tab[])
   const ids = tabs.flatMap((t) => (t.id !== undefined ? [t.id] : []))
+  await unmarkRun(r, ids)
   if (ids.length) await chrome.tabs.ungroup(ids).catch(() => {})
 }
 
@@ -349,6 +361,8 @@ export async function endRun(runId: string): Promise<void> {
   const r = runs.get(runId)
   if (r) {
     const tabs = (await runTabs(r)).flatMap((t) => (t.id !== undefined ? [t.id] : []))
+    // a panel run's tabs stay the person's: their real title back while the debugger is still on
+    await unmarkRun(r, tabs)
     await Promise.race([Promise.all(tabs.map((id) => detach(id))), new Promise((res) => setTimeout(res, LET_GO_MS + 500))])
     await closeRun(r)
   }

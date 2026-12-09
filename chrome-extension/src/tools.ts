@@ -18,6 +18,7 @@ import { maskTokens, SCRIPT_REFUSED, scriptRefused } from './local-rules'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
 import { forgetTab, pageOutline, rememberRead } from './outline'
+import { markRunTab } from './title-mark'
 import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabState, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
@@ -399,6 +400,8 @@ async function use(ctx: CallCtx, tabId: number): Promise<TabState> {
   await hold(st)
   ctx.tabs.add(tabId)
   useTab(ctx.run, ctx.turnId, tabId)
+  // the tab says it is this profile's AI tab in its title (title-mark.ts); a panel run's mark is renewed by each call
+  await markRunTab(st, !!ctx.run.personal)
   return st
 }
 

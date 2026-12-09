@@ -33,6 +33,9 @@ const PAGE = (who: string) => `<!doctype html><title>Shop ${who}</title><h1>Hell
 <a id=blog href="http://blog.example:${PORT_OF_SITE}/blog">Blog</a> <a id=mall href="http://mall.example:${PORT_OF_SITE}/mall">Mall</a>
 <a id=docs href="http://docs.example:${PORT_OF_SITE}/docs">Docs</a> <a id=wiki href="http://wiki.example:${PORT_OF_SITE}/wiki">Wiki</a>`
 
+/** a web mail's compose page: one file field that lists what it holds */
+const COMPOSE = `<!doctype html><title>Compose</title><label>Attach <input id=file type=file onchange="document.getElementById('got').textContent=[...this.files].map(f=>f.name+':'+f.size).join(',')"></label><p id=got>none</p>`
+
 let h: Harness
 let win: TestSocket
 let site: ReturnType<typeof Bun.serve>
@@ -83,7 +86,10 @@ const tabOf = async (ctx: BrowserContext, title: string): Promise<Page> => {
 beforeAll(async () => {
   if (!fs.existsSync(path.join(DIST, 'manifest.json'))) throw new Error('build the extension first: bun chrome-extension/build.ts')
   h = await startHarness({ name: 'chrome-e2e', askUserTimeoutMs: 20_000 })
-  site = Bun.serve({ port: 0, hostname: '0.0.0.0', fetch: (req) => new Response(PAGE(new URL(req.url).pathname.slice(1) || 'home'), { headers: { 'content-type': 'text/html' } }) })
+  site = Bun.serve({ port: 0, hostname: '0.0.0.0', fetch: (req) => {
+    const at = new URL(req.url).pathname.slice(1) || 'home'
+    return new Response(at === 'compose' ? COMPOSE : PAGE(at), { headers: { 'content-type': 'text/html' } })
+  } })
   PORT_OF_SITE = site.port!
   const ip = lanIp()
   win = await h.ws('alice', { windowId: 'win-web-e2e01' })
@@ -289,4 +295,32 @@ test('an address the person typed: a bank-like site still gets the site card, ev
   await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'once' } })
   const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 90_000)
   expect(done.data.message.content).toMatch(/Hello bank|mybank\.example:\d+\/bank answered from an office-network address/)
+})
+
+// docs/decisions/20261209-chrome-upload-cors.md: these profiles hold no host access to the team's address (their link
+// is written as app-led linking leaves it, and nothing asked Chrome for the optional host permission), so the
+// extension's fetch of a file_upload ticket is cross-origin. It failed on every try on a real team before the fix.
+test('file_upload into a profile with no host access to the team: the team file lands in the page\'s file field', async () => {
+  const p = profiles[0]!
+  const sw = p.ctx.serviceWorkers()[0]!
+  const granted = await sw.evaluate(async (o) => (globalThis as unknown as { chrome: { permissions: { contains(x: unknown): Promise<boolean> } } }).chrome.permissions.contains({ origins: [`${o}/*`] }), h.url)
+  expect(granted).toBe(false)
+  const compose = `http://${SITE}:${site.port}/compose`
+  const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const content = lines(
+    { tool: 'navigate', args: { url: compose, profile: p.name } },
+    { tool: 'find', args: { query: 'Attach file field' } },
+    { tool: 'file_upload', args: { ref: 'ref_3', files: ['shared/handbook.pdf'], how: 'input' } },
+  )
+  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: `${compose}\n${content}`, clientMessageId: cm(), attachmentIds: [] } })
+  const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 120_000)
+  const said = done.data.message.content as string
+  if (process.env.E2E_DEBUG) console.log(said)
+  expect(said).not.toContain('could not be fetched from the team server')
+  expect(said).toContain('Attached 1 file')
+  const size = fs.statSync(path.join(h.team, 'shared/handbook.pdf')).size
+  // (earlier tests left other shop tabs in this profile: pick the compose page itself)
+  const tab = p.ctx.pages().find((x) => x.url() === compose)!
+  expect(tab).toBeDefined()
+  expect(await tab.locator('#got').innerText()).toBe(`handbook.pdf:${size}`)
 })
