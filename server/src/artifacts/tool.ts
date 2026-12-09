@@ -157,10 +157,12 @@ export type RestoreOutcome =
  * checked like an edit as the person restoring (review of #1310): a picture taken out since comes back only when they
  * can read it themselves; the newest version's pictures stay allowed. The one path for the tool's `restore` and the
  * viewer's Restore (artifacts/http.ts). */
-export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, want: number, request?: string): Promise<RestoreOutcome> {
-  const now = openDoc(ctx, c, id, undefined, { change: true })
+export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, want: number, request?: string, o: { grants?: boolean } = {}): Promise<RestoreOutcome> {
+  // `grants`: the viewer's Restore by someone with an edit grant (store.ts openDoc); the pictures below are still
+  // checked with `c`, the person's own rights (§6.4)
+  const now = openDoc(ctx, c, id, undefined, { change: true, grants: o.grants })
   if (want === now.latest) return { kind: 'already' }
-  const old = openDoc(ctx, c, id, want)
+  const old = openDoc(ctx, c, id, want, { grants: o.grants })
   const t = templateOf(now.doc)
   const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
   const checked = await validateArtifact(t, old.file.content, groundingFor(ctx, c, kept))
@@ -168,8 +170,27 @@ export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, wa
     const at = new Set(checked.problems.map((p) => p.path))
     return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, old.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
   }
-  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request, restoredFrom: want })
+  const v = saveVersion(ctx, c, id, { base: now.latest, content: checked.content, request, restoredFrom: want, grants: o.grants })
   return { kind: 'restored', version: v.version, title: old.file.title }
+}
+
+export type CopyOutcome =
+  | { kind: 'problems'; stage: Stage; problems: Problem[]; pictures: string[] }
+  | { kind: 'copied'; id: string; title: string }
+/** "사본 만들기" (docs/decisions/20261209-artifacts-share.md): version `version` (default the newest) of an artifact the
+ * caller can open (also through a grant) becomes a new artifact in their own My files › Artifacts, with its own history
+ * from v1, no request words, no source chat, and the source's `confidential`. Checked like a new artifact with the
+ * copier's own rights: a picture they cannot read themselves is not copied (nothing of the source counts as kept). */
+export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, version?: number): Promise<CopyOutcome> {
+  const src = openDoc(ctx, c, id, version, { grants: true })
+  const t = templateOf(src.doc)
+  const checked = await validateArtifact(t, src.file.content, groundingFor(ctx, c))
+  if (!checked.ok) {
+    const at = new Set(checked.problems.map((p) => p.path))
+    return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, src.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
+  }
+  const made = await createDoc(ctx, c, { template: t, title: src.file.title, content: checked.content, chatId: null, confidential: !!src.doc.confidential })
+  return { kind: 'copied', id: made.doc.id, title: src.file.title }
 }
 
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {

@@ -73,6 +73,8 @@ export const FileShareRow = z.object({
   inactive: z.literal(true).optional(),
   /** the row is "Everyone on the team" (a group entry with id FILE_SHARE_EVERYONE) */
   everyone: z.literal(true).optional(),
+  /** an artifact's file only (migration 372): this grant can also change the artifact (restore; the AI's edits later) */
+  edit: z.literal(true).optional(),
 })
 export type FileShareRow = z.infer<typeof FileShareRow>
 /**
@@ -116,12 +118,20 @@ export const FileShares = z.object({
   wideSavesOn: z.literal(true).optional(),
   /** after a PUT that removed someone: what to send to POST /api/files/shares/undo, and until when it is offered */
   undo: z.object({ id: z.string(), until: z.string() }).optional(),
+  /** the file is an artifact (docs/design/artifacts.md §6): its link is /a/<id>, and each grant can be view or edit.
+   * `confidential`: made in a confidential chat, never shared (409 artifact_confidential) */
+  artifact: z.object({ id: z.string(), confidential: z.literal(true).optional() }).optional(),
 })
 export type FileShares = z.infer<typeof FileShares>
 export const FileSharesQuery = z.object({ path: RelPath })
+/** A person or group to add; `edit` (an artifact's file only, else 400 edit_artifact_only): can edit, not only view. */
+export const ShareSubject = ProjectParticipant.extend({ edit: z.boolean().optional() })
+export type ShareSubject = z.infer<typeof ShareSubject>
 export const PutFileSharesBody = z.object({
   path: RelPath,
-  add: z.array(ProjectParticipant).max(FILE_SHARE_MAX).default([]),
+  add: z.array(ShareSubject).max(FILE_SHARE_MAX).default([]),
+  /** an artifact's file only: change grants already on it between view and edit (400 edit_artifact_only elsewhere) */
+  levels: z.array(ProjectParticipant.extend({ edit: z.boolean() })).max(FILE_SHARE_MAX).optional(),
   remove: z.array(ProjectParticipant).max(FILE_SHARE_MAX).default([]),
   /** remove everyone (Stop sharing); not with `add` (400) */
   stop: z.literal(true).optional(),
@@ -249,7 +259,7 @@ export const FileSharesCount = z.object({ files: z.number().int().nonnegative(),
 export const FILE_SHARES = {
   fileLink: endpoint({ method: 'POST', path: '/api/files/link', auth: 'user', owner: 'C', body: FileLinkBody, response: FileLink, summary: 'The /f/<id> link of a file the caller can open (made on first use; making it never makes anyone the owner). A folder in the caller\'s own files, once folder sharing is on: its owner only, and only a folder that can be shared (400 folder_share_place, folder_share_disk); every other folder: 400 is_folder.' }),
   fileShares: endpoint({ method: 'GET', path: '/api/files/shares', auth: 'user', owner: 'C', query: FileSharesQuery, response: FileShares, summary: 'Who a file the caller can open is shared with, whether they may change it, and its owner. A folder in the caller\'s own files, once folder sharing is on: the same with kind folder, what it holds, and why it cannot be shared when it cannot (blocked); every other folder: 400 is_folder.' }),
-  putFileShares: endpoint({ method: 'PUT', path: '/api/files/shares', auth: 'user', owner: 'C', body: PutFileSharesBody, response: FileShares, summary: 'Add or remove people and groups on a file (view only). Its owner (edit access now), or the team owner and admins for a team file; never a folder (400 is_folder), never a guest (400 unknown_subject). 403 file_share_not_owner, file_shares_off. Takes from the room sending budget (429) before the people are checked, once the file is one the caller may share. Audited; each person added gets an Activity notice. Removing people and `stop` (everyone) are always the owner\'s, also while members\' sharing is off or without edit access, and answer with `undo`. A folder in the caller\'s own files (view only for the people added, files added later included): 400 folder_share_place, folder_share_disk, file_share_full; `resume` for a paused folder.' }),
+  putFileShares: endpoint({ method: 'PUT', path: '/api/files/shares', auth: 'user', owner: 'C', body: PutFileSharesBody, response: FileShares, summary: 'Add or remove people and groups on a file (view only; an artifact\'s file: view or edit per grant, `edit` on an add and `levels`, else 400 edit_artifact_only; a confidential artifact: 409 artifact_confidential). Its owner (edit access now), or the team owner and admins for a team file; never a folder (400 is_folder), never a guest (400 unknown_subject). 403 file_share_not_owner, file_shares_off. Takes from the room sending budget (429) before the people are checked, once the file is one the caller may share. Audited; each person added gets an Activity notice. Removing people and `stop` (everyone) are always the owner\'s, also while members\' sharing is off or without edit access, and answer with `undo`. A folder in the caller\'s own files (view only for the people added, files added later included): 400 folder_share_place, folder_share_disk, file_share_full; `resume` for a paused folder.' }),
   takeBackFileShares: endpoint({ method: 'POST', path: '/api/files/shares/take-back', auth: 'user', owner: 'C', body: ShareTakeBackBody, response: ShareTakeBackResult, summary: 'Take back what one AI share added, by the take-back id on its card: for 10 minutes, once, only for the person who shared. Removes only the grants that share added (never access a person had before it) and, for a folder the share made from chat files, stops that folder\'s sharing and deletes the folder and the copies it made (unchanged ones). 404 for an id that is unknown, someone else\'s, used or expired.' }),
   undoFileShares: endpoint({ method: 'POST', path: '/api/files/shares/undo', auth: 'user', owner: 'C', body: ShareUndoBody, response: ShareUndoResult, summary: 'Put back the people and groups a removal took off a file or folder, by the undo id that removal answered with: for 10 minutes, once, only for the person who removed them. Restores those still valid (an active member, a group that exists), dated at the undo (they had no access in between), tells nobody, takes no sending budget and does not ask the team switch; says how many it skipped. 404 for an id that is unknown, someone else\'s, used, expired, or older than the team owner\'s Remove all.' }),
   shareCards: endpoint({ method: 'POST', path: '/api/files/shares/cards', auth: 'user', owner: 'C', body: ShareCardsBody, response: ShareCardStates, summary: 'The files of an AI share card as the caller may see them now, by link id: path, people and whether the caller may add or take people off; `gone` for anything the folder rules do not let them read or whose people they may not change. Reads only.' }),
