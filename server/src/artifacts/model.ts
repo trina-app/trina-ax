@@ -12,9 +12,9 @@
 import { z } from 'zod'
 import type { Locale } from '@mycel/shared/api'
 import type { Rendered } from './engine/display'
-import type { BrandTokens, Template as EngineTemplate } from './engine/template'
-import type { RoleName } from './engine/text'
+import type { BrandTokens, LayoutProblem, Template as EngineTemplate } from './engine/template'
 import type { TypstDoc } from './engine/typst'
+import type { RoleName } from './engine/text'
 
 export type ArtifactKind = 'slides' | 'document' | 'dashboard'
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['slides', 'document', 'dashboard']
@@ -34,7 +34,7 @@ export const ARTIFACT_REQUEST_MAX = 500
  * series cap and a longer axis. */
 export const LIMITS = {
   slides: { min: 3, max: 30, tableCols: 8, tableRows: 8, series: 4, points: 12 },
-  document: { blocks: 800, tableCols: 12, tableRows: 200, charts: 20, series: 4, points: 24, text: 4000, items: 30 },
+  document: { pages: 40, blocks: 800, tableCols: 12, tableRows: 200, charts: 20, series: 4, points: 24, text: 4000, items: 30 },
   dashboard: { tiles: 24, tableCols: 12, tableRows: 2000, series: 4, points: 24, filters: 8 },
 } as const
 
@@ -56,28 +56,42 @@ export interface StatusSlot { t: 'status'; values: StatusValue[]; optional?: boo
 export type Slot = TextSlot | BulletsSlot | NumberSlot | TableSlot | ChartSlot | ImageSlot | StatusSlot
 export interface Layout { slots: Record<string, Slot> }
 
-/** The renderer seam of documents and dashboards (§8): they are not drawn on the engine's 16:9 display list but
- * printed from HTML (a headless browser with Paged.js for page boxes, headers and page numbers) and, for documents,
- * written as DOCX. A later PR (D1, B1) implements it; until then no template has one. Every string is escaped by the
- * renderer, as the engine's html.ts does. */
+/** What a print renderer is given: the brand (absent: the template's own neutral colours), the language of the page's
+ * own words (lang attribute, the font's language), the artifact's title (the page title, a dashboard's heading, a
+ * document's running header), the font stylesheet the viewer serves (absent: none linked), and pictures' bytes by team
+ * path: given, every picture is inlined as a data: address of the type its bytes say (engine/pptx.ts extOf; anything
+ * else is left out); absent, a picture is addressed by its team path, as the deck preview does (the panel inlines it). */
+export interface PrintOptions {
+  tokens?: BrandTokens
+  lang: Locale
+  title: string
+  fontCss?: string
+  read?: (src: string) => Uint8Array | null
+}
+
+/** The renderer seam of documents and dashboards (§8): they are not drawn as slides but as pages of their own: a
+ * document flows over A4 pages, a dashboard is one page laid out by its template (on the engine's display list). The
+ * preview is static HTML; the PDF is typst's (no browser, no script). Every string is escaped by the renderer, as the
+ * engine's html.ts and typst.ts do. */
 export interface PrintRenderer<C extends ArtifactContent = ArtifactContent> {
   /** the page as static HTML (no script), A4 for documents, a 12-column grid for dashboards */
-  html(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string }): string
-  /** The PDF download (artifacts/export.ts): typst source and its files, compiled in the same isolation and limits as
-   * the slides' PDF. Every artifact PDF is typst's: the headless-browser print runs with scripts off and is not used for
-   * artifacts. None: no PDF download. */
-  typst?(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read?: (src: string) => Uint8Array | null }): TypstDoc
+  html(content: C, o: PrintOptions): string
+  /** what the layout could not place, with exact paths (validate.ts's fit step; empty: all placed) */
+  problems?(content: C, o?: { tokens?: BrandTokens; title?: string }): LayoutProblem[]
+  /** the PDF as typst source and its files, compiled by the caller in its isolation */
+  typst?(content: C, o: PrintOptions): TypstDoc
 }
 
 /** A document template's Word writer (docs/design/artifacts.md §8: `docx`, D1 brings the first): the .docx bytes of
- * checked content. Offered as a download (artifacts/export.ts) only for a template that has one. */
+ * checked content. Offered as a download (artifacts/export.ts) only for a template that has one. `created`: the
+ * version's date, written as the file's dates (absent: a fixed date, so the same content gives the same file). */
 export interface DocxWriter<C extends ArtifactContent = ArtifactContent> {
-  docx(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read: (src: string) => Uint8Array | null; /** the version's date: the same content gives the same file */ created?: string }): Uint8Array | Promise<Uint8Array>
+  docx(content: C, o: { tokens?: BrandTokens; lang: Locale; title: string; read: (src: string) => Uint8Array | null; created?: string }): Uint8Array | Promise<Uint8Array>
 }
 
 /** A template (§3.3): what the `templates` action lists (name, layouts with their slots and limits, order) and how it
  * is drawn. Slides: `engine` lays checked content out into the engine's display list (the preview, the PowerPoint file
- * and the PDF). Documents and dashboards: `print` (a later PR). Absent: no renderer yet; the content is still checked
+ * and the PDF). Documents and dashboards: `print` (D1 and B1, artifacts PR 10). Absent: no renderer yet; the content is still checked
  * and saved. */
 export interface ArtifactTemplate {
   /** 'S1' … 'B2'; phase 2: 'team:<uuid>' */
