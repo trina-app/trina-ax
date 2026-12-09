@@ -135,7 +135,7 @@ export interface ChartValue { type: ChartType; title?: string; labels: string[];
 export interface NumberValue { value: number | string; label: string; delta?: string; unit?: string }
 export interface ImageValue { path: string; alt?: string }
 
-const tableShape = (cols: [number, number], rows: [number, number], cell: z.ZodType = Cell) => ({
+const tableShape = (cols: [number, number], rows: [number, number], cell: typeof Cell = Cell) => ({
   caption: line(120).optional(),
   columns: z.array(line(60)).min(cols[0], `at least ${cols[0]} columns`).max(cols[1], `at most ${cols[1]} columns`),
   rows: z.array(z.array(cell)).min(rows[0], `at least ${rows[0]} rows`).max(rows[1], `at most ${rows[1]} rows`),
