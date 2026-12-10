@@ -8737,7 +8737,6 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.quoteGone": "找不到原消息。",
   "chat.group.toLatest": "回到最新",
   "chat.group.answered": "{ai}已回答",
-  "chat.group.readBy": "{n} 人已读",
   "chat.group.waiting": "等待中 · {n}",
   "chat.group.othersWaiting": "{n} 人在等待",
   "chat.group.notInChat": "{names}看不到这个聊天，所以不会收到通知。只有你能看到这条提示。",

@@ -229,10 +229,6 @@
                     "chat": {
                       "type": "string",
                       "maxLength": 120
-                    },
-                    "solo": {
-                      "type": "boolean",
-                      "const": true
                     }
                   },
                   "required": [

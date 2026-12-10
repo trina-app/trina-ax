@@ -5,7 +5,6 @@
   shows by its name).
 - Reply on any message quotes it. A reply to one of Trina's answers starts with "@Trina"; delete it to send to people
   instead. Tap a quote to jump to the original; "Back to latest" takes you back down. Older messages load as you
-  scroll up. "@" lists only the people who can see the chat. You can edit and delete your messages, and "Read by N"
-  shows on your newest one in chats of up to 20 people.
+  scroll up. "@" lists only the people who can see the chat. You can edit and delete your messages.
 - A chat's title menu has "Notifications": all messages, mentions only, or off. Threads under answers are now
   read-only, and "Reply in thread" is gone.
