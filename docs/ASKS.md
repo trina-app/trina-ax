@@ -138,6 +138,7 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | `slack.post` | `server/src/integrations/slack/service.ts:85` | An answer to a channel question goes to the asker only, with a button. | Post to channel / 채널에 올리기 (`post`) | Post to channel | none (the person presses it each time) | n/a | n/a | n/a | sends-to-others | OK |
 | `slack.post.anyway` | `server/src/integrations/slack/service.ts:87` | "Post to channel" while the answer used places not everyone can see. | This answer used places not everyone on the team can see: {places}. Post it to the channel anyway? / 이 답에는 팀 사람 모두가 볼 수는 없는 곳의 내용이 들어 있어요… (`postCheck`) | Post anyway / Cancel | none | n/a | n/a | n/a | shows-private-to-others | OK |
 | `slack.card.notice` | `server/src/integrations/slack/service.ts:1553` | A Slack turn waits on any card: Slack says to answer in the app. No Always is read or offered in a Slack turn. | {product} needs your answer. Answer it in {product}. / {product}가 확인할 것이 있어요… (`needsAnswer`) | a link to the chat | none | n/a | n/a | n/a | other:notice | OK (a limit decision 20261122-always-allow-holds-everywhere keeps) |
+| `slack.send.anyway` | `server/src/integrations/slack/send.ts:156` and `web/src/components/SendToSlack.tsx` | "Send to Slack" on an answer or a file that used places not everyone on the team can open (the same check as `slack.post.anyway`). | This answer has content some people in the channel cannot see; From: {places}. N people in #{channel} cannot see it in {product}. / 이 답에는 채널 사람 중 일부가 볼 수 없는 내용이 있어요 (`slackSend.warnAnswer`, `slackSend.warnFile`) | Send anyway / Cancel | none (asked each time; a confidential chat is refused, never asked) | n/a | n/a | n/a | sends-to-others, shows-private-to-others | OK |
 | `conn.consent` | `web/src/pages/ConnectorConsent.tsx:106` | An outside app (Claude, ChatGPT) connects to the Trina AX MCP (OAuth consent). | Allow an app connection / 앱 연결 허용 (`connectors.consentTitle`) | Allow and continue / Deny | per connection (scopes chosen once) | Settings › 고급 › AI apps › Disconnect | n/a | a guest sees a not-for-guests notice | security | OK |
 
 ### Websites (웹사이트)
@@ -533,6 +534,7 @@ lines than the row fails the test; fewer passes.
 | `server/src/chat/turn.ts` | 35 | `room.change`, `room.read`, `room.change.widen`, `save.wider`, `share.read`, `share.skill`, `share.copy`, `share.save`, `share.chat_file`, `conn.shared`, `conn.shared.browser`, `conn.shared.terminal`, `browser.shared.change`, `skill.save`, `skill.save.name_taken`, `ai.ask_user`, `definition`, `helper` |
 | `server/src/devenv/tool.ts` | 1 | `dev.login` |
 | `server/src/integrations/connections/tools.ts` | 5 | `conn.shared`, `conn.write.noalways`, `conn.read.unsure`, `conn.write.own` |
+| `server/src/integrations/slack/send.ts` | 1 | `slack.send.anyway` |
 | `server/src/integrations/slack/service.ts` | 4 | `slack.post`, `slack.post.anyway`, `slack.link` |
 | `server/src/routes/slack.ts` | 1 | `slack.link` |
 | `server/src/skills/lean-card.ts` | 1 | `helper` |
