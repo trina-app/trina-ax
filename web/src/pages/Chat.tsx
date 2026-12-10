@@ -23,7 +23,7 @@
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, TYPED, type Provenance } from '../lib/provenance'
 import { sendRoute } from '@mycel/shared'
-import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide, type Side } from '../lib/groupChat'
+import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide, type Side } from '../lib/groupChat'
 import { usePeopleMessages, EMPTY_PEOPLE, type ViewPeople } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
 import { AskAiChip, ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView, useTick } from '../components/chat/GroupChat'
@@ -461,7 +461,6 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const askTarget = groupView && !readOnly && !guestNoAi ? askAiTarget(timeline, me.user.id, Date.now(), asked) : null
   useTick(askTarget ? Date.parse(askTarget.createdAt) + ASK_AI_MS : null)
   // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
-  const myNewestPeople = groupView ? myLatestPeople(peopleView.items, me.user.id) : null
   const dirById = usePeople((s) => s.byId)
   /** a waiting reply's quote, from what this page holds (the conversation or the people messages) */
   const queuedQuote = (r: { kind: 'message' | 'people'; id: string }): ReplyQuote | null => {
@@ -1173,7 +1172,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                   <Fragment key={p.id}>
                     {before}
                     <ViewerMeta sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
-                      <PeopleMessageView p={p} chatId={chatId} mine={own} readBy={own && p.id === myNewestPeople ? p.readBy : undefined} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
+                      <PeopleMessageView p={p} chatId={chatId} mine={own} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
                     </ViewerMeta>
                     {askTarget?.id === p.id && <AskAiChip onAsk={() => askAboutPeople(p)} />}
                   </Fragment>

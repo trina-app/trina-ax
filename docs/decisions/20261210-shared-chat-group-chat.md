@@ -23,7 +23,8 @@
   no busy check, no queue; shown merged by time with the conversation, so an edit or a regenerate never hides them;
   not a "no" to the author's waiting card. Edited by the author any time, "(수정됨)" (an edit after Trina read it does
   not change what she was given); deleted any time by the author or the chat's moderator, leaving a "삭제된 메시지"
-  stub. "읽음 N" under my latest people message in chats of 20 people or fewer. Trina-addressed messages keep today's path, the per-person send queue and its "N명 대기 중";
+  stub. No read count (was "읽음 N" on my latest people message; removed the same day:
+  [20261210-group-chat-no-read-count](20261210-group-chat-no-read-count.md)). Trina-addressed messages keep today's path, the per-person send queue and its "N명 대기 중";
   her answer stays where it started, with a "트리나가 답했어요 ↑" chip.
 - **Rule, what Trina reads:** everything people wrote after her last answer for that person and before the turn
   started, merged by time, in `<since_your_last_answer>`, marking the chat `others_words`, as today; a message posted

@@ -8821,7 +8821,6 @@ export const ko = {
   "chat.group.answered": "{ai}가 답했어요",
   "chat.group.askAi": "{ai}에게 묻기",
   "chat.group.askAiHint": "방금 보낸 말을 {ai}에게도 물어봐요",
-  "chat.group.readBy": "읽음 {n}",
   "chat.group.waiting": "대기 중 · {n}",
   "chat.group.othersWaiting": "{n}명 대기 중",
   "chat.group.notInChat": "{names}님은 이 채팅을 볼 수 없어서 알림이 가지 않아요. 이 안내는 나만 봐요.",

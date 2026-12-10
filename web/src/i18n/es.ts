@@ -8775,7 +8775,6 @@ export const es: Record<MessageKey, string> = {
   "chat.group.answered": "{ai} respondió",
   "chat.group.askAi": "Preguntar a {ai}",
   "chat.group.askAiHint": "Preguntar a {ai} sobre lo que acaba de enviar",
-  "chat.group.readBy": "Leído por {n}",
   "chat.group.waiting": "En espera · {n}",
   "chat.group.othersWaiting": "{n} en espera",
   "chat.group.notInChat": "{names} no puede ver este chat, así que no recibió aviso. Solo usted ve esta nota.",

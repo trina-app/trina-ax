@@ -467,10 +467,10 @@ export const ServerEvent = z.discriminatedUnion('type', [
    * follow), so the desktop app tells it as the Inbox and push do. Absent: no notice for me. */
   /** a people message of a shared chat changed (docs/decisions/20261210-shared-chat-group-chat.md), to each person who
    * sees the chat now, as they see it (its quote rendered for them): a new one (`created`), one edited or deleted (the
-   * message as it is now, a stub for a deleted one), or my receipts (`read`: my latest message's readBy, only to me).
+   * message as it is now, a stub for a deleted one). No read count (docs/decisions/20261210-group-chat-no-read-count.md).
    * Replayed after a reconnect only while I still see the chat (realtime/hub.ts stillVisible). `notice`: this message
    * gave me a notice that may ring ('mention' when it mentions me), so the desktop app tells it. */
-  ev('chat.people', z.object({ chatId: Uuid7, change: z.enum(['created', 'edited', 'deleted', 'read']), message: PeopleMessage, notice: z.enum(['mention', 'message']).optional() })),
+  ev('chat.people', z.object({ chatId: Uuid7, change: z.enum(['created', 'edited', 'deleted']), message: PeopleMessage, notice: z.enum(['mention', 'message']).optional() })),
   ev('chat.thread', z.object({ chatId: Uuid7, rootId: Uuid7, change: z.enum(['reply', 'deleted', 'read']), reply: ChatThreadReply.optional(), replyId: Uuid7.optional(), thread: ChatThreadSummary.nullable(), notice: z.enum(['mention', 'reply']).optional() })),
   /** my list folders changed (made, renamed, reordered, deleted, a chat or room put in or taken out): read them again
    * (GET /api/nav-folders). Only to me, never to anyone else (docs/DECISIONS.md "List folders"). An older page ignores

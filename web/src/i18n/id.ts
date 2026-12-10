@@ -8819,7 +8819,6 @@ export const id: Record<MessageKey, string> = {
   "chat.group.answered": "{ai} sudah menjawab",
   "chat.group.askAi": "Tanya {ai}",
   "chat.group.askAiHint": "Tanyakan juga ke {ai} soal pesan yang baru Anda kirim",
-  "chat.group.readBy": "Dibaca {n}",
   "chat.group.waiting": "Menunggu · {n}",
   "chat.group.othersWaiting": "{n} menunggu",
   "chat.group.notInChat": "{names} tidak bisa melihat obrolan ini, jadi tidak diberi tahu. Hanya Anda yang melihat catatan ini.",

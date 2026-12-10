@@ -8775,7 +8775,6 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.answered": "{ai}が回答しました",
   "chat.group.askAi": "{ai}に聞く",
   "chat.group.askAiHint": "今送った内容を{ai}にも聞く",
-  "chat.group.readBy": "既読 {n}",
   "chat.group.waiting": "待機中 · {n}",
   "chat.group.othersWaiting": "{n}人が待機中",
   "chat.group.notInChat": "{names}さんはこのチャットを見られないため、通知されません。このお知らせはあなたにだけ表示されます。",

@@ -118,11 +118,6 @@ export const quoteJumps = (q: Pick<ReplyQuote, 'static' | 'deleted' | 'withheld'
 /** A reply asks Trina when it quotes one of her answers (the shared sendRoute takes `{ ai }`) */
 export const replyAsksAi = (q: Pick<ReplyQuote, 'kind' | 'ai'> | null | undefined) => !!q && q.kind === 'message' && !!q.ai
 
-/** The newest of my people messages: where "read by N" goes */
-export function myLatestPeople(people: readonly PeopleMessage[], meId: string): string | null {
-  for (let k = people.length - 1; k >= 0; k--) if (people[k]!.author?.id === meId && !people[k]!.deleted) return people[k]!.id
-  return null
-}
 
 const cutQuote = (s: string) => (s.length > REPLY_QUOTE_MAX ? `${s.slice(0, REPLY_QUOTE_MAX)}…` : s)
 /** The quote of a people message, as the box's chip and the message on its way show it until the server's comes */

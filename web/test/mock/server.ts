@@ -1086,8 +1086,8 @@ export class MockServer {
   // ---------------- people messages of a shared chat (server/src/chat/people-messages.ts, short) ----------------
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
-  // level. Every window of the mock hears every chat.people event. POST /__test/people-read {messageId, n}: "read by n".
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; readBy?: number }[] = []
+  // level. Every window of the mock hears every chat.people event. No read count (as the server).
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true }[] = []
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
    * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
@@ -1119,10 +1119,9 @@ export class MockServer {
   peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
     const u = this.users.find((x) => x.id === p.authorId)
     const mine = p.authorId === viewer
-    const latestMine = mine && this.peopleMsgs.filter((x) => x.chatId === p.chatId && x.authorId === viewer && !x.deleted).at(-1)?.id === p.id
     if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, ...(latestMine ? { readBy: p.readBy ?? 0 } : {}) }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
   }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
@@ -7673,12 +7672,6 @@ export class MockServer {
       if (!chat || typeof body.at !== 'string') return Response.json({ ok: false }, { status: 404 })
       chat.createdAt = body.at
       chat.updatedAt = body.at
-    }
-    else if (p === '/__test/people-read') {
-      const m = this.peopleMsgs.find((x) => x.id === String(body.messageId))
-      if (!m) return Response.json({ ok: false }, { status: 404 })
-      m.readBy = Number(body.n ?? 1)
-      this.publish({ type: 'chat.people', data: { chatId: m.chatId, change: 'read', message: { ...this.peopleOut(m, m.authorId) } } })
     }
     else if (p === '/__test/people-say') {
       // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}

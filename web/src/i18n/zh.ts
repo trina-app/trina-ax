@@ -8747,7 +8747,6 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.answered": "{ai}已回答",
   "chat.group.askAi": "问{ai}",
   "chat.group.askAiHint": "把刚发的话也问问{ai}",
-  "chat.group.readBy": "{n} 人已读",
   "chat.group.waiting": "等待中 · {n}",
   "chat.group.othersWaiting": "{n} 人在等待",
   "chat.group.notInChat": "{names}看不到这个聊天，所以不会收到通知。只有你能看到这条提示。",

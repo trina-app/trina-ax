@@ -19,7 +19,7 @@
 //   - The one gate is chatFor: 'view' to read, 'continue' to write (read-only in the trash, while safe operations are on,
 //     for a confidential chat; a chat of one person has none).
 import type { Database } from 'bun:sqlite'
-import { READ_RECEIPTS_MAX, type Locale, type PeopleMessage, type PeopleMessagesPage, type ReplyQuote, type ReplyTo, type UserRef } from '@mycel/shared/api'
+import { type Locale, type PeopleMessage, type PeopleMessagesPage, type ReplyQuote, type ReplyTo, type UserRef } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { fail } from '../http/errors'
@@ -27,7 +27,7 @@ import { audit } from '../admin/audit'
 import { loadPrincipal } from '../policy/access'
 import { roomsOf } from '../rooms/service'
 import { mayEditProject } from './projects'
-import { getChatRuntime, type ChatRuntime } from './runtime'
+import type { ChatRuntime } from './runtime'
 import { Audiences, chatFor, isProjectSharedRow, labelName, messageView, type ChatAccess } from './shared'
 import { isSharedRow } from './chat-audience'
 import { decodeCursor, encodeCursor, type ChatRow, type MessageView } from './store'
@@ -96,18 +96,8 @@ export function quoteForViewer(rt: ChatRuntime, row: ChatRow, r: ReplyCols, view
   return quoteFor(rt.db, rt.store, row.id, r, viewer, lazyWithheld(rt, row, viewer, locale, view))
 }
 
-/** How many others opened the chat after this message (its notices read), on its author's latest message in a chat of
- * READ_RECEIPTS_MAX people or fewer. */
-function readByOf(db: Database, id: string): number {
-  return (db.query('SELECT COUNT(*) AS n FROM chat_people_notices WHERE source_id = ? AND read_at IS NOT NULL').get(id) as { n: number }).n
-}
-function latestOwn(db: Database, chatId: string, userId: string): string | null {
-  return (db.query('SELECT id FROM chat_people_messages WHERE chat_id = ? AND author_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1').get(chatId, userId) as { id: string } | null)?.id ?? null
-}
-const smallChat = (rt: ChatRuntime, row: ChatRow, aud?: Audiences): boolean => (aud ?? new Audiences(rt.db, rt.files)).ofChat(row).length <= READ_RECEIPTS_MAX
-
-/** A people message as `viewer` sees it. `o.readBy`: their own latest message's receipts (the caller decides). */
-export function peopleOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, viewer: string, o: { moderator: boolean; locale?: Locale; view?: MessageView; readBy?: number; writable?: boolean }): PeopleMessage {
+/** A people message as `viewer` sees it. No read count: nobody is told who has read it (docs/decisions/20261210-group-chat-no-read-count.md). */
+export function peopleOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, viewer: string, o: { moderator: boolean; locale?: Locale; view?: MessageView; writable?: boolean }): PeopleMessage {
   const author: UserRef | null = rt.store.userRef(r.author_id)
   const own = r.author_id === viewer
   const writable = o.writable ?? true
@@ -116,7 +106,7 @@ export function peopleOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, viewer: s
   return {
     id: r.id, chatId: r.chat_id, author, content: r.content, mentions: parseMentions(r.mentions), ...(replyTo ? { replyTo } : {}),
     createdAt: r.created_at, editedAt: r.edited_at, canEdit: writable && own && !r.fork_copy, canDelete: writable && (own || o.moderator),
-    ...(o.readBy !== undefined ? { readBy: o.readBy } : {}), ...(r.via === 'slack' ? { via: 'slack' as const } : {}),
+    ...(r.via === 'slack' ? { via: 'slack' as const } : {}),
   }
 }
 
@@ -144,10 +134,8 @@ export function listPeople(rt: ChatRuntime, userId: string, chatId: string, q: {
   const moderator = moderates(rt, a.row, userId)
   const writable = writableNow(rt, userId, a.row)
   const view = messageView(rt, a.row, userId, locale)
-  const mine = latestOwn(rt.db, a.row.id, userId)
-  const receipts = !!mine && page.some((r) => r.id === mine) && isSharedRow(a.row) && smallChat(rt, a.row)
   return {
-    items: page.map((r) => peopleOut(rt, a.row, r, userId, { moderator, locale, view, writable, ...(receipts && r.id === mine ? { readBy: readByOf(rt.db, r.id) } : {}) })),
+    items: page.map((r) => peopleOut(rt, a.row, r, userId, { moderator, locale, view, writable })),
     nextCursor: more && page[0] ? encodeCursor({ at: page[0].created_at, id: page[0].id }) : null,
   }
 }
@@ -221,23 +209,6 @@ function fanOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, change: 'created' |
     } catch (e) { rt.log.warn('people message event skipped', { err: e }); continue }
     const notice = notices?.get(uid)
     rt.hub.publish(uid, { type: 'chat.people', data: { chatId: row.id, change, message: msg, ...(notice ? { notice } : {}) } })
-  }
-}
-
-/** My receipts changed (others opened the chat): my latest message with its readBy, to my windows only. */
-export function tellReceipts(ctx: AppContext, chatId: string, peopleIds: readonly string[]) {
-  if (!peopleIds.length) return
-  let rt: ChatRuntime
-  try { rt = getChatRuntime(ctx) } catch { return }
-  const row = rt.store.chatRow(chatId)
-  if (!row || !isSharedRow(row) || !smallChat(rt, row)) return
-  const authors = new Set((rt.db.query(`SELECT DISTINCT author_id FROM chat_people_messages WHERE id IN (SELECT value FROM json_each(?)) AND author_id IS NOT NULL`).all(JSON.stringify(peopleIds)) as { author_id: string }[]).map((x) => x.author_id))
-  for (const uid of authors) {
-    const mine = latestOwn(rt.db, chatId, uid)
-    if (!mine || !peopleIds.includes(mine)) continue
-    const r = peopleRow(rt.db, mine)
-    if (!r) continue
-    try { rt.hub.publish(uid, { type: 'chat.people', data: { chatId, change: 'read', message: peopleOut(rt, row, r, uid, { moderator: moderates(rt, row, uid), locale: rt.userLocale(uid), readBy: readByOf(rt.db, mine) }) } }) } catch { /* the next page read has it */ }
   }
 }
 
