@@ -2,13 +2,16 @@
 // server/src/chat/people-messages.ts, chat/chat-files.ts). They are kept where the chat's messages to Trina keep theirs
 // and opened by the same rule: whoever sees the chat now, nobody else. Here: someone outside the chat gets the one 404
 // for the file, its thumbnail, the list and a send; another member's unsent upload cannot be attached or opened; a person
-// taken out of the chat loses the files at once; the upload's size and type limits hold on the server, and so does the
+// taken out of the chat loses the files at once; a deleted message never takes a chain someone else holds (another
+// person's version, a fork's reference: security review of #1344 F1); a file a hidden answer carries (k group) can't be
+// sent again, to Trina or to the people, and no push names it (F2); the upload's size and type limits hold on the server, and so does the
 // number of files a message may carry. Guests (a-lib harness): a guest may attach only where the upload rule lets them.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, CSRF_HEADER, MESSAGE_ATTACHMENTS_MAX, SMALL_UPLOAD_MAX, uuidv7, type ApiError } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { roomsOf } from '../../server/src/rooms/service'
-import { CHAT_FILE_MAX } from '../../server/src/chat/chat-files'
+import { CHAT_FILE_MAX, chatFilesOf, UNSENT_CHAT_FILE_MS } from '../../server/src/chat/chat-files'
+import { chatMessageLabel, notePeopleMessage } from '../../server/src/chat/message-notices'
 import { addMember, harness as aHarness, withOwner, type Harness as AHarness } from '../unit/a-lib'
 import { addGuest } from '../unit/guest-lib'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
@@ -120,6 +123,71 @@ describe('who opens a people message\'s files', () => {
     expect(await status('alice', `/api/chats/${chatId}/files/${pic.id}`)).toBe(200)
     await h.api('bob').call(API.deletePeopleMessage, { params: { id: chatId, messageId: m.id } })
     expect(await status('alice', `/api/chats/${chatId}/files/${pic.id}`)).toBe(404)
+  })
+})
+
+describe('a deleted message and the files others hold (F1)', () => {
+  const later = () => Date.now() + UNSENT_CHAT_FILE_MS + 60_000
+  test('another person\'s version (the AI\'s for carol\'s turn) keeps the chain after the message goes: the sweep and a discard leave it', async () => {
+    const memo = await uploaded('bob', 'held memo.txt', new TextEncoder().encode('v1'), 'text/plain')
+    const m = await send('bob', [memo.id], 'the memo')
+    // carol asks Trina, who saves a new version of it for her turn
+    const v2 = await chatFilesOf(h.ctx).putVersion('carol', chatId, memo.id, { bytes: new TextEncoder().encode('v2 by Trina for carol') }, { origin: 'ai' })
+    await h.api('bob').call(API.deletePeopleMessage, { params: { id: chatId, messageId: m.id } })
+    expect(chatFilesOf(h.ctx).sent({ id: memo.id, chat_id: chatId })).toBe(false)
+    expect(chatFilesOf(h.ctx).discard('bob', memo.id)).toBe(false)
+    chatFilesOf(h.ctx).sweep(later())
+    expect(chatFilesOf(h.ctx).has(memo.id)).toBe(true)
+    expect(chatFilesOf(h.ctx).has(v2.row.id)).toBe(true)
+    // bob's own file alone, its message deleted: the sweep takes it as before
+    const alone = await uploaded('bob', 'alone.txt', new TextEncoder().encode('alone'), 'text/plain')
+    const am = await send('bob', [alone.id], 'alone')
+    await h.api('bob').call(API.deletePeopleMessage, { params: { id: chatId, messageId: am.id } })
+    chatFilesOf(h.ctx).sweep(later())
+    expect(chatFilesOf(h.ctx).has(alone.id)).toBe(false)
+  })
+
+  test('a fork (새 채팅으로) that points to the file keeps it after the message goes, and still opens it for its creator', async () => {
+    const memo = await uploaded('bob', 'fork held.txt', new TextEncoder().encode('fork held body'), 'text/plain')
+    const m = await send('bob', [memo.id], 'for the fork')
+    // bob's own branch to fork from: one answer of his after the message
+    const r = await h.api('bob').call(API.sendMessage, { params: { id: chatId }, body: { content: `fork point\n${fake({ say: 'ok' })}`, clientMessageId: cm(), attachmentIds: [] } })
+    await ws.bob!.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
+    const fork = await h.api('bob').call(API.forkChat, { params: { id: chatId }, body: {} })
+    expect((await h.api('bob').call(API.listPeopleMessages, { params: { id: fork.id }, query: {} })).items.some((x) => x.attachments?.some((a) => a.id === memo.id))).toBe(true)
+    await h.api('bob').call(API.deletePeopleMessage, { params: { id: chatId, messageId: m.id } })
+    expect(chatFilesOf(h.ctx).discard('bob', memo.id)).toBe(false)
+    chatFilesOf(h.ctx).sweep(later())
+    expect(chatFilesOf(h.ctx).has(memo.id)).toBe(true)
+    expect(await status('bob', `/api/chats/${fork.id}/files/${memo.id}`)).toBe(200)
+    // the others in the chat no longer open it (no message there carries it)
+    expect(await status('alice', `/api/chats/${chatId}/files/${memo.id}`)).toBe(404)
+  })
+})
+
+describe('a file a hidden answer carries (F2)', () => {
+  test('its person cannot send it again, to Trina or to the people; a push never names it', async () => {
+    // a file Trina made for bob, carried only by an answer kept from people who may join (a connection's read: k group)
+    const made = await uploaded('bob', 'payroll export.csv', new TextEncoder().encode('name,salary'), 'text/csv')
+    const answer = uuidv7()
+    const at = new Date().toISOString()
+    db().query("INSERT INTO messages (id, chat_id, parent_id, role, content, attachments, status, created_at) VALUES (?, ?, NULL, 'assistant', 'here', ?, 'done', ?)")
+      .run(answer, chatId, JSON.stringify([{ id: made.id, name: 'payroll export.csv', path: '', size: 11, mime: 'text/csv', kind: 'spreadsheet', source: 'chat' }]), at)
+    db().query('INSERT INTO shared_answer_reads (message_id, chat_id, reads) VALUES (?, ?, ?)').run(answer, chatId, JSON.stringify([{ c: ['bob'], s: [], k: 1 }]))
+    expect(chatFilesOf(h.ctx).kCarried({ id: made.id, chat_id: chatId })).toBe(true)
+    expect((await errOf(send('bob', [made.id], 'see this'))).status).toBe(400)
+    const toTrina = await errOf(h.api('bob').call(API.sendMessage, { params: { id: chatId }, body: { content: 'look', clientMessageId: cm(), attachmentIds: [made.id] } }))
+    expect(toTrina.status).toBe(400)
+    expect((db().query('SELECT COUNT(*) n FROM chat_people_messages WHERE chat_id = ? AND instr(attachments, ?) > 0').get(chatId, made.id) as { n: number }).n).toBe(0)
+    // one sent before this rule (straight in the table): its push says "Sent a file", never the name
+    const pid = uuidv7()
+    db().query("INSERT INTO chat_people_messages (id, chat_id, author_id, content, mentions, client_id, created_at, attachments) VALUES (?, ?, 'bob', '', '[]', ?, ?, ?)")
+      .run(pid, chatId, cm(), new Date().toISOString(), JSON.stringify([{ id: made.id, name: 'payroll export.csv', path: '', size: 11, mime: 'text/csv', kind: 'spreadsheet', source: 'chat' }]))
+    notePeopleMessage(h.ctx, h.rt().store.chatRow(chatId)!, pid, 'bob', [])
+    const n = db().query('SELECT id FROM chat_people_notices WHERE user_id = ? AND source_id = ?').get('alice', pid) as { id: string }
+    const body = chatMessageLabel(h.ctx, n.id, 'en', true)?.body
+    expect(body).toBe('Sent a file')
+    expect(body).not.toContain('payroll')
   })
 })
 

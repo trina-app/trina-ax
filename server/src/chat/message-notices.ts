@@ -30,6 +30,7 @@ import { Audiences, messageView } from './shared'
 import { answerHiddenFrom } from './shared-answers'
 import type { ChatRow } from './store'
 import { PUSH_FILE_WORDS, ROOM_WORDS } from '../notifications/text'
+import { chatFilesOf } from './chat-files'
 import { activeName, chatPlace, previewFiles, pushPreview } from '../notifications/push-preview'
 import { plainMarkdown } from '../rooms/inbox'
 import { getChatRuntime } from './runtime'
@@ -343,6 +344,6 @@ export function chatNoticeParts(ctx: AppContext, notificationId: string, locale:
   if (!who && !place) return null
   // (a photo or a file sent alone, a reply or not: "Sent a photo", from its files below)
   const text = m.role === 'assistant' ? plainMarkdown(m.content) : m.content.trim() ? withQuote(ctx, n.chat_id, m, m.content, n.user_id, locale) : ''
-  const body = pushPreview(ctx, { preview, text, files: previewFiles(m.attachments), writer: n.by_user, reader: n.user_id, locale, chatId: n.chat_id })
+  const body = pushPreview(ctx, { preview, text, files: previewFiles(m.attachments, (id) => { const f = chatFilesOf(ctx); return f.has(id) && f.kCarried({ id, chat_id: n.chat_id }) }), writer: n.by_user, reader: n.user_id, locale, chatId: n.chat_id })
   return { who, place, body, mention: n.mention === 1, chatId: n.chat_id, sourceId: n.source_id, sourceKind: n.source_kind, userId: n.user_id }
 }

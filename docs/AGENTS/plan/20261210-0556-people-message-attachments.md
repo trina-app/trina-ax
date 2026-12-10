@@ -35,7 +35,7 @@ In:
 8. Fork (새 채팅으로) copies a people message's attachments by reference, as for messages.
 
 Out: editing a message's attachments after sending; a live refresh of a people message's tile when its chat file gets
-a new version (shown on the next read); the team export zip lists people messages' text only (as before).
+a new version (shown on the next read). (Exports list the files: added after the security review.)
 
 ## Steps
 
@@ -69,3 +69,7 @@ Built as planned. Also: the work card's file list includes people messages' file
 Copy or "Ask Trina"; the push line of a files-only reply says what was sent instead of the quote. Pre-existing guest
 rule confirmed by the security test: a guest of a project may upload into their own project chat while the project's
 folder is theirs to write, and loses it when narrowed to read.
+
+Security review of #1344 (fixes F1-F3): a chat file chain held by another person's version or another chat's reference
+is never swept or discarded as unsent (`ChatFiles.held`); a file a hidden answer (k group) carries can't be sent again and
+is never named in a push or Slack line; both exports list people messages' files.

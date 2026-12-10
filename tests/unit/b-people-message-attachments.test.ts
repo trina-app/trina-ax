@@ -11,6 +11,7 @@ import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { chatMessageLabel } from '../../server/src/chat/message-notices'
 import { chatFilesOf, UNSENT_CHAT_FILE_MS } from '../../server/src/chat/chat-files'
 import { roomsOf } from '../../server/src/rooms/service'
+import { chatMarkdown, ownChats } from '../../server/src/system/export'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -142,5 +143,15 @@ describe('fork and delete', () => {
     expect(del.attachments).toBeUndefined()
     expect((db().query('SELECT attachments FROM chat_people_messages WHERE id = ?').get(m.id) as { attachments: string }).attachments).toBe('[]')
     expect(chatFilesOf(h.ctx).sent({ id: photo.id, chat_id: chatId })).toBe(false)
+  })
+})
+
+describe('export', () => {
+  test('the person\'s own export lists a people message\'s files kept with the chat by name', async () => {
+    const memo = await upload('bob', 'export memo.txt', new TextEncoder().encode('x'), 'text/plain')
+    await send('bob', [memo.id])
+    const mine = [...ownChats(db(), { ownerId: 'alice', locale: 'en', sharedVisible: () => true })].find((c) => c.chat.id === chatId)!
+    const md = chatMarkdown(mine.chat, mine.msgs, 'en', mine.withheld)
+    expect(md).toContain('Attached: export memo.txt')
   })
 })

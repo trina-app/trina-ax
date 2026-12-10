@@ -18,7 +18,16 @@
   `chat_people_messages.attachments` beside `messages`), so whoever sees the chat now opens it (chatFor 'view' and
   `seesChatFiles`) and nobody else; someone taken out of the chat loses it with the chat. A team-file reference is
   opened by each person's own access, as before. Each viewer gets the list as they may see it (`ChatStore.attachmentsOf`).
-  A deleted people message drops its files (a chat file nothing carries is its uploader's again, and the sweep takes it).
+  A deleted people message drops its files from the message. In a chat shared with people, a chat file nothing carries
+  any more is its uploader's again, and the unsent sweep takes it a day later, unless the chain is held by someone else:
+  another person's version in it (theirs, or the AI's for their turn) or another chat that points to it (a fork's copy):
+  then it is kept (`ChatFiles.held`). In a project chat the file stays in the project's chat attachments folder, a team
+  file like any other there; only the message's reference goes.
+- **Rule, hidden files:** a file an answer kept from people who may join carries (`ChatFiles.kCarried`: a connection's)
+  is never sent again by its person, to Trina or to the people: the send's lookup does not find it. A push or Slack line
+  never names such a file.
+- **Rule, export:** the owner's team export and each person's own export list a people message's files (the team export
+  by name; a person's export names the files kept with the chat and counts team folder files).
 - **Rule, how they show:** above the words, photos as thumbnails and other files as a file row (the existing tile);
   a click opens the image viewer or the preview beside the chat. A photo or file sent alone has no bubble, no Copy and
   no "트리나에게 묻기".
@@ -33,7 +42,7 @@
   a project chat whose folder they may write), never another person's file.
 - **Data:** `486_b_people_message_attachments.sql`, additive: `chat_people_messages.attachments` (JSON, default `[]`).
 - **Left out:** changing a message's files after sending; a live update of a people message's tile when its chat file
-  gets a new version (shown on the next read); the team export zip keeps people messages' text only.
+  gets a new version (shown on the next read).
 - **Tests:** `tests/security/people-message-attachments.test.ts`, `tests/unit/b-people-message-attachments.test.ts`,
   `web/test/unit/group-chat.test.tsx`, `web/test/e2e/group-chat.spec.ts` (1440 and 390).
 - **Version impact:** minor (a visible new ability in shared chats; additive migration).

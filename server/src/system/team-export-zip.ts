@@ -272,7 +272,8 @@ export async function* teamExportEntries(o: TeamExportZipInput): AsyncGenerator<
       // what people wrote to each other in a shared chat (migration 484, chat/people-messages.ts): the whole team's data,
       // so every one that is not deleted, merged by time with the conversation
       const peopleOf = has(db, 'chat_people_messages')
-        ? db.query("SELECT id, NULL AS parent_id, 'user' AS role, content, '[]' AS attachments, created_at, author_id, 'done' AS status, edited_at FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL ORDER BY created_at, id")
+        // (their photos and files by name, as a message's: migration 486)
+        ? db.query(`SELECT id, NULL AS parent_id, 'user' AS role, content, ${has(db, 'chat_people_messages', 'attachments') ? 'attachments' : "'[]' AS attachments"}, created_at, author_id, 'done' AS status, edited_at FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL ORDER BY created_at, id`)
         : null
       if (chats.length) yield { name: 'chats/AI chats', dir: true, mtime: now }
       const madePerson = new Set<string>()

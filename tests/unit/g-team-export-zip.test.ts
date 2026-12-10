@@ -168,6 +168,8 @@ beforeAll(() => {
   const pm = db.query('INSERT INTO chat_people_messages (id, chat_id, author_id, content, client_id, created_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
   pm.run('p1', 'c1', 'u-olga1', 'Add the Hanbit numbers please', 'cp-1', '2026-11-19T00:01:30Z', null)
   pm.run('p2', 'c1', 'u-olga1', 'DELETED PEOPLE LINE', 'cp-2', '2026-11-19T00:03:00Z', '2026-11-19T00:04:00Z')
+  // its photos and files (migration 486): by name, as a message's
+  db.query("UPDATE chat_people_messages SET attachments = ? WHERE id = 'p1'").run(JSON.stringify([{ id: 'f1', name: 'hanbit.png', path: '', size: 70, mime: 'image/png', kind: 'image', source: 'chat' }]))
   db.close()
 })
 
@@ -211,7 +213,7 @@ describe('teamExportEntries', () => {
     expect(chat.indexOf('Add the Hanbit numbers')).toBeLessThan(chat.indexOf('Here is the weekly report.'))
     const c1 = JSON.parse(z.get('data/messages/c1.json')!) as { id: string; from: string; toPeople?: boolean }[]
     expect(c1.map((m) => m.id)).toEqual(['q1', 'p1', 'a2'])
-    expect(c1[1]).toMatchObject({ from: 'u-olga1', toPeople: true })
+    expect(c1[1]).toMatchObject({ from: 'u-olga1', toPeople: true, attachments: ['hanbit.png'] })
     const all = [...z.values()].join('\n')
     expect(all).not.toContain('DELETED CHAT TEXT')
     expect(all).not.toContain('DELETED PEOPLE LINE')
