@@ -1,7 +1,7 @@
 # Members see a smart AI chat and a Drive; admins do the setup; team chat rooms are hidden, not removed
 
 - Date: 2026-12-09
-- Status: accepted (Phase 1a: `teamChat`, the rail and tabs, More and the room entry points); its More part is superseded by [20261210-remove-more-menu](20261210-remove-more-menu.md)
+- Status: accepted (Phase 1a: `teamChat`, the rail and tabs, More and the room entry points); its More part is superseded by [20261210-remove-more-menu](20261210-remove-more-menu.md), the order of its places by [20261210-rail-order](20261210-rail-order.md)
 - Supersedes: none yet. The Phase 2 PR, [20261209-simple-member-ui-2](20261209-simple-member-ui-2.md), supersedes the
   name and count of Activity in [20261126-one-activity](20261126-one-activity.md) and
   [20261201-phone-activity-tab](20261201-phone-activity-tab.md) and updates their Status lines (on a phone 알림 stays a

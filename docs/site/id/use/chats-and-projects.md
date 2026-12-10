@@ -131,10 +131,9 @@ Tekan **Bagikan** (**Simpan** jika chat sudah pernah dibagikan). Jika Anda kelua
 
 ![Dialog Bagikan pada chat: Add people and groups, lalu People with access dengan Jordan Lee (Started this chat) dan Priya Nair dengan ✕, catatan bahwa semua orang di sini melihat seluruh chat, dan Save](../../images/chats/share-dialog.webp "Membagikan chat")
 
-- **Sebelum orang baru ditambahkan**, aplikasi memeriksa apa yang akan mulai mereka lihat. Jika chat memakai tempat yang tidak bisa
-  dibuka sebagian dari mereka, aplikasi menyebutkannya, misalnya "1 orang tidak bisa membuka sebagian yang dipakai chat ini: groups/Marketing/". Jika aplikasi
-  menyebut jawaban ("2 jawaban di sini memakai tempat yang tidak bisa dibuka Priya"), **Lihat jawaban** menampilkan daftarnya. **Tetap bagikan** membagikan
-  chat; **Batal** membiarkannya seperti semula.
+- **Sekali tekan.** **Bagikan** langsung membagikan chat, juga saat jawaban masih ditulis: orang yang Anda tambahkan
+  mendapat sisanya saat muncul. Pemberitahuan bahwa chat sudah dibagikan punya **Urungkan**, yang mengembalikan siapa yang
+  bisa melihatnya sebelumnya, dan **Salin tautan**. **Batal** membiarkannya seperti semula.
 - **File.** File yang Anda lampirkan dari komputer sebelum membagikan menjadi terlihat oleh orang yang Anda tambahkan, dan dialog
   menyebutkan jumlahnya. File yang Anda ubah sejak dilampirkan tetap milik Anda: file itu tidak dihitung, dan orang lain tidak melihatnya.
   Di chat bersama, siapa pun di dalamnya bisa melampirkan file dari komputer (paling besar 50 MB per file): file disimpan bersama chat,
@@ -183,7 +182,6 @@ Tekan **Bagikan** (**Simpan** jika chat sudah pernah dibagikan). Jika Anda kelua
 - Chat di proyek pribadi tetap milik Anda: **Bagikan** menawarkan untuk memindahkannya keluar lebih dulu. Chat di proyek tim dibagikan
   ke anggota proyek (lihat [Proyek](#proyek)).
 
-![Dialog Bagikan setelah menekan Share: Priya Nair ditandai New, peringatan bahwa 1 orang tidak bisa membuka sebagian yang dipakai chat ini (groups/Marketing/), dan tombol Share anyway](../../images/chats/share-warning.webp "Sebelum orang baru ditambahkan")
 
 ![Aktivitas: Jordan Lee membagikan chat dengan Anda, dengan judul chat di bawahnya](../../images/chats/shared-activity.webp "Yang dilihat orang lain di Aktivitas")
 

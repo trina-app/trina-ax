@@ -50,7 +50,7 @@ for (const width of [1440, 390] as const) {
         await expect(page.getByTestId('bottom-tabs')).not.toContainText('더보기')
       } else {
         const rail = page.getByTestId('rail')
-        expect(await rail.getByRole('link').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['rail-ai', 'rail-files', 'rail-projects', 'rail-chats', 'rail-activity'])
+        expect(await rail.getByRole('link').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['rail-ai', 'rail-chats', 'rail-projects', 'rail-files', 'rail-activity'])
         await expect(rail).not.toContainText('더보기')
       }
       await page.goto('/more')

@@ -1,7 +1,7 @@
 # No 더보기 (More): scheduled tasks and team skills back in the 트리나 list, hidden rooms open from their notices
 
 - Date: 2026-12-10
-- Status: accepted
+- Status: accepted (the order of the places is superseded by [20261210-rail-order](20261210-rail-order.md))
 - Supersedes: the More part of [20261209-simple-member-ui](20261209-simple-member-ui.md) ("Rule, places": "one **More**
   place"; "Rule, More"; and "a general room's page lights More and its phone back-parent is More" under "Rule, rooms")
 - Branch: feat/remove-more-menu (plan: [docs/AGENTS/plan/20261210-0412-remove-more-menu.md](../AGENTS/plan/20261210-0412-remove-more-menu.md); the owner Dion, 2026-12-10)

@@ -51,14 +51,14 @@ async function shot(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' })
 }
 
-test('트리나 · 파일 · 프로젝트 · 채팅 · 활동; 트리나 is Home\'s box with ☰, the drawer holds the history and its rows', async ({ page }) => {
+test('트리나 · 대화방 · 프로젝트 · 드라이브 · 알림; 트리나 is Home\'s box with ☰, the drawer holds the history and its rows', async ({ page }) => {
   await start(page)
   const launch = await project(page, 'Acme launch')
   for (const n of [1, 2]) await chat(page, `Launch plan ${n}`, launch)
   for (const n of [1, 2, 3]) await chat(page, `Weekly notes ${n}`)
   await page.goto('/')
-  // the order since docs/decisions/20261209-simple-member-ui.md (채팅 while the team shows its rooms, as the mock's does)
-  await expect(tabs(page).getByTestId('bottom-tab-label')).toHaveText([ai, t['sidebar.files'], t['projects.title'], t['tabs.chats'], t['inbox.title']])
+  // the order since docs/decisions/20261210-rail-order.md (대화방 while the team shows its rooms, as the mock's does)
+  await expect(tabs(page).getByTestId('bottom-tab-label')).toHaveText([ai, t['tabs.chats'], t['projects.title'], t['sidebar.files'], t['inbox.title']])
   expect(t['tabs.chats']).toBe('대화방')
   await expect(tabs(page).getByTestId('tab-ai')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('composer-input')).toBeVisible()

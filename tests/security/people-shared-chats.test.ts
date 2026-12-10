@@ -155,9 +155,11 @@ describe('someone taken out', () => {
       expect({ route: row.route, status: res.status }).toEqual({ route: row.route, status: 404 })
       expect(res.text.includes(CANARY)).toBe(false)
     }
-    // adding him back asks nothing about others' names
+    // adding him back saves on the press (docs/decisions/20261210-answer-share-just-sends.md); its answer, the creator's
+    // own view of who is in it, names nobody outside the chat
     const back = await h.api('alice').call(API.putChatAudience, { params: { id: chatId }, body: { subjects: SUBJECTS } })
-    expect(JSON.stringify(back)).not.toMatch(/Bob Lee|Erin Yoo|Carol|Dana/)
+    expect(back.status).toBe('saved')
+    expect(JSON.stringify(back)).not.toMatch(/Carol|Dana/)
   })
 })
 

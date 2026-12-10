@@ -12,8 +12,9 @@ import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { roomsHiddenNow } from './teamChat'
 
-/** The bar's tabs, in its order. */
-export const PHONE_TABS = ['ai', 'files', 'projects', 'chats', 'activity'] as const
+/** The bar's tabs, in its order: 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (docs/decisions/20261210-rail-order.md; no 대화방
+ * while the team hides its rooms). */
+export const PHONE_TABS = ['ai', 'chats', 'projects', 'files', 'activity'] as const
 export type Tab = (typeof PHONE_TABS)[number]
 /** Is this one of the bar's tabs (an entry saved under a tab that is gone is not). */
 export const isTabNow = (tab: string): tab is Tab => (PHONE_TABS as readonly string[]).includes(tab)

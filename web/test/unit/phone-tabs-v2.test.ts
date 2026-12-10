@@ -12,7 +12,7 @@ const items = (...ps: string[]): Item[] => ps.map((p, i) => ({ k: `k${i}`, p }))
 
 describe('the tabs', () => {
   test('the five tabs: 트리나 · 대화 · 프로젝트 · 파일 · 활동 (나 opens from the photo)', () => {
-    expect(PHONE_TABS).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
+    expect(PHONE_TABS).toEqual(['ai', 'chats', 'projects', 'files', 'activity'])
     expect(isTabNow('me')).toBe(false)
     expect(isTabNow('projects')).toBe(true)
     for (const p of ['/', '/new', '/c/x', '/scheduled', '/skills', '/trash']) expect(tabOf(p)).toBe('ai')
