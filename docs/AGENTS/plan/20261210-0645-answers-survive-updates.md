@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 06:45
 - Branch: `fix/answers-survive-updates`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (runtime.ts recovery, turn.ts prompt), shared/src/api (Message), web (answer + quiet line),
   native/cmd/mycel-ctl (wording). Why: the chat turn runtime owns start-up recovery and the server stop
   (docs/REPOSITORY-RULES.md).
@@ -84,4 +84,14 @@ that ran; queued ones keep their path).
 
 ## Result
 
-(at the end)
+Built as planned. Differences:
+
+- No new stop reason or column: the cut-off answer keeps status `error` with its reason (`updating`, `updating_step`,
+  `interrupted`); `Message.cutOff` tells the apps, and the error words no longer say "send it again".
+- The continue also runs when only the engine launcher stopped and came back (an update of root files while the server
+  stays up), not only after a server restart.
+- The continue message is `auto_sent` (only the server sets it), so a client cannot make its own message look like the
+  quiet line.
+- Chrome extension 0.16.11: it bundles the shared Message contract.
+- Pre-existing, not from this change: `tests/security/r4b-office-*` fail on this Mac on plain dev too (the socket path
+  is longer than macOS allows in a worktree).
