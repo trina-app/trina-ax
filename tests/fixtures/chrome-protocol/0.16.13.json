@@ -1,5 +1,5 @@
 {
-  "version": "0.16.12",
+  "version": "0.16.13",
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
@@ -229,6 +229,10 @@
                     "chat": {
                       "type": "string",
                       "maxLength": 120
+                    },
+                    "solo": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
