@@ -198,3 +198,37 @@ describe('provenance of what a turn writes after reading a teammate\'s people me
     expect(tainted(mine)).toBe(0)
   })
 })
+
+// "X shared a chat with you" (chat.shared) says no more than a mention's row: once the chat is confidential, or the
+// server is in safe operations, no title (in the list or alone); its sharer and link stay
+describe('a shared chat\'s notice and its title', () => {
+  const sharedRow = async () => {
+    const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const row = all.items.find((i) => i.code === 'chat.shared' && i.chatId === chatId)!
+    return { all, row, alone: await h.api('bob').call(API.getNotification, { params: { id: row.id } }) }
+  }
+  const TITLE = 'SEC-SHARED-TITLE-7723'
+
+  test('an open chat shows its title; a confidential one none, in the list or alone', async () => {
+    db().query('UPDATE chats SET title = ? WHERE id = ?').run(TITLE, chatId)
+    expect((await sharedRow()).row.chatShared?.title).toBe(TITLE)
+    db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material = 1').run(chatId)
+    try {
+      const r = await sharedRow()
+      expect(r.row).toMatchObject({ chatId, link: 'chat', chatShared: { title: null } })
+      expect(r.row.chatShared?.name).toBeTruthy()
+      for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
+    } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chatId) }
+  })
+
+  test('the server in safe operations: no title', async () => {
+    db().query('UPDATE chats SET title = ? WHERE id = ?').run(TITLE, chatId)
+    process.env.MYCEL_SAFE_OPS_1A = '1'
+    try {
+      const r = await sharedRow()
+      expect(r.row.chatShared?.title ?? null).toBeNull()
+      for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
+    } finally { delete process.env.MYCEL_SAFE_OPS_1A }
+    expect((await sharedRow()).row.chatShared?.title).toBe(TITLE)
+  })
+})
