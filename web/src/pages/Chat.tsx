@@ -43,6 +43,8 @@ import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProj
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
+import { useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
+import { workCardRoom, workFiles, workFolder } from '../lib/workCard'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -547,6 +549,33 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
+  // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group
+  // chat who has it open now. It floats in the right margin when the chat's area leaves room beside the message column
+  // (which then moves left as it must) and no thread column is open; else the header's button opens it.
+  const [area, setArea] = useState<HTMLDivElement | null>(null)
+  const [areaW, setAreaW] = useState(0)
+  useLayoutEffect(() => {
+    if (!area) return
+    setAreaW(area.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setAreaW(area.clientWidth))
+    ro.observe(area)
+    return () => ro.disconnect()
+  }, [area])
+  const [workFolded, setWorkFolded] = useWorkCardFolded()
+  const workData = useMemo<WorkCardData | null>(() => {
+    if (!chat || chat.deletedAt) return null
+    const files = workFiles(messages)
+    const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
+    if (!files.length && folder == null && !groupView) return null
+    return { chatId, files, folder, shared: groupView, meId: me.user.id }
+  }, [chat, messages, project?.folderPath, groupView, chatId, me.user.id])
+  const workRoom = workCardRoom(areaW)
+  const workCanFloat = workRoom.floats && !threadRoot && !phone
+  const workFloating = !!workData && workCanFloat && !workFolded
+  const workShift = workFloating ? workRoom.shift : 0
+  // the bottom chips sit on the message column's middle, which the floating card moves left by half its shift
+  const chipsAt = workShift ? { left: `calc(50% - ${workShift / 2}px)` } : undefined
   const draft = useWideningDraft((s) => s.draft)
   const backToSharing = !!focusAnswer && phone && !!draft?.left && freshDraft(draft)
   // the AI's open question in this chat (the message box answers it), and cards only their own buttons answer
@@ -1138,10 +1167,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
         {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
+        {/* the work card where it cannot float (or folded): a popover, a phone's sheet */}
+        {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
       </div>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="messages">
+      <div ref={setArea} className="relative flex min-h-0 flex-1 flex-col">
+      {workFloating && workData && <WorkCardFloat data={workData} onFold={() => setWorkFolded(true)} />}
+      <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
         {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}
         <div ref={content} className="mx-auto max-w-[780px] space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
           {olderBusy && <Loader2 size={16} className="mx-auto animate-spin text-faint" aria-label={t('common.loading')} />}
@@ -1212,16 +1244,17 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
       </div>
       {/* a group chat: "Trina answered ↑" (her answer ended out of sight), "Back to latest" (after a tap on a quote) */}
       {groupView && (answeredChip || (jumped && away)) ? (
-        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2">
+        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2" style={chipsAt}>
           {answeredChip && <FloatChip onClick={toAnswered} testId="ai-answered-chip"><AiMark place="menu" />{t('chat.group.answered', { ai: aiName(t) })} <span aria-hidden>↑</span></FloatChip>}
           {jumped && away && !answeredChip && <FloatChip onClick={() => { list.toBottom(); setAway(false); setJumped(false) }} testId="to-latest-chip"><ArrowDown size={14} aria-hidden />{t('chat.group.toLatest')}</FloatChip>}
         </div>
       ) : away && (
-        <IconButton label={t('chat.toBottom')} onClick={() => { list.toBottom(); setAway(false) }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-surface shadow-md" data-testid="chat-to-bottom">
+        <IconButton label={t('chat.toBottom')} onClick={() => { list.toBottom(); setAway(false) }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-surface shadow-md" style={chipsAt} data-testid="chat-to-bottom">
           <ArrowDown size={16} aria-hidden />
         </IconButton>
       )}
       </div>
+      <div style={workShift ? { paddingRight: workShift } : undefined}>
       <div className={clsx('mx-auto w-full max-w-[780px] pb-[var(--box-bottom)]', composerInset)} data-bottom-bar>
         {chat?.deletedAt ? (
           <TrashedBanner chat={chat} onShown={setChat} />
@@ -1279,6 +1312,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
           </>
         )}
         {(chat?.deletedAt || readOnly) && <p className="pt-2 text-center text-micro text-faint max-md:hidden">{shared ? (shared.audienceHidden ? t('chat.footerAi') : t('chat.footerShared', { n: shared.audience })) : t('chat.footerPrivate')}</p>}
+      </div>
       </div>
       {members && project && (
         <ProjectMembersDialog

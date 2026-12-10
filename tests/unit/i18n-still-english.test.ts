@@ -19,6 +19,8 @@ const VENDOR_SCREEN = /^(roomApps\.vendorLabel\.|roomApps\.kind\.|slack\.admin\.
 
 /** `<app>:<key>`: the languages where the English text is right as it is (a loanword, a vendor's or a format's own name). */
 const SAME: Record<string, string> = {
+  // the work card's folder line: "Folder" is the Indonesian word too (id.ts chat.folder.tip)
+  'web:chat.workCard.folder': 'id',
   // the brand kit (Admin › Brand): "Logo", "Footer" and "formal" are the Indonesian and Spanish words too; the font's own name
   'web:brand.logo': 'id es',
   // the template picker's layout names: "Agenda" is the Indonesian and Spanish word, "Status" the Indonesian one

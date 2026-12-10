@@ -17,7 +17,7 @@
 // with a quote in my folder, a shared file and one nobody opens.
 // The rooms answer their own reads (the room, its messages, members, AI, read) from what was sent.
 // Test-only controls: POST /__test/file {path, text | base64} (a team file and its folders), POST /__test/rmdir {path} (a folder gone from disk; its rule rows stay), POST /__test/download-only {path} (a generated, quarantined file: FileEntry.downloadOnly), POST /__test/reset {setup?: boolean, teamLocale?: 'ko'|'en'|'id' (default ko), usersFollowTeam?:
-// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
+// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/chat-viewers {chatId, ids} (who has the chat open now, for its work card), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
 // POST /__test/revoke {path} (a folder becomes invisible to everyone + access_changed notice), POST /__test/skills
 // {files: [{path, name, description}]} (skill files; skills/임원/ is for admins only),
 // POST /__test/schedule-review (the owner gets a scheduled task nobody confirmed, paused for review; "siteask" with
@@ -806,6 +806,7 @@ export class MockServer {
     this.generation++
     this.widening = null
     this.forkUnnamed = new Set()
+    this.chatWatcherIds = new Map()
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
     this.chromeCodes = []
@@ -1090,6 +1091,9 @@ export class MockServer {
   // level. Every window of the mock hears every chat.people event. POST /__test/people-read {messageId, n}: "read by n".
   peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; readBy?: number }[] = []
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
+  /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
+   * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
+  chatWatcherIds = new Map<string, string[]>()
   /** a message's quote as the viewer sees it now (shared ReplyQuote) */
   quoteOf(chatId: string, ref: { kind: 'message' | 'people'; id: string }): ReplyQuote | null {
     const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t)
@@ -3632,7 +3636,8 @@ export class MockServer {
       const shared = this.sharedChats.has(src.id) || this.peopleShared.has(src.id)
       if (!shared && (this.chatOwners.get(src.id) ?? c.user.id) !== c.user.id) fail('not_found', 404)
       if (src.sideRoomId || src.schedule) fail('conflict', 409, '이 채팅은 나만 보는 채팅으로 이어 할 수 없어요.', undefined, { reason: 'fork_not_here' })
-      const proj = shared ? this.sharedChats.get(src.id)?.projectId : src.projectId
+      // (a chat shared with people forks outside projects: its shared layer's projectId is not a project's)
+      const proj = this.peopleShared.has(src.id) ? null : shared ? this.sharedChats.get(src.id)?.projectId : src.projectId
       const shown = this.path(src.id)
       const cut = shown.findIndex((m) => m.status === 'streaming')
       const msgs = cut < 0 ? shown : shown.slice(0, cut)
@@ -3799,6 +3804,12 @@ export class MockServer {
       delete p.replyTo
       this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'deleted', message: this.peopleOut(p, '-') } })
       return this.peopleOut(p, c.user.id)
+    },
+    chatWatchers: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id) && !chat.shared) return { people: [] }
+      const ids = new Set(this.chatWatcherIds.get(chat.id) ?? [])
+      return { people: this.mentionPeople(c.user.id, chat.id).filter((u) => ids.has(u.id)) }
     },
     chatMentionPeople: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
@@ -7664,6 +7675,9 @@ export class MockServer {
       const { forkParents: _p, ...bare } = chat
       const owner = this.chatOwners.get(chat.id)
       this.sharedSend((uid) => (!owner || uid === owner ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: bare } } : null))
+    }
+    else if (p === '/__test/chat-viewers') {
+      this.chatWatcherIds.set(String(body.chatId), Array.isArray(body.ids) ? body.ids.map(String) : [])
     }
     else if (p === '/__test/chat-at') {
       const chat = this.chats.find((x) => x.id === String(body.chatId))
