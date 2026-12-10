@@ -42,7 +42,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
         // Bob writes in it too
         const b = await bob(browser)
         await b.goto(`/c/${chat.id}`)
-        await b.getByTestId('composer-input').fill('예산도 같이 봐 줘')
+        // "@트리나" asks her in a group chat (docs/decisions/20261210-group-chat-at-only.md)
+        await b.getByTestId('composer-input').fill('@트리나 예산도 같이 봐 줘')
         await b.getByTestId('send').click()
         await expect(b.getByTestId('assistant-message')).toHaveCount(2)
         await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')

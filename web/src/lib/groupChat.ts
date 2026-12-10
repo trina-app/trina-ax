@@ -4,9 +4,10 @@
 //     (GET /api/chats/:id/people-messages) merged by time; an answer stays where it started;
 //   - where a send goes: shared/src/chat-send-route.ts ("@Trina" in the text asks her; docs/decisions/20261210-group-chat-at-only.md);
 //   - an "@name" of a teammate who cannot see the chat: plain text, and a hint to the sender alone.
-import { mentionCanStart, plainLine } from './rooms'
+import { mentionCanStart, plainLine, type RunItem } from './rooms'
 import type { MessageKey } from '../i18n/ko'
 import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
+import { withoutCalls } from '@mycel/shared'
 
 /** one row of the merged timeline: a message of the conversation (its index in `messages`) or a people message */
 export type TimelineItem<M> = { kind: 'message'; m: M; i: number } | { kind: 'people'; p: PeopleMessage }
@@ -29,6 +30,37 @@ export function mergeTimeline<M extends { createdAt: string }>(messages: readonl
     out.push({ kind: 'message', m, i })
   })
   while (j < ps.length) out.push({ kind: 'people', p: ps[j++]! })
+  return out
+}
+
+/** One item of a group chat's runs (components/rooms/MessageRun.tsx MessageRuns, the rooms' own layout;
+ * docs/decisions/20261210-group-chat-rooms-look.md): a row of the timeline, or a line about who changed its people. */
+export type GroupRunItem<M, E> = RunItem & ({ kind: 'people' | 'message'; row: TimelineItem<M> } | { kind: 'event'; e: E })
+
+/** The timeline as run items, as a room's messages: a person's people messages and their questions to Trina are one
+ * author (a message to her starts no run of its own), each of her answers is the AI's, a who-sees line (`events`, oldest
+ * first) is an event line in its place by time. A quiet line under an answer (the answer to its cards, the server's
+ * continue after a restart) joins the run above it. `allHere`: nothing older is left to read (no line goes above the
+ * first row read before that). */
+export function groupRunItems<M extends { id: string; createdAt: string; role: string; author?: { id: string } | null; cardAnswer?: unknown; resumed?: unknown; local?: unknown }, E extends { at: string; kind: string; actor: string }>(timeline: readonly TimelineItem<M>[], events: readonly E[], allHere: boolean): GroupRunItem<M, E>[] {
+  const out: GroupRunItem<M, E>[] = []
+  const lines = (after: string | null, until: string | null) => {
+    for (const e of events) if ((after === null || e.at > after) && (until === null || e.at <= until)) out.push({ kind: 'event', e, id: `event:${e.at}:${e.kind}:${e.actor}`, createdAt: e.at, author: null, event: true })
+  }
+  let prevAt: string | null = null
+  timeline.forEach((x, k) => {
+    const at = x.kind === 'message' ? x.m.createdAt : x.p.createdAt
+    if (k > 0 || allHere) lines(prevAt, at)
+    prevAt = at
+    if (x.kind === 'people') return void out.push({ kind: 'people', row: x, id: x.p.id, createdAt: x.p.createdAt, author: x.p.author, authorKind: 'user' })
+    const m = x.m
+    const before = out.at(-1)
+    // a quiet line under an answer: in the run above (its time is that run's, so a long answer does not cut it off)
+    if (m.role === 'user' && (m.cardAnswer || m.resumed) && !m.local && before && !before.event)
+      return void out.push({ kind: 'message', row: x, id: m.id, createdAt: before.createdAt, author: before.author, authorKind: before.authorKind })
+    out.push({ kind: 'message', row: x, id: m.id, createdAt: m.createdAt, author: m.role === 'assistant' ? null : m.author ?? null, authorKind: m.role === 'assistant' ? 'ai' : 'user' })
+  })
+  if (timeline.length || allHere) lines(prevAt, null)
   return out
 }
 
@@ -76,11 +108,27 @@ export function mentionIds(text: string, audience: readonly { id: string; name: 
 
 /** What a quote says: its words, or why there are none (deleted, withheld) */
 export type QuoteLook = { state: 'text'; text: string } | { state: 'deleted' } | { state: 'withheld' }
-export function quoteLook(q: Pick<ReplyQuote, 'text' | 'deleted' | 'withheld'>): QuoteLook {
+export function quoteLook(q: Pick<ReplyQuote, 'text' | 'deleted' | 'withheld'> & { ai?: boolean }, aiNames: readonly string[] = []): QuoteLook {
   if (q.deleted) return { state: 'deleted' }
   if (q.withheld) return { state: 'withheld' }
-  // one plain line: no Markdown marks ("- **응답 확인**: …" reads "응답 확인: …", QA 12-10)
-  return { state: 'text', text: plainLine(q.text).replace(/\s+/g, ' ').trim() }
+  return { state: 'text', text: quotePlain(q.text, !q.ai, aiNames) }
+}
+
+/** A quote's words as one plain line (docs/decisions/20261210-group-chat-rooms-look.md): no Markdown marks ("- **응답
+ * 확인**: …" reads "응답 확인: …", QA 12-10), no code block, no table, no $math$ (an answer's start is often one of
+ * them: the words around them stay), and a question's call to Trina taken out ("@트리나 정리해 줘" quotes as "정리해
+ * 줘": the orange token said who it was for, the quote says what was asked). Nothing left: the plain text as it was. */
+export function quotePlain(text: string, question = false, aiNames: readonly string[] = []): string {
+  const words = (question ? withoutCalls(text, aiNames) : text)
+    // fenced code (one the quote's cut left open runs to the end)
+    .replace(/(^|\n)[ \t]*(```|~~~)[\s\S]*?(\n[ \t]*\2[^\n]*|$)/g, '$1 ')
+    // table rows: a line that starts with "|" (its divider too)
+    .replace(/^[ \t]*\|.*$/gm, ' ')
+    // math: $$…$$ and $…$ (not a price: "$5" has no closing "$" before a space)
+    .replace(/\$\$[\s\S]*?(\$\$|$)/g, ' ')
+    .replace(/(^|[^\\$\w])\$(?!\s)[^$\n]+?(?<!\s)\$(?![\w$])/g, '$1 ')
+  const out = plainLine(words).replace(/\s+/g, ' ').trim()
+  return out || plainLine(text).replace(/\s+/g, ' ').trim()
 }
 
 /** A quote can be tapped to go to its original: not a fork's static copy, and not one with nothing to show */

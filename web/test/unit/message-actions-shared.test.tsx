@@ -37,7 +37,7 @@ test('one icon per action; a group chat\'s 답장 draws the reply icon, a room\'
   const icons = Object.values(ACTION_ICON)
   expect(new Set(icons).size).toBe(icons.length)
   // a shared chat's answer: 답장 (docs/decisions/20261210-shared-chat-group-chat.md), no "Reply in thread"
-  const chat = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'x', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ asker: null, onReply: () => {} }} />)
+  const chat = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'x', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onReply: () => {} }} />)
   const roomHtml = renderToStaticMarkup(list([message({ roomId: team.id, seq: 1, body: 'hello' })]))
   const iconClass = (h: string, testId: string) => h.slice(h.indexOf(`data-testid="${testId}"`)).match(/lucide-([a-z0-9-]+)/)?.[1]
   expect(iconClass(chat, 'answer-reply')).toBe('reply')
