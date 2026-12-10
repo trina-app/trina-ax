@@ -502,7 +502,7 @@ const updater = new DesktopUpdater({
   locale: () => locale(),
   openApps: () => {
     const origin = win?.team?.origin
-    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/apps`)
+    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/about`)
   },
   changed: () => buildMenu(),
   // no window (closed on a Mac, the app still running): nothing on screen to lose, and it comes back without one shown

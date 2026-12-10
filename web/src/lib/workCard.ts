@@ -80,3 +80,10 @@ export function workCardRoom(width: number): { floats: boolean; shift: number } 
 
 /** "민지 · 서연" (the first names shown; the rest as a count by the caller) */
 export const VIEWERS_SHOWN = 3
+
+/** Who has a shared chat open now, me included (last): the server's list names only the others (chat/people-messages.ts
+ * chatWatchers never names the caller), and my own window has it open, so I am added here from my session. null (not
+ * known, the read failed, or a chat that says nothing about who is in it: a confidential one) stays null. */
+export function withMe<P extends { id: string }>(others: readonly P[] | null, me: P): P[] | null {
+  return others ? [...others.filter((p) => p.id !== me.id), me] : null
+}

@@ -125,9 +125,10 @@ Vuelva a Slack y haga su pregunta de nuevo. A partir de ahora, Trina AX responde
   la IA.
 - **La respuesta completa también está en Trina AX.** Una respuesta larga se acorta en Slack, con un enlace al resto.
   "Trabajando en ello…" también indica la cuenta como la que responde, para que sepa que es la suya.
-- **Antes de publicar.** Si la respuesta usó un lugar que no todo el equipo puede ver, como la carpeta de un grupo o su
-  propia carpeta, **Publicar en el canal** le pide primero que confirme, con **Publicar de todos modos** y **Cancelar**.
-  En un canal compartido con otra organización, las respuestas nunca se publican.
+- **Al pulsar, se publica.** **Publicar en el canal** publica la respuesta en cuanto lo pulsa, aunque haya usado un
+  lugar que no todo el equipo puede ver, como la carpeta de un grupo o su propia carpeta: usted ve la respuesta antes de
+  publicarla. En un canal compartido con otra organización, y desde una conversación confidencial, las respuestas nunca
+  se publican.
 
 ## Si no aparece Añadir a Slack
 

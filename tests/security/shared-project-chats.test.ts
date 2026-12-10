@@ -270,7 +270,7 @@ describe('an existing private chat shared later', () => {
     }
   })
 
-  test('only its creator may ask; the check names nobody; nothing is shared without the key; then the audience sees it, erin and dana never', async () => {
+  test('only its creator may share; the question (ask) names nobody and nothing it used; nothing is shared without its key; then the audience sees it, erin and dana never', async () => {
     // alice's private chat, moved into the project, that read her own folder
     const own = (await h.api('alice').call(API.createChat, { body: {} })).id
     await h.api('alice').call(API.updateChat, { params: { id: own }, body: { projectId } })
@@ -285,10 +285,11 @@ describe('an existing private chat shared later', () => {
       expect(x.text.includes(PRIVATE)).toBe(false)
       expect((await hit(w, `/api/chats/${own}/messages`)).status).toBe(404)
     }
-    // alice: a confirm that names her own folder and nobody (its audience: bob and carol, not the owner who is no member)
-    const ask = await hit('alice', `/api/chats/${own}/share`, J({}))
+    // alice, from the title menu (ask): the one question, how many and nothing else (its audience: bob and carol, not
+    // the owner who is no member); what the chat used never asks (docs/decisions/20261210-answer-share-just-sends.md)
+    const ask = await hit('alice', `/api/chats/${own}/share`, J({ ask: true }))
     const c = JSON.parse(ask.text)
-    expect(c).toMatchObject({ status: 'confirm', audience: 2, check: { added: 2, fileAnswers: 1 } })
+    expect(c).toEqual({ status: 'confirm', audience: 2, confirmKey: c.confirmKey })
     expect(NAMES.filter((n) => ask.text.includes(n))).toEqual([])
     expect(ask.text.includes(PRIVATE)).toBe(false)
     expect(ask.text.includes('todo.md')).toBe(false)

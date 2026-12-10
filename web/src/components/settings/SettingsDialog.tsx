@@ -160,6 +160,8 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   if (tab === 'drive') return <Navigate to={connectorHref('google-drive')} replace />
   // AI connections are now AI providers (the same accounts, by provider)
   if (tab === 'credentials') return <Navigate to="/settings/providers" replace />
+  // 앱 받기 is part of 정보 now (one section: docs/decisions/20261210-remove-more-menu.md)
+  if (tab === 'apps') return <Navigate to={`/settings/about${location.search}`} replace />
   // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것, which opens at that part (pages/Settings.tsx
   // FoldedPartScroll). Also when the part itself is not there for this person (/settings/browser while "Allow all
   // websites" is off): the page that lists the sites they allowed, never the 나 list (QA TC-9547)
@@ -297,8 +299,8 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   )
 }
 
-/** The 나 list on a phone: the team (PhoneTeamGroup: 팀원 초대 and 관리자 for owners and admins), who is signed in (it
- * opens the profile), my status, the phone app's notifications when they are off, the main sections and the folded 고급,
+/** The 나 list on a phone (the photo in each tab's top bar opens it, MeButton.tsx): the team (PhoneTeamGroup: 팀원 초대 and
+ * 관리자 for owners and admins), who is signed in (it opens the profile), my status, the phone app's notifications when they are off, the main sections and the folded 고급,
  * and 로그아웃. Every row pushes its page, so Back comes back here. */
 function PhoneSettingsList({ tabs, navRef, current }: { tabs: SettingsTab[]; navRef: React.Ref<HTMLElement>; current?: string }) {
   const t = useT()
