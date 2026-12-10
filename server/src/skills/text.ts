@@ -1,4 +1,4 @@
-// Server texts of team skills (ko / en / id): the confirmation card, notices, refusals.
+// Server texts of team skills (ko / en / id / ja / es / zh): the confirmation card, notices, refusals.
 import type { Locale } from '@mycel/shared/api'
 import { dropDoubleHonorifics } from '@mycel/shared/honorific'
 import { fillPlurals } from '@mycel/shared/plural'
