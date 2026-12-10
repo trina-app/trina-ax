@@ -91,6 +91,12 @@ describe('the rules', () => {
     const off = answerCommentsLine('Alice Kim', false)
     expect(off).toContain('to quote it')
     expect(off).not.toMatch(/cannot|can't|answer_comments/i)
+    // threads are read-only now: people write to each other in the chat itself (people messages), never "comment here"
+    for (const l of [line, off]) {
+      expect(l).toContain('read-only now')
+      expect(l).toContain('people write to each other in this chat itself')
+      expect(l).not.toContain('People can comment under an answer')
+    }
   })
 })
 
@@ -134,7 +140,7 @@ describe('where the rules are', () => {
     // a chat shared with people (no project), in Korean: no button is named
     expect(sharedSection({ project: null, audience: 2, asker: 'Bob Lee' }, 'ko', true)).not.toContain('트리나에게 보내기')
     // an own chat has no such line
-    expect(buildTurnPrompt(h.ctx.files, input({ tools: OWN }))).not.toContain('People can comment under an answer here')
+    expect(buildTurnPrompt(h.ctx.files, input({ tools: OWN }))).not.toContain('Older answers here may have comments under them')
   })
 
   test('a guest: no rule about services to connect', () => {

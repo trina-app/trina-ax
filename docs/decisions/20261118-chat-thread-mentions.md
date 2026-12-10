@@ -1,7 +1,7 @@
 # @mentions in the thread under an AI answer of a shared chat
 
 - Date: 2026-11-18
-- Status: accepted
+- Status: superseded by [20261210-main-box-mentions](20261210-main-box-mentions.md) (mentions in the main box; threads read-only since Phase 3a)
 - Supersedes: the "Not added: mentions" line of docs/decisions/20261116-chat-answer-threads.md
 - Branch: feat/chat-thread-mentions (QA TC-4849; the owner: "you should be able to tag people in the project")
 

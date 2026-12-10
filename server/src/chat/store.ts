@@ -12,6 +12,7 @@ import { isConfidentialChat } from '../safe-ops/confidential'
 import { historyWhere } from './history-list'
 import { isTeamFilePath, sourceCount, teamSourcePaths } from '../files/sources'
 import { skillMakerName } from '../skills/author'
+import { quoteFor } from './reply-quote'
 
 export interface ChatRow {
   id: string; user_id: string; project_id: string | null; title: string; engine: string; model: string | null
@@ -46,6 +47,9 @@ export interface ChatRow {
    * top-level row ("Detach to top level" clears it; a purged parent hands it its own) */
   fork_parent?: string | null
 }
+/** a stored JSON array of ids (anything else: none) */
+const parseIds = (raw: string | null | undefined): string[] => { if (!raw || raw === '[]') return []; try { const v = JSON.parse(raw) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] } }
+
 export interface MessageRow {
   id: string; chat_id: string; parent_id: string | null; role: 'user' | 'assistant'; author_id: string | null; content: string
   attachments: string; steps: string; status: MessageStatus; error: string | null; turn_id: string | null; engine: string | null
@@ -61,6 +65,11 @@ export interface MessageRow {
    * line with nothing of it */
   fork_copy?: number
   withheld_copy?: number
+  /** migration 484: the message it quotes (chat/reply-quote.ts), a fork's static quote, the people it mentions */
+  reply_kind?: string | null
+  reply_id?: string | null
+  reply_quote?: string | null
+  mentions?: string | null
 }
 export interface ProjectRow {
   id: string; name: string; folder_path: string; instructions: string; created_by: string | null; created_at: string
@@ -77,7 +86,7 @@ export interface ProjectRow {
 }
 
 export const CHAT_COLS = 'id, user_id, project_id, title, engine, model, engine_session_id, engine_session_leaf_id, session_tainted, active_leaf_id, created_at, updated_at, deleted_at, title_source, room_id, seen_at, shared_at, side_room_id, people_shared_at, room_shared_at, effort, fork_of, fork_at, fork_title, fork_pending, fork_parent'
-export const MESSAGE_COLS = 'id, chat_id, parent_id, role, author_id, content, attachments, steps, status, error, turn_id, engine, model, files, client_message_id, created_at, updated_at, stop_reason, history_trimmed, history_small_model, stopped_for, fork_copy, withheld_copy'
+export const MESSAGE_COLS = 'id, chat_id, parent_id, role, author_id, content, attachments, steps, status, error, turn_id, engine, model, files, client_message_id, created_at, updated_at, stop_reason, history_trimmed, history_small_model, stopped_for, fork_copy, withheld_copy, reply_kind, reply_id, reply_quote, mentions'
 export const PROJECT_COLS = 'id, name, folder_path, instructions, created_by, created_at, instructions_author, instructions_authored, trashed_with, share_chats, folder_made'
 
 /** SQLite timestamps ("2026-10-21T03:04:05.678Z" from strftime, or ISO from JS) -> ISO with offset. */
@@ -494,6 +503,13 @@ export class ChatStore {
         const own = typedText(t)
         return own === (t.content ?? '') ? {} : { ownText: own }
       })(),
+      // the message it quotes, as the viewer sees it now (chat/reply-quote.ts: an answer hidden from them, a deleted one)
+      ...(() => {
+        if (r.role !== 'user' || (!r.reply_kind && !r.reply_quote)) return {}
+        const q = quoteFor(this.db, this, r.chat_id, r, view?.viewer ?? '', (id) => view?.withheld?.(id) ?? false)
+        return q ? { replyTo: q } : {}
+      })(),
+      ...(() => { const m = r.role === 'user' ? parseIds(r.mentions) : []; return m.length ? { mentions: m } : {} })(),
     }
   }
   /** a person's app language (an older card answer's words, chat/open-questions.ts cardAnswerOf) */
@@ -554,12 +570,15 @@ export class ChatStore {
     status: MessageStatus; turnId?: string | null; engine?: string | null; model?: string | null; clientMessageId?: string | null; id?: string
     /** the server sent this user message for the person (a scheduled run): its web addresses are not the person's own (tools/url-gate.ts) */
     autoSent?: boolean
+    /** the message it quotes (chat/reply-quote.ts; checked by the send) and the people it mentions (kept by the send) */
+    reply?: { kind: string; id: string } | null
+    mentions?: readonly string[]
   }): string {
     const id = m.id ?? newId()
     const now = new Date().toISOString()
-    this.db.query(`INSERT INTO messages (id, chat_id, parent_id, role, author_id, content, attachments, steps, status, turn_id, engine, model, client_message_id, created_at, updated_at, auto_sent)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, m.chatId, m.parentId, m.role, m.authorId, m.content, JSON.stringify(m.attachments ?? []), '[]', m.status,
-      m.turnId ?? null, m.engine ?? null, m.model ?? null, m.clientMessageId ?? null, now, now, m.autoSent ? 1 : 0)
+    this.db.query(`INSERT INTO messages (id, chat_id, parent_id, role, author_id, content, attachments, steps, status, turn_id, engine, model, client_message_id, created_at, updated_at, auto_sent, reply_kind, reply_id, mentions)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, m.chatId, m.parentId, m.role, m.authorId, m.content, JSON.stringify(m.attachments ?? []), '[]', m.status,
+      m.turnId ?? null, m.engine ?? null, m.model ?? null, m.clientMessageId ?? null, now, now, m.autoSent ? 1 : 0, m.reply?.kind ?? null, m.reply?.id ?? null, JSON.stringify(m.mentions ?? []))
     return id
   }
 

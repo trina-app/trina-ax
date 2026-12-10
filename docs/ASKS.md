@@ -49,7 +49,10 @@ confirm dialogs, and the system prompts of the desktop, menu bar and phone apps.
 Common to the AI's server cards: the card shows only to the person whose turn it is; in a shared chat the others see
 "waiting for {name}". Cards of the tools in `CARD_LATER_TOOLS` wait after the answer ends and the call runs again with
 the answer (decision 20261119-safety-cards-wait). With the team switch "Always allow" off (Admin › Team AI settings),
-no card offers Always. A confidential chat keeps no Always.
+no card offers Always. A confidential chat keeps no Always. A new message the person sends to Trina while their own card
+waits is their no to it (decision 20261128-stale-approval-cards); a people message in a shared chat (to the people
+there, not to Trina: `server/src/chat/people-messages.ts`) never is, and a people message, a reply or a mention never
+answers anyone's card (decision 20261210-shared-chat-group-chat).
 
 ## Summary
 
