@@ -5,12 +5,14 @@
 // the people (information, not instructions), its tags neutralized, never in the asker's typed text and never as the
 // message itself; the chat is marked others_words, so a share keeps its card under the asker's Always allow unless the
 // asker's own words name it (chat/shared-actions.ts othersWordsIn); and the people message starts no turn. People outside
-// the chat get the one 404 on every people route, and nothing of the message reaches them.
+// the chat get the one 404 on every people route, and nothing of the message reaches them (a notice of a mention of
+// someone taken out after it says nothing of it either: no words, no name, no chat).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type ApiError } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { typedRowOf, typedText } from '../../server/src/chat/typed-text'
 import { roomsOf } from '../../server/src/rooms/service'
+import { notificationsOf } from '../../server/src/notifications/service'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -27,8 +29,8 @@ async function ask(user: string, content: string, o: { replyTo?: { kind: 'messag
   const done = await ws[user]!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)
   return { started, text: done.data.message.content }
 }
-const post = (user: string, content: string, o: { replyTo?: { kind: 'message' | 'people'; id: string } } = {}) =>
-  h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), ...(o.replyTo ? { replyTo: o.replyTo } : {}) } })
+const post = (user: string, content: string, o: { replyTo?: { kind: 'message' | 'people'; id: string }; mentions?: string[] } = {}) =>
+  h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.mentions ? { mentions: o.mentions } : {}) } })
 const turns = () => (db().query('SELECT COUNT(*) n FROM turns WHERE chat_id = ?').get(chatId) as { n: number }).n
 const othersWords = () => (db().query('SELECT others_words AS o FROM chats WHERE id = ?').get(chatId) as { o: number }).o
 
@@ -123,7 +125,13 @@ describe('people outside the chat', () => {
     expect(JSON.stringify(ws.erin!.frames)).not.toContain('SEC-PEOPLE-INJECT-4471')
   })
 
-  test('someone taken out of the chat loses it at once: 404, no new events', async () => {
+  test('someone taken out of the chat loses it at once: 404, no new events, and a mention of them no longer says anything', async () => {
+    // a mention of carol while she is in the chat: her Activity row has who, the chat and the words
+    ;(roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear()
+    const mention = await post('bob', '@carol SEC-MENTION-SNIPPET-5521 the secret plan', { mentions: ['carol'] })
+    const inbox = () => h.api('carol').call(API.listNotifications, { query: { limit: 100 } })
+    const row = (await inbox()).items.find((i) => i.sourceId === mention.id)
+    expect(row?.chatMessage?.preview).toContain('SEC-MENTION-SNIPPET-5521')
     const subjects = [{ subjectType: 'user' as const, subjectId: 'bob' }]
     let r = await h.api('alice').call(API.putChatAudience, { params: { id: chatId }, body: { subjects } })
     if (r.status === 'confirm') r = await h.api('alice').call(API.putChatAudience, { params: { id: chatId }, body: { subjects, confirmKey: r.confirmKey } })
@@ -132,6 +140,16 @@ describe('people outside the chat', () => {
     await Bun.sleep(300)
     expect(JSON.stringify(ws.carol!.frames.slice(before))).not.toContain('SEC-AFTER-CAROL-LEFT')
     expect((await errOf(h.api('carol').call(API.listPeopleMessages, { params: { id: chatId }, query: {} }))).status).toBe(404)
+    // her notice of the mention (listed, or fetched alone as a push does) carries no words, no name, no chat, no link,
+    // and is no call any more
+    const after = await inbox()
+    expect(JSON.stringify(after)).not.toContain('SEC-MENTION-SNIPPET-5521')
+    expect(after.callsUnreadCount).toBe(0)
+    const kept = after.items.find((i) => i.sourceId === mention.id)
+    if (kept) { expect(kept).toMatchObject({ chatId: null, link: null }); expect(kept.chatMessage).toBeUndefined() }
+    const alone = await h.api('carol').call(API.getNotification, { params: { id: row!.id } }).then((x) => x, (e: ApiError) => e.status)
+    expect(JSON.stringify(alone)).not.toContain('SEC-MENTION-SNIPPET-5521')
+    if (typeof alone !== 'number') expect(alone).toMatchObject({ chatId: null, link: null })
   })
 })
 
@@ -196,5 +214,120 @@ describe('provenance of what a turn writes after reading a teammate\'s people me
     clear(mine)
     await askIn(mine, 'alice', 'and now?\n' + fake({ say: 'ok' }))
     expect(tainted(mine)).toBe(0)
+  })
+})
+
+// A mention's Activity row says no more than a push may (notifications/push-preview.ts pushPreview): in a confidential
+// chat, or with the server in safe operations, no words and no title; a line holding a secret, a given password or
+// code is no line
+describe('what a mention\'s row may say', () => {
+  const mentionOfBob = async (text: string) => {
+    ;(roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear()
+    const m = await post('alice', text, { mentions: ['bob'] })
+    const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const row = all.items.find((i) => i.sourceId === m.id)!
+    expect(row.chatMessage?.mention).toBe(true)
+    return { row, all, alone: await h.api('bob').call(API.getNotification, { params: { id: row.id } }) }
+  }
+
+  test('an open chat: the line; a secret in it: no line', async () => {
+    expect((await mentionOfBob('@bob SEC-OPEN-LINE-8812 see the draft')).row.chatMessage?.preview).toContain('SEC-OPEN-LINE-8812')
+    for (const text of ['@bob wifi password: Tr1na-guest!77', '@bob here is the key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv', '@bob 인증번호 482913 입니다']) {
+      const r = await mentionOfBob(text)
+      expect(r.row.chatMessage?.preview ?? null).toBeNull()
+      for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toMatch(/Tr1na-guest|AbCdEfGhIjKlMnOpQrStUv|482913/)
+    }
+  })
+
+  test('a chat that became confidential after the mention: no words and no title in the list or alone', async () => {
+    // (a confidential shared chat takes no new message: the mention came before, the chat turned confidential after)
+    db().query("UPDATE chats SET title = 'SEC-CONFIDENTIAL-TITLE-1190' WHERE id = ?").run(chatId)
+    const before = await mentionOfBob('@bob SEC-CONFIDENTIAL-LINE-3307 the numbers')
+    expect(before.row.chatMessage).toMatchObject({ title: 'SEC-CONFIDENTIAL-TITLE-1190' })
+    db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material = 1').run(chatId)
+    try {
+      const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+      const alone = await h.api('bob').call(API.getNotification, { params: { id: before.row.id } })
+      expect(all.items.find((i) => i.id === before.row.id)?.chatMessage).toMatchObject({ preview: null, title: null })
+      // (the chat.shared notice of the same chat hides its title too: the whole list is checked)
+      for (const x of [all, alone]) expect(JSON.stringify(x)).not.toMatch(/SEC-CONFIDENTIAL-(LINE-3307|TITLE-1190)/)
+    } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chatId) }
+  })
+
+  test('the server in safe operations: no words and no title', async () => {
+    const sent = (await mentionOfBob('@bob SEC-SAFEOPS-LINE-6640 the plan')).row
+    process.env.MYCEL_SAFE_OPS_1A = '1'
+    try {
+      // (safe operations refuse a new message in a shared chat: the mention came before they were turned on)
+      const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+      const row = all.items.find((i) => i.id === sent.id)!
+      expect(row.chatMessage).toMatchObject({ preview: null, title: null })
+      const alone = await h.api('bob').call(API.getNotification, { params: { id: row.id } })
+      for (const x of [all, alone]) expect(JSON.stringify(x)).not.toContain('SEC-SAFEOPS-LINE-6640')
+    } finally { delete process.env.MYCEL_SAFE_OPS_1A }
+  })
+})
+
+// "X shared a chat with you" (chat.shared), "you lost a shared chat" (chat.lost) and "X left a chat you shared"
+// (chat.left) say no more than a mention's row: once the chat is confidential, or the server is in safe operations, no
+// title (in the list or alone); who and the link stay
+describe('a shared chat\'s notices and its title', () => {
+  const sharedRow = async () => {
+    const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const row = all.items.find((i) => i.code === 'chat.shared' && i.chatId === chatId)!
+    return { all, row, alone: await h.api('bob').call(API.getNotification, { params: { id: row.id } }) }
+  }
+  const TITLE = 'SEC-SHARED-TITLE-7723'
+
+  test('an open chat shows its title; a confidential one none, in the list or alone', async () => {
+    db().query('UPDATE chats SET title = ? WHERE id = ?').run(TITLE, chatId)
+    expect((await sharedRow()).row.chatShared?.title).toBe(TITLE)
+    db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material = 1').run(chatId)
+    try {
+      const r = await sharedRow()
+      expect(r.row).toMatchObject({ chatId, link: 'chat', chatShared: { title: null } })
+      expect(r.row.chatShared?.name).toBeTruthy()
+      for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
+    } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chatId) }
+  })
+
+  test('the server in safe operations: no title', async () => {
+    db().query('UPDATE chats SET title = ? WHERE id = ?').run(TITLE, chatId)
+    process.env.MYCEL_SAFE_OPS_1A = '1'
+    try {
+      const r = await sharedRow()
+      expect(r.row.chatShared?.title ?? null).toBeNull()
+      for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
+    } finally { delete process.env.MYCEL_SAFE_OPS_1A }
+    expect((await sharedRow()).row.chatShared?.title).toBe(TITLE)
+  })
+
+  // chat.lost (bob: the row keeps its title while he sees the chat again) and chat.left (alice: the chat is hers)
+  const rowOf = async (user: string, code: string) => {
+    const all = await h.api(user).call(API.listNotifications, { query: { limit: 100 } })
+    const row = all.items.find((i) => i.code === code && i.chatId === chatId)!
+    return { all, row, alone: await h.api(user).call(API.getNotification, { params: { id: row.id } }) }
+  }
+  test('chat.lost and chat.left: the title while the chat is open; none once it is confidential or under safe operations', async () => {
+    db().query('UPDATE chats SET title = ? WHERE id = ?').run(TITLE, chatId)
+    const n = notificationsOf(h.ctx)
+    n.chatLost('bob', chatId, 'alice', 'stopped')
+    n.chatLeft('alice', chatId, 'bob')
+    const lost = () => rowOf('bob', 'chat.lost'), left = () => rowOf('alice', 'chat.left')
+    expect((await lost()).row.chatLost?.title).toBe(TITLE)
+    expect((await left()).row.chatLeft?.title).toBe(TITLE)
+    const hidden = async () => {
+      const l = await lost(), f = await left()
+      expect(l.row.chatLost).toMatchObject({ title: null })
+      expect(f.row.chatLeft).toMatchObject({ title: null })
+      expect(l.row.chatLost?.name).toBeTruthy()
+      expect(f.row.chatLeft?.name).toBeTruthy()
+      for (const x of [l.all, l.alone, f.all, f.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
+    }
+    db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material = 1').run(chatId)
+    try { await hidden() } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chatId) }
+    process.env.MYCEL_SAFE_OPS_1A = '1'
+    try { await hidden() } finally { delete process.env.MYCEL_SAFE_OPS_1A }
+    expect((await lost()).row.chatLost?.title).toBe(TITLE)
   })
 })

@@ -18,7 +18,6 @@ import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 import { armAutoPair, autoPair, tellApp } from './app-hello'
 import { openWelcome, showLinkedTab } from './welcome-tab'
 import { allowPair, loadTaint, secretNotices } from './taint'
-import { currentMark, markName, oneProfile, setMarkNameSource } from './title-mark'
 
 /** a secret-guard notice stays in the popup this long */
 const SECRET_NOTICE_MS = 60 * 60_000
@@ -71,16 +70,6 @@ chrome.commands.onCommand.addListener((command, tab) => {
 setUserStopHandler(stopAllRuns)
 setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED, true))
 setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
-// the name in the AI's tab titles (title-mark.ts): the team link's label, else the standalone name, else the account
-// (just "[Trina]" when it is the person's only profile: oneProfile)
-setMarkNameSource(async () => {
-  if (!live.link) live.link = await loadLink()
-  const local = await localStatus()
-  // the helper's count of this computer's profiles, asked again for the next mark (no helper: nothing is asked)
-  askProfiles()
-  const only = oneProfile({ teamLinked: Boolean(live.link), profiles: local.profiles })
-  return markName({ only, linkLabel: live.link?.label, localLabel: local.label, localProfile: local.profile, email: live.link?.label ? null : await profileEmail() })
-})
 
 /** Chrome downloaded a newer version of the extension. It applies it only when the worker stops, which the connection's
  * 20 s ping never lets happen while Chrome runs (a profile kept 0.10.3 for a week): reloaded once no task is going on
@@ -166,8 +155,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     void panelMessage(msg).then((r) => reply(r ?? null), () => reply(null))
     return true
   }
-  // the wake window's title (pair.ts): this profile's mark
-  if (msg?.type === 'titleMark') { void currentMark().then(reply, () => reply('')); return true }
   // standalone (local.ts): the ask window, the profiles page and the popup
   if (msg?.type === 'localAskView') { reply(askView(String(msg.id ?? ''))); return false }
   if (msg?.type === 'localAskAnswer') {
