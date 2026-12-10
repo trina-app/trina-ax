@@ -14,6 +14,7 @@ import { BUILT_IN_TEMPLATES } from '../../server/src/artifacts/templates'
 /** each template's cover in sample words (Korean, the product's first language) */
 export const PREVIEW_SAMPLES: Record<string, SlidesContent> = {
   S1: { slides: [{ layout: 'cover', slots: { eyebrow: '2026년 4분기 · 영업본부', title: '4분기 실적과 *내년 계획*', subtitle: '신규 고객 확대와 재계약률 개선', meta: '2026.12.09 · 영업기획팀' } }] },
+  S2: { slides: [{ layout: 'cover', slots: { eyebrow: '2027 사업 계획 · 투자 설명', title: '고객 *세 배*로 가는 길', subtitle: '시장, 제품, 숫자로 보는 다음 1년', meta: '2026.12.10 · 전략기획실' } }] },
   S3: { slides: [{ layout: 'cover', slots: { week: '2026년 12월 2주차', title: '모바일 앱 *리뉴얼*', meta: '프로덕트팀 · 주간 보고', overall: 'on-track' } }] },
 }
 /** 48 ppi: 640 × 360, sharp at the picker's size on a 2× screen */

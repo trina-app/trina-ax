@@ -87,13 +87,15 @@ export function templatePicker(
     if (o.value === ASK_TEMPLATE_FREE) continue
     const t = artifactTemplate(o.value)
     if (!t) return null
+    // a free-form page is the picker's own "without a template" choice, never a card of its own
+    if (t.kind === 'page') continue
     picked.push(t)
   }
   if (picked.length < 2) return null
   const nameOf = (t: ArtifactTemplate) => t.name[locale] ?? t.name.en
   return {
     options: [...picked.map((t) => ({ label: nameOf(t), value: t.id })), { label: freeLabel, value: ASK_TEMPLATE_FREE }],
-    templates: picked.map((t) => ({ id: t.id, kind: t.kind, name: nameOf(t), layouts: t.kind === 'document' ? [] : Object.keys(t.layouts).slice(0, 40) })),
+    templates: picked.map((t) => ({ id: t.id, kind: t.kind as Exclude<ArtifactKind, 'page'>, name: nameOf(t), layouts: t.kind === 'document' ? [] : Object.keys(t.layouts).slice(0, 40) })),
   }
 }
 export type AskTemplateCard = NonNullable<z.infer<typeof AskUserRequest>['templates']>[number]

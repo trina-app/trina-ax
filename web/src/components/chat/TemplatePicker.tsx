@@ -5,7 +5,7 @@
 // answers with the template id, as the AI's other single-choice questions do; the last row is "템플릿 없이"
 // (free-form). Skip leaves it to the AI.
 import clsx from 'clsx'
-import { ArrowRight, FileText, LayoutDashboard, LayoutTemplate, Presentation } from 'lucide-react'
+import { ArrowRight, CodeXml, FileText, LayoutDashboard, LayoutTemplate, Presentation } from 'lucide-react'
 import { useState } from 'react'
 import { ASK_TEMPLATE_FREE, type ArtifactDocKind, type TurnRequest } from '@mycel/shared/api'
 import { KIND_LABEL } from '../../lib/artifactDocs'
@@ -14,7 +14,7 @@ import { Button } from '../ui'
 
 type AskUser = Extract<TurnRequest, { kind: 'ask_user' }>
 type Card = NonNullable<AskUser['templates']>[number]
-const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
+const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 const KINDS: ArtifactDocKind[] = ['slides', 'document', 'dashboard']
 /** layout names the app has words for (the built-in templates'); any other shows as written */
 const LAYOUT_WORDS = new Set(['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing', 'update', 'status', 'timeline', 'kpi', 'list', 'trend', 'breakdown'])
