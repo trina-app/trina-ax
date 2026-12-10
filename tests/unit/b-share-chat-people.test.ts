@@ -792,3 +792,20 @@ describe('the preview and the key', () => {
     expect(limited).toBe(true)
   })
 })
+
+describe('old room answers hidden from someone new (docs/decisions/20261210-answer-share-just-sends.md)', () => {
+  test('no share_hidden any more: the save goes on (the preview is the same check, rate-limited by the test above); the record marks every answer not all known', async () => {
+    const id = await newChat('alice', 'read a room')
+    db().query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(id)
+    const room = crypto.randomUUID()
+    db().exec('PRAGMA foreign_keys = OFF')
+    try { db().query("INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, 'bob', ?, 1)").run(room, crypto.randomUUID()) } finally { db().exec('PRAGMA foreign_keys = ON') }
+    try {
+      await share('alice', id, [bob])
+      expect(await status('bob', `/api/chats/${id}`)).toBe(200)
+      const reads = (db().query('SELECT reads FROM shared_answer_reads WHERE chat_id = ?').all(id) as { reads: string }[]).map((r) => JSON.parse(r.reads)[0])
+      expect(reads.length).toBeGreaterThan(0)
+      for (const g of reads) expect(g).toMatchObject({ x: 1 })
+    } finally { db().query('DELETE FROM room_hidden_answers WHERE room_id = ?').run(room) }
+  })
+})
