@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 23:53
 - Branch: `batch/20261210a`
-- Status: in progress
+- Status: done
 - Where: `server/src/artifacts/`, `web/src/pages/ArtifactView.tsx`, `web/src/components/artifacts/`. Why: the seven
   reviewed artifact PRs touch the same files, so they go to `dev` as one batch (see docs/REPOSITORY-RULES.md).
 - Version impact: minor, new user-facing features (sharing, exports, templates, AI edit, free-form pages).
@@ -53,4 +53,16 @@ None.
 
 ## Result
 
-Filled in at the end.
+Built as planned, with these differences:
+
+- B1/B2 on a phone keep a readable width (1040 px) and scroll sideways in their frame instead of reflowing into one
+  column: the dashboards are drawn on a fixed 1920 x 1080 canvas, and a phone layout would be a new engine layout.
+- D2's cover: the highlighted words were drawn in the accent colour on a band of the same colour (they disappeared),
+  and the band ran past a phone's screen. Both fixed.
+- Word files: Hangul in Malgun Gothic, Pretendard listed in the font table with Malgun Gothic as its alternative.
+- Free-form in dark mode: the frame and its box use the app background; the page keeps its own look (#1327).
+- The AI edit's reply follows the person's message, with their app language as the fallback.
+- #1317 added Korean-identical values ("Word (.docx)", Spanish "editable") that the still-English test refused;
+  "Word" is now a product name there.
+
+PR: the batch PR into dev (see its body for the conflict resolutions and the test results).
