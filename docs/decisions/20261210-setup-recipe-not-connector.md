@@ -21,8 +21,9 @@
   `not_a_connector`) and refused in plain words. The AI hears it is a setup command, not a connector, and what to do
   instead. Only the program's own exit counts: a start the server's own setup refused (`program_unavailable`), the
   program cap, a busy queue and a deadline (a cold npx download) keep the row with its reason, as before; so does a
-  program whose stderr names a key or a sign-in (a real server that stopped on a missing or wrong key), and one that
-  answered and failed later. General: no package names are listed anywhere (review of #1372).
+  program whose stderr names one of its own setting or secret names or says a key problem in clear words ("API key",
+  "unauthorized", 401, 403, "missing/invalid token"; never a bare "token" or "login", which "Unexpected token" and "run
+  `x auth login` first" print: plan 20261211 keyish-tighter), and one that answered and failed later. General: no package names are listed anywhere (review of #1372).
 - **Rule 3, honest words when an install line does not run:** the reason is the real cause, one of: a confidential chat,
   a chat shared with other people, the person not among those the team lets run commands, the dev environment off for
   the team, no working dev environment on this server, or a chat kind that runs no commands. The AI is told to say that

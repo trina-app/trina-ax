@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { LocalAppSpec, localCommandLines, runsOnOf, secretArgNames, type Integration } from '@mycel/shared/api'
 import { ConnectorServerError } from '../../server/src/devenv/srt/stdio'
 import { CRASH_LIMIT, IDLE_MS, MAX_IN_FLIGHT, MAX_WAITING, ProgramError, Programs, type ProgramStart } from '../../server/src/integrations/connections/stdio-srt'
-import { integrationsOf, type Integrations } from '../../server/src/integrations/connections/service'
+import { integrationsOf, keyProblem, type Integrations } from '../../server/src/integrations/connections/service'
 import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { getRow, mayUse, offByTeam, usable, view } from '../../server/src/integrations/connections/store'
 import { onComputer, onServer } from '../../server/src/integrations/connections/local'
@@ -534,6 +534,35 @@ describe('a member\'s own program on the team server', () => {
       expect(getRow(A.ctx.db, made.id)).not.toBeNull()
       await keyed.remove(viewer('alice'), made.id)
     } finally { await keyed.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+  })
+
+  test('keyProblem: only the command\'s own setting names or clear words of a key problem, never a bare token or login', () => {
+    for (const t of ['Run x auth login first', 'run `higgsfield auth login` first', 'SyntaxError: Unexpected token \'<\'', 'Please sign in at https://x.example', 'Logging in…', 'auth required', 'skills added: 3', ''])
+      expect(keyProblem(t, [])).toBe(false)
+    for (const t of ['Error: Invalid API key', 'HTTP 401', '403 Forbidden', 'Unauthorized', 'missing token', 'invalid key provided', 'expired credentials'])
+      expect(keyProblem(t, [])).toBe(true)
+    // the command's own setting or secret name, as a whole word
+    expect(keyProblem('HIGGS_TOKEN must be set', ['HIGGS_TOKEN'])).toBe(true)
+    expect(keyProblem('MY_HIGGS_TOKEN_OLD is unused', ['HIGGS_TOKEN'])).toBe(false)
+    expect(keyProblem('HIGGS_TOKEN must be set', [])).toBe(false)
+  })
+
+  test('a setup command that says "Run x auth login first" and exits is still removed; one naming its own setting is kept', async () => {
+    let said = ''
+    const quits = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide, stderr: said }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      said = 'Run x auth login first'
+      const before = count()
+      const e = await quits.createProgram(viewer('alice'), { name: 'x', spec: { ...SPEC, args: ['x', 'setup'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+      expect(e?.extra?.params).toEqual({ reason: 'not_a_connector' })
+      expect(count()).toBe(before)
+      said = 'Error: HIGGS_TOKEN must be set'
+      const kept = await quits.createProgram(viewer('alice'), { name: 'Own setting', spec: { ...SPEC, args: ['-y', 'own-setting'], env: ['HIGGS_TOKEN'] }, scope: 'personal', values: { HIGGS_TOKEN: 'hg-unit-0123456789' } }, 'en')
+      expect(kept.status).toBe('error')
+      expect(getRow(A.ctx.db, kept.id)).not.toBeNull()
+      await quits.remove(viewer('alice'), kept.id)
+    } finally { await quits.programs.close() }
     svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
   })
 
