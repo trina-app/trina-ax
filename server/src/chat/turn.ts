@@ -206,7 +206,7 @@ import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
 import { guestInChat, soloChat } from './solo-chat'
 import { mergeByTime, othersPeopleBetween, othersWrotePeople, peopleForPrompt, type PeoplePromptItem } from './people-messages'
-import { quoteFor, quoteOfOthers, quotePromptLine } from './reply-quote'
+import { quoteForTrina, quoteOfOthers, quotePromptLine } from './reply-quote'
 import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
 import { forkCopiesOnly, forkOfOwn } from './fork'
 import { LiveAnswer, publishDoneToOthers } from './live-answer'
@@ -1966,7 +1966,8 @@ export class TurnExec {
     let bareCall = bareCallRequest(userMsg.content, null, false)
     if (userMsg.reply_kind || userMsg.reply_quote) {
       try {
-        const q = quoteFor(rt.db, rt.store, spec.chatId, userMsg, spec.userId, (id) => this.sharedWithheld.has(id))
+        // (a shared chat: a quoted comment under an answer hidden from anyone here is withheld too, quoteForTrina)
+        const q = quoteForTrina(rt.db, rt.store, spec.chatId, userMsg, spec.userId, (id) => this.sharedWithheld.has(id), this.commentsHiddenFromSome())
         if (q) {
           const others = quoteOfOthers(rt.db, rt.store, spec.chatId, userMsg, spec.userId)
           if (others) { this.taint(); this.markOthersWords() }

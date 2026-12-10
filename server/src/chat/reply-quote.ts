@@ -88,6 +88,17 @@ export function quoteFor(db: Database, store: QuoteStore, chatId: string, r: Rep
   return { kind, id, author: store.userRef(m.author_id), text: card ? '' : clip(m.content) }
 }
 
+/** A quote as Trina is given it in a turn for `runner` (quoteFor), and in a shared chat (`hiddenFromSome`: the answers
+ * hidden from anyone who sees the chat now; her answer reaches all of them) a quoted comment under one of those answers
+ * is withheld too, also when the runner sees it (docs/decisions/20261211-comments-under-answers.md: the same rule as the
+ * comments she reads). */
+export function quoteForTrina(db: Database, store: QuoteStore, chatId: string, r: ReplyCols, runner: string, withheld: (answerId: string) => boolean, hiddenFromSome?: ReadonlySet<string>): ReplyQuote | undefined {
+  const q = quoteFor(db, store, chatId, r, runner, withheld)
+  if (!q || !hiddenFromSome?.size || q.withheld || q.deleted || q.kind !== 'people') return q
+  const p = db.query('SELECT answer_id FROM chat_people_messages WHERE id = ? AND chat_id = ?').get(q.id, chatId) as { answer_id: string | null } | null
+  return p?.answer_id && hiddenFromSome.has(p.answer_id) ? { kind: q.kind, id: q.id, author: null, text: '', withheld: true } : q
+}
+
 /** Is the answer a fork's frozen quote names (`id`: the fork's copy of it) shown to `viewer`: the fork's creator (the
  * quote was made as they saw it), or the copy is in this chat, not a hidden one, and theirs or not withheld from them. */
 function staticAnswerShown(db: Database, store: QuoteStore, chatId: string, id: string, viewer: string, withheld: (answerId: string) => boolean): boolean {

@@ -10,7 +10,8 @@
 //     (hidden from her); bob's turn in the shared chat does not get A's either (her answer reaches alice and carol);
 //   - a non-viewer (dana) gets nothing of any comment;
 //   - a comment under A leaks nowhere else (review of #1371): its file (the list, the route, Trina's chat files), a quote
-//     of it (replyTo; a quote made by bob shows alice only its place), chat search (search_chats, the chat list's q) and
+//     of it (replyTo; a quote made by bob shows alice only its place, and never reaches Trina in his turn: in his
+//     comment or his question), chat search (search_chats, the chat list's q) and
 //     alice's export;
 //   - migration 489 places old people messages under the answer right before them, or on the chat, and loses none.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -38,9 +39,12 @@ const ws: Record<string, TestSocket> = {}
 let chatId: string, answerA: string, answerB: string, hiddenComment: string
 const db = () => h.ctx.db
 const budget = () => (roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear()
-async function ask(user: string, content: string) {
-  const started = await h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+async function ask(user: string, content: string, replyTo?: { kind: 'people' | 'message'; id: string }) {
+  const started = await h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [], ...(replyTo ? { replyTo } : {}) } })
   const done = await ws[user]!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)
+  // a turn that did not finish (an engine error: no native build, a stall) says so here, never as an empty answer that a
+  // "does not contain" check passes on
+  expect({ status: done.data.status, error: done.data.status === 'done' ? undefined : done.data.message?.error }).toEqual({ status: 'done', error: undefined })
   return { id: started.assistantMessage.id as string, text: done.data.message.content as string }
 }
 const comment = (user: string, content: string, answerId: string | null, mentions: string[] = [], more: { attachmentIds?: string[]; replyTo?: { kind: 'people' | 'message'; id: string } } = {}) => { budget(); return h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), answerId, ...(mentions.length ? { mentions } : {}), ...more } }) }
@@ -153,6 +157,16 @@ describe('a comment under A leaks nowhere else (review of #1371)', () => {
       expect(got.replyTo).toMatchObject({ withheld: true, text: '' })
       expect(JSON.stringify(got)).not.toContain(HIDDEN)
     }
+  })
+  test('Trina: bob\'s chat-level comment quoting it does not bring its words into his turn (her answer reaches alice and carol)', async () => {
+    const got = (await ask('bob', `@트리나 위 댓글 정리\n${fake({ echo: 'message' })}`)).text
+    expect(got).toContain('see above')
+    expect(got).not.toContain(HIDDEN)
+  })
+  test('Trina: bob\'s question quoting it directly gets only its place, not its words', async () => {
+    const got = (await ask('bob', `이 댓글 뭐야?\n${fake({ echo: 'message' })}`, { kind: 'people', id: hiddenComment })).text
+    expect(got).toContain('quoted_message')
+    expect(got).not.toContain(HIDDEN)
   })
   test('chat search: carol does not find the chat by its words, nor see them in search_chats; bob does', () => {
     const finder = (u: string, w: string) => chatFinder(db(), new AnswerSight(db(), h.ctx.files), u, [[w]])
