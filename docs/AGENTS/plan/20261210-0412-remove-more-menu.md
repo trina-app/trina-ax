@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 04:12
 - Branch: `feat/remove-more-menu`
-- Status: in progress
+- Status: done
 - Where: web/ (rail, tabs, Settings, account menu), server/src/chat/app-map*, docs. Why: the owner wants the 더보기
   place gone; the three rows it held move to where people already look (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a visible navigation change: a place leaves the rail and the phone's 나; no API or setting
@@ -64,4 +64,11 @@ one, CI unit shards 2 and 6 (`bun scripts/ci/unit-shard.ts N 6`), all on Bun 1.3
 
 ## Result
 
-(filled in at the end)
+- 더보기 is gone from the rail, the phone tabs, the routes (`/more` opens Home) and i18n.
+- Settings › 스킬 opens `/skills` and carries the waiting-review count, as does the account menu's Settings item.
+  앱 받기 and 정보 are one section (앱 받기·정보), so Settings still has nine rows; `/settings/apps` opens it.
+- 예약 작업 is in the account menu and in the phone's 나 list. Free-roam still hides it.
+- Team chat off: a room or DM opened from its notice lights 알림; Admin's description says DMs and mentions come to 알림.
+- English 알림 is "Alerts" ("Notifications" broke in two at the rail's width); every language checked by e2e.
+- App map, its labels and the engine prompt pins updated; features catalog and AI scenario scope updated.
+- New e2e `web/test/e2e/no-more-menu.spec.ts`.
