@@ -3,8 +3,9 @@
 // A message sent while an answer runs waits under the conversation and goes when the answer is done
 // (store/sendQueue.ts, components/chat/QueuedMessages.tsx); while the AI waits for the answer to its question, the
 // message box answers that question instead (lib/askAnswer.ts).
-// Under the box every chat says who sees it (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always"): "나만
-// 봐요", "나와 관리자만 봐요" or how many people; in a shared chat, for whoever may change its project's members, the line
+// Under the box a chat only I see says so (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always"): "나만
+// 봐요" or "나와 관리자만 봐요"; a group chat has no line there: its header's faces and 공유 say who sees it (owner,
+// docs/decisions/20261210-group-chat-no-who-sees-line.md); in a shared chat, for whoever may change its project's members, the line
 // opens the members dialog, and the chat is read again after a save.
 // A shared project chat (Chat.shared, docs/DECISIONS.md "Shared project chats"): the people of its project see it and may
 // continue it. The header has its mark, the line under the box says how many see it, other people's messages carry
@@ -326,7 +327,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   const pagesRev = useChats((s) => s.artifactsRev[chatId] ?? 0)
   const audienceEvents = useAudienceEvents((people || ownLines) && chat && !chat.deletedAt ? chatId : null, people ? `${shared?.audience ?? 0}:${thread.messages.length}:${filesAt}:${chatRev}:${pagesRev}` : `own:${pagesRev}`)
   const sharedToMeAlone = people && !!shared && !rights.creator && !shared.audienceHidden && (shared.audience ?? 0) <= 1
-  const who = chat ? (
+  // a group chat (shared with someone else): no line under the box, the header's faces and 공유 open who sees it (owner,
+  // docs/decisions/20261210-group-chat-no-who-sees-line.md)
+  const who = chat && !groupView ? (
     <WhoSeesLine
       shared={shared ? { audience: shared.audience, alone: project?.alone } : null}
       place="chat"
@@ -373,8 +376,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
+  // who sees it, opened from the header (the words or faces; a phone's people mark: a group chat has no line under its box)
+  const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
   const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
-    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /></> : null
+    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={openWho} testId="chat-who-sees" /></> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
   const wasSharedWithMe = useRef(false)
   if (people && shared && shared.by.id !== me.user.id) wasSharedWithMe.current = true
@@ -1144,7 +1149,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
           {/* my own level there, off or mentions: a small mark after the title */}
           {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
           {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
-          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
+          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && openWho ? { onOpen: openWho } : {})} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}
