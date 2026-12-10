@@ -1,108 +1,77 @@
-// The AI's tabs say whose they are in their title, "[Trina|Work] Inbox" (chrome-extension/src/title-mark.ts; plan
-// docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md): the name and its fallbacks, one mark only, and the AI
-// never reads it (tool results, history search).
+// The AI's tabs say so in their title, "[Trina] Inbox" (chrome-extension/src/title-mark.ts; plan
+// docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md, no profile name since
+// docs/decisions/20261210-chrome-title-mark-plain.md): one mark only, and the AI never reads it (tool results, history
+// search), the "[Trina|<name>] " form 0.15.0–0.16.8 put on included.
 import { describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
-import { MARK_BRAND, markName, oneProfile, markNameClean, markPrefix, markedTitle, stripMark } from '../../chrome-extension/src/title-mark'
+import { MARK_BRAND, TITLE_MARK, markedTitle, stripMark } from '../../chrome-extension/src/title-mark'
 import { shownTitle } from '../../chrome-extension/src/history-filter'
 import { toResult } from '../../chrome-extension/src/calls'
 
 const B = MARK_BRAND
+const P = TITLE_MARK
+/** the form 0.15.0–0.16.8 put on: still in open tabs and Chrome's history */
+const OLD = (name: string) => `[${B}|${name}] `
 
-describe('the brand word', () => {
+describe('the mark', () => {
   test('the first word of the product short name, never a literal', () => {
     expect(B).toBe(PRODUCT.shortName.split(' ')[0]!)
     expect(B.length).toBeGreaterThan(0)
   })
-})
-
-describe('markName: the profile name, first that has one', () => {
-  const profile = { name: 'treesoop', email: 'ann@acme.com' }
-  test('the team link label when linked', () => {
-    expect(markName({ linkLabel: 'Work mail', localLabel: 'Local', localProfile: profile, email: 'x@y.z' })).toBe('Work mail')
+  test('always "[brand] ", never a profile name (owner, 2026-12-10)', () => {
+    expect(P).toBe(`[${B}] `)
+    expect(P).not.toContain('|')
   })
-  test('else the standalone name the person gave it', () => {
-    expect(markName({ localLabel: 'Research', localProfile: profile, email: 'x@y.z' })).toBe('Research')
-  })
-  test('else the profile own name, not one the browser made up', () => {
-    expect(markName({ localLabel: '', localProfile: profile })).toBe('treesoop')
-    expect(markName({ localProfile: { name: 'Person 1', email: 'ann@acme.com' } })).toBe('ann@acme.com')
-    expect(markName({ localProfile: { name: 'Your Chrome' }, email: 'bo@acme.com' })).toBe('bo@acme.com')
-  })
-  test('else the Google account', () => {
-    expect(markName({ email: 'bo@acme.com' })).toBe('bo@acme.com')
-  })
-  test('else nothing: the mark has no name', () => {
-    expect(markName({})).toBe('')
-    expect(markName({ linkLabel: '  ', localProfile: null, email: null })).toBe('')
-    expect(markPrefix('')).toBe(`[${B}] `)
-  })
-  test('brackets and bars cannot end the mark; long names are cut; one line', () => {
-    expect(markNameClean('a]b|c[d')).toBe('a)b/c(d')
-    expect(markNameClean('two\nlines here')).toBe('two lines here')
-    const long = markNameClean('x'.repeat(80))
-    expect(Array.from(long).length).toBe(30)
-    expect(long.endsWith('…')).toBe(true)
-  })
-})
-
-describe('the only profile: just the brand, no name', () => {
-  test('one profile on this computer', () => {
-    expect(oneProfile({ teamLinked: true, profiles: { total: 1, live: 1 } })).toBe(true)
-    expect(oneProfile({ teamLinked: false, profiles: { total: 1, live: 0 } })).toBe(true)
-  })
-  test('not linked to a team and no other profile connected to the AI apps', () => {
-    expect(oneProfile({ teamLinked: false, profiles: { total: 3, live: 1 } })).toBe(true)
-    expect(oneProfile({ teamLinked: false, profiles: { total: 3, live: 2 } })).toBe(false)
-  })
-  test('the team\'s list is not known here: a team-linked profile among several keeps its name', () => {
-    expect(oneProfile({ teamLinked: true, profiles: { total: 3, live: 1 } })).toBe(false)
-  })
-  test('not known (no helper, not asked yet): the name stays', () => {
-    expect(oneProfile({ teamLinked: false, profiles: null })).toBe(false)
-    expect(oneProfile({ teamLinked: true, profiles: undefined })).toBe(false)
-  })
-  test('the only profile gets "[brand] "', () => {
-    expect(markPrefix(markName({ only: true, linkLabel: 'Work', email: 'a@b.c' }))).toBe(`[${B}] `)
-    expect(markPrefix(markName({ only: false, linkLabel: 'Work' }))).toBe(`[${B}|Work] `)
+  test('the extension has no name for the mark any more', () => {
+    const src = fs.readFileSync(path.join(import.meta.dir, '../../chrome-extension/src/title-mark.ts'), 'utf8')
+    expect(src).not.toMatch(/markName|oneProfile|setMarkNameSource|currentMark/)
+    const worker = fs.readFileSync(path.join(import.meta.dir, '../../chrome-extension/src/worker.ts'), 'utf8')
+    expect(worker).not.toContain('titleMark')
   })
 })
 
 describe('markedTitle and stripMark', () => {
-  const P = markPrefix('treesoop')
   test('the owner format', () => {
-    expect(markedTitle(P, '나무숲 회신 | Notion')).toBe(`[${B}|treesoop] 나무숲 회신 | Notion`)
+    expect(markedTitle('나무숲 회신 | Notion')).toBe(`[${B}] 나무숲 회신 | Notion`)
   })
   test('never stacked: a marked title is marked once', () => {
-    const once = markedTitle(P, 'Inbox')
-    expect(markedTitle(P, once)).toBe(once)
-    expect(markedTitle(P, markedTitle(P, once))).toBe(once)
+    const once = markedTitle('Inbox')
+    expect(markedTitle(once)).toBe(once)
+    expect(markedTitle(markedTitle(once))).toBe(once)
   })
-  test('a site that rebuilds its title around the mark, or an older name, still gets one mark in front', () => {
-    expect(markedTitle(P, `(1) ${P}Inbox`)).toBe(`${P}(1) Inbox`)
-    expect(markedTitle(P, `${markPrefix('old name')}Inbox`)).toBe(`${P}Inbox`)
-    expect(markedTitle(P, `[${B}] Inbox`)).toBe(`${P}Inbox`)
+  test('a site that rebuilds its title around the mark, or an older mark with a name, still gets one mark in front', () => {
+    expect(markedTitle(`(1) ${P}Inbox`)).toBe(`${P}(1) Inbox`)
+    expect(markedTitle(`${OLD('old name')}Inbox`)).toBe(`${P}Inbox`)
+    expect(markedTitle(`(2) ${OLD('Work')}Inbox`)).toBe(`${P}(2) Inbox`)
   })
   test('a page without a title shows its host after the mark', () => {
-    expect(markedTitle(P, '', 'example.com')).toBe(`${P}example.com`)
-    expect(markedTitle(P, '')).toBe(P.trimEnd())
+    expect(markedTitle('', 'example.com')).toBe(`${P}example.com`)
+    expect(markedTitle('')).toBe(P.trimEnd())
   })
   test('strip gives the real title back; other brackets stay', () => {
     expect(stripMark(`${P}Inbox - Gmail`)).toBe('Inbox - Gmail')
-    expect(stripMark(`[${B}] Inbox`)).toBe('Inbox')
     expect(stripMark('[WIP] Plan | Notion')).toBe('[WIP] Plan | Notion')
+  })
+  test('the older form "[brand|name] " is stripped too, a name up to 31 characters', () => {
+    expect(stripMark(`${OLD('Work')}Inbox - Gmail`)).toBe('Inbox - Gmail')
+    expect(stripMark(`${OLD('ann@acme.com')}Inbox`)).toBe('Inbox')
+    expect(stripMark(`${OLD(`${'x'.repeat(29)}…`)}Inbox`)).toBe('Inbox')
+    expect(stripMark(`${OLD('나무숲 업무')}회신`)).toBe('회신')
   })
 })
 
 describe('the AI never reads the mark', () => {
-  const P = markPrefix('Work')
-  test('a tool result (a script read document.title, a page line) is stripped', () => {
-    const r = toResult('c1', { content: [{ type: 'text', text: `"${P}Inbox - Gmail"` }, { type: 'text', text: `Navigated tab 1 to https://x.example — ${P}X` }], isError: false })
-    const text = JSON.stringify(r)
-    expect(text).not.toContain(`[${B}|`)
-    expect(text).toContain('Inbox - Gmail')
-  })
-  test('history search and closed tabs show the real title', () => {
-    expect(shownTitle(`${P}Inbox - Gmail`)).toBe('Inbox - Gmail')
-  })
+  for (const [label, mark] of [['the mark', P], ['an older mark', OLD('Work')]] as const) {
+    test(`a tool result (a script read document.title, a page line) is stripped: ${label}`, () => {
+      const r = toResult('c1', { content: [{ type: 'text', text: `"${mark}Inbox - Gmail"` }, { type: 'text', text: `Navigated tab 1 to https://x.example — ${mark}X` }], isError: false })
+      const text = JSON.stringify(r)
+      expect(text).not.toContain(`[${B}`)
+      expect(text).toContain('Inbox - Gmail')
+    })
+    test(`history search and closed tabs show the real title: ${label}`, () => {
+      expect(shownTitle(`${mark}Inbox - Gmail`)).toBe('Inbox - Gmail')
+    })
+  }
 })

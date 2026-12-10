@@ -1,65 +1,30 @@
-// The AI's tabs say whose they are in their title: "[Trina|Work] Inbox - Gmail" (owner, 2026-12-09: Chrome's Window
-// menu on a Mac lists every window by its active tab's title, and the AI's windows should be easy to spot there). Plan:
+// The AI's tabs say so in their title: "[Trina] Inbox - Gmail" (owner, 2026-12-09: Chrome's Window menu on a Mac lists
+// every window by its active tab's title, and the AI's windows should be easy to spot there; 2026-12-10: just the brand,
+// never a profile name: docs/decisions/20261210-chrome-title-mark-plain.md). Plan:
 // docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md. Extensions cannot name a window, so the page's own title
 // carries the mark: a small script in an isolated world sets it and keeps it while the site rewrites its title. The AI
 // and the server never get the mark (stripMark: tabInfo, every tool result, history search, the panel's page).
 import { PRODUCT } from '../../shared/src/product'
-import { isMadeUpProfileName } from '../../shared/src/chrome-native'
 import { cdp } from './cdp'
 import type { TabState } from './tabs'
 
 /** the brand word of the mark: the first word of the product's short name ("Trina") */
 export const MARK_BRAND = PRODUCT.shortName.trim().split(/\s+/)[0] || PRODUCT.shortName
-/** a name in the mark is cut to this many characters */
-export const MARK_NAME_MAX = 30
+/** the mark: "[Trina] " */
+export const TITLE_MARK = `[${MARK_BRAND}] `
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-/** any mark of this brand, with any name (an older name too), and the space after it */
-export const MARK_SOURCE = `\\[${esc(MARK_BRAND)}(?:\\|[^\\]\\n]{1,${MARK_NAME_MAX + 1}})?\\] ?`
+/** the mark and the space after it; also the form 0.15.0–0.16.8 put on, "[Trina|<profile name>] " (a name of at most 31
+ * characters), still in open tabs and Chrome's history */
+export const MARK_SOURCE = `\\[${esc(MARK_BRAND)}(?:\\|[^\\]\\n]{1,31})?\\] ?`
 const MARK_RE = new RegExp(MARK_SOURCE, 'g')
-
-/** A name as the mark shows it: one line, no brackets or bar (they would end the mark), at most MARK_NAME_MAX. */
-export function markNameClean(raw: string | null | undefined): string {
-  const v = (raw ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\[/g, '(').replace(/\]/g, ')').replace(/\|/g, '/').replace(/\s+/g, ' ').trim()
-  const chars = Array.from(v)
-  return chars.length > MARK_NAME_MAX ? `${chars.slice(0, MARK_NAME_MAX - 1).join('').trimEnd()}…` : v
-}
-
-/**
- * The person has one browser profile linked, as far as this extension can tell (owner, 2026-12-09: then the name tells
- * them nothing and the mark is just "[Trina]"). Known only from the helper's count of this computer's profiles
- * (`total`: all of them, `live`: those connected to the person's AI apps): one profile on this computer, or, when this
- * profile is not linked to a team, no other profile connected. The team's list of links is not known here (the link
- * token reaches no such endpoint): a team-linked profile on a computer with more profiles keeps its name.
- */
-export function oneProfile(n: { teamLinked: boolean; profiles: { total: number; live: number } | null | undefined }): boolean {
-  if (!n.profiles) return false
-  if (n.profiles.total === 1) return true
-  return !n.teamLinked && n.profiles.live <= 1
-}
-
-/** What this browser profile is called, first that has one: the team link's label, the standalone name the person
- * gave it, the profile's own name (not one the browser made up, "Person 1"), its Google account; '' for none, and ''
- * when it is the person's only profile (oneProfile). */
-export function markName(n: { linkLabel?: string | null; localLabel?: string | null; localProfile?: { name?: string; email?: string } | null; email?: string | null; only?: boolean }): string {
-  if (n.only) return ''
-  const profileName = n.localProfile?.name && !isMadeUpProfileName(n.localProfile.name) ? n.localProfile.name : ''
-  for (const v of [n.linkLabel, n.localLabel, profileName, n.localProfile?.email, n.email]) {
-    const c = markNameClean(v)
-    if (c) return c
-  }
-  return ''
-}
-
-/** "[Trina|Work] ", or "[Trina] " without a name */
-export const markPrefix = (name: string) => (name ? `[${MARK_BRAND}|${name}] ` : `[${MARK_BRAND}] `)
 
 /** A title without any mark (wherever a site put it: "(1) [Trina|x] Inbox" too). */
 export const stripMark = (title: string) => title.replace(MARK_RE, '')
 
 /** The title with one mark in front; a page without a title shows its host after the mark. */
-export function markedTitle(prefix: string, title: string, host = ''): string {
+export function markedTitle(title: string, host = ''): string {
   const raw = stripMark(title)
-  return `${prefix}${raw || host}`.trimEnd()
+  return `${TITLE_MARK}${raw || host}`.trimEnd()
 }
 
 // ------------------------------------------------------------------ the page side
@@ -118,12 +83,6 @@ function stopEventName(): Promise<string> {
   return stopEvent
 }
 
-/** what this profile is called now (the worker sets it: link, standalone name, account) */
-let nameSource: () => Promise<string> = async () => ''
-export function setMarkNameSource(f: () => Promise<string>) { nameSource = f }
-/** the mark for this profile now */
-export const currentMark = async () => markPrefix(await nameSource().catch(() => ''))
-
 /** the mark of a panel run (the person's own window) ends this long after the tab's last call */
 export const PERSONAL_MARK_MS = 11 * 60_000
 
@@ -151,7 +110,7 @@ export async function markTab(st: TabState, prefix: string | null, lease: MarkLe
   }
 }
 
-/** Mark the tab of a run as this profile's AI tab now (a panel run's mark ends by itself: PERSONAL_MARK_MS). */
+/** Mark the tab of a run as the AI's tab now (a panel run's mark ends by itself: PERSONAL_MARK_MS). */
 export async function markRunTab(st: TabState, personal: boolean): Promise<void> {
-  await markTab(st, await currentMark(), personal ? PERSONAL_MARK_MS : null)
+  await markTab(st, TITLE_MARK, personal ? PERSONAL_MARK_MS : null)
 }
