@@ -648,9 +648,9 @@ function confirmKeyOf(ctx: AppContext, userId: string, roomId: string, messageId
 /** The answer that goes: its message, its text (through the sender's redactor), and post_to_room's `artifacts` keys. */
 export interface ShareAnswerText { messageId: string; content: string; artifacts?: readonly string[] }
 
-export interface ShareAnswerInput { roomId: string; note?: string; confirm?: number; confirmKey?: string; attach?: string[]; threadRootId?: string; clientMessageId: string; plain?: boolean
-  /** the app's first press: always "confirm", nothing posted yet (ShareAnswerToRoomBody.preview) */
-  preview?: boolean
+export interface ShareAnswerInput { roomId: string; note?: string; threadRootId?: string; clientMessageId: string; plain?: boolean
+  /** post_to_room's yes (sendShare): the key of the card it said yes to, and the linked files it chose to copy */
+  confirmKey?: string; attach?: string[]
   /** post_to_room only (never from a request): the person's own paste in the text (chat/own-paste.ts) and the "@Name"s
    * of the people mentioned that the server put before it */
   pasted?: { head: string; text: string } }
@@ -685,9 +685,14 @@ export async function shareAnswerToRoom(ctx: AppContext, userId: string, chat: C
   // confirm step, no line about who cannot see a source, no block for old answers hidden from someone; a linked file
   // stays a link (whoever cannot open it asks for it there). What the answer made beside the chat (a video, a page)
   // still goes with it, the MP4 waited for first. Older clients' `preview`, `confirm`, `confirmKey` and `attach` are
-  // accepted and ignored.
+  // accepted and ignored (the route passes them on; nothing here reads them).
+  // The room, the same request again, the thread and the sending budget before any wait: a room I am not in is 404 at
+  // once and never starts a render, and a request over the budget fails fast (the wait is no free way around it)
+  const early = shareGate(ctx, userId, chat.id, b, locale)
+  if (early) return early
+  roomsOf(ctx).takeSendToken(userId)
   await waitForAnswerRenders(ctx, userId, message.id)
-  const p = await prepareShare(ctx, userId, chat.id, { messageId: message.id, content }, { ...b, pasted: undefined }, locale)
+  const p = await prepareShare(ctx, userId, chat.id, { messageId: message.id, content }, { roomId: b.roomId, ...(b.note !== undefined ? { note: b.note } : {}), ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}), clientMessageId: b.clientMessageId }, locale, { firstToken: false })
   if (p.status === 'sent') return p
   return await sendShare(ctx, userId, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}) }, locale, { pressed: true })
 }
@@ -717,10 +722,21 @@ export type PendingShare = Omit<PreparedShare, 'room' | 'me'> & { room: { id: st
  * chat/post-to-room.ts) go through the same. `answer.content` is what goes, already through the sender's redactor. In
  * order: a confidential conversation; a room I am in (404 like one that does not exist); the same clientMessageId again
  * (the first message: 'sent', nothing checked or counted again); the thread's first message; the sending budget (and one
- * more for every LINKS_PER_TOKEN links); the check; an answer that used old answers hidden from some member (never sent).
+ * more for every LINKS_PER_TOKEN links); the check (what post_to_room's card shows; the button sends whatever it says).
  * `o.budget`: false only for post_to_room's 1:1 chat just made on the yes, whose check before it took the budget.
+ * `o.firstToken`: false when the caller took the first send token itself (shareAnswerToRoom, before its wait).
  */
-export async function prepareShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'roomId' | 'note' | 'threadRootId' | 'clientMessageId' | 'plain' | 'pasted'>, locale: Locale, o: { budget?: boolean } = {}): Promise<PreparedShare | Extract<ShareAnswerToRoomResult, { status: 'sent' }>> {
+export async function prepareShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'roomId' | 'note' | 'threadRootId' | 'clientMessageId' | 'plain' | 'pasted'>, locale: Locale, o: { budget?: boolean; firstToken?: boolean } = {}): Promise<PreparedShare | Extract<ShareAnswerToRoomResult, { status: 'sent' }>> {
+  const early = shareGate(ctx, userId, chatId, b, locale)
+  if (early) return early
+  const { room, me } = roomsOf(ctx).mine(userId, b.roomId)
+  const r = await checkShare(ctx, userId, chatId, answer, b, room.id, keyRoomOf(room), locale, o.budget !== false, o.firstToken !== false)
+  return { status: 'prepared', room, me, ...r }
+}
+
+/** prepareShare's first checks, nothing counted: a confidential conversation (409); a room I am in (404 like one that
+ * does not exist); the same clientMessageId again (the first message back); the thread's first message (409). */
+function shareGate(ctx: AppContext, userId: string, chatId: string, b: Pick<ShareAnswerInput, 'roomId' | 'threadRootId' | 'clientMessageId'>, locale: Locale): Extract<ShareAnswerToRoomResult, { status: 'sent' }> | null {
   const db = ctx.db, rooms = roomsOf(ctx)
   // safe operations' 1A material stays in its conversation (like a team skill made from one, or the room's AI)
   if (confidentialChat(db, chatId)) fail('conflict', tr('answerShareConfidential', locale), { params: { reason: 'confidential' } })
@@ -734,16 +750,15 @@ export async function prepareShare(ctx: AppContext, userId: string, chatId: stri
   }
   // a reply in a thread: its first message before anything else (it may be gone since the question was asked)
   if (b.threadRootId !== undefined && !rooms.threadRootOf(room.id, b.threadRootId, me)) fail('conflict', tr('answerShareThreadRoot', locale), { params: { reason: 'thread_root' } })
-  const r = await checkShare(ctx, userId, chatId, answer, b, room.id, keyRoomOf(room), locale, o.budget !== false)
-  return { status: 'prepared', room, me, ...r }
+  return null
 }
 
 /** The budget and the check of prepareShare, for a room (its id) or a 1:1 chat not made yet (its people): the message's
  * body, the check, and the key under `keyRoom` (keyRoomOf). */
-async function checkShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'note' | 'plain' | 'pasted'>, to: string | { people: readonly string[] }, keyRoom: string, locale: Locale, budget = true) {
+async function checkShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'note' | 'plain' | 'pasted'>, to: string | { people: readonly string[] }, keyRoom: string, locale: Locale, budget = true, firstToken = true) {
   const rooms = roomsOf(ctx)
   // from the sending budget first (429): asking who could not read what is no free probe; the message takes no more
-  if (budget) rooms.takeSendToken(userId)
+  if (budget && firstToken) rooms.takeSendToken(userId)
   // the person's own words (post_to_room's own_words): the text alone, no note, no quote; never cut (the tool refuses a
   // text too long for one message before any card)
   // (the AI's words about who may open something, true only in the chat: left out of the room's copy, dropWhoCanOpen)

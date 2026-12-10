@@ -6718,6 +6718,7 @@ export const ko = {
   "shareRoom.open": "열기",
   "shareRoom.quoteHead": "{ai} 답변",
   "shareRoom.videoAsPage": "영상 파일이 아직 준비되지 않아 영상 대신 페이지로 보냈어요. 방에서 그대로 재생돼요.",
+  "shareRoom.olderServer": "보내지 않았어요: 팀 서버를 먼저 업데이트해야 해요. 관리자에게 부탁한 뒤 다시 보내 주세요.",
   "chat.share.widen": "여기 있는 답 {n}개가 {names}이(가) 열 수 없는 곳을 참고했어요. 추가하면 그 답도 보게 돼요.",
   "chat.share.uploadLine": "이 채팅을 보는 사람은 모두 열 수 있어요",
   "chat.share.attachCopyLine": "내 파일에서 첨부한 파일은 이 채팅의 모두와 나중에 추가되는 사람에게도 보여요. 열 수 없는 파일은 사본으로 들어가요.",

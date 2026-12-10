@@ -680,15 +680,17 @@ export function postToRoomTool(exec: TurnExec): Tool {
         byAlways = !explicit && alwaysHere(place1, all ? 'post_files' : 'post_to_room') === 'on'
         // the person said [보내기] on this card for this same room or thread earlier in this chat (chat/card-approvals.ts,
         // docs/decisions/20261117-card-approved-once-per-chat.md): a post of the AI's text, with no note, no files to
-        // choose and no line about people who cannot see a source or open a file (the card would tell them nothing new),
-        // goes without the card again. Their own yes, not a text match; a new room, thread or 1:1 chat asks, and so does
+        // choose, no line about people who cannot open a file, and nothing in it from a source some people there cannot
+        // see (the card no longer names such sources, docs/decisions/20261210-answer-share-just-sends.md, but the person's
+        // earlier yes did not cover new content from one), goes without the card again. Their own yes, not a text match; a new room, thread or 1:1 chat asks, and so does
         // any post once they deleted one this chat posted there
         // (the room's members are part of the target: someone who joined since was not there when the person said yes)
         const members = roomId ? (db.query('SELECT user_id FROM room_members WHERE room_id = ? ORDER BY user_id').all(roomId) as { user_id: string }[]).map((m) => m.user_id) : []
         const postTarget = JSON.stringify([roomId, threadRootId ?? null, members])
         // (no web address, host or long random-looking part in the text: a link shown in a room reaches a third party)
         // (nor a post whose yes would let people open a file: each such grant is asked)
-        const plainPost = !plain && first.at === 0 && !all && !first.check.artifacts.length && !lines.length && !viewNone && !pendingTo && !!roomId && !carriesAddress(shown)
+        const hiddenSource = !pvNow || pvNow.missing.size > 0 || pvNow.unknown || pvNow.hidden
+        const plainPost = !plain && first.at === 0 && !all && !first.check.artifacts.length && !lines.length && !hiddenSource && !viewNone && !pendingTo && !!roomId && !carriesAddress(shown)
         // (a post of this chat the person deleted from that room since: they took one back, so the card comes back)
         const tookBack = () => !!db.query("SELECT 1 FROM room_messages m JOIN turns t ON t.chat_id = ? AND m.client_id LIKE 'ai-' || t.id || '-%' WHERE m.room_id = ? AND m.author_id = ? AND m.deleted_at IS NOT NULL LIMIT 1").get(spec.chatId, roomId, spec.userId)
         const byChat = !exec.askedIn && !explicit && !byAlways && plainPost && !!exec.mayUseApprovals?.() && approved(db, { chatId: spec.chatId, userId: spec.userId, kind: 'room_post', target: postTarget }) && !tookBack()

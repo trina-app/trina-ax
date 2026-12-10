@@ -6673,6 +6673,7 @@ export const ja: Record<MessageKey, string> = {
   "shareRoom.open": "開く",
   "shareRoom.quoteHead": "{ai}の回答",
   "shareRoom.videoAsPage": "動画ファイルがまだ用意できていないため、動画の代わりにページとして送りました。トークでそのまま再生できます。",
+  "shareRoom.olderServer": "送信していません: 先にチームのサーバーの更新が必要です。管理者に依頼してから、もう一度送ってください。",
   "chat.share.widen": "ここにある{n, plural, one {#件の回答} other {#件の回答}}は、{names}が開けない場所を使っています。追加すると、その回答も見られるようになります。",
   "chat.share.uploadLine": "このチャットを見られる人は全員開けます",
   "chat.share.attachCopyLine": "マイファイルから添付したファイルは、このチャットの全員と、あとから追加される人にも表示されます。開けないファイルはコピーとして入ります。",

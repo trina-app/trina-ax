@@ -46,3 +46,8 @@ sources line or the hidden refusal; old request fields are ignored. Removed: hid
 path, the attach/confirm UI, 20+ web and 14 server i18n keys, the ASKS.md rows `dialog.answer.room`, `ui.share.room`,
 `ui.share.roomSideChat`. Decisions 20261208-share-hidden-message and 20261120-send-to-room-who-can-see are marked
 superseded. The rooms-seen recording fix was dropped: nothing needs it now.
+
+Review B (2026-12-10): the main chat's toast has Open beside Undo; SendHere shows no toast (its sent line is the
+notice); an older server's "confirm" is a toast; post_to_room's card-approved-once skip keeps a hidden-source condition
+without showing the line (test in b-card-approved-once); the room/budget checks run before the render wait; legacy
+attach/confirmKey copy nothing (HTTP test); dead readSharedFolder and stale comments removed.

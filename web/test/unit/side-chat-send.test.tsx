@@ -5,8 +5,8 @@
 // quotes something (a follow-up keeps the thread; a file or a message without a thread is the room; an older chat
 // without tokens is the room only). The control: "Send to room", or "Send to thread" with ▾ for the room; one click
 // sends at once (one request however many clicks while it goes), then "✓ Sent to … · View" with the focus on View and
-// a status line, kept for the session, and a toast with Undo (the click is the yes: docs/decisions/
-// 20261210-answer-share-just-sends.md); a thread that is gone is one line under the answer and the room is offered; ids
+// a status line, kept for the session, and no toast (the click is the yes: docs/decisions/
+// 20261210-answer-share-just-sends.md; an older server that still asks first: a toast says so); a thread that is gone is one line under the answer and the room is offered; ids
 // per click (reused only for a try again after no answer); never in a confidential chat.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
@@ -247,7 +247,7 @@ const thread: SendTarget = { rootId: ROOT, head: 'Ben · Nov 5, 9:00 AM', text: 
 const body = (m: Mounted) => m.container.ownerDocument!.body
 const active = (m: Mounted) => m.container.ownerDocument!.activeElement
 
-test('no thread: "Send to room" sends at once; then "✓ Sent to room · View", the focus on View, said; View opens it; a toast with Undo', async () => {
+test('no thread: "Send to room" sends at once; then "✓ Sent to room · View", the focus on View, said; View opens it; no toast', async () => {
   serve()
   answers = [{ body: sent() }]
   const { m, views } = await answerWith(null)
@@ -264,9 +264,9 @@ test('no thread: "Send to room" sends at once; then "✓ Sent to room · View", 
     expect(m.get('send-here-status').getAttribute('role')).toBe('status')
     expect(m.get('send-here-status').textContent).toBe(en('sideChat.sentRoom'))
     await m.until(() => active(m) === m.get('send-here-view'), 'the focus on View')
-    // no picker; the toast offers Undo
+    // no picker, no toast
     expect(body(m).querySelector('[data-testid="share-room-list"]')).toBeNull()
-    expect(useUi.getState().toasts.at(-1)).toMatchObject({ level: 'success', text: en('sideChat.sentRoom'), action: { label: en('common.undo') } })
+    expect(useUi.getState().toasts).toEqual([])
     await m.click('send-here-view')
     expect(views).toEqual([{ to: 'room', roomId: team.id, rootId: null, messageId: expect.any(String), cut: false }])
   } finally {
@@ -309,6 +309,24 @@ test('a thread: "Send to thread" sends there; cut says so; ▾ has one item, "Se
     expect(r.m.get('send-here-sent').textContent).toContain(en('sideChat.sentRoomCut'))
   } finally {
     await r.m.unmount()
+  }
+})
+
+test('an older server that still asks first: nothing went, a toast says so, and the next click is a new id', async () => {
+  serve()
+  answers = [{ body: { status: 'confirm', people: 3, places: [], otherPlaces: false, files: [], provenance: null, confirmKey: 'k1' } }, { body: sent() }]
+  const { m } = await answerWith(null)
+  try {
+    await m.click('send-here-room')
+    await m.until(() => useUi.getState().toasts.length > 0, 'the toast')
+    expect(useUi.getState().toasts.at(-1)).toMatchObject({ level: 'warn', text: en('shareRoom.olderServer') })
+    expect(m.find('send-here-sent')).toBeNull()
+    expect(body(m).querySelector('[role="dialog"]')).toBeNull()
+    await m.click('send-here-room')
+    await m.until(() => m.find('send-here-sent'), 'sent')
+    expect(calls[1]!.body.clientMessageId).not.toBe(calls[0]!.body.clientMessageId)
+  } finally {
+    await m.unmount()
   }
 })
 
@@ -358,8 +376,7 @@ test('no answer: the line says so and the next click tries the same id again; a 
     await m.click('send-here-room')
     await m.until(() => m.find('send-here-sent'), 'sent')
     expect(calls[2]!.body.clientMessageId).not.toBe(calls[1]!.body.clientMessageId)
-    // the failures were lines, never toasts; the send's own toast offers Undo
-    expect(useUi.getState().toasts.map((t) => t.level)).toEqual(['success'])
+    expect(useUi.getState().toasts).toEqual([])
   } finally {
     await m.unmount()
   }

@@ -6648,6 +6648,7 @@ export const zh: Record<MessageKey, string> = {
   "shareRoom.open": "打开",
   "shareRoom.quoteHead": "{ai}的回答",
   "shareRoom.videoAsPage": "视频文件还没准备好，所以以页面形式发送了视频。在聊天里照样可以播放。",
+  "shareRoom.olderServer": "未发送：需要先更新团队服务器。请联系管理员，更新后再发送。",
   "chat.share.widen": "这里有{n, plural, one {#个回答} other {#个回答}}用到了{names}打不开的位置。添加他们后，也会显示这些回答。",
   "chat.share.uploadLine": "能看到此对话的人都可以打开它",
   "chat.share.attachCopyLine": "从我的文件附加的文件，这个对话里的每个人和之后加入的人都能看到：他们打不开的文件会以副本放进来。",

@@ -5,8 +5,9 @@
 // "대화방에 보내기", components/messages/MessageActions.tsx); its words stay because one click sends. Sent, it is one line for this page's
 // session (store/sideChats.ts sends): "✓ 스레드에 보냈어요 · 보기" ("앞부분만" when the server cut it: there is no warning
 // before sending any more), the focus on 보기, said in a status region. 보기 is the panel's (`onView`: the thread at the
-// reply, or the room at the message). The click is the person's yes: nothing is asked first, and a toast offers Undo
-// (docs/decisions/20261210-answer-share-just-sends.md). A thread that is gone: one short line under the answer (SendHereNote) and the
+// reply, or the room at the message). The click is the person's yes: nothing is asked first
+// (docs/decisions/20261210-answer-share-just-sends.md), and the line under the answer is the only notice (no toast: the
+// panel sits beside the room, where the message shows; deleting it there is the undo). A thread that is gone: one short line under the answer (SendHereNote) and the
 // room offered instead, for every answer about that message (store/sideChats.ts goneRoots, by the thread's root); any
 // other failure is that line too, never a toast. The button's words are shared (rooms.ts SIDE_CHAT_SEND): the AI names
 // it as the person sees it.
@@ -75,16 +76,14 @@ export function SendHere({ chatId, answerId, roomId, target, onView }: { chatId:
     patch({ sending: true, attempt, error: null })
     try {
       const r = await useRooms.getState().shareAnswer(chatId, answerId, { roomId, ...(rootId ? { threadRootId: rootId } : {}), clientMessageId: attempt.id })
-      // (an older server could still ask first: nothing went, the click can be made again)
-      if (r.status !== 'sent') { patch({ sending: false, attempt: null }); return }
+      // an older server still asks first: nothing went; say so (the click can be made again after its update)
+      if (r.status !== 'sent') { patch({ sending: false, attempt: null }); toast({ level: 'warn', text: t('shareRoom.olderServer') }); return }
       const sent: SentHere = { to, roomId, rootId: rootId ?? null, messageId: r.message.id, cut: r.cut }
       justSent.current = focusHere()
       setSaid(t(sentKey(sent)))
       // the video's MP4 was not ready: it went as its page (review of #363)
       if (r.videoAsPage) toast({ level: 'info', text: t('shareRoom.videoAsPage') })
       patch({ sent, sending: false, attempt: null })
-      const id = r.message.id
-      toast({ level: 'success', text: t(sentKey(sent)), ms: 10_000, action: { label: t('common.undo'), run: () => void useRooms.getState().remove(roomId, id).then(() => { patch({ sent: undefined }); toast({ level: 'info', text: t('postedCard.undone') }) }, (e) => toast({ level: 'error', text: errorText(e, locale, t('postedCard.undoFailed')) })) } })
     } catch (e) {
       // refused (4xx): nothing went, the next click is a new one; no answer or a server failure: it may have gone, so
       // trying the same again keeps the id (the server then gives the first message back)

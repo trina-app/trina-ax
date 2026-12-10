@@ -208,7 +208,7 @@ test('one press sends it: one request with the note and no preview, the dialog c
     expect(shares().length).toBe(1)
     expect(shares()[0]!.body).toEqual({ roomId: team.id, note: 'For Monday', clientMessageId: expect.any(String) })
     const toast = useUi.getState().toasts.at(-1)!
-    expect(toast).toMatchObject({ level: 'success', ms: 10_000, action: { label: en('common.undo') } })
+    expect(toast).toMatchObject({ level: 'success', ms: 10_000, action: { label: en('common.undo') }, action2: { label: en('shareRoom.open') } })
     toast.action!.run()
     await m.until(() => calls.some((c) => c.method === 'DELETE' && c.path === `/api/rooms/${team.id}/messages/${sent.id}`), 'the delete')
   } finally {
@@ -223,6 +223,24 @@ test('one press sends it: one request with the note and no preview, the dialog c
     expect(shut).toBe(1)
   } finally {
     await n.unmount()
+  }
+})
+
+test('an older server that still asks first: nothing went, a toast says so, and the dialog stays to try again', async () => {
+  serve()
+  answers = [{ body: { status: 'confirm', people: 5, places: [], otherPlaces: false, files: [], provenance: null, confirmKey: 'k1' } }]
+  useRooms.setState({ rooms: [team], loaded: true })
+  let closed = 0
+  const m = await mount(<ShareToRoom chatId={CHAT} messageId={uuidv7()} answer="short" onClose={() => closed++} />)
+  try {
+    await m.click(m.container.ownerDocument!.body.querySelector(`[data-room-id="${team.id}"]`)!)
+    await m.click('share-room-send')
+    await m.until(() => useUi.getState().toasts.length > 0, 'the toast')
+    expect(useUi.getState().toasts.at(-1)).toMatchObject({ level: 'warn', text: en('shareRoom.olderServer') })
+    expect(closed).toBe(0)
+    expect(m.get('share-room-send').hasAttribute('disabled')).toBe(false)
+  } finally {
+    await m.unmount()
   }
 })
 

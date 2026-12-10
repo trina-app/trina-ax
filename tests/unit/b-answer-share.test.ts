@@ -1303,3 +1303,24 @@ describe('the name pattern after review', () => {
     expect(dropWhoCanOpen('저장했어요. 지금 박준호 님만 볼 수 있어요.')).toBe('저장했어요.')
   })
 })
+
+// docs/decisions/20261210-answer-share-just-sends.md: an older app still sends the key and the files it chose on its
+// confirm step. The button ignores both: the press sends, and no team file is copied into the room
+describe('older apps\' confirmKey and attach on the button', () => {
+  test('a valid key and a file the sender may attach: sent, nothing copied, links stay links', async () => {
+    const own = `users/alice/legacy-${uuidv7().slice(-6)}.md`
+    put(own, 'alice only\n')
+    const a = answer('alice', `See ${link(own)}`)
+    // the key and the offer as post_to_room's card would have given them (an older app's confirm step)
+    const c = await checked('alice', a, { roomId: rooms.group })
+    expect(c.json.status).toBe('confirm')
+    const offered = (c.json.files as { path?: string; attach: string }[]).filter((f) => f.attach === 'yes').map((f) => f.path!)
+    expect(offered).toEqual([own])
+    const r = await share('alice', a, { roomId: rooms.group, confirmKey: c.json.confirmKey, attach: offered, confirm: 2, preview: true })
+    expect(r.status).toBe(200)
+    expect(r.json.status).toBe('sent')
+    expect(roomFileCount(r.json.message.id)).toBe(0)
+    expect(r.json.message.files).toEqual([])
+    expect(r.json.message.body).toContain(encodeURI(own))
+  })
+})

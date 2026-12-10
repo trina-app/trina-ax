@@ -6719,6 +6719,7 @@ export const en: Record<MessageKey, string> = {
   "shareRoom.open": "Open",
   "shareRoom.quoteHead": "{ai}'s answer",
   "shareRoom.videoAsPage": "The video file wasn't ready yet, so the video went as a page. It plays in the conversation all the same.",
+  "shareRoom.olderServer": "Not sent: your team's server needs an update first. Ask your admin, then try again.",
   "chat.share.widen": "{n, plural, one {# answer} other {# answers}} here used places {names} can't open. Adding them shows those answers too.",
   "chat.share.uploadLine": "Everyone who sees this chat can open it",
   "chat.share.attachCopyLine": "Everyone in this chat, and anyone added later, will see the files you attach from My files: the ones they can't open go in as a copy.",

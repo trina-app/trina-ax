@@ -6673,6 +6673,7 @@ export const es: Record<MessageKey, string> = {
   "shareRoom.open": "Abrir",
   "shareRoom.quoteHead": "Respuesta de {ai}",
   "shareRoom.videoAsPage": "El archivo de vídeo aún no estaba listo, así que el vídeo se envió como página. Se reproduce igual en la conversación.",
+  "shareRoom.olderServer": "No se envió: primero hay que actualizar el servidor de su equipo. Pídaselo a su administrador y vuelva a intentarlo.",
   "chat.share.widen": "{n, plural, one {# respuesta de aquí usó} other {# respuestas de aquí usaron}} lugares que {names} no pueden abrir. Si los agrega, también verán esas respuestas.",
   "chat.share.uploadLine": "Todos los que ven este chat pueden abrirlo",
   "chat.share.attachCopyLine": "Todos en este chat, y quien se añada más tarde, verán los archivos que adjunte desde Mis archivos: los que no puedan abrir entran como copia.",

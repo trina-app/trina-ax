@@ -21,6 +21,7 @@ import { aiName } from '../../lib/tabs'
 import { useRooms } from '../../store/rooms'
 import type { FolderWords } from '../../lib/folderLabels'
 import { toast } from '../../store/ui'
+import { navigateTo } from '../../lib/nav'
 import { useRoomTitle } from '../rooms/RoomIcon'
 import { Button, inputCls, Modal, Spinner, useMediaQuery } from '../ui'
 import { ROOM_OPTION_CLS, RoomOptionLabel } from './RoomRefMenu'
@@ -75,13 +76,13 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
     setBusy(true)
     try {
       const r = await useRooms.getState().shareAnswer(chatId, messageId, { roomId: to.id, ...(n ? { note: n } : {}), clientMessageId: sendId.current.id })
-      // (an older server could still ask first: nothing went, the press can be made again)
-      if (r.status !== 'sent') { setBusy(false); return }
+      // an older server still asks first: nothing went; say so (the press can be made again after its update)
+      if (r.status !== 'sent') { setBusy(false); toast({ level: 'warn', text: t('shareRoom.olderServer') }); return }
       onClose()
       const files = r.message.files.length
       const sentId = r.message.id
       const text = files ? t('shareRoom.sentFiles', { room: label(to), n: files }) : t('shareRoom.sent', { room: label(to) })
-      toast({ level: 'success', text, ms: 10_000, action: { label: t('common.undo'), run: () => void useRooms.getState().remove(to.id, sentId).then(() => toast({ level: 'info', text: t('postedCard.undone') }), (e) => toast({ level: 'error', text: errorText(e, locale, t('postedCard.undoFailed')) })) } })
+      toast({ level: 'success', text, ms: 10_000, action2: { label: t('shareRoom.open'), run: () => navigateTo(`/rooms/${to.id}`) }, action: { label: t('common.undo'), run: () => void useRooms.getState().remove(to.id, sentId).then(() => toast({ level: 'info', text: t('postedCard.undone') }), (e) => toast({ level: 'error', text: errorText(e, locale, t('postedCard.undoFailed')) })) } })
       // the video's MP4 was not ready: it went as its page (review of #363)
       if (r.videoAsPage) toast({ level: 'info', text: t('shareRoom.videoAsPage') })
     } catch (e) {

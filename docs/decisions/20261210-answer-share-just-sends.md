@@ -14,13 +14,17 @@
   저 방으로. 왜케 뭐가 많아?" and "내가 승인을 하니깐 전달을 하는거지".
 - **Rule:** the person's own press is the approval. The button (an answer's 대화방에 보내기, and a room side chat's
   "send here") sends at once: no preview, no confirm step, no warning card, no refusal for what the chat read. The toast
-  offers Undo (10 s, deletes the message). Linked files stay links: people who could not open them still cannot. What the
+  offers Undo (10 s, deletes the message) and Open (the room). A room side chat's "send here" shows no toast: its
+  "✓ Sent · View" line under the answer is the notice. An app talking to an older server that still answers "confirm"
+  says in a toast that nothing went and the server needs an update. Linked files stay links: people who could not open them still cannot. What the
   answer itself made beside the chat (a video, a page) goes with it as files, as before.
 - **Kept:** the secret redactor on the text and the artifacts; room membership and the right to post there (a room I
   left, a thread root that is gone, a guest's limits); the sending budget; a confidential chat is never sent; the audit
   row `room.answer_share` (now `confirmed: true`, the press). The AI's `post_to_room` keeps its one card: there the card
   is the person's approval of the AI's action, and it may still offer copies of linked files. Its "some sources" line and
-  the hidden-answers refusal are gone, as on the button.
+  the hidden-answers refusal are gone, as on the button. The card no longer shows the line, but a source some people
+  there cannot see still brings the card back for a later post to the same room in that chat (the earlier yes did not
+  cover content from it: card-approved-once).
 - **Removed:** the hidden-answers hard stop (`answer_share_hidden`, both 'read' and 'unseen'), the provenance confirm
   ("N people in this conversation can't see …"), the attach switches and the `direct` path. Old apps' `confirm`,
   `confirmKey`, `preview` and `attach` are accepted and ignored. The i18n keys and tests of the removed checks are gone.
@@ -35,7 +39,10 @@
   added.
 - **Not changed:** the project-chat share (`chatShareHidden`) and Slack's "Post to channel" (`postHidden`) keep their
   checks; post_to_room's explicit-ask rule (the floor) is unchanged. Reopen them with the owner if they should follow.
-- **Tests:** tests/unit/b-rooms-history.test.ts (a private chat that read no room, a chat with `rooms_seen` and late
+- **Order:** the button checks the room, a repeat of the same request, the thread and the sending budget before it
+  waits for anything the answer is still rendering: a room I am not in is 404 at once and starts no render.
+- **Tests:** tests/unit/b-card-approved-once.test.ts (a later post from a room someone there cannot see: the card
+  again), tests/unit/b-rooms-history.test.ts (a private chat that read no room, a chat with `rooms_seen` and late
   #전체 members, a room with real hidden answers: all sent on the press; a linked file stays a link),
   tests/unit/b-send-to-room-who-can-see.test.ts, tests/unit/b-answer-share.test.ts, tests/unit/b-post-to-room.test.ts,
   tests/security/send-to-room-always-allow.test.ts, web/test/unit/share-to-room.test.tsx,

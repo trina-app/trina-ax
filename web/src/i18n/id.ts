@@ -6717,6 +6717,7 @@ export const id: Record<MessageKey, string> = {
   "shareRoom.open": "Buka",
   "shareRoom.quoteHead": "Jawaban {ai}",
   "shareRoom.videoAsPage": "File video belum siap, jadi video dikirim sebagai halaman. Tetap bisa diputar di percakapan.",
+  "shareRoom.olderServer": "Belum terkirim: server tim Anda perlu diperbarui dulu. Minta admin Anda, lalu coba lagi.",
   "chat.share.widen": "{n} jawaban di sini memakai tempat yang tidak bisa dibuka {names}. Menambahkan mereka juga menampilkan jawaban itu.",
   "chat.share.uploadLine": "Semua yang melihat obrolan ini bisa membukanya",
   "chat.share.attachCopyLine": "Semua orang di obrolan ini, dan siapa pun yang ditambahkan nanti, akan melihat file yang Anda lampirkan dari File saya: yang tidak bisa mereka buka masuk sebagai salinan.",
