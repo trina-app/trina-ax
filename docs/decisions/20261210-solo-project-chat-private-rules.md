@@ -29,7 +29,8 @@
      not come for the person's own things: their folder, and what their own browser, terminal or connections bring. The
      project's other members still see a solo chat, so a team place some of them cannot open (a group's folder, someone
      else's file shared with the person, a room) keeps its card (independent review of #1350: anything else would show
-     it to them silently). What goes without a card is recorded as the person's yes, as the own-folder skip of
+     it to them silently), and so does a copy of the person's own things into the chat's own files or work folder (everyone
+     who sees the chat opens those as files, now and later). What goes without a card is recorded as the person's yes, as the own-folder skip of
      20261123-do-then-undo: the people who see the chat now see the answer, someone added later does not. Where the card
      shows, its yes holds for that place in the chat for 12 hours (`chat_card_approvals` `shared_read`, the same or fewer
      people who cannot open it), not only for the answer. Not with a guest; a no is never kept. The Auto pill says how

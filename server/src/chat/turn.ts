@@ -5305,8 +5305,10 @@ export class TurnExec {
     // chat, so a team place some of them cannot open (a group's folder, someone else's file shared with the person, a
     // room) keeps its card (independent review of #1350). What goes without a card is recorded as their yes (as the
     // own-folder skip below): the people who see the chat now are covered, someone added later is not
+    // (never a copy of their things into the chat's own files or work folder, where everyone who sees the chat opens them
+    // as files, now and later: NO_OWN_SKIP, and a produce tool's chat output, `o.sources`, as for the own-folder skip)
     let soloYes = false
-    if (missing.length && this.solo) {
+    if (missing.length && !o.sources && !NO_OWN_SKIP.has(tool) && this.solo) {
       const before = missing.length
       missing = missing.filter((m) => !(m.source.type === 'user' && m.source.id === this.spec.userId))
       soloYes = missing.length < before
