@@ -9,11 +9,10 @@ Semua hal tentang akun Anda sendiri hanya berjarak satu klik: foto Anda di bagia
 
 Klik foto Anda di bagian bawah bilah kiri. Di ponsel, buka tab **Saya**.
 
-![Menu akun: nama, nama pengguna dan peran Anda, lalu Show me as away, Set your status, Settings dan Sign out](../../images/settings/account-menu.webp "Menu akun")
+![Menu akun: nama, nama pengguna dan peran Anda, lalu Set your status, Settings dan Sign out](../../images/settings/account-menu.webp "Menu akun")
 
 | Item | Fungsinya |
 |---|---|
-| **Tampilkan saya tidak di tempat** | Orang lain melihat Anda sedang tidak di tempat sampai Anda mengembalikannya |
 | **Atur status** | Status singkat dengan emoji, tampil di samping nama Anda |
 | **Pengaturan** | Membuka jendela Pengaturan, di bagian profil Anda |
 | **Keluar** | Mengakhiri sesi ini |
