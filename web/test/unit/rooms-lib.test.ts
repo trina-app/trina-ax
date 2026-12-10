@@ -69,7 +69,8 @@ describe('@mentions', () => {
     const qa = [ME, { id: 'qa-member2', name: 'QA Member Two' }, { id: 'qa-admin', name: 'QA Admin' }]
     expect(matchMembers(qa, 'qa-member2', ME.id).map((m) => m.name)).toEqual(['QA Member Two'])
     expect(matchMembers(qa, 'qa-', ME.id).map((m) => m.id)).toEqual(['qa-admin', 'qa-member2'])
-    expect(matchMembers(qa, 'member2', ME.id).map((m) => m.id)).toEqual(['qa-member2'])
+    // a handle from its start only ("member2" is inside "qa-member2", the name "QA Member Two" does not hold it)
+    expect(matchMembers(qa, 'member2', ME.id).map((m) => m.id)).toEqual([])
   })
 
   test('picking writes "@name "', () => {

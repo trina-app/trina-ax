@@ -16,6 +16,7 @@ import { useRooms } from '../../store/rooms'
 import { Avatar } from '../Avatar'
 import { AiFace } from '../rooms/AiFace'
 import { useRoomTitle } from '../rooms/RoomIcon'
+import { sentFilesText } from '../../lib/groupChat'
 
 type RoomOf = NonNullable<InboxNotification['room']>
 /** A room notice from a server that says where and why (older ones send only the room and who: the line they had). */
@@ -40,8 +41,8 @@ export function roomRowText(room: RoomNotice['room'], t: T, title?: string | nul
   // the message's files (QA TC-7049): the first one's name, "+2" for more; the line itself when there is no text
   const files = room.files ?? 0
   const fileNamed = room.fileName ? `${room.fileName}${files > 1 ? ` +${files - 1}` : ''}` : null
-  // (no words and no name it may show: what was sent, "Sent 2 files", as a group chat says it; QA 12-10)
-  const line = text || fileNamed || (files ? (files > 1 ? t('chat.group.sentFiles', { n: files }) : t('chat.group.sentFile')) : '')
+  // no words: what was sent, in the push's words ("Sent a photo", "Sent 2 files"; QA 12-10); a file's name where it may show
+  const line = text || (files && room.photos ? sentFilesText(t, { n: files, photos: true }) : fileNamed || (files ? sentFilesText(t, { n: files, photos: false }) : ''))
   const mark = room.reason === 'mention' ? t('notifications.room.mention') : room.reason === 'everyone' ? `@${t('rooms.mentionAll')}` : null
   return { who, where, line, mark, file: text ? fileNamed : null }
 }

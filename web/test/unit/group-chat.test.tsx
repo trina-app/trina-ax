@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
-import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../../src/lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
 import { AiCallButton, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
@@ -96,8 +96,6 @@ describe('quotes', () => {
     expect(quoteOfPeople(p).text.length).toBeLessThanOrEqual(301)
     const a = msg({ role: 'assistant', content: '답' })
     expect(quoteOfMessage(a)).toMatchObject({ kind: 'message', ai: true, text: '답' })
-    expect(replyAsksAi(quoteOfMessage(a))).toBe(true)
-    expect(replyAsksAi(quoteOfMessage(msg({ role: 'user', author: BEN, content: 'q' })))).toBe(false)
   })
 })
 

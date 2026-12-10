@@ -68,18 +68,6 @@ export function resetInbox() {
   useInbox.setState({ unread: 0, calls: 0 })
 }
 
-/** The unread Inbox count, kept up to date while the caller is mounted. */
-export function useInboxUnread(): number {
-  useEffect(watch, [])
-  return useInbox((s) => s.unread)
-}
-
-/** Every unread notice (the 알림 page's "N unread" line). */
-export function useActivityUnread(): number {
-  useEffect(watch, [])
-  return useInbox((s) => s.unread)
-}
-
 /** 알림's mark, on the computer's rail and the phone's tab (rail/Rail.tsx, BottomTabs.tsx): the unread rows of 나를 부른
  * 것 (`calls`, the number) and every unread row (`unread`, a dot when nothing calls me). */
 export function useActivityCounts(): { calls: number; unread: number } {

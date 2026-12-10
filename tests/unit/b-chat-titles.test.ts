@@ -25,6 +25,9 @@ describe('placeholder from the first message', () => {
   test("the founder's case: a pasted token line, then normal lines", () => {
     expect(placeholderTitle(`${TOKEN}\n이 토큰으로 AI PM 프로젝트 목록 가져와줘\n그리고 정리해줘`)).toBe('이 토큰으로 AI PM 프로젝트 목록 가져와줘')
     expect(placeholderTitle(`${TOKEN}\n\nList my AI PM projects with this key`)).toBe('List my AI PM projects with this key')
+    // a group chat's call is no part of the title (QA 12-10): "@트리나 견적 정리해 줘" and "견적 정리해 줘 @트리나" alike
+    expect(placeholderTitle('@트리나 견적 정리해 줘')).toBe('견적 정리해 줘')
+    expect(placeholderTitle('견적 정리해 줘 @트리나')).toBe('견적 정리해 줘')
   })
 
   test('a secret inside a good line is cut out; a line that is mostly a secret is skipped', () => {

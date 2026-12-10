@@ -12,13 +12,14 @@
   word of its own). Then it goes to Trina as the sender's request, and any other @person in it still gets a mention
   notice. The message keeps the call as typed, wherever it stands, shown in orange as a mention; what Trina reads as the
   request has every call taken out, a Korean particle with it (shared `withoutCalls`, at the server in chat/turn.ts
-  composeMessage; QA 12-10, the owner: "@트리나 견적 정리해 줘" and "견적 정리해 줘 @트리나" are one request).
+  composeMessage, and a chat's first title; QA 12-10, the owner: "@트리나 견적 정리해 줘" and "견적 정리해 줘 @트리나" are one
+  request). A text with no call reaches her byte for byte (a command such as "cd .." stays as typed).
   - What counts as a call (shared/src/chat-send-route.ts `callsAi`): her name in any of the app's languages (트리나,
     Trina, トリナ: `AI_CALL_NAMES`, whatever the sender's language); in Korean a particle or an honorific may follow it
     ("@트리나야", "@트리나에게", "@트리나님께"). Not a call: a longer word ("@트리나봇"), an address ("@Trina.com",
     "x@trina.com", "@Trina-bot"), or a call inside inline code, a code block or a "> " quote (as Slack).
-  - The box shows where it goes: while the text calls her, "✦ 트리나가 답해요" above the text; a reply to her answer
-    says "답장 · 트리나" until the text calls her, then "트리나에게 답장".
+  - The box shows where it goes by the call itself: "@트리나" stands out as an orange token (no cue line, no "트리나에게
+    답장" chip: cut to the owner-reviewed mockup, review of #1356). A reply's chip says "답장 · <who>" and the quote.
   - A reply to one of her answers follows the same one rule: nothing is put in the box (the owner, QA 12-10; it was a
     visible "@트리나 " before, which could stay behind and send to her by mistake). The quote's preview has no Markdown
     marks.
@@ -29,7 +30,8 @@
   - The box's placeholder: "메시지 보내기 · @트리나로 트리나 부르기". My messages to Trina keep their "✦ 트리나에게" tag.
   - A private chat (only me) is unchanged: everything goes to Trina, no "@" needed, no ✦ button.
   - A guest whose AI is off: no "@트리나" in the list, no ✦, no +; the placeholder is "메시지 보내기". "@트리나" typed
-    anyway says "이 채팅에서는 트리나를 부를 수 없어요" above the text before the send (it goes to the people). The "no usable
+    anyway says "이 채팅에서는 트리나를 부를 수 없어요" above the text before the send (it goes to the people): the one
+    line above the text. The "no usable
     AI" band is not shown in a group chat for them: they can still talk to the people.
   - The + for files stays in the box (a file goes with "@트리나"; a message to people carries words only and says so).
 - **"트리나에게 묻기" under my people message: removed.** It was a way to ask Trina after the switch had sent a message to

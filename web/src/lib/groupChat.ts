@@ -5,6 +5,7 @@
 //   - where a send goes: shared/src/chat-send-route.ts ("@Trina" in the text asks her; docs/decisions/20261210-group-chat-at-only.md);
 //   - an "@name" of a teammate who cannot see the chat: plain text, and a hint to the sender alone.
 import { mentionCanStart, plainLine } from './rooms'
+import type { MessageKey } from '../i18n/ko'
 import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
 
 /** one row of the merged timeline: a message of the conversation (its index in `messages`) or a people message */
@@ -85,8 +86,6 @@ export function quoteLook(q: Pick<ReplyQuote, 'text' | 'deleted' | 'withheld'>):
 /** A quote can be tapped to go to its original: not a fork's static copy, and not one with nothing to show */
 export const quoteJumps = (q: Pick<ReplyQuote, 'static' | 'deleted' | 'withheld'>) => !q.static && !q.deleted && !q.withheld
 
-/** A reply asks Trina when it quotes one of her answers (the shared sendRoute takes `{ ai }`) */
-export const replyAsksAi = (q: Pick<ReplyQuote, 'kind' | 'ai'> | null | undefined) => !!q && q.kind === 'message' && !!q.ai
 
 
 const cutQuote = (s: string) => (s.length > REPLY_QUOTE_MAX ? `${s.slice(0, REPLY_QUOTE_MAX)}…` : s)
@@ -99,4 +98,10 @@ export const quoteOfPeople = (p: Pick<PeopleMessage, 'id' | 'author' | 'content'
 export function quoteOfMessage(m: { id: string; role: string; author?: { id: string; name: string } | null; content: string; ownText?: string; withheld?: boolean }): ReplyQuote {
   if (m.role === 'assistant') return { kind: 'message', id: m.id, author: null, ai: true, text: m.withheld ? '' : cutQuote(m.content), ...(m.withheld ? { withheld: true as const } : {}) }
   return { kind: 'message', id: m.id, author: m.author ?? null, text: cutQuote(m.ownText ?? m.content) }
+}
+
+/** "Sent a photo", "Sent 3 files": what a photo or a file sent alone says where its words would be (a quote of it, a
+ * row of the conversations list or of 알림: the push's words, notifications/push-preview.ts) */
+export function sentFilesText(t: (key: MessageKey, v?: Record<string, string | number>) => string, f: { n: number; photos: boolean }): string {
+  return f.photos ? (f.n > 1 ? t('chat.group.sentPhotos', { n: f.n }) : t('chat.group.sentPhoto')) : f.n > 1 ? t('chat.group.sentFiles', { n: f.n }) : t('chat.group.sentFile')
 }

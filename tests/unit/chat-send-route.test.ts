@@ -2,7 +2,7 @@
 // a private chat always asks Trina; in a shared chat only "@<Trina>" (anywhere in the text, as a word of its own) asks
 // her, everything else goes to the people; an @person never decides anything.
 import { expect, test } from 'bun:test'
-import { AI_CALL_NAMES, callsAi, sendRoute, withoutCalls } from '@mycel/shared'
+import { AI_CALL_NAMES, callsAi, onlyCalls, sendRoute, withoutCalls } from '@mycel/shared'
 
 const NAMES = ['Trina', '트리나']
 const r = (text: string) => sendRoute({ shared: true, text, aiNames: NAMES })
@@ -85,4 +85,29 @@ test('one rule for the call\'s words (QA 12-10): the message keeps it; Trina\'s 
   expect(withoutCalls('see @Trina.com')).toBe('see @Trina.com')
   // nothing but the call: the text as is
   expect(withoutCalls('@트리나')).toBe('@트리나')
+})
+
+test('no call, no change: commands and plain text reach Trina byte for byte (review of #1356)', () => {
+  for (const t of ['cd .. 하고 ls 해 줘', 'rm -rf ./build', 'a  b , c .', '  indented\n  lines ', 'echo "hi" . ; ls ..']) {
+    expect(withoutCalls(t)).toBe(t)
+  }
+  // a private chat's text (no call): as typed
+  expect(withoutCalls('정리해 줘 .')).toBe('정리해 줘 .')
+  // with a call: only its spot is tidied, the rest as typed
+  expect(withoutCalls('@트리나 cd .. 하고 ls 해 줘')).toBe('cd .. 하고 ls 해 줘')
+  expect(withoutCalls('rm -rf ./build @트리나')).toBe('rm -rf ./build')
+})
+
+test('a decomposed (NFD) "@트리나" pasted from a Mac is a call and is taken out', () => {
+  const nfd = '@트리나 견적 정리해 줘'.normalize('NFD')
+  expect(nfd).not.toBe('@트리나 견적 정리해 줘')
+  expect(callsAi(nfd)).toBe(true)
+  expect(withoutCalls(nfd)).toBe('견적 정리해 줘')
+})
+
+test('nothing but the call (QA 12-10: a reply of just "@트리나"): a send to her, never an empty request', () => {
+  for (const t of ['@트리나', ' @트리나야 ', '@트리나님,', '@Trina', '@트리나 @Trina']) expect({ t, only: onlyCalls(t) }).toEqual({ t, only: true })
+  for (const t of ['@트리나 정리해 줘', '정리해 줘', '@Bob', '`@트리나`']) expect({ t, only: onlyCalls(t) }).toEqual({ t, only: false })
+  // it goes to her (the box sends it as typed; the server gives her the quote or the chat as the request)
+  expect(sendRoute({ shared: true, text: '@트리나', aiNames: NAMES })).toEqual({ to: 'trina', text: '@트리나' })
 })

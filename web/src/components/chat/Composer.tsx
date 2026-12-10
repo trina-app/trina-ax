@@ -572,9 +572,9 @@ export default function Composer({
         <ComposerFileList files={files} onRemove={removeFile} className="px-4 pt-3" />
         {sharedUploads && <SharedUploadLine files={files} audience={sharedUploads.audience} kind={sharedUploads.kind} className="px-4 pt-2" />}
         {/* a reply's quote (a group chat): above the text, ✕ takes it away */}
-        {group?.replyTo && <ReplyChip q={group.replyTo} toAi={group.ai && calling} onCancel={group.onCancelReply} />}
-        {/* where it goes, while the text calls Trina: "✦ Trina will answer"; a guest whose AI is off: she can't be called */}
-        {calling && <AiCallCue can={group.ai} />}
+        {group?.replyTo && <ReplyChip q={group.replyTo} onCancel={group.onCancelReply} />}
+        {/* a guest whose AI is off who writes "@Trina": she can't be called here (anyone else: the orange token says it) */}
+        {calling && !group.ai && <AiCallCue />}
         {!voice.recording && <>
           {skillMenu.menu}
           {roomMenu.list}

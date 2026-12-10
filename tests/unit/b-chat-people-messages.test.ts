@@ -151,6 +151,19 @@ describe('replies, 트리나에게 묻기 and mentions', () => {
     expect((await errOf(post('carol', 'x', { replyTo: { kind: 'message', id: other } }))).body.params?.reason).toBe('reply_not_found')
   })
 
+  test('a reply of just "@트리나" to my own people message (QA 12-10): her answer, no error; my message\'s words are the request', async () => {
+    budget()
+    // (my message is the fake engine's line: answered only when it is the request, echoing the whole message)
+    const mine = await post('carol', fake({ echo: 'message' }))
+    const r = await ask('carol', '@트리나', { replyTo: { kind: 'people', id: mine.id } })
+    expect(r.started.userMessage!.content).toBe('@트리나')
+    expect(r.done.status).toBe('done')
+    // the request after the quote block is the quoted words (mine), not an empty line or the bare call
+    const after = r.done.content.split('</quoted_message>').at(-1) ?? ''
+    expect(after).toContain('@fake {"echo":"message"}')
+    expect(after).not.toMatch(/^\s*@트리나\s*$/m)
+  })
+
   test('mentions: kept only for people who see the chat now, never the sender; a mention never starts Trina', async () => {
     budget()
     const n = turns()

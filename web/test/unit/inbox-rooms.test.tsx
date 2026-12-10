@@ -39,7 +39,10 @@ test('who and where, the line and the "@" mark, for every reason and kind', () =
   // the AI's answer: its name and one plain line of its Markdown; a person who is gone; a message with only files
   expect(roomRowText(row({ ai: true, from: null, fromId: null, preview: '**요약**: 두 가지' }).room, ko)).toMatchObject({ who: '트리나', line: '요약: 두 가지' })
   expect(roomRowText(row({ from: null, fromId: null }).room, ko).who).toBe(ko('rooms.goneUser'))
-  expect(roomRowText(row({ preview: '', files: 2 }).room, ko).line).toBe('파일 2개')
+  // (what was sent, in the push's words: QA 12-10)
+  expect(roomRowText(row({ preview: '', files: 2 }).room, ko).line).toBe('파일 2개를 보냈어요')
+  expect(roomRowText(row({ preview: '', files: 1, fileName: 'a.png', photos: true }).room, ko).line).toBe('사진을 보냈어요')
+  expect(roomRowText(row({ preview: '', files: 3, photos: true }).room, ko).line).toBe('사진 3장을 보냈어요')
   // a message with text and a file (QA TC-7049): the text, then the file's name ("+1" for one more) on its own line;
   // with only files, the name is the line
   expect(roomRowText(row({ preview: '추가 메모입니다.', files: 1, fileName: 'note.md' }).room, ko)).toMatchObject({ line: '추가 메모입니다.', file: 'note.md' })

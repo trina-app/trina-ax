@@ -58,19 +58,35 @@ export function sendRoute(i: SendRouteInput): { to: 'trina' | 'people'; text: st
 }
 
 /** The request as Trina reads it: every call ("@트리나", "@트리나야", "@Trina,") taken out wherever it stands, outside code
- * and quotes (where it was never a call), the spaces and the comma after it tidied. Nothing but calls: the text as is. */
+ * and quotes (where it was never a call). Text with no call comes back byte for byte (a command such as "cd .." or
+ * "rm -rf ./build" must reach her as typed); with one, only the spot of each call is tidied (the space before it, or at
+ * a line's start the space or comma after it). Read as NFC, as callsAi reads it (a decomposed "@트리나" pasted from a
+ * Mac is a call too). Nothing but calls: the text as is. */
 export function withoutCalls(text: string, aiNames: readonly string[] = []): string {
-  const re = callOf([...AI_CALL_NAMES, ...aiNames])
+  return cutCalls(text, aiNames) || text
+}
+
+/** The text is nothing but calls ("@트리나", "@트리나야", a reply of just that): the turn asks her about the quote, or to
+ * go on from the chat (server chat/turn.ts), never an empty request */
+export function onlyCalls(text: string, aiNames: readonly string[] = []): boolean {
+  return callsAi(text, [...AI_CALL_NAMES, ...aiNames]) && !cutCalls(text, aiNames)
+}
+
+/** withoutCalls' work: the text without its calls ('' when nothing else is left); no call: the text as is */
+function cutCalls(text: string, aiNames: readonly string[]): string {
+  const names = [...AI_CALL_NAMES, ...aiNames]
+  if (!callsAi(text, names)) return text
+  const re = callOf(names)
   if (!re) return text
   const all = new RegExp(re.source, 'giu')
-  // code (fenced, inline) and quote lines stay as they are; calls go from the rest
-  const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|^[ \t]*>.*$)/m)
-  const tidy = (p: string) => p
-    .replace(all, (_m, before: string) => `${before}\u0000`)
-    // a call that began a line takes the space or the comma after it; elsewhere the space before it
+  const MARK = '\u0000'
+  const cut = (p: string) => p
+    .replace(all, (_m, before: string) => `${before}${MARK}`)
+    // a call that began a line: it, and the space or the comma right after it
     .replace(/(^|\n)([ \t]*)\u0000[ \t]*[,，、:]?[ \t]*/gu, '$1$2')
+    // elsewhere: it and the spaces right before it ("이거 @트리나 봐 줘" → "이거 봐 줘", "up @Trina." → "up.")
     .replace(/[ \t]*\u0000/g, '')
-    .replace(/[ \t]+([,.!?，。！？])/gu, '$1')
-  const out = parts.map((p, i) => (i % 2 ? p : tidy(p))).join('').trim()
-  return out || text
+  // code (fenced, inline) and quote lines stay as they are; calls go from the rest
+  const parts = text.normalize('NFC').split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|^[ \t]*>.*$)/m)
+  return parts.map((p, i) => (i % 2 ? p : cut(p))).join('').trim()
 }
