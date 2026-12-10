@@ -117,9 +117,9 @@ Go back to Slack and ask your question again. From now on Trina AX answers right
   your Trina AX language. The answer itself follows the language you chose for AI answers.
 - **The whole answer is in Trina AX too.** A long answer is shortened in Slack, with a link to the rest. "Working
   on it…" also names the account it answers as, so you can tell it's yours.
-- **Before you post.** If the answer used a place not everyone on the team can see, such as a group's folder or your
-  own folder, **Post to channel** first asks you to confirm, with **Post anyway** and **Cancel**. In a channel shared
-  with another organization, answers are never posted.
+- **Your press posts it.** **Post to channel** posts the answer as soon as you press it, even if it used a place not
+  everyone on the team can see, such as a group's folder or your own folder: you see the answer before you post it. In
+  a channel shared with another organization, and from a confidential conversation, answers are never posted.
 
 ## If Add to Slack isn't there
 
