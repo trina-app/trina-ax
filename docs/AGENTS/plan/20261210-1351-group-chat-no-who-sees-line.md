@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 13:51
 - Branch: `fix/group-chat-no-who-sees-line`
-- Status: in progress
+- Status: done
 - Where: web/ (pages/Chat.tsx `who`, components/chat/WhoSees.tsx comment), docs, tests. Why: the owner's call; the
   header already says who sees a group chat (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (one line less in a group chat; the dialog stays)
@@ -29,4 +29,8 @@ Out: GroupChat.tsx and Composer.tsx (another branch changes them); the dialog it
 
 ## Result
 
-(filled in at the end)
+- A group chat (Chat.tsx `groupView`) sets no who-sees line under its box; a chat only I see and a project's new-chat
+  box keep theirs; "AI는 실수할 수 있어요…" stays alone on a computer, and a phone shows no line.
+- On a phone the header's people mark opens who sees it for whoever has no Share, so 나가기 stays reachable.
+- Decision 20261210-group-chat-no-who-sees-line, changes file; e2e share-chat-people, shared-project-chats and
+  group-chat read the header instead of the line.
