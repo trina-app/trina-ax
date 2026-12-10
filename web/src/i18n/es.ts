@@ -5945,6 +5945,8 @@ export const es: Record<MessageKey, string> = {
   "audit.act.slack.removed": "Quitó Slack",
   "audit.act.slack.linked": "Vinculó una cuenta de Slack",
   "audit.act.slack.unlinked": "Desvinculó una cuenta de Slack",
+  "audit.act.slack.replied": "Respondió a un chat desde un hilo de mensaje directo de Slack",
+  "audit.act.slack.reply_refused": "Rechazó una respuesta desde un hilo de mensaje directo de Slack",
   "audit.act.slack.posted": "Publicó una respuesta en un canal de Slack",
   "slack.link.emailMismatch": "El correo de esta cuenta de Slack no es el de su cuenta de {product}, así que no se puede vincular aquí.",
   "slack.link.emailMissing": "La cuenta de Slack o su cuenta de {product} no tiene correo, así que no se puede comprobar por correo.",

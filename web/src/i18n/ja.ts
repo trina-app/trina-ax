@@ -5945,6 +5945,8 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.slack.removed": "Slack連携を削除",
   "audit.act.slack.linked": "Slackアカウントを連携",
   "audit.act.slack.unlinked": "Slackアカウントの連携を解除",
+  "audit.act.slack.replied": "SlackのDMスレッドからチャットに返信",
+  "audit.act.slack.reply_refused": "SlackのDMスレッドからの返信を拒否",
   "audit.act.slack.posted": "Slackチャンネルに回答を投稿",
   "slack.link.emailMismatch": "このSlackアカウントのメールアドレスが{product}アカウントと異なるため、ここでは連携できません。",
   "slack.link.emailMissing": "Slackアカウントまたはあなたの{product}アカウントにメールアドレスがないため、メールアドレスで確認できません。",

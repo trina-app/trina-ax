@@ -5989,6 +5989,8 @@ export const id: Record<MessageKey, string> = {
   "audit.act.slack.removed": "Menghapus Slack",
   "audit.act.slack.linked": "Menautkan akun Slack",
   "audit.act.slack.unlinked": "Memutuskan akun Slack",
+  "audit.act.slack.replied": "Membalas obrolan dari utas DM Slack",
+  "audit.act.slack.reply_refused": "Menolak balasan dari utas DM Slack",
   "audit.act.slack.posted": "Mengirim jawaban ke kanal Slack",
   "slack.link.emailMismatch": "E-mail akun Slack ini berbeda dari akun {product} Anda, jadi tidak bisa ditautkan di sini.",
   "slack.link.emailMissing": "Akun Slack atau akun {product} Anda tidak punya e-mail, jadi ini tidak bisa diperiksa lewat e-mail.",

@@ -5931,6 +5931,8 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.slack.removed": "移除了 Slack",
   "audit.act.slack.linked": "关联了 Slack 账号",
   "audit.act.slack.unlinked": "解除了 Slack 账号关联",
+  "audit.act.slack.replied": "从 Slack 私信话题回复了对话",
+  "audit.act.slack.reply_refused": "拒绝了来自 Slack 私信话题的回复",
   "audit.act.slack.posted": "在 Slack 频道中发布了回答",
   "slack.link.emailMismatch": "此 Slack 账号的邮箱与你的{product}账号邮箱不同，因此无法在这里关联。",
   "slack.link.emailMissing": "Slack 账号或你的{product}账号没有邮箱，因此无法通过邮箱核对。",

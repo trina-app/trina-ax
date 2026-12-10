@@ -5989,6 +5989,8 @@ export const ko = {
   "audit.act.slack.removed": "Slack 연결 삭제",
   "audit.act.slack.linked": "Slack 계정 연결",
   "audit.act.slack.unlinked": "Slack 계정 연결 끊음",
+  "audit.act.slack.replied": "Slack DM 스레드에서 채팅에 답함",
+  "audit.act.slack.reply_refused": "Slack DM 스레드의 답을 거절함",
   "audit.act.slack.posted": "Slack 채널에 답 올림",
   "slack.link.emailMismatch": "이 Slack 계정의 이메일이 {product} 계정과 달라서 바로 연결할 수 없어요.",
   "slack.link.emailMissing": "Slack이나 {product} 계정에 이메일이 없어서 이메일로 확인할 수 없어요.",
