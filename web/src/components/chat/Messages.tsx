@@ -22,7 +22,7 @@ import clsx from 'clsx'
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
+import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type CommentSummary, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
 import { chatFileUrl, fileUrl, startDownload, thumbnailUrl } from '../../lib/api'
 import { answerHtml } from '../LazyMarkdown'
 import { formAnswers } from '../../lib/skillForm'
@@ -102,6 +102,7 @@ import { useFileMenu } from '../FileMenu'
 import { ThreadLine } from '../ThreadLine'
 import { capBlankLines } from '../../lib/blankLines'
 import { QuoteBlock } from './GroupChat'
+import { CommentLine } from './Comments'
 import { messageRowClass, WORDS } from '../rooms/MessageRun'
 import { aiName } from '../../lib/tabs'
 
@@ -810,7 +811,7 @@ export function AssistantMessage({
    * Trina's run, as a room's message (her face, name and time are the run's: docs/decisions/20261210-group-chat-rooms-look.md),
    * under it 복사 · 다시 만들기 as in any chat, and the hover bar 답장 · ⋯ (싫어요, 새 채팅으로 and the rest). `onReply`: a
    * reply to this answer (to people unless it calls Trina); `onNewChat`: a chat only I see that goes on from this answer */
-  group?: { onReply?: () => void; onNewChat?: () => void }
+  group?: { onComment?: () => void; comments?: CommentSummary; onNewChat?: () => void }
   /** 👎's sheet may offer "이 답변과 질문 함께 보내기": my own question in my own chat of one person (not shared, not in a
    * project, not a side chat; docs/decisions/20261126-problem-reports.md). The server checks it again. */
   reportConversation?: boolean
@@ -922,7 +923,8 @@ export function AssistantMessage({
   // ones with the same icons (components/messages/MessageActions.tsx); the sheet leaves out what cannot run now
   const copyAction: MessageAction[] = m.content ? [{ id: 'copy', label: t('chat.copyAnswer'), copy: { text: () => m.content, html: () => answerHtml(m.content) }, menuTestId: 'side-answer-copy' }] : []
   // a group chat: 답장 (it asks Trina) on a finished answer, and a chat only I see that goes on from it
-  const replyAction: MessageAction[] = group?.onReply && !streaming && !m.local ? [{ id: 'reply', label: t('chat.group.reply'), run: group.onReply, testId: 'answer-reply', menuTestId: 'answer-sheet-reply' }] : []
+  // a shared chat: 댓글 달기 (docs/decisions/20261211-comments-under-answers.md), on the hover bar and in the long press
+  const replyAction: MessageAction[] = group?.onComment && !streaming && !m.local ? [{ id: 'comment', label: t('chat.comments.add'), run: group.onComment, testId: 'answer-comment', menuTestId: 'answer-sheet-comment' }] : []
   const newChatAction: MessageAction[] = group?.onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: group.onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
@@ -1157,6 +1159,8 @@ export function AssistantMessage({
             {!group && (m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={clsx(inSheet && IN_SHEET)} />}
           </div>
         )}
+        {/* a shared chat: the comments under it (grey; orange while some are unread), the line opens them */}
+        {group && !streaming && <CommentLine summary={group.comments} onOpen={() => group.onComment?.()} />}
         {/* the thread under it: always in sight (a phone too), the line opens it */}
         {threadable && <ThreadLine summary={m.thread} onOpen={() => onThread!(false)} testId="chat-thread-line" />}
         {sendHere && shareable && !streaming && <SendHereNote answerId={m.id} />}
