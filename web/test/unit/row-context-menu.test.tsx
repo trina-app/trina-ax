@@ -227,8 +227,8 @@ const NOT_A_ROW: Record<string, string> = {
   'pages/admin/RowMenu.tsx': 'Admin › Members and Groups: a table with its own dropdown (a follow-up)',
 }
 
-/** menus by their test id in a file that also has rows: a page header's "···", not a row's */
-const NOT_A_ROW_MENU = ['testId="project-menu"']
+/** menus by their test id in a file that also has rows: a page header's "···" (a project's, an artifact viewer's on a phone), not a row's */
+const NOT_A_ROW_MENU = ['testId="project-menu"', 'testId="artifact-more"']
 
 describe('every row with a "···" opens it on a right-click', () => {
   test("a row's menu (a MenuButton with a sheet title, a RoomMenu with a row's title) takes useRowMenu's `open`", () => {

@@ -51,7 +51,7 @@ const REVIEWED: Record<string, { n: Counts; why: string }> = {
   "server/src/admin/groups.ts": { n: {"access": 2}, why: "a deleted group's members who lost its folder: one person's read before and after, for their Activity row (no reader count)" },
   "server/src/admin/users.ts": { n: {"users/": 5}, why: "the archive of a removed member (never shared, D3); their folder shares end with fresh sessions" },
   "server/src/artifacts/thumb.ts": { n: {"embedNarrowerFor": 2, "import:embedNarrowerFor": 1}, why: "embedNarrowerFor (readerCheck, folder shares included), once per draw and once per show of a kept thumbnail: a picture is drawn into, or shown from, the one thumbnail of a version only while everyone who reads the artifact where it is now reads the picture too" },
-  "server/src/artifacts/store.ts": { n: {"users/": 1}, why: "the caller's own folder as the default place of a new artifact (users/<me>/Artifacts); the folder rules still decide the write, nothing is counted" },
+  "server/src/artifacts/store.ts": { n: {"users/": 2}, why: "the caller's own folder as the default place of a new artifact (users/<me>/Artifacts); and grantOf's keeper of a shared artifact's file (its person for a personal file), reached only after FileShares.open let the caller in by a grant; the folder rules still decide every write, nothing is counted" },
   "server/src/sync/purge-due.ts": { n: {"users/": 1}, why: "finds the synced folders inside a deleted account's personal folder to drop their history; no access decision" },
   "server/src/auth/guest-invites.ts": { n: {"access": 1, "users/": 1}, why: "a guest place is never under users/" },
   "server/src/auth/guests.ts": { n: {"access": 2}, why: "a guest's one place (guests are never on a share)" },

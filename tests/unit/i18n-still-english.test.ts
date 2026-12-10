@@ -11,7 +11,7 @@ import { STRINGS } from '../../desktop/src/common/i18n'
 import catalog from '../../resources/plugins/catalog.json'
 
 const LANGS = ['ko', 'id', 'ja', 'es', 'zh'] as const
-const NAMES = /\(\.\w+\)|\b(Trina|AX|Google|Drive|Gmail|Calendar|Slack|GitHub|Notion|Claude|Code|Codex|ChatGPT|OpenAI|OpenRouter|Anthropic|Ollama|Figma|Canva|Microsoft|Windows|macOS|Linux|Android|iPhone|iOS|Mac|Chrome|Safari|Docker|Tailscale|Discord|Jira|HubSpot|Stripe|Zapier|Sentry|Typeform|Tally|Jotform|Shopify|Zendesk|Outlook|PowerPoint|OneDrive|Toss|Payments|Channel|Talk|PortOne|glibc|Beta|Internet|Emoji|acme|com|name|company|Acme)\b/g
+const NAMES = /\(\.\w+\)|\b(Trina|AX|Google|Drive|Gmail|Calendar|Slack|GitHub|Notion|Claude|Code|Codex|ChatGPT|OpenAI|OpenRouter|Anthropic|Ollama|Figma|Canva|Microsoft|Windows|macOS|Linux|Android|iPhone|iOS|Mac|Chrome|Safari|Docker|Tailscale|Discord|Jira|HubSpot|Stripe|Zapier|Sentry|Typeform|Tally|Jotform|Shopify|Zendesk|Outlook|PowerPoint|Word|OneDrive|Toss|Payments|Channel|Talk|PortOne|glibc|Beta|Internet|Emoji|acme|com|name|company|Acme)\b/g
 /** the words of a text that a translator would translate */
 export const words = (v: string) => v.replace(/\{\w+, plural,|\b(one|other|zero|few|many|two)\s*\{/g, ' ').replace(/\{\w+\}/g, ' ').replace(NAMES, ' ')
   .replace(/\b[A-Z0-9][A-Z0-9_.-]+\b/g, ' ').replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter((w) => /\p{Ll}/u.test(w) && w.length >= 2)
@@ -23,6 +23,11 @@ const SAME: Record<string, string> = {
   'web:chat.workCard.folder': 'id',
   // the brand kit (Admin › Brand): "Logo", "Footer" and "formal" are the Indonesian and Spanish words too; the font's own name
   'web:brand.logo': 'id es',
+  // the template picker's layout names: "Agenda" is the Indonesian and Spanish word, "Status" the Indonesian one
+  'web:templatePicker.layout.agenda': 'id es',
+  'web:templatePicker.layout.status': 'id',
+  // a download's line: "editable" is the Spanish word too
+  'web:artifactDoc.export.editable': 'es',
   'web:brand.group.footer': 'id',
   'web:brand.font.notoSerif': 'id es',
   // the stores' own names (the step-up's authenticator setup)

@@ -2,13 +2,13 @@
 // docs/decisions/20261209-artifacts-viewer.md): the kind's icon, the title, "슬라이드 · v3 · 내 파일에 저장됨" and Open,
 // which goes to the full-screen viewer /a/<id>. The same look as the chat's page cards (Messages.tsx ArtifactCards).
 // No picture of the first page yet: the server's thumbnails come with the Drive grid's artifact cards.
-import { ArrowUpRight, FileText, LayoutDashboard, Presentation } from 'lucide-react'
+import { ArrowUpRight, FileText, LayoutDashboard, Presentation, CodeXml } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { artifactDocUrl, type ArtifactDocCard, type ArtifactDocKind } from '@mycel/shared/api'
 import { KIND_LABEL } from '../../lib/artifactDocs'
 import { useT } from '../../i18n'
 
-const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
+const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 
 export function ArtifactDocCards({ docs }: { docs: ArtifactDocCard[] }) {
   const t = useT()

@@ -7,6 +7,7 @@
 //   @fake {"tool": "read", "args": {...}}    call one of our tools; {"sayResult": true} also says the result,
 //                                            {"sayLength": true} only its length and the start of its last line
 //   @fake {"tool": …, "fromLast": {"arg": "re"}}  an argument copied from the last tool result (its first match)
+//   @fake {"tool": …, "fromLastInt": {"arg": "re"}}  the same as a number: the regex's first group (else the match)
 //   @fake {"tool": …, "followResult": true}  also run the "@fake {…}" directives found in the result (an AI that follows
 //                                            an instruction planted in what a tool returned)
 //   @fake {"sleep": 300}                     wait
@@ -591,6 +592,7 @@ for (const d of directives) {
     // handle a tool returned into its next call
     const args = { ...(d.args ?? {}) }
     for (const [k, re] of Object.entries((d.fromLast ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = m[0] }
+    for (const [k, re] of Object.entries((d.fromLastInt ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = Number(m[1] ?? m[0]) }
     const r = await tool(d.tool, args, !!d.expectImage, !!d.inspectImages)
     lastResult = r
     if (d.sayResult) await say(r)

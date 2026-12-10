@@ -47,7 +47,7 @@ import {
   FILE_SHARE_MAX, FOLDER_HOLDS_MAX, FOLDER_LIST_PAGE, FOLDER_LIST_SCAN, FOLDER_OPENS_PER_MIN, FOLDER_SHARES_PER_OWNER, fileLinkUrl, plainLabel,
   type FileLink, type FileShareRow, type FileShares as FileSharesView, type FolderShareBlock, type Locale, type SharedFolderEntry, type SharedFolderItem, type SharedFolderList,
 } from '@mycel/shared/api'
-import { COLS, fileSharesOf, markDead, msg, newLinkId, REACHES, sharesTouched, type ShareRow, type Subject, type Via } from './shares'
+import { artifactAt, artifactViewerOnly, COLS, fileSharesOf, markDead, msg, newLinkId, REACHES, sharesTouched, type ShareRow, type Subject, type Via } from './shares'
 import { childSegs, hiddenName, neverShared, personalProjectFolders, receiverSees, sharePlaceBlock, withinPathLimits } from './share-places'
 import { saveUndo } from './share-undo'
 import { devRunAlive } from '../devenv/srt/alive'
@@ -594,6 +594,9 @@ export class FolderShares {
     this.take(userId, L)
     const o = this.openChild(userId, id, sub)
     if (o.kind !== 'open' || !o.st.isFile()) throw new HttpError('not_found')
+    // an artifact inside the shared folder: never its raw JSON through the share (files/shares.ts artifactViewerOnly).
+    // Its viewer opens through a file share only: no id is given here
+    if (o.by === 'grant' && artifactAt(this.db, o.child.rel)) throw artifactViewerOnly(null)
     return { abs: o.child.abs, name: o.name, expect: { ino: o.st.ino, dev: o.st.dev } }
   }
 }

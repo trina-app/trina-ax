@@ -73,6 +73,8 @@ export const FileShareRow = z.object({
   inactive: z.literal(true).optional(),
   /** the row is "Everyone on the team" (a group entry with id FILE_SHARE_EVERYONE) */
   everyone: z.literal(true).optional(),
+  /** an artifact's file only (migration 372): this grant can also change the artifact (restore; the AI's edits later) */
+  edit: z.literal(true).optional(),
 })
 export type FileShareRow = z.infer<typeof FileShareRow>
 /**
@@ -116,12 +118,20 @@ export const FileShares = z.object({
   wideSavesOn: z.literal(true).optional(),
   /** after a PUT that removed someone: what to send to POST /api/files/shares/undo, and until when it is offered */
   undo: z.object({ id: z.string(), until: z.string() }).optional(),
+  /** the file is an artifact (docs/design/artifacts.md §6): its link is /a/<id>, and each grant can be view or edit.
+   * `confidential`: made in a confidential chat, never shared (409 artifact_confidential) */
+  artifact: z.object({ id: z.string(), confidential: z.literal(true).optional() }).optional(),
 })
 export type FileShares = z.infer<typeof FileShares>
 export const FileSharesQuery = z.object({ path: RelPath })
+/** A person or group to add; `edit` (an artifact's file only, else 400 edit_artifact_only): can edit, not only view. */
+export const ShareSubject = ProjectParticipant.extend({ edit: z.boolean().optional() })
+export type ShareSubject = z.infer<typeof ShareSubject>
 export const PutFileSharesBody = z.object({
   path: RelPath,
-  add: z.array(ProjectParticipant).max(FILE_SHARE_MAX).default([]),
+  add: z.array(ShareSubject).max(FILE_SHARE_MAX).default([]),
+  /** an artifact's file only: change grants already on it between view and edit (400 edit_artifact_only elsewhere) */
+  levels: z.array(ProjectParticipant.extend({ edit: z.boolean() })).max(FILE_SHARE_MAX).optional(),
   remove: z.array(ProjectParticipant).max(FILE_SHARE_MAX).default([]),
   /** remove everyone (Stop sharing); not with `add` (400) */
   stop: z.literal(true).optional(),
@@ -150,7 +160,10 @@ export type ShareTakeBackResult = z.infer<typeof ShareTakeBackResult>
 const SharedFileForms = z.discriminatedUnion('status', [
   // `sharedBy`: who shared it with the caller (the newest grant that counts for them, docs/decisions/
   // 20261116-files-shared-with-me.md); `formerSharer`: that grant's sharer's account is gone ("a former member")
-  z.object({ status: z.literal('open'), kind: z.literal('file').optional(), name: z.string(), size: z.number().int().nonnegative(), mime: z.string().nullable(), sharedBy: z.string().nullable(), formerSharer: z.literal(true).optional(), mine: z.boolean() }),
+  z.object({ status: z.literal('open'), kind: z.literal('file').optional(), name: z.string(), size: z.number().int().nonnegative(), mime: z.string().nullable(), sharedBy: z.string().nullable(), formerSharer: z.literal(true).optional(), mine: z.boolean(),
+    /** an artifact's file: its viewer /a/<id> (the link page goes there; through a grant the raw file is never served,
+     * 409 artifact_use_viewer) */
+    artifact: z.string().optional() }),
   // `stoppedBy`: who stopped sharing it with the caller (their name), while nothing shares it with them again
   z.object({ status: z.literal('no_access'), canAsk: z.boolean(), askedAt: z.string().nullable(), stoppedBy: z.string().optional() }),
   z.object({ status: z.literal('trashed') }),
@@ -219,7 +232,9 @@ export type SharedBatchView = z.infer<typeof SharedBatchView>
  * member"); `sharedAt`: when that grant was made. A row opens its link page, /f/<linkId>. */
 export const SharedWithMeItem = z.object({ linkId: FileLinkId, name: z.string(), sharedBy: z.string().nullable(), sharedAt: z.string(),
   /** absent = a file; 'folder': a shared folder (its link page lists it) */
-  kind: z.enum(['file', 'folder']).optional() })
+  kind: z.enum(['file', 'folder']).optional(),
+  /** an artifact: it opens at /a/<id> (never as a raw file through the share) */
+  artifact: z.string().optional() })
 export type SharedWithMeItem = z.infer<typeof SharedWithMeItem>
 /** A page of Shared with me, newest first; `next`: read on from there (a page may be short, even empty, while `next`
  * is set: the server stops after a bounded amount of work) */
@@ -249,7 +264,7 @@ export const FileSharesCount = z.object({ files: z.number().int().nonnegative(),
 export const FILE_SHARES = {
   fileLink: endpoint({ method: 'POST', path: '/api/files/link', auth: 'user', owner: 'C', body: FileLinkBody, response: FileLink, summary: 'The /f/<id> link of a file the caller can open (made on first use; making it never makes anyone the owner). A folder in the caller\'s own files, once folder sharing is on: its owner only, and only a folder that can be shared (400 folder_share_place, folder_share_disk); every other folder: 400 is_folder.' }),
   fileShares: endpoint({ method: 'GET', path: '/api/files/shares', auth: 'user', owner: 'C', query: FileSharesQuery, response: FileShares, summary: 'Who a file the caller can open is shared with, whether they may change it, and its owner. A folder in the caller\'s own files, once folder sharing is on: the same with kind folder, what it holds, and why it cannot be shared when it cannot (blocked); every other folder: 400 is_folder.' }),
-  putFileShares: endpoint({ method: 'PUT', path: '/api/files/shares', auth: 'user', owner: 'C', body: PutFileSharesBody, response: FileShares, summary: 'Add or remove people and groups on a file (view only). Its owner (edit access now), or the team owner and admins for a team file; never a folder (400 is_folder), never a guest (400 unknown_subject). 403 file_share_not_owner, file_shares_off. Takes from the room sending budget (429) before the people are checked, once the file is one the caller may share. Audited; each person added gets an Activity notice. Removing people and `stop` (everyone) are always the owner\'s, also while members\' sharing is off or without edit access, and answer with `undo`. A folder in the caller\'s own files (view only for the people added, files added later included): 400 folder_share_place, folder_share_disk, file_share_full; `resume` for a paused folder.' }),
+  putFileShares: endpoint({ method: 'PUT', path: '/api/files/shares', auth: 'user', owner: 'C', body: PutFileSharesBody, response: FileShares, summary: 'Add or remove people and groups on a file (view only; an artifact\'s file: view or edit per grant, `edit` on an add and `levels`, else 400 edit_artifact_only; a confidential artifact: 409 artifact_confidential). Its owner (edit access now), or the team owner and admins for a team file; never a folder (400 is_folder), never a guest (400 unknown_subject). 403 file_share_not_owner, file_shares_off. Takes from the room sending budget (429) before the people are checked, once the file is one the caller may share. Audited; each person added gets an Activity notice. Removing people and `stop` (everyone) are always the owner\'s, also while members\' sharing is off or without edit access, and answer with `undo`. A folder in the caller\'s own files (view only for the people added, files added later included): 400 folder_share_place, folder_share_disk, file_share_full; `resume` for a paused folder.' }),
   takeBackFileShares: endpoint({ method: 'POST', path: '/api/files/shares/take-back', auth: 'user', owner: 'C', body: ShareTakeBackBody, response: ShareTakeBackResult, summary: 'Take back what one AI share added, by the take-back id on its card: for 10 minutes, once, only for the person who shared. Removes only the grants that share added (never access a person had before it) and, for a folder the share made from chat files, stops that folder\'s sharing and deletes the folder and the copies it made (unchanged ones). 404 for an id that is unknown, someone else\'s, used or expired.' }),
   undoFileShares: endpoint({ method: 'POST', path: '/api/files/shares/undo', auth: 'user', owner: 'C', body: ShareUndoBody, response: ShareUndoResult, summary: 'Put back the people and groups a removal took off a file or folder, by the undo id that removal answered with: for 10 minutes, once, only for the person who removed them. Restores those still valid (an active member, a group that exists), dated at the undo (they had no access in between), tells nobody, takes no sending budget and does not ask the team switch; says how many it skipped. 404 for an id that is unknown, someone else\'s, used, expired, or older than the team owner\'s Remove all.' }),
   shareCards: endpoint({ method: 'POST', path: '/api/files/shares/cards', auth: 'user', owner: 'C', body: ShareCardsBody, response: ShareCardStates, summary: 'The files of an AI share card as the caller may see them now, by link id: path, people and whether the caller may add or take people off; `gone` for anything the folder rules do not let them read or whose people they may not change. Reads only.' }),
@@ -257,7 +272,7 @@ export const FILE_SHARES = {
   sharedBatch: endpoint({ method: 'GET', path: '/api/files/shared-batch/:id', auth: 'user', owner: 'C', response: SharedBatchView, summary: 'The files of one Share press that the caller can open now (a notice\'s "shared 5 files with you" list), for someone that press told; 404 otherwise.' }),
   sharedWithMe: endpoint({ method: 'GET', path: '/api/files/shared-with-me', auth: 'user', owner: 'C', query: SharedWithMeQuery, response: SharedWithMe, summary: 'Files › Shared with me: the files people shared with the caller that open for them now, newest first (by name always; through a group or the whole team only when the folder does not already let them read it). Name, who shared it and when; no path, folder or owner. Never for guests (403). A bad cursor is 400.' }),
   sharedFile: endpoint({ method: 'GET', path: '/api/files/shared/:id', auth: 'user', owner: 'C', response: SharedFileView, summary: 'What a file link shows the caller: open (name, size; a folder: kind folder and its name), no_access (nothing about the file or folder), trashed (its owner only) or unknown.' }),
-  sharedFileDownload: endpoint({ method: 'GET', path: '/api/files/shared/:id/download', auth: 'user', owner: 'C', query: SharedFileDownloadQuery, response: stream(true), summary: 'The current bytes of a file by its link, for someone it opens for (checked on every request); 404 otherwise. No versions, history or text. A folder link: `sub` names the file inside it (the bytes come from the very file that was checked; 429 as the listing); `sub` on a file link is 404.' }),
+  sharedFileDownload: endpoint({ method: 'GET', path: '/api/files/shared/:id/download', auth: 'user', owner: 'C', query: SharedFileDownloadQuery, response: stream(true), summary: 'The current bytes of a file by its link, for someone it opens for (checked on every request); 404 otherwise. No versions, history or text. An artifact reached through a grant (a file share or a shared folder) is never served raw: 409 artifact_use_viewer (with its id for a file share; it opens at /a/<id>). A folder link: `sub` names the file inside it (the bytes come from the very file that was checked; 429 as the listing); `sub` on a file link is 404.' }),
   sharedFolderList: endpoint({ method: 'GET', path: '/api/files/shared/:id/list', auth: 'user', owner: 'C', query: SharedFolderQuery, response: SharedFolderList, summary: 'One level of a shared folder by its link, for someone it opens for (checked on every request): names, sizes and modified times, folders first, 200 a page. Never hidden names, links, anything above the shared folder, versions or text. 404 otherwise; 429 above 240 list, entry and download calls a minute.' }),
   sharedFolderEntry: endpoint({ method: 'GET', path: '/api/files/shared/:id/entry', auth: 'user', owner: 'C', query: SharedFolderEntryQuery, response: SharedFolderEntry, summary: 'One file inside a shared folder by the link and its path inside the folder: name, size and type. 404 when the link or the path does not open for the caller; 429 as the listing.' }),
   requestFileAccess: endpoint({ method: 'POST', path: '/api/files/shared/:id/request', auth: 'user', owner: 'C', body: FileAccessRequestBody, response: FileAccessRequestResult, summary: 'Ask the file\'s owner (or, with none, the team owner and admins) to open it. One waiting request per person and file; 5 a day to one owner and 20 an hour in all (429). Not for guests, nor for a member\'s file while members\' file sharing is off (403 file_request_off); unknown links 404.' }),
