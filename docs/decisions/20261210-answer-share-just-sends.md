@@ -85,3 +85,34 @@
   tests/unit/b-share-chat-people.test.ts (old room answers hidden from someone new: saved, record x).
 - **Version impact:** patch: two share paths stop refusing and warning; no migration; the project share's confirm no
   longer carries `check` (the web app is served by the same server).
+
+## The Share dialog with people and groups: one press, also while an answer runs (2026-12-10, evening)
+
+- **Ask:** the owner, with a screenshot of the dialog adding the group "leads 추가 부서 · 5명": "뭔가 ux가 좀 이상한데?
+  공유 눌러도 저게 나오니깐?". It showed "아직 이 채팅을 확인하지 못했어요. 공유하기 전에 무엇이 공개되는지 보여 드릴게요."
+  (the preview had failed: the chat had an answer running) and, in red, "답변이 아직 진행 중이에요. 끝난 뒤에 공유해
+  주세요."; the press only refused. Branch: fix/people-share-just-shares.
+- **Rule:** 공유 (저장 on a chat already shared) saves at once. The dialog asks no preview, shows no pending line, no
+  warning about what the chat used and no list of those answers; `PUT /api/chats/:id/audience` needs no key for adds
+  (an older app's key is ignored). The toast has **Undo** (the people as they were before that save, in one save) beside
+  **Copy link**; Stop sharing's Undo is the same one save.
+- **A running answer:** no `chat_busy` refusal for adds. The answer goes on; the people added get the rest of it live
+  (TurnExec.forgetLiveViewers starts the live copy for a turn whose chat became shared) and the whole chat when they
+  open it. That turn keeps no engine session once the chat is shared (its instructions held the creator's private
+  memories; stashSession drops it, as the share itself drops the stash), and its answer is "not all known" in the record
+  (what it reads after the share is not in it), so people added later do not get it by default. A change of the chat
+  between the check and the save (a new message) is still refused with `chat_busy` (one save, one state).
+- **Files:** "Share the files too" lists the files from `GET …/audience` (now also before the first share), unticked
+  until its owner ticks it; the save carries that list's key (or a preview's), and a changed list is shown again. The
+  default tick of QA TC-v1d-02 is gone with the check that justified it; the "files I attached will be visible" line
+  of the security review of #976 is gone with the preview (the note says added people see the whole chat).
+- **Kept:** the creator only, guests never added, side-chat and project rules, safe operations / confidential stop,
+  redaction of the live text, the record and its "not all known", audit rows, notices. The side chat's room share
+  (SideChatShareDialog) still shows its preview but its save needs no key either; the preview endpoint stays for it.
+- **Removed:** the dialog's preview, warning, widening list and phone draft (WideningDraftHost no longer reopens a chat's
+  dialog); web keys `share.grey.checking`, `share.grey.failed`, `share.again`, `chat.shareFiles.private`; the ASKS row
+  `dialog.chat.people`. Added `chat.share.undone`.
+- **Tests:** tests/unit/b-share-chat-people.test.ts (no key; a running answer: saved, live, record x, no session kept),
+  tests/unit/b-chat-files.test.ts, tests/unit/b-chat-project-ask-access.test.ts (an access request's Share approves at
+  once), web/test/unit/chat-share-dialog.test.tsx, web/test/e2e/share-chat-people.spec.ts.
+- **Version impact:** patch: one press for the people/groups share; no migration; adds no longer answer `confirm`.

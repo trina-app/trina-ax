@@ -144,34 +144,23 @@ describe('sharing', () => {
     expect((await h.api('alice').call(API.getChat, { params: { id } })).shared?.audience).toBe(3)
   })
 
-  test('the check: a new person who cannot open what an answer read is asked about, with a key; a changed list asks again', async () => {
+  test('the press shares: a new person who cannot open what an answer read is added at once, no key (docs/decisions/20261210-answer-share-just-sends.md)', async () => {
     const id = (await h.api('alice').call(API.createChat, { body: {} })).id
     // alice reads the marketing brief (bob, in finance, cannot)
     const r = await ask('alice', id, fake({ tool: 'read', args: { file_path: 'groups/marketing/campaign-brief.md' }, sayResult: true }))
     expect(r.done.content).toContain('Autumn')
-    const c = await put('alice', id, [bob])
-    expect(c.status).toBe('confirm')
-    if (c.status !== 'confirm') return
-    expect(c.reason).toBe('unchecked')
-    expect(c.check).toMatchObject({ added: 1, fileAnswers: 1, memoryAnswers: 0, accountAnswers: 0, unchecked: 0 })
-    expect(JSON.stringify(c)).not.toMatch(/bob|Bob/)
-    // nothing saved yet
-    expect(db().query('SELECT people_shared_at FROM chats WHERE id = ?').get(id)).toEqual({ people_shared_at: null })
-    // a key for another list is no yes for this one
-    const other = await put('alice', id, [bob, { subjectType: 'user', subjectId: 'carol' }], c.confirmKey)
-    expect(other).toMatchObject({ status: 'confirm', reason: 'changed' })
-    const saved = await put('alice', id, [bob], c.confirmKey)
+    const saved = await put('alice', id, [bob])
     expect(saved.status).toBe('saved')
-    // erin (marketing) added later reads the brief herself: nothing at stake, but the save still carries the check's key
-    const quiet = await put('alice', id, [bob, marketing])
-    expect(quiet).toMatchObject({ status: 'confirm', reason: 'unchecked', check: { added: 1, fileAnswers: 0, memoryAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false } })
-    if (quiet.status === 'confirm') expect((await put('alice', id, [bob, marketing], quiet.confirmKey)).status).toBe('saved')
-    // the widening list of this chat (phase 1's list, chat target): its creator only; its total is the confirm's count
+    expect(await status('bob', `/api/chats/${id}`)).toBe(200)
+    // an older app's key (of anything) is ignored
+    expect((await put('alice', id, [bob, marketing], 'x'.repeat(43))).status).toBe('saved')
+    // the audit row says what the record counted: no names
+    const row = db().query("SELECT detail FROM audit_log WHERE action = 'chat.share' AND target = ?").get(id) as { detail: string }
+    expect(JSON.parse(row.detail)).toMatchObject({ kind: 'people', audience: 1, answers: 1 })
     const carol: Sub = { subjectType: 'user', subjectId: 'carol' }
-    const ask2 = await put('alice', id, [bob, marketing, carol])
+    // the widening list of this chat (phase 1's list, chat target): its creator only
     const list = await h.api('alice').call(API.wideningAnswers, { body: { target: { kind: 'chat', chatId: id }, add: [bob, marketing, carol] } })
-    expect(ask2.status).toBe('confirm')
-    if (ask2.status === 'confirm') expect(list.total).toBe(ask2.check.fileAnswers)
+    expect(list.total).toBe(list.items.length)
     for (const it of list.items) { expect(it.chatId).toBe(id); expect(it.missedBy).toEqual(['Carol Park']) }
     expect(await reason(h.api('bob').call(API.wideningAnswers, { body: { target: { kind: 'chat', chatId: id }, add: [carol] } }))).toEqual([403, 'widening_not_allowed'])
     expect((await errOf(h.api('dana').call(API.wideningAnswers, { body: { target: { kind: 'chat', chatId: id }, add: [carol] } }))).status).toBe(404)
@@ -201,13 +190,21 @@ describe('sharing', () => {
     expect(db().query('SELECT COUNT(*) AS n FROM chat_audience WHERE chat_id = ?').get(id)).toEqual({ n: 0 })
   })
 
-  test('adds wait while a turn runs (chat_busy); removals do not', async () => {
+  test('adds go through while a turn runs: the answer goes on, the people added see it; it is "not all known" for later members', async () => {
     const id = await newChat()
-    await share('alice', id, [bob])
-    await send('alice', id, fake({ sleep: 2000 }, { say: 'slow' }))
+    const started = await send('alice', id, fake({ sleep: 1500 }, { say: 'SLOW-ANSWER-DONE' }))
     await waitFor(() => !!h.rt().activeTurn(id))
-    expect(await reason(put('alice', id, [bob, marketing]))).toEqual([409, 'chat_busy'])
-    await waitFor(() => !h.rt().activeTurn(id), { timeoutMs: 15_000 })
+    // a private chat shared while its answer runs (the owner's case, 2026-12-10)
+    expect((await put('alice', id, [bob])).status).toBe('saved')
+    const rec = db().query('SELECT reads FROM shared_answer_reads WHERE message_id = ?').get(started.assistantMessage.id) as { reads: string }
+    expect(JSON.parse(rec.reads)[0]).toMatchObject({ x: 1 })
+    // an already shared chat: more people added while it runs
+    expect((await put('alice', id, [bob, marketing])).status).toBe('saved')
+    const done = await ws.alice!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)
+    expect(done.data.message.content).toContain('SLOW-ANSWER-DONE')
+    expect((await h.api('bob').call(API.listMessages, { params: { id }, query: {} })).items.some((m) => m.content.includes('SLOW-ANSWER-DONE'))).toBe(true)
+    // the private session of the turn that ran while it was shared is not kept
+    expect(db().query('SELECT engine_session_id AS s FROM chats WHERE id = ?').get(id)).toEqual({ s: null })
   })
 
   test('newly added subjects only are checked: a member adds only their own groups', async () => {
@@ -460,16 +457,12 @@ describe('QA scenario P1s (TC-7262, TC-7277, TC-7286)', () => {
   const answersOf = (id: string) => (db().query("SELECT id FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY rowid").all(id) as { id: string }[]).map((r) => r.id)
   const withheld = async (user: string, id: string) => (await h.api(user).call(API.listMessages, { params: { id }, query: {} })).items.filter((m) => m.role === 'assistant' && m.withheld).length
 
-  test('TC-7262: a dev environment answer of the private time is told before sharing; only it is kept from people added later', async () => {
+  test('TC-7262: a dev environment answer of the private time is shared on the press; only it is kept from people added later', async () => {
     const id = await newChat('alice', 'video')
     await ask('alice', id, fake({ say: 'made the video' }))
     const [first, dev] = answersOf(id)
     db().query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify([{ id: 's1', kind: 'tool', tool: 'box_shell', label: 'run', status: 'ok', startedAt: '2026-11-22T00:00:00.000Z', endedAt: '2026-11-22T00:00:01.000Z' }]), dev)
-    const c = await put('alice', id, [bob])
-    expect(c.status).toBe('confirm')
-    if (c.status !== 'confirm') return
-    expect(c.check).toMatchObject({ devAnswers: 1, unchecked: 0 })
-    await put('alice', id, [bob], c.confirmKey)
+    expect((await put('alice', id, [bob])).status).toBe('saved')
     // per answer: the dev environment answer alone is x (what its commands read is not known); bob, in this share, sees both
     const readsOf = (m: string) => JSON.parse((db().query('SELECT reads FROM shared_answer_reads WHERE message_id = ?').get(m) as { reads: string }).reads)[0]
     expect(readsOf(first!).x).toBeUndefined()
@@ -487,11 +480,7 @@ describe('QA scenario P1s (TC-7262, TC-7277, TC-7286)', () => {
     await ask('alice', id, fake({ say: 'the totals are 1, 2, 3' }))
     const [, dev] = answersOf(id)
     db().query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify([{ id: 's1', kind: 'tool', tool: 'box_shell', label: 'run', status: 'ok', startedAt: '2026-11-22T00:00:00.000Z', endedAt: '2026-11-22T00:00:01.000Z' }]), dev)
-    const c = await put('alice', id, [marketing])
-    expect(c.status).toBe('confirm')
-    if (c.status !== 'confirm') return
-    expect(c.check.devAnswers).toBe(1)
-    await put('alice', id, [marketing], c.confirmKey)
+    expect((await put('alice', id, [marketing])).status).toBe('saved')
     // erin is in marketing now: she sees it
     expect(await withheld('erin', id)).toBe(0)
     // carol joins marketing afterwards: the chat opens for her, the dev environment answer does not
@@ -505,7 +494,7 @@ describe('QA scenario P1s (TC-7262, TC-7277, TC-7286)', () => {
     } finally { db().query("DELETE FROM group_members WHERE group_id = 'marketing' AND user_id = 'carol'").run() }
   })
 
-  test('a file a dev environment answer made is marked private in the Share with files list', async () => {
+  test('a file a dev environment answer made is marked private in the preview\'s files list (the side chat dialog\'s)', async () => {
     const id = await newChat('alice', 'deck')
     const turn = (db().query('SELECT id FROM turns WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1').get(id) as { id: string }).id
     const [only] = answersOf(id)
@@ -516,8 +505,7 @@ describe('QA scenario P1s (TC-7262, TC-7277, TC-7286)', () => {
     fs.writeFileSync(path.join(h.team, rel), bytes)
     db().query("INSERT INTO file_events (turn_id, user_id, path, action, size, sha256, detail, at) VALUES (?, 'alice', ?, 'create', ?, ?, ?, ?)")
       .run(turn, rel, bytes.length, crypto.createHash('sha256').update(bytes).digest('hex'), JSON.stringify({ tool: 'save_work_file', from: 'work folder' }), new Date().toISOString())
-    const c = await put('alice', id, [bob])
-    if (c.status !== 'confirm') throw new Error('expected a confirm')
+    const c = await h.api('alice').call(API.previewChatAudience, { params: { id }, body: { subjects: [bob] } })
     expect((c.check.madeFiles ?? []).find((f) => f.name === 'pay-deck.pptx')?.private).toBe(true)
   })
 
@@ -541,9 +529,9 @@ describe('QA scenario P1s (TC-7262, TC-7277, TC-7286)', () => {
   test('TC-7269: a helper file a later make_file turned into the result is not offered with the chat\'s files', async () => {
     const id = (await h.api('alice').call(API.createChat, { body: {} })).id
     await ask('alice', id, fake({ tool: 'write', args: { file_path: 'users/alice/sq7269/quote.md', content: '# Quote' } }, { tool: 'make_file', args: { format: 'docx', source: 'users/alice/sq7269/quote.md', output: 'users/alice/sq7269/quote.docx' }, sayResult: true }))
-    const c = await put('alice', id, [bob])
-    if (c.status !== 'confirm') throw new Error('expected a confirm')
-    expect((c.check.madeFiles ?? []).map((f) => f.name)).toEqual(['quote.docx'])
+    // the Share dialog's files box: the audience's list, before the first share too
+    const a = await h.api('alice').call(API.getChatAudience, { params: { id } })
+    expect((a.madeFiles ?? []).map((f) => f.name)).toEqual(['quote.docx'])
   })
 
   test('TC-7261: a file the chat handed over from its work folder (a box_shell video) is offered with the chat\'s files', async () => {
@@ -555,9 +543,8 @@ describe('QA scenario P1s (TC-7262, TC-7277, TC-7286)', () => {
     fs.writeFileSync(path.join(h.team, rel), bytes)
     db().query("INSERT INTO file_events (turn_id, user_id, path, action, size, sha256, detail, at) VALUES (?, 'alice', ?, 'create', ?, ?, ?, ?)")
       .run(turn, rel, bytes.length, crypto.createHash('sha256').update(bytes).digest('hex'), JSON.stringify({ tool: 'save_work_file', from: 'work folder' }), new Date().toISOString())
-    const c = await put('alice', id, [bob])
-    if (c.status !== 'confirm') throw new Error('expected a confirm')
-    expect((c.check.madeFiles ?? []).map((f) => f.name)).toContain('treesoop-promo-web.mp4')
+    const a = await h.api('alice').call(API.getChatAudience, { params: { id } })
+    expect((a.madeFiles ?? []).map((f) => f.name)).toContain('treesoop-promo-web.mp4')
   })
 
   test('TC-7286: a My files attachment in a shared chat goes in as a copy everyone opens; a file everyone reads stays a reference', async () => {
@@ -728,29 +715,14 @@ describe('the preview and the key', () => {
     expect(JSON.stringify(p)).not.toMatch(/erin|Erin/)
   })
 
-  test('no key, or a key of another list or state: nothing is saved and the answer is the check', async () => {
+  test('no key needed: a stale key, another list\'s key or none saves the list as pressed', async () => {
     const id = await briefChat()
-    // add two, take one out: the first preview's key is no yes for the second list
     const two = await preview('alice', id, [bob, carol])
     expect(two.check.added).toBe(2)
-    const one = await put('alice', id, [bob], two.previewKey)
-    expect(one).toMatchObject({ status: 'confirm', reason: 'changed', check: { added: 1 } })
-    // the second list's own preview saves it in one press
-    const again = await preview('alice', id, [bob])
-    expect((await put('alice', id, [bob], again.previewKey)).status).toBe('saved')
-    // a new message since the preview: asked again
+    expect((await put('alice', id, [bob], two.previewKey)).status).toBe('saved')
     const id2 = await briefChat()
-    const p = await preview('alice', id2, [bob])
-    await ask('alice', id2, `more\n${fake({ say: 'more' })}`)
-    expect(await put('alice', id2, [bob], p.previewKey)).toMatchObject({ status: 'confirm', reason: 'changed' })
-    // someone joined the group picked since the preview: asked again
-    const id3 = await newChat()
-    const g = await preview('alice', id3, [marketing])
-    db().query("INSERT INTO group_members (group_id, user_id) VALUES ('marketing', 'carol')").run()
-    try {
-      expect(await put('alice', id3, [marketing], g.previewKey)).toMatchObject({ status: 'confirm', reason: 'changed', check: { added: 2 } })
-    } finally { db().query("DELETE FROM group_members WHERE group_id = 'marketing' AND user_id = 'carol'").run() }
-    // taking people out needs no key
+    expect((await put('alice', id2, [bob])).status).toBe('saved')
+    // taking people out needs no key either
     const id4 = await newChat()
     await share('alice', id4, [bob, marketing])
     expect((await put('alice', id4, [marketing])).status).toBe('saved')
@@ -778,11 +750,11 @@ describe('the preview and the key', () => {
     expect(await reason(preview('alice', id, [bob, finance]))).toEqual([400, 'unknown_subject'])
   })
 
-  test('chat_busy while a turn runs, as a save', async () => {
+  test('a running turn does not hold the preview back, as a save', async () => {
     const id = await newChat()
-    const started = await send('alice', id, `slow\n${fake({ sleep: 3000 }, { say: 'slow' })}`)
+    const started = await send('alice', id, `slow\n${fake({ sleep: 2000 }, { say: 'slow' })}`)
     try {
-      expect(await reason(preview('alice', id, [bob]))).toEqual([409, 'chat_busy'])
+      expect((await preview('alice', id, [bob])).check.added).toBe(1)
     } finally { await ws.alice!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000) }
   })
 
