@@ -184,6 +184,9 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   await expect(runHead(answerAtBob)).not.toContainText('Olga')
   await expect(bob.page.getByTestId('answer-for')).toHaveCount(0)
   await shot(bob.page, 'group-1440-answer')
+  // the chat on screen is read when her answer lands: its row in the list keeps no dot (QA 12-10)
+  await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
+  await expect(page.locator(`[data-chat-id="${chatId}"] [data-testid="marker-new"], a[href="/c/${chatId}"] [data-testid="marker-new"]`)).toHaveCount(0)
   await audit(page, 'group chat 1440')
   await bob.ctx.close()
 })
@@ -208,12 +211,26 @@ test('1440: the mention list offers Trina and the people who see the chat; "@som
   await page.keyboard.type('Bo')
   await page.keyboard.press('Enter')
   await expect(box(page)).toHaveValue('@Bob ')
+  // Enter right after "@" picks (Trina first), never sends a bare "@" (QA 12-10)
+  const anySend = page.waitForRequest((r) => r.method() === 'POST' && /\/(people-)?messages$/.test(r.url()), { timeout: 1500 }).then(() => true, () => false)
+  await box(page).fill('')
+  await page.keyboard.type('@')
+  await page.keyboard.press('Enter')
+  await expect(box(page)).toHaveValue('@트리나 ')
+  expect(await anySend).toBe(false)
+  await box(page).fill('@')
+  await expect(page.getByTestId('send')).toBeDisabled()
+  await box(page).fill('')
+  await page.keyboard.type('@Bo')
+  await page.keyboard.press('Enter')
+  await expect(box(page)).toHaveValue('@Bob ')
   // the picked name stands out in the box as in a room's box (QA 12-10 item 9: it stayed plain text)
   await expect(page.getByTestId('composer').locator('[data-token-layer="front"] [data-token="person"]')).toHaveText('@Bob')
   await page.keyboard.type('봐 주세요 @하나 도')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/people-messages'))
   await page.keyboard.press('Enter')
-  expect((await sent).postDataJSON()).toMatchObject({ mentions: ['bob'] })
+  // "@someone text" with Enter goes out as typed (QA 12-10: Enter in the "@" list picks; with the list closed it sends)
+  expect((await sent).postDataJSON()).toMatchObject({ content: '@Bob 봐 주세요 @하나 도', mentions: ['bob'] })
   // and in orange in the sent message, as in a room
   await expect(lastPeople(page).getByTestId('room-mention-person')).toHaveText('@Bob')
   await expect(page.getByTestId('mention-outside-hint')).toContainText('하나님은 이 채팅을 볼 수 없어서')
@@ -624,6 +641,8 @@ test.describe('390, touch', () => {
     await expect(page.getByTestId('address-switch')).toHaveCount(0)
     // a phone: the ✦ alone, its name says it
     expect((await sw.boundingBox())!.width).toBeLessThanOrEqual(48)
+    // Korean words stay whole when the box wraps ("@트리나" never splits at 390: QA 12-10)
+    expect(await box(page).evaluate((e) => getComputedStyle(e).wordBreak)).toBe('keep-all')
     await expect(sw).toHaveAccessibleName('@트리나 부르기')
     // the engine picker keeps its words beside it, and the two never overlap
     const picker = page.getByTestId('engine-picker')
@@ -759,6 +778,38 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
 // QA 12-10 (build 1b3997981a): a people message's "@" mention of me is a mention notice: listed under 나를 부른 것 with
 // who and its first line, counted on the rail at once; its row opens the chat at that people message (/c/<chat>/p/<id>),
 // never "That message is no longer here"
+test('1440: a mention inside a question to Trina, opened from 나를 부른 것 (/m/), lights that message (QA 12-10 on a real server)', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto('/')
+  await expect(page.getByTestId('rail-activity')).toBeVisible()
+  const b = await second(browser, BOB, { width: 1440, height: 900 })
+  // Bob's question to Trina that also mentions Olga: saved as a question, so its notice opens /c/<chat>/m/<id>
+  const sent = await b.page.request.post(`/api/chats/${chatId}/messages`, { headers: H, data: { content: '@Olga 위 파일 요약해 줘 @트리나', clientMessageId: uuidv7(), mentions: ['olga'] } })
+  expect(sent.status()).toBe(202)
+  const questionId = ((await sent.json()) as { userMessage: { id: string } }).userMessage.id
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '1')
+  await openRail(page, 'activity')
+  await page.getByTestId('activity-chip-calls').click()
+  const row = page.getByTestId('activity-panel-row').filter({ hasText: '위 파일 요약해 줘' })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await expect(page).toHaveURL(new RegExp(`/c/${chatId}/m/${questionId}$`))
+  const target = page.locator(`[data-testid="user-message"][data-message-id="${questionId}"], [data-message-id="${questionId}"]`).first()
+  await expect(target).toBeInViewport()
+  // lit for about 2 s, as a people message's mention (/p/) is; gone after
+  await expect(target).toHaveAttribute('data-flash', '')
+  expect(await target.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(target).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
+  // an ?answer= link (not a notice's) keeps no look: only the place (the owner's rule of 2026-11-21)
+  await page.goto(`/c/${chatId}?answer=${questionId}`)
+  const linked = page.locator(`[data-message-id="${questionId}"]`).first()
+  await expect(linked).toHaveAttribute('data-focused', '')
+  await expect(linked).not.toHaveAttribute('data-flash', '')
+  await b.ctx.close()
+})
+
 test('1440: a people message mentioning me: 나를 부른 것 with who and its words, the rail\'s number at once; opening it lands on the message', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const ko = DICTS.ko

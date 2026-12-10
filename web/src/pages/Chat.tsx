@@ -118,10 +118,11 @@ export default function ChatPage() {
   // the same as ?answer=
   // /c/:chatId/p/:people: the same for a people message of a group chat (a mention's notice, its push; never a branch)
   const focus = target ?? params.get('answer')
-  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} />
+  // (/m/ is a notice's link: its message is lit as a mention's is; ?answer= keeps no look, the owner's rule of 2026-11-21)
+  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} fromNotice={!!target} />
 }
 
-function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null }) {
+function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = false }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null; fromNotice?: boolean }) {
   // ?answer= (or /m/<id>): this view shows that message's branch; what is in memory for the chat may be another branch,
   // so it is read again (before the first read below)
   const [params] = useSearchParams()
@@ -521,6 +522,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         el.scrollIntoView({ block: 'center' })
         el.setAttribute('data-focused', '')
         setTimeout(() => el.removeAttribute('data-focused'), 2400)
+        // a notice's message (/m/: a mention in a question to Trina, QA 12-10) is lit as a people message's (/p/) is
+        if (fromNotice) flash(el)
       })
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -103,7 +103,7 @@ export function AiCallButton({ onCall }: { onCall: () => void }) {
   return (
     <Tooltip label={label}>
       {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it) */}
-      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
+      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium whitespace-nowrap text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
         <AiMark place="menu" />
         <span className="max-md:hidden">{ai}</span>
       </button>

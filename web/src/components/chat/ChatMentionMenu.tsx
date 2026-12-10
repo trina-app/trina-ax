@@ -54,13 +54,15 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
   const listRef = useRef<HTMLUListElement>(null)
   const shown = useMemo(() => people.filter((p) => p.id !== meId).map((p) => ({ ...p, name: byId[p.id]?.name || p.name })), [people, byId, meId])
   const at = useMemo(() => (enabled && caret !== null ? mentionAt(text, caret, [ai, ...shown.map((p) => p.name)]) : null), [enabled, text, caret, ai, shown])
-  const hits = useMemo(() => {
-    if (!at || closedFor === text) return []
-    const q = at.query.toLowerCase()
+  const hitsFor = (a: { query: string } | null) => {
+    if (!a || closedFor === text) return []
+    const q = a.query.toLowerCase()
     // (a guest whose AI is off: no Trina to call)
     const trina = callable && (!q || ai.toLowerCase().startsWith(q)) ? [{ id: AI_MENTION_ID, name: ai }] : []
-    return [...trina, ...matchMembers(shown, at.query, meId)]
-  }, [at, closedFor, text, ai, shown, meId, callable])
+    return [...trina, ...matchMembers(shown, a.query, meId)]
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const hits = useMemo(() => hitsFor(at), [at, closedFor, text, ai, shown, meId, callable])
   const open = hits.length > 0
   useOverlayEntry(open, () => setClosedFor(text))
   useEffect(() => setActive(0), [at])
@@ -79,15 +81,27 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
   })
   /** where the caret is now (after typing, a click, the arrow keys) */
   const track = () => setCaret(input.current?.selectionStart ?? null)
-  const pick = (u: { name: string }) => {
-    if (!at || caret === null) return
-    const next = insertMention(text, at.start, caret, u.name)
+  const pick = (u: { name: string }, here: { at: { start: number } | null; caret: number | null } = { at, caret }) => {
+    if (!here.at || here.caret === null) return
+    const next = insertMention(text, here.at.start, here.caret, u.name)
     setText(next.text)
     setCaret(next.caret)
     caretNext.current = next.caret
   }
   const onKeyDown = (e: KeyboardEvent): boolean => {
-    if (!open || e.nativeEvent.isComposing || e.keyCode === 229) return false
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return false
+    // Enter right after "@" (faster than the caret was followed, QA 12-10: a bare "@" was sent): the list as the caret
+    // stands now; it picks, never sends
+    if (!open && e.key === 'Enter' && !e.shiftKey && enabled) {
+      const c = input.current?.selectionStart ?? null
+      const now = c === null ? null : mentionAt(text, c, [ai, ...shown.map((p) => p.name)])
+      const list = hitsFor(now)
+      if (!now || !list.length) return false
+      e.preventDefault()
+      pick(list[0]!, { at: now, caret: c })
+      return true
+    }
+    if (!open) return false
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length)

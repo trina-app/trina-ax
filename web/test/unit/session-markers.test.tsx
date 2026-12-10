@@ -328,6 +328,46 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(seenCalls).toEqual([c.id, old])
   })
 
+  test('an answer that finishes while the chat is on screen is read again, once per answer, through the same guards (QA 12-10)', async () => {
+    const c = chat()
+    useChats.setState({ chats: [c], threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }], nextCursor: null } } as never })
+    useSessionMarkers.getState().setOnScreen(c.id)
+    await wait(5)
+    // what was there on opening: nothing to read again
+    expect(seenCalls).toEqual([])
+    // a new answer runs: not yet; it ends: read once
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'streaming' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([])
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'done' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([c.id])
+    // the same answer again (another update of the thread): no second /seen
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'done', content: 'x' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([c.id])
+  })
+
+  test('one request per answer: the list still saying "unseen" when the answer\'s /seen comes back asks nothing more', async () => {
+    const c = chat()
+    const done = (ids: string[]) => ({ [c.id]: { messages: ids.map((id) => ({ id, role: 'assistant', status: 'done' })), nextCursor: null } })
+    useChats.setState({ chats: [c], threads: done(['a1']) as never })
+    useSessionMarkers.getState().setOnScreen(c.id)
+    await wait(5)
+    // the answer ends and the list says so (unseen) in the same pass, before its /seen is back
+    useChats.setState({ chats: [{ ...c, unseen: true }], threads: done(['a1', 'a2']) as never })
+    await wait(20)
+    expect(seenCalls).toEqual([c.id])
+    // the list still says unseen (its chat.updated not here yet): a pass after the /seen asks nothing more
+    useChats.setState({ chats: [{ ...c, unseen: true }] })
+    await wait(20)
+    expect(seenCalls).toEqual([c.id])
+    // a later state of the chat that is unseen again (news after it): read, as before
+    useChats.setState({ chats: [{ ...c, unseen: true, updatedAt: new Date(Date.now() + 60_000).toISOString() }] })
+    await wait(20)
+    expect(seenCalls).toEqual([c.id, c.id])
+  })
+
   test("a room's side chat its panel shows is seen as the full chat is, with nothing told; not once the panel shows it no more", async () => {
     const side = chat({ unseen: true })
     const full = chat()
