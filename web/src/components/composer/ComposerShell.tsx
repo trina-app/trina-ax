@@ -48,6 +48,8 @@ export const useShell = () => useContext(Ctx)
 
 export interface ShellSend {
   kind?: SendKind
+  /** goes at once even while an answer runs (beside Stop): a group chat's message to people */
+  now?: boolean
   can: boolean
   sending?: boolean
   onSend: () => void
@@ -126,7 +128,7 @@ export function ComposerShell({
   const buttons = replaceEnd ?? (
     <>
       {/* while my answer runs: Send when ready (or Answer) only when there is something to send, beside Stop */}
-      {send && (stop || send.kind === 'later' ? send.can && <SendButton {...send} kind={send.kind === 'answer' ? 'answer' : 'later'} /> : <SendButton {...send} />)}
+      {send && (stop || send.kind === 'later' ? send.can && <SendButton {...send} kind={send.kind === 'answer' ? 'answer' : send.now ? 'send' : 'later'} /> : <SendButton {...send} />)}
       {stop && <StopButton onStop={stop.onStop} onError={stop.onError} className={ROUND_BUTTON} testId={stop.testId} />}
     </>
   )

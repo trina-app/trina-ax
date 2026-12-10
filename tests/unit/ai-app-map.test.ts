@@ -255,11 +255,13 @@ describe('the places people asked about (scenario catalog 2026-11-17)', () => {
 describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/06, CHT-13/14/16, SHR-03, FSH-03, MTG-01/02)', () => {
   const LOCALES = ['ko', 'en', 'ja', 'zh', 'es', 'id'] as const
   const aiNameIn = (L: (typeof LOCALES)[number]) => PRODUCT_NAMED_AFTER_AI ? DICTS[L]['rooms.aiName'] : PRODUCT.shortName
-  test('a shared chat: the thread line keeps only the labels and who is told (its instructions say the rest)', () => {
+  test('a shared chat: a group chat, 답장 and the switch; no "Reply in thread" (2026-12-10)', () => {
     const s = appMapSection({ ...base, view: 'shared' }, 'en')
-    expect(s).toContain(`- Under a finished answer: ${DICTS.en['rooms.replyInThread']}: people's talk`)
-    expect(s).toContain('Asker and repliers are told')
-    expect(s).not.toContain('not in a private chat')
+    expect(s).toContain(`- Any message here: ${DICTS.en['chat.group.reply']} quotes it (a reply to your answer asks you)`)
+    expect(s).toContain(DICTS.en['chat.group.toPeople'])
+    expect(s).toContain('Older threads under answers: read only')
+    expect(s).not.toContain('Not in a private chat')
+    expect(s).not.toContain('Reply in thread')
   })
   test('every form, every language: each place by the label the app shows', () => {
     for (const view of ['staff', 'member', 'shared'] as const) for (const L of LOCALES) {
@@ -267,7 +269,7 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
       const d = DICTS[L] as Record<string, string>
       const want = [
         `${d['sidebar.files']} › ${d['filesPanel.shared']}`, // Drive › Shared with me
-        d['rooms.replyInThread'], // threads under an answer
+        d['chat.group.reply'], d['chat.group.toPeople'], // a shared chat as a group chat
         d['openApp.lineLink'], d['openApp.download'], // the desktop app hand-off
         d['folderAccess.menu'], d['fileShare.stop'], d['common.undo'], // folder sharing
       ]
@@ -285,18 +287,17 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
   })
   test('what each one does, as the decisions say', () => {
     const s = appMapSection({ ...base, view: 'member' }, 'en')
-    // chat-answer-threads: shared chats only; the AI there reads it when someone asks
-    // (ai-reads-answer-comments, 2026-11-17: it no longer says the AI does not read it; CHT-16)
-    expect(s).toContain("Shared chat (a project's or shared with people), under a finished answer")
-    expect(s).toContain('the AI there reads it when someone asks')
-    // no button sends a thread to the AI (TC-4866)
+    // a shared chat is a group chat (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any message, a reply to
+    // the AI's answer asks it; the box's switch; shared chats only
+    expect(s).toContain("Shared chat (a project's or shared with people) is a group chat")
+    expect(s).toContain("a reply to the AI's answer asks it")
     expect(s).not.toContain('unsent')
     const shared = appMapSection({ ...base, view: 'shared' }, 'en')
-    expect(shared).toContain('which you read when asked')
+    expect(shared).toContain("people's talk does not ask you")
     expect(shared).not.toContain('unsent')
     expect(shared).not.toMatch(/, then .*Send to/)
     expect(s).not.toContain('the AI does not read')
-    expect(s).toContain('not in a private chat')
+    expect(s).toContain('Not in a private chat')
     // app sign-in: a Mac or Windows browser, no second password, not from a phone
     expect(s).toContain(`Mac or Windows browser ${DICTS.en['openApp.lineLink']} › ${DICTS.en['openApp.mac']} (or Windows)`)
     expect(s).toContain('no password')
@@ -315,7 +316,8 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
   test('the places are where the map says', () => {
     const has = (file: string, key: string) => expect({ file, key, there: read(file).includes(`'${key}'`) }).toEqual({ file, key, there: true })
     has('web/src/components/panels/FilesPanel.tsx', 'filesPanel.shared')
-    has('web/src/components/chat/Messages.tsx', 'rooms.replyInThread')
+    has('web/src/components/chat/Messages.tsx', 'chat.group.reply')
+    has('web/src/components/chat/GroupChat.tsx', 'chat.group.toPeople')
     has('web/src/components/onboarding/OpenAppLine.tsx', 'openApp.lineLink')
     has('web/src/pages/OpenApp.tsx', 'openApp.download')
     has('web/src/pages/OpenApp.tsx', 'openApp.mac')

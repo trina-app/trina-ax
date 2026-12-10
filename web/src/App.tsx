@@ -14,6 +14,7 @@ import { useWakeWait } from './lib/wakeWait'
 import { useLocale, useT } from './i18n'
 import { useChats } from './store/chats'
 import { useChatThreads } from './store/chatThreads'
+import { usePeopleMessages } from './store/peopleMessages'
 import { useDeckBuilds } from './store/deckBuilds'
 import { uploadStoredQueues, useSendQueue } from './store/sendQueue'
 import { useProjects } from './store/projects'
@@ -169,6 +170,7 @@ function dropPersonStores() {
   resetOptimistic()
   useChats.getState().reset()
   useChatThreads.getState().reset()
+  usePeopleMessages.getState().reset()
   useDeckBuilds.getState().reset()
   useSendQueue.getState().reset()
   useProjects.getState().reset()

@@ -157,15 +157,32 @@ describe('the real builders give the one order', () => {
 
   test("an AI chat's title menu: the same order as its row", async () => {
     const c = chat({ shared: { by: { id: 'ben', name: 'Ben' }, audience: 3, answering: null, mine: false, canDelete: false }, pinnedAt: '2026-11-09T00:00:00.000Z' } as Partial<Chat>)
-    const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} onMute={() => {}} onRename={() => {}} onHide={() => {}} onLeave={() => {}} onDelete={() => {}} /></MemoryRouter>)
+    const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} onNotify={() => {}} onRename={() => {}} onHide={() => {}} onLeave={() => {}} onDelete={() => {}} /></MemoryRouter>)
     try {
       await m.click('chat-menu')
       const ids = (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
-      expect(ids.slice(0, 4)).toEqual(['chat-unpin', 'chat-mute', 'chat-copy-link', 'chat-rename'])
+      expect(ids.slice(0, 4)).toEqual(['chat-unpin', 'chat-notify', 'chat-copy-link', 'chat-rename'])
       expect(ids.at(-1)).toBe('chat-delete')
     } finally {
       await m.unmount()
     }
+  })
+
+  test("a title menu's 알림 only in a group chat; a room's side chat keeps its Mute", async () => {
+    const ids = async (c: Chat, p: { onNotify?: () => void; onMute?: () => void }) => {
+      const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} {...p} /></MemoryRouter>)
+      try {
+        await m.click('chat-menu')
+        return (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
+      } finally {
+        await m.unmount()
+      }
+    }
+    const shared = { by: { id: 'ben', name: 'Ben' }, audience: 1, answering: null, mine: true, canDelete: true }
+    // shared, but I am the only one who sees it (Chat.tsx groupView off: no onNotify): no dead item
+    expect(await ids(chat({ shared } as Partial<Chat>), {})).not.toContain('chat-notify')
+    // a room's side chat shared with people: Mute, never the group chat's 알림
+    expect(await ids(chat({ shared: { ...shared, audience: 3 }, sideRoomId: '01900000-0000-7000-8000-0000000000d1' } as Partial<Chat>), { onMute: () => {} })).toContain('chat-mute')
   })
 
   for (const kind of ['group', 'dm', 'team'] as const)

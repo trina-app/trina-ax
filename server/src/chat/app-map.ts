@@ -92,11 +92,11 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     `- Chat title menu (its creator): ${q('chat.rename')}; top right ${q('projects.share')} (its starter): with people or groups, who then see it all and can ask (a team project's chat: with its members). A chat's ⋯ in the list: ${q('chat.pin')} (the history is pinned, then by date). Answer: ${q('chat.regenerate')}; own message: ${q('chat.edit')}.`,
     // a shared chat's own section (prompt.ts sharedSection, after this one) says how the AI reads the thread
     // (share-words.ts answerCommentsLine): there only the labels and who is told
+    // a shared chat is a group chat with the AI in it (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any
+    // message, the box's switch to the AI or to people; threads under answers are read-only since (no "Reply in thread")
     o.view === 'shared'
-      // the AI reads a thread when asked (the shared chat section says how); there is no button that sends it
-      ? `- Under a finished answer: ${q('rooms.replyInThread')}: people's talk, which you read when asked (shared chat section). Asker and repliers are told.`
-      // the AI there reads a thread when someone asks (docs/decisions/20261117-ai-reads-answer-comments.md)
-      : `- Shared chat (a project's or shared with people), under a finished answer: ${q('rooms.replyInThread')}: people's talk; the AI there reads it when someone asks. Asker and repliers are told; not in a private chat.`,
+      ? `- Any message here: ${q('chat.group.reply')} quotes it (a reply to your answer asks you). The box's switch (Tab) sends to you or ${q('chat.group.toPeople')}: people's talk does not ask you. Older threads under answers: read only.`
+      : `- Shared chat (a project's or shared with people) is a group chat: ${q('chat.group.reply')} on any message (a reply to the AI's answer asks it); the box's switch (Tab) sends to the AI or ${q('chat.group.toPeople')}. Not in a private chat.`,
     `- ${tr('cardAlways', L)} on a card: not asked again; undo in ${q('settings.title', 'settings.group.advanced', PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi')}.`,
     // a free-roam demo fences adding room apps (demo/guard.ts ROOM_APPS)
     o.freeRoam
