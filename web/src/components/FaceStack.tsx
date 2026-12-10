@@ -27,9 +27,11 @@ const MORE = '-ml-1 flex shrink-0 items-center justify-center rounded-full bg-ho
  * hovered row (a `group` around it); `on`: the colour behind it, the page's (`canvas`), a list panel's (`subtle`) or a
  * dialog's (`surface`); `selected`: on a selected row (the hover colour). `tips`: each face says its name on hover (with a mouse). `testId`: the stack is
  * `<testId>-people`, the "+N" tiles `<testId>-more` (a computer) and `<testId>-more-phone` (only when the phone shows
- * fewer). `size`: each face's size (20 unless given).
+ * fewer). `size`: each face's size (20 unless given). `here`: who has the chat open now (chat/WorkCard.tsx useChatHere):
+ * their faces ringed in green in the page's colour's place (the same 2 px shadow: nothing moves, the overlap stays),
+ * marked `data-here`, and their name on hover says so (`word`).
  */
-export function FaceStack({ people, count, hoverRing, on = 'canvas', selected, testId, shown = FACES_SHOWN, phoneShown = PHONE_SHOWN, tips, size = 20, fit, ...rest }: {
+export function FaceStack({ people, count, hoverRing, on = 'canvas', selected, testId, shown = FACES_SHOWN, phoneShown = PHONE_SHOWN, tips, size = 20, fit, here, ...rest }: {
   people: readonly AvatarUser[]
   count: number
   hoverRing?: boolean
@@ -46,8 +48,11 @@ export function FaceStack({ people, count, hoverRing, on = 'canvas', selected, t
    * ringed) at the bottom right over it; one face fills the box. No "+N" (the row's words say how many); `shown`, `phoneShown`, `size` and `tips` do
    * not apply. */
   fit?: number
+  here?: { ids: ReadonlySet<string>; word: string }
 } & Omit<ComponentPropsWithRef<'span'>, 'children' | 'className'>) {
   const ring = clsx('ring-2', selected ? 'ring-hover' : on === 'subtle' ? 'ring-subtle' : on === 'surface' ? 'ring-surface' : 'ring-canvas', hoverRing && 'group-hover:ring-hover')
+  const isHere = (p: AvatarUser) => !!here?.ids.has(p.id)
+  const ringOf = (p: AvatarUser) => (isHere(p) ? 'ring-2 ring-ok' : ring)
   if (fit) {
     const two = people.slice(0, 2)
     // two faces: the front one (bottom right) 80% of the box and the back one (top left) 70%, as large as the box allows
@@ -80,13 +85,13 @@ export function FaceStack({ people, count, hoverRing, on = 'canvas', selected, t
   return (
     <span {...rest} className="isolate flex shrink-0 items-center" aria-hidden data-testid={`${testId}-people`}>
       {people.slice(0, shown).map((p, i) => tips ? (
-        <Tooltip key={p.id} label={p.name}>
-          <span className={clsx('flex rounded-full', place(i))} data-testid={`${testId}-face`}>
-            <Avatar user={p} size={size} className={ring} />
+        <Tooltip key={p.id} label={isHere(p) ? `${p.name} · ${here!.word}` : p.name}>
+          <span className={clsx('flex rounded-full', place(i))} data-testid={`${testId}-face`} data-here={isHere(p) ? '' : undefined}>
+            <Avatar user={p} size={size} className={ringOf(p)} />
           </span>
         </Tooltip>
       ) : (
-        <Avatar key={p.id} user={p} size={size} className={clsx(ring, place(i))} />
+        <Avatar key={p.id} user={p} size={size} className={clsx(ringOf(p), place(i))} />
       ))}
       {count > shown && <span className={clsx(more, ring, phone < shown && 'max-sm:hidden')} data-badge="" data-testid={`${testId}-more`}>+{count - shown}</span>}
       {phone < shown && count > phone && <span className={clsx(more, ring, 'sm:hidden')} data-badge="" data-testid={`${testId}-more-phone`}>+{count - phone}</span>}

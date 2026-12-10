@@ -1,21 +1,23 @@
 // The work card beside a chat (plan docs/AGENTS/plan/20261209-2334-shared-chat-3c.md; the rules: lib/workCard.ts).
 // Read only: the chat's folder with its newest files (a row opens the file beside the chat; "Show in folder" opens Files
-// there) and, in a shared chat, who has the chat open now (GET /api/chats/:id/viewers, read every 15 s while the card is
-// shown and when the window comes back; nothing when it fails). Never in a chat only I see.
+// there) and, in a shared chat, who has the chat open now, me last (`useChatHere`: GET /api/chats/:id/viewers, read every
+// 15 s while the chat is open and when the window comes back; nothing when it fails). Never in a chat only I see. The
+// same list rings the header's faces in green (`HereFaces`, PeopleStack's `here`), one read for both.
 // - Floating (`WorkCardFloat`): in the chat's right margin when there is room; ⌄ folds it, remembered on this device.
 // - Otherwise a header button (`WorkCardButton`): a popover under it on a computer, a sheet on a phone. Folded with room
 //   to float, the same button brings the floating card back.
 import clsx from 'clsx'
 import { ChevronDown, NotebookText, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { UserRef } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { useFolderName } from '../../lib/folderLabels'
 import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { aiName } from '../../lib/tabs'
-import { VIEWERS_SHOWN, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
+import { VIEWERS_SHOWN, withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useT } from '../../i18n'
+import type { AvatarUser } from '../Avatar'
 import { FaceStack } from '../FaceStack'
 import { IconButton, Modal } from '../ui'
 import { Tooltip } from '../Tooltip'
@@ -34,6 +36,8 @@ export type WorkCardData = {
   /** a shared chat: who has it open now is asked; false: a chat only I see (no such section) */
   shared: boolean
   meId: string
+  /** who has it open now, me last (`useChatHere`); null: not known (the section is left out) */
+  here: AvatarUser[] | null
 }
 
 export function useWorkCardFolded(): [boolean, (v: boolean) => void] {
@@ -66,8 +70,32 @@ export function useChatWatchers(chatId: string, on: boolean): UserRef[] | null {
   return on ? people : null
 }
 
+/** Everyone with the chat open now, me last (lib/workCard.ts withMe), read once for the work card and the header's
+ * faces; null while unknown, after a failure and while not `on` (a chat only I see, or a confidential one). */
+export function useChatHere(chatId: string, on: boolean, me: AvatarUser): AvatarUser[] | null {
+  const others = useChatWatchers(chatId, on)
+  const { id, name, avatarVersion } = me
+  return useMemo(() => withMe<AvatarUser>(others, { id, name, ...(avatarVersion ? { avatarVersion } : {}) }), [others, id, name, avatarVersion])
+}
+
+/** The header's faces of who has the chat open now, each ringed in green (as Google Docs shows who is in a document),
+ * where the header has no faces of its own (a chat shared by name, a phone). Only when someone besides me is here: my
+ * face alone says nothing (the work card says it). */
+export function HereFaces({ here, testId }: { here: AvatarUser[] | null; testId: string }) {
+  const t = useT()
+  if (!here || here.length < 2) return null
+  const word = t('chat.here')
+  return (
+    <span className="flex shrink-0 items-center" data-testid={`${testId}-here`}>
+      <FaceStack people={here} count={here.length} shown={3} phoneShown={2} size={24} tips here={{ ids: new Set(here.map((p) => p.id)), word }} testId={`${testId}-here`} />
+      <span className="sr-only">{t('chat.hereNames', { names: here.map((p) => p.name).join(', ') })}</span>
+    </span>
+  )
+}
+
 /** The card's sections. `look`: 'card' (floating or a popover) or 'sheet' (a phone, larger rows). */
-function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; viewers: UserRef[] | null; look: 'card' | 'sheet'; onLeave?: () => void }) {
+function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card' | 'sheet'; onLeave?: () => void }) {
+  const viewers = data.shared ? data.here : null
   const t = useT()
   const folderName = useFolderName()
   const open = (f: WorkFile) => {
@@ -76,7 +104,9 @@ function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; vi
     onLeave?.()
   }
   const byWords = (f: WorkFile) => (f.by.kind === 'ai' ? aiName(t) : f.by.user?.id === data.meId ? t('chat.workCard.byMe') : t('chat.workCard.byPerson', { name: f.by.user?.name ?? t('chat.workCard.someone') }))
-  const names = (viewers ?? []).slice(0, VIEWERS_SHOWN).map((p) => p.name).join(' · ')
+  // me last, as "Olga (나)"
+  const nameOf = (p: AvatarUser) => (p.id === data.meId ? t('chat.workCard.me', { name: p.name }) : p.name)
+  const names = (viewers ?? []).slice(0, VIEWERS_SHOWN).map(nameOf).join(' · ')
   const row = look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-8 text-label'
   return (
     <>
@@ -108,17 +138,14 @@ function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; vi
       {data.shared && viewers && (
         <section className="border-t border-line py-2.5" data-testid="work-card-viewers">
           <h3 className="mb-1.5 text-meta text-faint">{t('chat.workCard.viewers')}</h3>
-          {viewers.length ? (
-            <p className="flex min-w-0 items-center gap-2 text-label text-ink" data-testid="work-card-viewing">
-              <FaceStack people={viewers} count={viewers.length} on="surface" testId="work-card-viewers" />
-              <span className="h-2 w-2 shrink-0 rounded-full bg-ok" aria-hidden />
-              <span className="min-w-0 truncate">
-                {viewers.length > VIEWERS_SHOWN ? t('chat.workCard.viewingMore', { names, n: viewers.length - VIEWERS_SHOWN }) : t('chat.workCard.viewing', { names })}
-              </span>
-            </p>
-          ) : (
-            <p className="text-label text-muted" data-testid="work-card-only-me">{t('chat.workCard.onlyMe')}</p>
-          )}
+          {/* me alone: my face and name (the heading says what it is); with others: theirs, then mine */}
+          <p className="flex min-w-0 items-center gap-2 text-label text-ink" data-testid={viewers.length > 1 ? 'work-card-viewing' : 'work-card-only-me'}>
+            <FaceStack people={viewers} count={viewers.length} on="surface" testId="work-card-viewers" />
+            <span className="h-2 w-2 shrink-0 rounded-full bg-ok" aria-hidden />
+            <span className="min-w-0 truncate">
+              {viewers.length < 2 ? names : viewers.length > VIEWERS_SHOWN ? t('chat.workCard.viewingMore', { names, n: viewers.length - VIEWERS_SHOWN }) : t('chat.workCard.viewing', { names })}
+            </span>
+          </p>
         </section>
       )}
     </>
@@ -141,12 +168,11 @@ function CardFrame({ children, head, className, testId }: { children: ReactNode;
 /** The card in the chat's right margin (its area is `relative`). */
 export function WorkCardFloat({ data, onFold }: { data: WorkCardData; onFold: () => void }) {
   const t = useT()
-  const viewers = useChatWatchers(data.chatId, data.shared)
   return (
     <div className="pointer-events-none absolute top-0 right-0 z-10" style={{ padding: WORK_CARD_GAP }}>
       <CardFrame testId="work-card" className="pointer-events-auto"
         head={<IconButton label={t('chat.workCard.fold')} compact onClick={onFold} data-testid="work-card-fold"><ChevronDown size={15} aria-hidden /></IconButton>}>
-        <WorkCardBody data={data} viewers={viewers} look="card" />
+        <WorkCardBody data={data} look="card" />
       </CardFrame>
     </div>
   )
@@ -158,7 +184,6 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const viewers = useChatWatchers(data.chatId, open && data.shared)
   // a popover closes on a press outside it and on Escape (focus back to the button)
   useEffect(() => {
     if (!open || phone) return
@@ -187,14 +212,14 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
         <div className="absolute top-full right-0 z-30 mt-1.5">
           <CardFrame testId="work-card-popover" className="shadow-pop"
             head={<IconButton label={t('common.close')} compact onClick={() => { setOpen(false); button.current?.focus() }} data-testid="work-card-close"><X size={15} aria-hidden /></IconButton>}>
-            <WorkCardBody data={data} viewers={viewers} look="card" onLeave={() => setOpen(false)} />
+            <WorkCardBody data={data} look="card" onLeave={() => setOpen(false)} />
           </CardFrame>
         </div>
       )}
       {phone && (
         <Modal open={open} onClose={() => setOpen(false)} title={label} returnTo={button.current}>
           <div data-testid="work-card-sheet" className="-my-2.5">
-            <WorkCardBody data={data} viewers={viewers} look="sheet" onLeave={() => setOpen(false)} />
+            <WorkCardBody data={data} look="sheet" onLeave={() => setOpen(false)} />
           </div>
         </Modal>
       )}
