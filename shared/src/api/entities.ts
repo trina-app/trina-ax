@@ -935,6 +935,15 @@ export const Message = z.object({
   branch: z.object({ index: z.number().int().nonnegative(), count: z.number().int().positive(), siblingIds: z.array(Uuid7) }),
   /** answers only: the answer paused at a per-answer limit (TurnStopReason); absent or null: it ended normally */
   stopReason: TurnStopReason.nullable().optional(),
+  /** answers only: a server stop cut this answer off ('update': an update's restart; 'restart': any other restart or a
+   * crash; status 'error'). Its text and steps stay; the server continues it by itself after the restart (a `resumed`
+   * question under it), else the apps offer 이어서 하기 (docs/decisions/20261210-answers-survive-updates.md). Absent: any
+   * other end */
+  cutOff: z.enum(['update', 'restart']).optional(),
+  /** questions only: the server sent this message for the asker to continue the answer above after a restart (an
+   * update or another restart). The apps show it as one quiet line, never as a message the person wrote. Absent: a
+   * person's own message */
+  resumed: z.enum(['update', 'restart']).optional(),
   /** an answer stopped because its requester's account was deleted ('requester_removed') or switched off
    * ('requester_disabled'): who, by name, so the people still in a shared chat read why it stopped (QA TC-7431;
    * messages.stopped_for, migration 435). Absent: any other end. */

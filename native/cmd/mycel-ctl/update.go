@@ -143,7 +143,7 @@ func cmdUpdate(e *env, args []string) (int, error) {
 	onlyRoot := fs.Bool("only-if-needs-root", false, "do nothing unless the release changes root files (the update timer)")
 	scheduled := fs.Bool("scheduled", false, "the update timer: only inside the team's update window (team time zone), when it is this server's turn in a release's staged roll-out, and only when no answer runs; waits for a quiet moment instead of interrupting answers")
 	asJSON := fs.Bool("json", false, "JSON output")
-	maxWait := fs.Int("max-wait", -1, "seconds to wait for running turns before replacing root files or restarting the app (answers still running then stop and can be sent again); default 1800, 600 on a hosted server")
+	maxWait := fs.Int("max-wait", -1, "seconds to wait for running turns before replacing root files or restarting the app (answers still running then pause and go on by themselves after the restart); default 1800, 600 on a hosted server")
 	healthWait := fs.Int("health-timeout", 180, "seconds to wait for the new version's /api/health")
 	var extra multiFlag
 	fs.Var(&extra, "pubkey", "extra release public key (base64 Ed25519; key rotation and tests)")
@@ -1320,7 +1320,7 @@ func (u *updater) waitQuiet(deadline time.Time) bool {
 			if m != "" {
 				fmt.Fprintf(u.e.stderr, "waiting for %d running answer(s) and the server's %s to end (at most %s more)\n", n, m, left)
 			} else {
-				fmt.Fprintf(u.e.stderr, "waiting for %d running answer(s) to end (at most %s more); answers still running then stop and can be sent again\n", n, left)
+				fmt.Fprintf(u.e.stderr, "waiting for %d running answer(s) to end (at most %s more); answers still running then pause and go on by themselves after the restart\n", n, left)
 			}
 		}
 		u.busy, u.busyWith = n, m
@@ -1386,7 +1386,7 @@ func (u *updater) launcherPrepareStop(reason string) {
 		Ended int    `json:"ended"`
 	}
 	if err == nil && json.Unmarshal(out, &ev) == nil && ev.Ev == "prepared" && ev.Ended > 0 {
-		u.res.Notes = append(u.res.Notes, fmt.Sprintf("%d answer(s) still running were stopped for the update; they can be sent again", ev.Ended))
+		u.res.Notes = append(u.res.Notes, fmt.Sprintf("%d answer(s) still running were paused for the update; they go on by themselves after the restart", ev.Ended))
 	}
 }
 

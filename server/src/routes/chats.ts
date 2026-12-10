@@ -15,6 +15,7 @@ import type { AppContext } from '../context'
 import type { AppEnv } from '../http/env'
 import type { AuthInfo } from '../services'
 import { fail, HttpError } from '../http/errors'
+import { checkBudget, guestAiOff, pickEngine as pickEngineFor } from '../chat/send-gates'
 import { newId } from '../db'
 import { effortOf, getChatRuntime, installChatRuntime, type ChatRuntime } from '../chat/runtime'
 import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow, type MessageRow } from '../chat/store'
@@ -40,8 +41,7 @@ import { tr } from '../chat/i18n'
 import { cardAnswer, notOption } from '../chat/card-answer'
 import { answersToSave, answerWords, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
 import { noLongerMember } from '../chat/project-joins'
-import { chatEnginesFor, checkChatEngineChange, clampEffort, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
-import { budgetBlock } from '../admin/budgets'
+import { chatEnginesFor, checkChatEngineChange, clampEffort, newChatEngine, type TurnEngine } from '../admin/engine-choice'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
@@ -53,7 +53,7 @@ import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
 import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
 import { chatWatchers, checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions } from '../chat/people-messages'
-import { guestAiChoice, isGuest } from '../auth/guests'
+import { isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
 import { historyWhere } from '../chat/history-list'
@@ -262,10 +262,9 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
   return { items: threads.size ? items.map((m) => { const th = threads.get(m.id); return th ? { ...m, thread: th } : m }) : items, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
 }
 
-/** The turn's engine and model: the chat's (or the team default when the admin switched it off); a choice in the
- * request only from people who may pick (admin/engine-choice.ts). */
+/** The turn's engine and model (chat/send-gates.ts, shared with the server's continue after a restart) */
 function pickEngine(ctx: AppContext, rt: ChatRuntime, auth: AuthInfo, chat: ChatRow, body: { engine?: EngineId; model?: string | null; effort?: Effort | null }, locale: Locale): TurnEngine {
-  return turnEngine(ctx, auth.user, chat, body, locale, (e) => rt.defaultModelFor(e))
+  return pickEngineFor(ctx, (e) => rt.defaultModelFor(e), auth.user, chat, body, locale)
 }
 
 function messageInChat(rt: ChatRuntime, chatId: string, id: string): MessageRow {
@@ -274,17 +273,7 @@ function messageInChat(rt: ChatRuntime, chatId: string, id: string): MessageRow 
   return m!
 }
 
-/** A used-up "block" budget of this person stops the turn before it is queued (tab 5 "사용 한도 도달"). */
-/** A guest asks Trina only while their AI is on (a send, a regenerate, an edit, a card answer that starts the next
- * turn): refused before anything is stored. They still write to the people of a shared chat (chat/people-messages.ts). */
-function guestAiOff(ctx: AppContext, userId: string, locale: Locale): void {
-  if (isGuest(ctx.db, userId) && guestAiChoice(ctx.db, userId).mode === 'none') fail('forbidden', tr('guestAiOff', locale), { params: { reason: 'guest_ai_off' } })
-}
-
-function checkBudget(ctx: AppContext, userId: string, locale: Locale): void {
-  const b = budgetBlock(ctx.db, userId, locale)
-  if (b) fail('budget_exceeded', b.message, { params: b.params })
-}
+// guestAiOff and checkBudget: chat/send-gates.ts (the server's continue after a restart passes the same ones)
 
 /** One turn at a time per chat. A shared chat busy with someone else's question: 409 shared_chat_busy, naming them
  * (the composer keeps the text; Chat.shared.answering shows the same line). */
