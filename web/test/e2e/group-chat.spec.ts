@@ -99,6 +99,12 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   await expect(bob.page.getByTestId('chat-leave')).toHaveCount(0)
   await expect(bob.page.getByTestId('chat-open-in-app')).toHaveCount(0)
   await bob.page.keyboard.press('Escape')
+  // no who-sees line under either box (docs/decisions/20261210-group-chat-no-who-sees-line.md): the header says who sees
+  // it, and opens the dialog (Bob's with 나가기)
+  for (const p of [page, bob.page]) await expect(p.getByTestId('who-sees')).toHaveCount(0)
+  await bob.page.getByTestId('chat-who-sees').click()
+  await expect(bob.page.getByTestId('chat-share-leave')).toBeVisible()
+  await bob.page.keyboard.press('Escape')
   await shot(page, 'group-1440-people')
   // Bob answers with 답장: the quote above his box, then on his message; my window shows it with the quote
   await atBob.hover()
@@ -570,6 +576,13 @@ test.describe('390, touch', () => {
     // one people icon in the header: the Share icon at the right, no people mark beside the title
     await expect(page.getByTestId('chat-share')).toBeVisible()
     await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+    // no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md); Share opens who sees it
+    await expect(page.getByTestId('composer-phone-footer')).toHaveCount(0)
+    await expect(page.getByTestId('who-sees')).toHaveCount(0)
+    await page.getByTestId('chat-share').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await shot(page, 'group-390-header')
     await sw.click()
     await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)
