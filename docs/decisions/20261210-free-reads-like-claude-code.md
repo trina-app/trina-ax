@@ -47,7 +47,11 @@
   grep `--include`) reads ignored files too, so the scan then walks everything and counts the secret files an include can
   match. A `.ignore`/`.rgignore` anywhere rg would read it (also one git ignores, or above up to the repository's top)
   and any submodule or repository inside mean a whole walk. `credentials` counts with any prefix or suffix except code
-  files; an `.asc` counts unless it starts as a public key or a signature. Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
+  files; an `.asc` counts unless it starts as a public key or a signature and holds no private key (a regular file up
+  to 1 MB, read whole). A glob with `{`, `[` or `\` is read only as far as `*` and `?`: as an include it can match
+  anything, as an exclude it leaves nothing out. rg's `.ignore`/`.rgignore` count in every folder above, up to `/`.
+  Also secret: `credential.json`, `service-account*.json`, `*sa-key*.json`, `credentials*.json` and other data
+  extensions. Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
   has no free content walk (its read-only cmdlets take no `-Recurse`), so it is at least as strict.
 - **Rule, rules and secrets:** no Always rule ever covers a part that names a secret place or a secret's file, and none
   is offered for it. In the home folder (or above) only exact rules are offered and matched, never a ` *` rule.

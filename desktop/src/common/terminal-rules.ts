@@ -1257,7 +1257,7 @@ export const SECRET_PLACES: readonly string[] = [
 
 /** file names that hold secrets wherever they are: `.env` and `.env.*` (not the examples), credentials, keys and
  * certificates with their private part, ssh keys, password files */
-const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|(.*[._-])?credentials(?!.*\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|swift|cs|php|md|mdx|html|css|scss|map|br|gz|snap|sql|sh|ps1|svg|png|jpg|webp|lock)$)([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
+const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|(.*[._-])?credentials(?!.*\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|swift|cs|php|md|mdx|html|css|scss|map|br|gz|snap|sql|sh|ps1|svg|png|jpg|webp|lock)$)([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|credential\.json|service[-_]?account.*\.json|.*sa[-_]key.*\.json|credentials\w*\.(json|ya?ml|toml|ini|csv|xml|txt|env|key|enc)|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
 
 const slashes = (p: string) => p.replace(/\\/g, '/')
 const fold = (p: string) => slashes(p).toLowerCase().replace(/\/+$/, '')
@@ -1283,10 +1283,20 @@ export function secretPath(abs: string, roots: readonly string[]): boolean {
 function secretName(abs: string): boolean {
   const last = slashes(abs).split('/').filter(Boolean).pop() ?? ''
   if (!SECRET_NAME.test(last)) return false
+  // an armored `.asc`: public (a key or a signature) when it starts as one and holds no private key anywhere; a file up
+  // to 1 MB, a regular one (through a link by where it goes), read in chunks; anything else counts
   if (/\.asc$/i.test(last)) {
     try {
-      const fd = openSync(abs, 'r')
-      try { const b = Buffer.alloc(64); const n = readSync(fd, b, 0, 64, 0); if (/^-----BEGIN PGP (PUBLIC KEY BLOCK|SIGNATURE)-----/.test(b.subarray(0, n).toString('latin1'))) return false } finally { closeSync(fd) }
+      const st = statSync(abs)
+      if (st.isFile() && st.size <= 1_000_000) {
+        const fd = openSync(abs, 'r')
+        try {
+          const b = Buffer.alloc(64 * 1024)
+          let text = ''
+          for (let at = 0; at < st.size;) { const n = readSync(fd, b, 0, b.length, at); if (n <= 0) break; text += b.subarray(0, n).toString('latin1'); at += n }
+          if (/^-----BEGIN PGP (PUBLIC KEY BLOCK|SIGNATURE)-----/.test(text) && !/PRIVATE KEY/.test(text)) return false
+        } finally { closeSync(fd) }
+      }
     } catch { /* not readable here: a secret */ }
   }
   return true
@@ -1623,22 +1633,25 @@ function secretsLeftOut(root: string, cmd: string, w: Word[]): boolean {
       const g = v.startsWith('--glob=') || v.startsWith('--iglob=') ? v.slice(v.indexOf('=') + 1) : (v === '-g' || v === '--glob' || v === '--iglob') ? vals[++k] ?? '' : v.startsWith('-g') && v.length > 2 ? v.slice(2) : null
       // (an include glob overrides rg's ignore files and the excludes before it: the walk is read whole, and only what
       // an include can match counts; re-review of #1352)
-      if (g !== null && !g.startsWith('!')) { if (v.startsWith('--iglob') || g.includes('/')) unknownSet = true; else incl.push(g) }
+      if (g !== null && !g.startsWith('!')) { if (v.startsWith('--iglob') || /[/{}[\]\\]/.test(g)) unknownSet = true; else incl.push(g) }
       if (g && g.startsWith('!') && !v.startsWith('--iglob')) excl.push(g.slice(1).replace(/^\*\*\//, '').replace(/\/(\*\*)?$/, ''))
       if (/^(-t|--type|--type-add|--type-clear|-T|--type-not)(=|$)/.test(v) || /^-t./.test(v)) unknownSet = true
       if (/^-[a-zA-Z]*u/.test(v) || /^--(no-ignore|no-ignore-vcs|no-ignore-parent|no-ignore-dot|unrestricted|no-require-git)$/.test(v)) noIgnore = true
     } else {
       if (v.startsWith('--exclude=')) excl.push(v.slice(10))
       if (v.startsWith('--exclude-dir=')) exclDir.push(v.slice(14).replace(/\/$/, ''))
-      if (v.startsWith('--include=')) incl.push(v.slice(10))
+      if (v.startsWith('--include=')) { const g = v.slice(10); if (/[{}[\]\\]/.test(g)) unknownSet = true; else incl.push(g) }
       if (/^--include-dir(=|$)/.test(v) || v === '--include') unknownSet = true
     }
   }
   const globRx = (g: string) => { try { return new RegExp('^' + g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$', 'su') } catch { return null } }
   const including = incl.length > 0 || unknownSet
   // with an include the excludes do not count (the last of them wins: `--exclude='*' --include='.e*v'`)
-  const ex = including ? [] : excl.map(globRx).filter((x): x is RegExp => !!x)
-  const exd = including ? [] : exclDir.map(globRx).filter((x): x is RegExp => !!x)
+  // (a glob with `{`, `[` or `\\` is read here only as far as `*` and `?`: such an include can match anything, such an
+  // exclude leaves nothing out for certain)
+  const plainGlob = (g: string) => !/[{}[\]\\]/.test(g)
+  const ex = including ? [] : excl.filter(plainGlob).map(globRx).filter((x): x is RegExp => !!x)
+  const exd = including ? [] : exclDir.filter(plainGlob).map(globRx).filter((x): x is RegExp => !!x)
   const inc = incl.map(globRx)
   /** a secret file this walk reads: not left out by an exclude, and (with includes) one an include matches */
   const reads = (name: string, rel: string) => {
@@ -1680,9 +1693,10 @@ function secretsLeftOut(root: string, cmd: string, w: Word[]): boolean {
     const top = gitTopOf(root)
     let rgIgnore = !listed || !ignored || !top
     if (!rgIgnore) rgIgnore = [...listed!, ...ignored!].some((p) => /(^|\/)\.(ignore|rgignore)\/?$/.test(p))
+    // (rg reads them in every folder above, up to `/`)
     if (!rgIgnore) for (let d = root; ; d = dirname(d)) {
       if (exists(join(d, '.ignore')) || exists(join(d, '.rgignore'))) { rgIgnore = true; break }
-      if (d === top || dirname(d) === d) break
+      if (dirname(d) === d) break
     }
     if (!rgIgnore) {
       for (const p of listed!) {

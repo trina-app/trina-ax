@@ -38,6 +38,9 @@ What tripped first:
    - `.ignore` and `.rgignore` are also looked for among what git ignores, and on disk from the start up to the
      repository's top.
    - A submodule or a repository inside is walked whole.
+7. Round 2: globs with `{`, `[` or `\` (an include matches anything, an exclude leaves nothing out); `.ignore` and
+   `.rgignore` up to `/`; `.asc` read whole up to 1 MB for a private key (not a regular file, or bigger: secret, and
+   links followed); `credential.json`, `service-account*.json`, `*sa-key*.json`, `credentials*` with a data extension.
 5. `!` inside double quotes before `.`, `/` or a space passes the guard and the reader. Every AI tab turns history
    expansion off first. The tool description tells the AI to put such patterns in single quotes anyway.
 

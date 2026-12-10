@@ -445,3 +445,57 @@ describe('re-review of #1352', () => {
     expect(free('rg S', { folder: r })).toBe(false)
   })
 })
+
+describe('re-review of #1352, round 2', () => {
+  const fixture = () => {
+    const r = join(ts, 'big3')
+    rmSync(r, { recursive: true, force: true })
+    mkdirSync(join(r, 'src'), { recursive: true })
+    if (spawnSync('git', ['init', '-q', r]).status !== 0) throw new Error('git init failed')
+    writeFileSync(join(r, '.gitignore'), '.env\n')
+    writeFileSync(join(r, '.env'), 'S=1')
+    writeFileSync(join(r, 'src', 'a.ts'), 'S')
+    return r
+  }
+  test('globs with braces, classes or backslashes can match anything', () => {
+    const r = fixture()
+    for (const c of ["rg -g '*.{env,ts}' S", "rg -g '[!x]env' S", "rg -g '\\.env' S", "grep -r --include='[!x]env' S .", "grep -r --include='*.{env,ts}' S ."])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    // an exclude the reader cannot follow leaves nothing out
+    expect(free("grep -r --exclude='.e{nv,x}' S .", { folder: r })).toBe(false)
+  })
+  test('a .ignore or .rgignore above the repository counts too', () => {
+    const outer = join(ts, 'outer')
+    rmSync(outer, { recursive: true, force: true })
+    mkdirSync(outer, { recursive: true })
+    const r = join(outer, 'repo')
+    mkdirSync(join(r, 'src'), { recursive: true })
+    spawnSync('git', ['init', '-q', r])
+    writeFileSync(join(r, '.gitignore'), '.env\n')
+    writeFileSync(join(r, '.env'), 'S=1')
+    expect(free('rg S', { folder: r })).toBe(true)
+    writeFileSync(join(outer, '.rgignore'), '!.env\n')
+    expect(free('rg S', { folder: r })).toBe(false)
+  })
+  test('.asc: a private key anywhere, a big file, a link to one or a file that is not regular count', () => {
+    const roots = secretRoots(home)
+    const w = join(home, 'w2')
+    rmSync(w, { recursive: true, force: true })
+    mkdirSync(w, { recursive: true })
+    writeFileSync(join(w, 'mixed.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\nx\n-----END PGP PUBLIC KEY BLOCK-----\n-----BEGIN PGP PRIVATE KEY BLOCK-----\ny\n')
+    writeFileSync(join(w, 'big.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\n' + 'x'.repeat(1_100_000))
+    writeFileSync(join(w, 'pub.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\nx\n')
+    writeFileSync(join(w, 'priv.txt'), '-----BEGIN PGP PRIVATE KEY BLOCK-----\n')
+    symlinkSync(join(w, 'mixed.asc'), join(w, 'link.asc'))
+    spawnSync('mkfifo', [join(w, 'pipe.asc')])
+    expect(secretPath(join(w, 'pub.asc'), roots)).toBe(false)
+    for (const n of ['mixed.asc', 'big.asc', 'link.asc', 'pipe.asc'])
+      expect([n, secretPath(join(w, n), roots)]).toEqual([n, true])
+  })
+  test('more credential names', () => {
+    const roots = secretRoots(home)
+    for (const n of ['credential.json', 'service-account.json', 'service_account_prod.json', 'serviceaccount.json', 'app-sa-key.json', 'my_sa_key_2.json', 'credentialsprod.json', 'credentials2.yaml'])
+      expect([n, secretPath(join(home, 'w', n), roots)]).toEqual([n, true])
+    expect(secretPath(join(home, 'w', 'service-account.ts'), roots)).toBe(false)
+  })
+})
