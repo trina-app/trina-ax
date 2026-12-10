@@ -3,3 +3,10 @@
 - Asking Trina to change folder access or project members skips the confirm card only when your message asks for
   exactly that change for each person: "write" alone no longer counts as asking for edit access, and in "remove Mina
   and add Joon" each name counts only for the action next to it.
+- After a server restart, a cut-off answer that Trina continued shows one quiet line instead of two.
+- The web address card shows the address once.
+- In a chat only you wrote in that others can see, how many people see it is now written next to the Auto control,
+  not only in its tooltip (touch screens never showed it).
+- Turning Auto off from the small 자동 tag in the message box leaves a 묻기 tag there that turns it on again.
+- A card asking to read places some people in a shared chat can't open lists three places and "외 N곳", with the full
+  list under it.
