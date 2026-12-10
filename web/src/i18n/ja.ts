@@ -6698,7 +6698,6 @@ export const ja: Record<MessageKey, string> = {
   "share.again": "内容を確認して、もう一度「共有」を押してください。",
   "share.linkAfterSave": "「{button}」を押すと、追加した人もリンクを開けるようになります。",
   "share.linkWho": "アクセスできる人だけが開けます。",
-  "share.who.project": "プロジェクトメンバーの一部",
   "share.who.person": "{name}",
   "share.who.group": "{name}",
   "chat.share.filesNotCopied": "以前添付したファイル{n, plural, one {#件} other {#件}}は共有できませんでした（大きすぎる、保存容量がない、またはその後変更された）。開けるのは自分だけです。",

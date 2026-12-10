@@ -6744,7 +6744,6 @@ export const en: Record<MessageKey, string> = {
   "share.again": "Check this, then press Share again.",
   "share.linkAfterSave": "People you add can open the link after you press {button}.",
   "share.linkWho": "Works only for people with access.",
-  "share.who.project": "some of the project's members",
   "share.who.person": "{name}",
   "share.who.group": "{name}",
   "chat.share.filesNotCopied": "{n, plural, one {# file you attached earlier wasn't shared (too large, no storage room, or changed since). Only you can open it.} other {# files you attached earlier weren't shared (too large, no storage room, or changed since). Only you can open them.}}",

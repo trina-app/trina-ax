@@ -146,15 +146,11 @@ of the old one.
 - **In a channel** the answer is shown to you only, with *Post to channel*. Pressing it posts the answer to the thread,
   "Asked by <you>", without the steps, the files it read or the link to your chat. Each answer can be posted once, and
   only by the person who asked.
-- **An answer that used places not everyone on the team can see** (a group's folder, your own folder, a team connection
-  or shared Drive, the in-app browser, your personal connections, a room): pressing *Post to channel*
-  first turns it into a notice, to you only, that names those places as you may see them (never what is in them, never
-  who cannot see them), with *Post anyway* and *Cancel*. *Post anyway* posts it after the same checks again (your link,
-  Slack Connect asked again, once only); *Cancel* puts the answer back, to you only. Slack does not tell the app who in
-  a channel is who here, so the test is the whole team: everything the answer used (in this thread's chat so far,
-  file names a listing showed included) must be readable by every active member, or the notice comes. Your personal
-  memories do not count (they are your own notes, and you see the very text that is posted). A confidential conversation
-  (safe operations) is never posted; the answer says why. A DM has no button and no notice.
+- **Your press posts it** (docs/decisions/20261210-answer-share-just-sends.md): what the answer used (a group's folder,
+  your own folder, a connection, a room) is not checked against the team and nothing asks again; you see the very text
+  that is posted. A confidential conversation (safe operations) is never posted; the answer says why. A DM has no
+  button. The *Post anyway* and *Cancel* buttons of the notice older builds showed still work where Slack keeps them:
+  *Post anyway* posts, *Cancel* puts the answer back, to you only.
 - **In a channel shared with another organization** (Slack Connect) there is no *Post to channel*; the answer says why.
   Slack is asked again when the button is pressed.
 - **In a DM** the answer comes in the thread of your message (a new message, so Slack notifies you; "working…" goes).
@@ -234,11 +230,9 @@ internal apps: search waits for phase 2, after listing (no code yet).
   https://docs.slack.dev/changelog/2025/06/03/rate-limits-clarity). The official app is such an app until it is listed:
   the server then reads 15 at a time and tells the AI in words when Slack says wait. The operator sets
   `MYCEL_SLACK_OFFICIAL_LISTED=1` once it is listed (default off); a team's own app is internal and is not limited.
-- **Outside content and Post to channel**: Slack messages the AI was shown (a tool's answer, or the thread in its
-  instructions) mark the chat as holding other people's words, and count in the chat's read scope as a `slack` source
-  (only the reader is known to see it), so saving them where more people can see asks first. *Post to channel* needs no
-  notice for messages of the conversation the answer goes back to; any other conversation is named in the notice
-  ("Slack #random", "Slack direct messages") with **Post anyway** and **Cancel**.
+- **Outside content**: Slack messages the AI was shown (a tool's answer, or the thread in its instructions) mark the
+  chat as holding other people's words, and count in the chat's read scope as a `slack` source (only the reader is
+  known to see it), so saving them where more people can see asks first.
 
 ### What is kept
 
@@ -342,15 +336,10 @@ after 1, 2, 4 … seconds (at most a minute).
   does not parse), so they never mention `@here`, `@channel` or a person. A link to a page of the app shows its text
   only; any other link shows its host next to its text ("급여명세서.pdf (evil.example)") unless the text names that host.
   The notification text is plain, with `&`, `<`, `>` written out.
-- *Post to channel* checks what the answer used with 대화방에 보내기's check (`chat/answer-share.ts`: the files every
-  answer on its branch read, the chat's read scope when it describes the answer, "not all known" otherwise; memories
-  do not count there either), against every active account but the asker; a team connection or a shared Drive counts
-  whoever may use it. A Slack thread's chat also records the names its listings and globs showed, as a room session
-  does. The notice is plain text (no markup, mention or link from a folder's or a connection's name). *Post anyway*
-  carries a keyed hash (a secret of this server process) of what the notice said, for that request and asker: without
-  it the value is refused; another request's, or one from before something changed (a rule, a member, a restart),
-  shows the notice again. `slack.posted` then has `confirmed: true`. A confidential conversation, or an answer that
-  read a room with old answers hidden from someone, is never posted.
+- *Post to channel* posts on the asker's press, after the request's own checks: the asker's Slack account, the
+  request's state (posted once), the chat not deleted, Slack Connect asked again, and never a confidential
+  conversation. The text goes through the stored-secret redactor. A Slack thread's chat still records the names its
+  listings and globs showed in its read scope (for a later share of the chat). `slack.posted` names the channel only.
 - The connection is pinged every 30 seconds; one that stops answering (the Mac slept, the network dropped it) is opened
   again.
 - A link is bound to the Slack account it was sent to, and binds only when that account's e-mail (Slack's, read by the

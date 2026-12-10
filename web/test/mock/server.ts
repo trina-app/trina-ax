@@ -10654,10 +10654,8 @@ export class MockServer {
     })
 
     // "프로젝트 멤버와 공유" (server/src/chat/share-chat.ts, short): a chat of mine in a team project that shares its
-    // chats. What its answers read (the recorded sources: "sources", "mine-source") that some of the project's other
-    // people cannot open makes it ask first (how many; the folders I may open, my own folder, more I cannot); a question
-    // with "memory" in it brings the memory note; `ask` asks first anyway. The key is stale after POST
-    // /__test/share-changed.
+    // chats. The press is the approval: nothing it read holds it back; `ask` asks the one question first (how many). The
+    // key is stale after POST /__test/share-changed.
     const no = (reason: string, message: string): never => fail('conflict', 409, message, undefined, { reason })
     h.shareChat = (c) => {
       const chat = chatOf(c.params.id!)
@@ -10670,22 +10668,10 @@ export class MockServer {
       if (p.inTrash) no('project_in_trash', '이 프로젝트의 폴더가 휴지통에 있어요.')
       if (chat.runState !== 'idle') no('chat_busy', '답변이 아직 진행 중이에요. 끝난 뒤에 공유해 주세요.')
       const others = this.sharedAudience(p).filter((u) => u.id !== c.user.id)
-      const msgs = this.messages.filter((m) => m.chatId === chat.id)
-      const blind = new Set<string>()
-      for (const f of msgs.filter((m) => m.role === 'assistant').flatMap((m) => this.sources.get(m.id) ?? [])) {
-        for (const u of others.filter((x) => this.access(f.path, x) === 'none')) blind.add(u.id)
-      }
-      const memories = msgs.some((m) => m.role === 'user' && /memory/i.test(m.content))
       const confirmKey = `mock-share-${chat.id}-${this.shareEpoch}-${others.length}`
-      // `ask` (the title menu): the question first even when nothing applies
-      if ((blind.size || memories || c.body.ask || c.body.confirmKey !== undefined) && c.body.confirmKey !== confirmKey) {
-        // (each answer's own files: counted by answer, as the server's check: chat/audience-check.ts)
-        const fileAnswers = msgs.filter((m) => m.role === 'assistant' && (this.sources.get(m.id) ?? []).some((f) => others.some((u) => this.access(f.path, u) === 'none'))).length
-        return {
-          status: 'confirm', audience: others.length, confirmKey,
-          check: { added: others.length, memoryAnswers: memories ? msgs.filter((m) => m.role === 'assistant').length : 0, fileAnswers, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 },
-          ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}),
-        }
+      // `ask` (the title menu): the one question first
+      if ((c.body.ask || c.body.confirmKey !== undefined) && c.body.confirmKey !== confirmKey) {
+        return { status: 'confirm', audience: others.length, confirmKey, ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}) }
       }
       this.sharedChats.set(chat.id, { by: { id: c.user.id, name: c.user.name }, projectId: p.id, runner: null, waiting: false })
       chat.updatedAt = now()

@@ -6742,7 +6742,6 @@ export const id: Record<MessageKey, string> = {
   "share.again": "Periksa ini, lalu tekan Bagikan sekali lagi.",
   "share.linkAfterSave": "Orang yang Anda tambahkan bisa membuka tautan setelah Anda menekan {button}.",
   "share.linkWho": "Hanya untuk orang yang punya akses.",
-  "share.who.project": "sebagian anggota proyek",
   "share.who.person": "{name}",
   "share.who.group": "{name}",
   "chat.share.filesNotCopied": "{n} berkas yang Anda lampirkan sebelumnya tidak dibagikan (terlalu besar, ruang penyimpanan habis, atau sudah berubah). Hanya Anda yang bisa membukanya.",

@@ -6698,7 +6698,6 @@ export const es: Record<MessageKey, string> = {
   "share.again": "Revise esto y vuelva a pulsar Compartir.",
   "share.linkAfterSave": "Las personas que agregue podrán abrir el enlace cuando pulse {button}.",
   "share.linkWho": "Solo para quienes tienen acceso.",
-  "share.who.project": "algunos miembros del proyecto",
   "share.who.person": "{name}",
   "share.who.group": "{name}",
   "chat.share.filesNotCopied": "{n, plural, one {# archivo que adjuntó antes no se compartió (demasiado grande, sin espacio o cambiado desde entonces). Solo usted puede abrirlo.} other {# archivos que adjuntó antes no se compartieron (demasiado grandes, sin espacio o cambiados desde entonces). Solo usted puede abrirlos.}}",
