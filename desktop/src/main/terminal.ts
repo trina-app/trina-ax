@@ -1920,7 +1920,7 @@ export class TerminalHost {
         // Always is offered as on any question, received team files too (asks audit #4, 2026-12-10: the card asks once
         // for a line that runs the folder's code, and a rule the person makes is theirs, as in Claude Code)
         const offer = call.alwaysOff || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
-        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
+        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = gitLine ? 'github' : pulled && decision.kind === 'allow' ? 'pulled' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
         // the words under a received-code question: "asked once" where the line would have run with no click
         const pulledWas = !pulled ? undefined : !gitLine && decision.kind === 'allow' ? 'allow' : 'ask'
         const note = cardDescription(this.notes.get(call.callId))
