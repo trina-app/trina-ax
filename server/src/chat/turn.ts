@@ -997,7 +997,11 @@ export class TurnExec {
 
   /** Someone may have stopped seeing this shared chat, or the answer's record changed: the live text's viewers are
    * worked out again before the next piece (chat/live-answer.ts). */
-  forgetLiveViewers() { this.live?.forget() }
+  forgetLiveViewers() {
+    // the chat was shared while this answer ran (chat/people-share.ts): the people added get the rest of it live
+    if (!this.live) { const row = this.rt.store.chatRow(this.spec.chatId); if (row && isPeopleRow(row)) this.live = new LiveAnswer(this.rt, this.spec.chatId, this.spec.assistantId, this.spec.turnId, this.spec.userId, () => this.redactor()) }
+    this.live?.forget()
+  }
   /** The running answer's text as anyone but its asker may get it now (the REST read of a running answer: chat/shared.ts
    * messageFor); null: not a shared chat's answer. */
   othersText(): string | null { return this.live ? this.live.others.of(this.content) : null }
@@ -7161,7 +7165,10 @@ export class TurnExec {
     const kept = sessionPictures(bytes)
     const tooManyPictures = !sessionPicturesKept(kept, turnImageCaps(this.rt.db, this.spec.turnId))
     if (tooManyPictures) this.rt.log.info('saved session holds too many pictures: the next answer starts fresh', { turn: this.id, pictures: kept.count, bytes: kept.bytes })
-    if (bytes.length > SESSION_STASH_MAX || this.sessionRevoked || tooManyPictures || this.freshNext) {
+    // a turn that started in a private chat which was shared while it ran: its session held the private instructions
+    // (memories), so it is not kept; the next turn starts from the visible transcript (chat/people-share.ts)
+    const sharedSince = !this.shared && (() => { const row = this.rt.store.chatRow(this.spec.chatId); return !!row && (isPeopleRow(row) || isSharedRow(row)) })()
+    if (bytes.length > SESSION_STASH_MAX || this.sessionRevoked || tooManyPictures || this.freshNext || sharedSince) {
       // too big to keep, or it may hold files the person can no longer read (reset while this turn ran), or a file was
       // refused for what it held (hiddenFromLater): the next turn starts a fresh session from the DB history
       this.dropSession(sid)

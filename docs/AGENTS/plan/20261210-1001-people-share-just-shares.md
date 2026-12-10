@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 10:01
 - Branch: `fix/people-share-just-shares`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (people-share, turn), web (ChatShareDialog, WideningDraftHost). Why: the press is the
   approval (docs/decisions/20261210-answer-share-just-sends.md)
 - Version impact: patch: the people/groups share saves on one press; no migration, no API shape change (an old
@@ -43,4 +43,8 @@ docs/decisions/20261210-answer-share-just-sends.md (appended)
 
 ## Result
 
-(filled at the end)
+Done as planned. Server: no busy refusal and no key for adds; files key from the audience's list (or a preview's);
+running answers marked "not all known"; a turn whose chat was shared mid-run keeps no session and its rest goes live
+to the people added. Web: the dialog lost its preview, warning, widening list and draft; the toast has Undo beside
+Copy link. The access request's Share approves at once (same save). Dead keys removed in 6 locales; the share-warning
+screenshot and its docs reference removed. Decision appended to docs/decisions/20261210-answer-share-just-sends.md.
