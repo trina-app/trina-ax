@@ -146,15 +146,11 @@ of the old one.
 - **In a channel** the answer is shown to you only, with *Post to channel*. Pressing it posts the answer to the thread,
   "Asked by <you>", without the steps, the files it read or the link to your chat. Each answer can be posted once, and
   only by the person who asked.
-- **An answer that used places not everyone on the team can see** (a group's folder, your own folder, a team connection
-  or shared Drive, the in-app browser, your personal connections, a room): pressing *Post to channel*
-  first turns it into a notice, to you only, that names those places as you may see them (never what is in them, never
-  who cannot see them), with *Post anyway* and *Cancel*. *Post anyway* posts it after the same checks again (your link,
-  Slack Connect asked again, once only); *Cancel* puts the answer back, to you only. Slack does not tell the app who in
-  a channel is who here, so the test is the whole team: everything the answer used (in this thread's chat so far,
-  file names a listing showed included) must be readable by every active member, or the notice comes. Your personal
-  memories do not count (they are your own notes, and you see the very text that is posted). A confidential conversation
-  (safe operations) is never posted; the answer says why. A DM has no button and no notice.
+- **Your press posts it** (docs/decisions/20261210-answer-share-just-sends.md): what the answer used (a group's folder,
+  your own folder, a connection, a room) is not checked against the team and nothing asks again; you see the very text
+  that is posted. A confidential conversation (safe operations) is never posted; the answer says why. A DM has no
+  button. The *Post anyway* and *Cancel* buttons of the notice older builds showed still work where Slack keeps them:
+  *Post anyway* posts, *Cancel* puts the answer back, to you only.
 - **In a channel shared with another organization** (Slack Connect) there is no *Post to channel*; the answer says why.
   Slack is asked again when the button is pressed.
 - **In a DM** the answer comes in the thread of your message (a new message, so Slack notifies you; "working…" goes).
@@ -234,11 +230,9 @@ internal apps: search waits for phase 2, after listing (no code yet).
   https://docs.slack.dev/changelog/2025/06/03/rate-limits-clarity). The official app is such an app until it is listed:
   the server then reads 15 at a time and tells the AI in words when Slack says wait. The operator sets
   `MYCEL_SLACK_OFFICIAL_LISTED=1` once it is listed (default off); a team's own app is internal and is not limited.
-- **Outside content and Post to channel**: Slack messages the AI was shown (a tool's answer, or the thread in its
-  instructions) mark the chat as holding other people's words, and count in the chat's read scope as a `slack` source
-  (only the reader is known to see it), so saving them where more people can see asks first. *Post to channel* needs no
-  notice for messages of the conversation the answer goes back to; any other conversation is named in the notice
-  ("Slack #random", "Slack direct messages") with **Post anyway** and **Cancel**.
+- **Outside content**: Slack messages the AI was shown (a tool's answer, or the thread in its instructions) mark the
+  chat as holding other people's words, and count in the chat's read scope as a `slack` source (only the reader is
+  known to see it), so saving them where more people can see asks first.
 
 ### What is kept
 
@@ -350,17 +344,14 @@ someone with a linked Slack account (`server/src/integrations/slack/send.ts`, `w
   asked of Slack again (with `conversations.info`) right before posting.
 - **Limits:** per person in 15 minutes, 60 channel lists and 30 sends (429 past them; the sign-in limiter's table, as
   the Chrome pairing), so one account cannot spend the workspace's Slack rate on the app's token.
-- **The check:** `POST /api/slack/send` runs the check of sharing wider (`post-check.ts` `sendCheck`, the same as *Post
-  to channel*: what the answer used, or the file itself, against every active member). Narrower → `confirm` with the
-  places I may look myself and how many people of the channel cannot open it in Trina (members not linked, and linked
-  ones who miss it); it posts only with the key that warning carried (bound to me, the channel, the item and what the
-  warning said). A confidential chat (409 `slack_confidential`), a room read with old answers hidden from someone (409
-  `slack_hidden`), an answer or file I cannot open (404) are never posted.
+- **The press sends** (docs/decisions/20261210-answer-share-just-sends.md): `POST /api/slack/send` does not check what
+  the answer used against the team and asks nothing again (an older app's `confirmKey` is ignored). A confidential chat
+  (409 `slack_confidential`) and an answer or file I cannot open (404) are never posted.
 - **The card:** "<me> shared", the title (the chat's as a push names it, or the file's name), a short excerpt of an
   answer (never a secret), a thumbnail of a picture file only when the bot token has `files:write` (uploaded as the app's
   own file, not shared into the channel by itself), and "Open in Trina" to the item's own address (`/c/…/m/…`, a file's
   `/f/<id>`). Plain text only. It shares nothing in Trina: someone without access gets the sign-in or no-access page.
-  Audit `slack.posted` (`{ channel, kind, confirmed }`).
+  Audit `slack.posted` (`{ channel, kind }`).
 
 ## Limits
 
@@ -404,15 +395,10 @@ after 1, 2, 4 … seconds (at most a minute).
   does not parse), so they never mention `@here`, `@channel` or a person. A link to a page of the app shows its text
   only; any other link shows its host next to its text ("급여명세서.pdf (evil.example)") unless the text names that host.
   The notification text is plain, with `&`, `<`, `>` written out.
-- *Post to channel* checks what the answer used with 대화방에 보내기's check (`chat/answer-share.ts`: the files every
-  answer on its branch read, the chat's read scope when it describes the answer, "not all known" otherwise; memories
-  do not count there either), against every active account but the asker; a team connection or a shared Drive counts
-  whoever may use it. A Slack thread's chat also records the names its listings and globs showed, as a room session
-  does. The notice is plain text (no markup, mention or link from a folder's or a connection's name). *Post anyway*
-  carries a keyed hash (a secret of this server process) of what the notice said, for that request and asker: without
-  it the value is refused; another request's, or one from before something changed (a rule, a member, a restart),
-  shows the notice again. `slack.posted` then has `confirmed: true`. A confidential conversation, or an answer that
-  read a room with old answers hidden from someone, is never posted.
+- *Post to channel* posts on the asker's press, after the request's own checks: the asker's Slack account, the
+  request's state (posted once), the chat not deleted, Slack Connect asked again, and never a confidential
+  conversation. The text goes through the stored-secret redactor. A Slack thread's chat still records the names its
+  listings and globs showed in its read scope (for a later share of the chat). `slack.posted` names the channel only.
 - The connection is pinged every 30 seconds; one that stops answering (the Mac slept, the network dropped it) is opened
   again.
 - A link is bound to the Slack account it was sent to, and binds only when that account's e-mail (Slack's, read by the
@@ -441,7 +427,7 @@ after 1, 2, 4 … seconds (at most a minute).
 
 `server/src/integrations/slack/` (`home.ts` the Home tab, `read.ts` the AI's Slack tools, the thread given with a question and its section of
 the instructions, `api.ts` the Web API, `socket.ts` Socket Mode, `broker.ts` the official app through
-the hosting service, `envelope.ts` the shapes, `manifest.ts`, `post-check.ts` what an answer used before it is posted,
+the hosting service, `envelope.ts` the shapes, `manifest.ts`,
 `service.ts`, `text.ts`, `notices.ts` and `notice-delivery.ts` notices by Slack DM, `send.ts` Send to Slack), `server/src/routes/slack.ts`, migrations `server/migrations/335_c_slack.sql`,
 `345_c_slack_official.sql`, `348_c_slack_read.sql` (the earlier user tokens) and `350_c_slack_bot_reading.sql`
 (`bot_scopes`), the wire contract with the hosting service `shared/src/cloud-protocol/slack-broker.ts` (MIT),

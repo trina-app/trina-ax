@@ -5,7 +5,7 @@
 // card, moves the chat up (touchChat); the time merge (people messages from before the turn go in, one posted while it
 // runs goes to the next), others_words; quotes on a send to Trina (on the active branch, no switch) and 트리나에게 묻기
 // (my words in content, all typed); edit "(edited)" and delete stub with their rights; mentions kept only for people who
-// see the chat, never starting Trina; receipts in a small chat; the notices through chat_notices_all (unread number,
+// see the chat, never starting Trina; no read count; the notices through chat_notices_all (unread number,
 // wanted, label, the /c/<chat>/p/<id> link; a mention is a call: listed with who, the chat and its first line, counted
 // in callsUnreadCount, told at once; a plain message is not) and a delete taking its notices; old threads 409 threads_closed; export,
 // search and past chats per viewer; the fork's copy; account cleanup of mention ids.
@@ -201,16 +201,16 @@ describe('edit, delete and receipts', () => {
     expect((await errOf(post('bob', 'x', { replyTo: { kind: 'people', id: m.id } }))).body.params?.reason).toBe('reply_not_found')
   })
 
-  test('receipts: my latest message says how many others opened the chat since (a chat of 20 or fewer)', async () => {
+  test('no read count (docs/decisions/20261210-group-chat-no-read-count.md): opening the chat reads my notice, and nobody is told', async () => {
     budget()
     const m = await post('bob', 'RECEIPT ping')
-    const mine = async () => (await people('bob')).find((x) => x.id === m.id)!
-    expect((await mine()).readBy).toBe(0)
+    const listed = async (u: string) => (await people(u)).find((x) => x.id === m.id)! as Record<string, unknown>
+    expect('readBy' in (await listed('bob'))).toBe(false)
     await h.api('carol').call(API.markChatSeen, { params: { id: chatId } })
-    expect((await mine()).readBy).toBe(1)
-    await ws.bob!.next('chat.people', (f) => f.data.change === 'read' && f.data.message.id === m.id && f.data.message.readBy === 1, 5000)
-    // only on my own latest one, never on someone else's
-    expect((await people('carol')).find((x) => x.id === m.id)!.readBy).toBeUndefined()
+    // carol's notice is read (her unread number goes), the author sees no count of it
+    expect(db().query('SELECT read_at FROM chat_people_notices WHERE source_id = ? AND user_id = ?').get(m.id, 'carol')).toMatchObject({ read_at: expect.any(String) })
+    expect('readBy' in (await listed('bob'))).toBe(false)
+    expect('readBy' in (await listed('carol'))).toBe(false)
   })
 })
 

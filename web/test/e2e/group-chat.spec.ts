@@ -345,7 +345,7 @@ test('1440: a chat with 2,000 people messages reads one page on opening; older o
   expect(reads.length).toBeLessThanOrEqual(3)
 })
 
-test('1440: edit shows (수정됨), delete leaves 삭제된 메시지, and a quote of it says so; 읽음 N on my newest', async ({ page }) => {
+test('1440: edit shows (수정됨), delete leaves 삭제된 메시지, and a quote of it says so; no read count', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)
   const { chatId } = await sharedChat(page)
@@ -355,9 +355,9 @@ test('1440: edit shows (수정됨), delete leaves 삭제된 메시지, and a quo
   const m = await sentPeople(page)
   await expect(m.getByTestId('people-text')).toHaveText('견적 금액 120만 원')
   const id = (await m.getAttribute('data-message-id'))!
-  // read by one other person
-  expect((await page.request.post('/__test/people-read', { data: { messageId: id, n: 1 } })).ok()).toBeTruthy()
-  await expect(m.getByTestId('people-read-by')).toHaveText('읽음 1')
+  // no read count on my message, as in rooms (docs/decisions/20261210-group-chat-no-read-count.md)
+  await expect(m.getByTestId('people-read-by')).toHaveCount(0)
+  await expect(m).not.toContainText('읽음')
   await m.hover()
   await m.getByTestId('people-more').click()
   await page.getByTestId('people-sheet-edit').click()

@@ -592,8 +592,6 @@ export async function previewChatAudience(ctx: AppContext, rt: ChatRuntime, user
   const empty: ShareCheck = { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }
   if (!plan.newPeople.length) return { check: empty, previewKey: '' }
   const x = await findingsFor(ctx, me, plan.r, plan.newPeople, { cache: checkCacheKey(ctx, userId, plan.r.id, plan.before, wanted, plan.newPeople, room) })
-  // someone new would see a room it read but for old answers hidden from them: never shown, as a save says
-  if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
   return { check: checkOf(ctx, plan.r.id, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room ? plan.newPeople : null) }
 }
 
@@ -657,8 +655,8 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       // (from here on nothing waits: the state read now is the one saved)
       const now = stateOf(ctx, rt.store.chatRow(r.id) ?? fail('not_found'))
       if (!same(now, before)) continue
-      // someone new would see a room it read but for old answers hidden from them: never shown, confirmed or not
-      if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
+      // (old room answers hidden from someone new no longer hold a share back: the press is the approval, docs/decisions/
+      // 20261210-answer-share-just-sends.md; the record below marks every answer not all known)
       const key = keyOf(ctx, userId, r.id, wanted, x, before.messages, room ? newPeople : null)
       if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, r.id, newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
       checked = x.f
@@ -710,7 +708,7 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
         // see it), but what its commands read is not known, so someone who joins later (a new member of a group shared
         // with) misses that answer alone, as with project sharing (share-chat.ts)
         const notAllIds = checked ? new Set([...checked.unchecked, ...checked.accountAnswers, ...checked.memoryAnswers, ...checked.devAnswers]) : null
-        const allNotAll = checked ? checked.roomsUnseen : !use.known || use.roomsUnseen
+        const allNotAll = checked ? checked.roomsUnseen || checked.hidden : !use.known || use.roomsUnseen
         const c = [...afterPeople].sort(), sources = [...places.values()]
         const add = db.query('INSERT OR IGNORE INTO shared_answer_reads (message_id, chat_id, reads) VALUES (?, ?, ?)')
         for (const id of use.answers) {

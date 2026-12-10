@@ -211,8 +211,7 @@ export function useOf(db: Database, chatId: string, ids: readonly string[], desc
   return { answers: [...ids], files, other, known, roomsUnseen }
 }
 
-/** What one answer used: its branch's files and, when the scope describes it, the scope's other sources (also Slack's
- * "Post to channel", integrations/slack/post-check.ts). */
+/** What one answer used: its branch's files and, when the scope describes it, the scope's other sources. */
 export function branchUse(db: Database, chatId: string, messageId: string): BranchUse {
   const chat = db.query('SELECT id, active_leaf_id FROM chats WHERE id = ?').get(chatId) as Pick<ChatRow, 'id' | 'active_leaf_id'> | null
   const answers = answersAbove(db, messageId)
@@ -223,7 +222,7 @@ export function branchUse(db: Database, chatId: string, messageId: string): Bran
 interface Row { link: string; rel: string | null; name: string; size: number; unable: string[]; attach: AnswerShareFile['attach'] }
 
 /** Provenance for one choice of attached files, with what the key binds (`keys`); `hidden`: a member would see a room
- * it read but for old answers hidden from them (never sent); `kept`: what it used, for the message (later members). */
+ * it read but for old answers hidden from them (the record's "not all known"); `kept`: what it used, for the message (later members). */
 export interface Prov { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; keys: string[]; hidden: boolean; kept: AnswerScopeKept
   /** the places that count, with who misses each and its files (chat/share-next-steps.ts: "Let them view" after a post) */
   counted?: CountedSource[] }
@@ -334,8 +333,8 @@ export function provenanceChecker(ctx: AppContext, userId: string, audience: rea
     }
     const missed = missingReaders(db, rules, [...candidates, ...[...fileRows.values()].map((e) => e.source)], audience, userId)
     // a member who misses a room it read only because of old answers hidden from them (or whose history is not worked
-    // out): the project share and Slack's "Post to channel" never show it to them (an answer sent to a room goes on the
-    // person's press: docs/decisions/20261210-answer-share-just-sends.md)
+    // out): no share is held back for it (the press is the approval: docs/decisions/20261210-answer-share-just-sends.md);
+    // a chat shared with the project or with people marks its record "not all known" for it
     const audienceSet = new Set(audience)
     let hidden = candidates.some((s) => s.type === 'room' && [...viewersByHistory(db, s.id, undefined, s.fromSeq, userId).hiddenFrom].some((id) => audienceSet.has(id)))
     const missing = new Set<string>()
@@ -374,8 +373,8 @@ export function provenanceChecker(ctx: AppContext, userId: string, audience: rea
     }
     if (unknown) { for (const id of audience) missing.add(id); otherPlaces = true; keys.push('unknown') }
     // a chat that read rooms without saying which (this answer's, or the one that made an attached file): any room may be
-    // in it, so a member with old answers hidden from them anywhere, or whose history is not worked out yet, is never
-    // shown it either by the project share or Slack (a confirm would carry it past them)
+    // in it, so a member with old answers hidden from them anywhere, or whose history is not worked out yet, counts as
+    // `hidden` too (the record above)
     if (!hidden && roomsUnseen) hidden = hiddenRoomsOf(db, audience)
     return { missing, places: [...places.values()].map((x) => (x.all && x.files > 0 && (x.place.kind === 'folder' || x.place.kind === 'mine') ? { ...x.place, files: x.files } : x.place)), otherPlaces, unknown, roomsUnseen, keys: keys.sort(), hidden, candidates, counted }
   }

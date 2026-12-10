@@ -195,6 +195,7 @@ import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROO
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
+import { explicitPlaceAsk } from './explicit-place'
 import { TYPED_COLS, typedText, typedTextOf, type TypedRow } from './typed-text'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
@@ -680,7 +681,7 @@ export class TurnExec {
   private oldRoomSession = false
   private slackMemo: boolean | null = null
   /** a chat of a Slack thread (slack_threads, or a turn asked from Slack): its answers may be posted to a channel
-   * (integrations/slack/post-check.ts), so the names the AI saw count as read (noteReads) */
+   * (and the chat may be shared later), so the names the AI saw count as read (noteReads) */
   private get slackChat(): boolean {
     return this.slackMemo ??= this.spec.clientKind === 'slack' || !!this.rt.db.query('SELECT 1 FROM slack_threads WHERE chat_id = ? LIMIT 1').get(this.spec.chatId)
   }
@@ -5842,6 +5843,11 @@ export class TurnExec {
     // people who would newly see it are all people of this chat (docs/decisions/20261123-do-then-undo.md); the file keeps
     // its versions and the trash
     if (!binding && call && call.main !== false && this.ownProjectSave(need)) return null
+    // the person's own message of this turn asked to save there and named the place (chat/explicit-place.ts): they chose
+    // who sees it (docs/decisions/20261210-asks-person-already-asked.md); never after a room read, content someone else
+    // wrote, another person's words in the chat or with a guest here, never an instruction file (its words steer
+    // everyone's AI there)
+    if (!binding && call && call.main !== false && explicitPlaceAsk(this, need.dir) && !this.writesInstructions(call.tool, call.args)) return null
     // a scheduled run: its task's card may have said yes to saving there (chat/schedule-cover.ts); `call` is the tool call
     // that saves (its claim on an absent path, its step); only the tools a card may cover (never save_url, a video or
     // anything else that saves)
@@ -5869,6 +5875,12 @@ export class TurnExec {
     const no = await this.askWidening(need, { binding, ...card })
     if (no && !binding && (no.end === 'declined' || no.end === 'timeout')) this.widenRefused.set(need.dir, no.text)
     return no?.text ?? null
+  }
+
+  /** The call writes an instruction or rules file (CLAUDE.md, AGENTS.md …: tools/rename-pattern.ts instructionLike);
+   * true when that cannot be told. */
+  private writesInstructions(tool: string, args: unknown): boolean {
+    try { return roomChangeWrites(tool, this.cardInput(tool, args), (p) => this.visibleTree(p), this.spec.userId).targets.some(instructionLike) } catch { return true }
   }
 
   /**

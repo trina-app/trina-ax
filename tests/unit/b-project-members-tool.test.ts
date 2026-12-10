@@ -38,11 +38,14 @@ import { PROJECT_MEMBERS_RULE } from '../../server/src/chat/prompt'
 
 setDefaultTimeout(120_000)
 const cm = () => 'cm-' + crypto.randomUUID()
-const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
+/** the request words of a call's JSON ("add", "remove") as escapes: the directive line is not the person asking for the
+ * change in words, so the explicit-ask skip (chat/explicit-change.ts) leaves the card to these tests */
+const noAsk = (line: string) => line.replace(/"(add|remove|change)"/g, (_m, w: string) => `"\\u${w.charCodeAt(0).toString(16).padStart(4, '0')}${w.slice(1)}"`)
+const fake = (...ds: unknown[]) => ds.map((d) => noAsk('@fake ' + JSON.stringify(d))).join('\n')
 /** a call with the names written as JSON escapes: in the message, the names themselves never appear (an AI that took them
  * from somewhere else than the person's own words) */
 const hidden = (args: Record<string, unknown>, names: string[]) => names.reduce((line, n) => line.split(JSON.stringify(n)).join(`"${[...n].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')}"`),
-  '@fake ' + JSON.stringify({ tool: PROJECT_MEMBERS_TOOL, args, sayResult: true }))
+  noAsk('@fake ' + JSON.stringify({ tool: PROJECT_MEMBERS_TOOL, args, sayResult: true })))
 const call = (args: Record<string, unknown>) => fake({ tool: PROJECT_MEMBERS_TOOL, args, sayResult: true })
 type Card = { question: string; origin?: string; options?: { label: string; value: string }[]; details?: { label: string; text: string; noSize?: boolean; alerts?: { text: string; note: string }[] }[] }
 // alice's app is in English (b-harness people), carol's in Korean
@@ -144,7 +147,7 @@ describe('names (M2, M3, N3)', () => {
     const sales = groupSubject({ id: 'g-sales', name: '영업', people: 12 })
     const fake: Subject = { subjectType: 'user', subjectId: 'u-fake', name: '영업 부서' }
     const everyone = [sales, fake]
-    // "영업 부서 넣어줘": the group and the person both fit, so nothing is asked without an id
+    // "영업 부서 넣기": the group and the person both fit, so nothing is asked without an id
     expect(matchName('영업 부서', everyone)).toEqual({ many: [sales, fake] })
     expect(sameNames(fake, everyone)).toBe(2)
     expect(sameNames(sales, everyone)).toBe(2)
@@ -171,39 +174,39 @@ describe('names (M2, M3, N3)', () => {
 describe('the red mark\'s test: the whole name in the person\'s own words (M5, review of this tool)', () => {
   test('a whole word, with Korean particles after it and spaces inside as the person liked; never a part of a longer word', () => {
     const w = (t: string) => foldName(t)
-    expect(said(w('이민재님 넣어줘'), '이민재')).toBe(true)
-    expect(said(w('이민재님 넣어줘'), '민재')).toBe(false)
+    expect(said(w('이민재님 넣기'), '이민재')).toBe(true)
+    expect(said(w('이민재님 넣기'), '민재')).toBe(false)
     expect(said(w('김 강현님을 넣고'), '김강현')).toBe(true)
-    expect(said(w('Bob Lee를 넣어줘'), 'Bob Lee')).toBe(true)
+    expect(said(w('Bob Lee를 넣기'), 'Bob Lee')).toBe(true)
     expect(said(w('bob lee, erin'), 'Bob Lee')).toBe(true)
     expect(said(w('please add it'), 'ad')).toBe(false)
-    expect(said(w('넣어줘'), '줘')).toBe(false)
+    expect(said(w('넣기'), '줘')).toBe(false)
     // a look-alike is not what they typed
-    expect(said(w('Kim Sora 넣어줘'), 'Кim Sora')).toBe(false)
+    expect(said(w('Kim Sora 넣기'), 'Кim Sora')).toBe(false)
   })
 
   test('a mention: a group by a label or a group word; a person by a part of the name with an honorific, only nobody else in the pool has it', () => {
     const w = (t: string) => foldName(t)
     const sales = groupSubject({ id: 'g-sales', name: '영업' })
-    expect(mentioned(w('영업팀 넣어줘'), sales, [sales])).toBe(true)
-    expect(mentioned(w('영업 부서 넣어줘'), sales, [sales])).toBe(true)
+    expect(mentioned(w('영업팀 넣기'), sales, [sales])).toBe(true)
+    expect(mentioned(w('영업 부서 넣기'), sales, [sales])).toBe(true)
     const minjae: Subject = { subjectType: 'user', subjectId: 'mj', name: '이민재' }
     const erin: Subject = { subjectType: 'user', subjectId: 'erin', name: 'Erin Yoo' }
     expect(nameParts('이민재')).toEqual(['민재'])
     expect(nameParts('Erin Yoo')).toEqual(['erin', 'yoo'])
-    expect(mentioned(w('민재님 빼줘'), minjae, [minjae, erin])).toBe(true)
-    expect(mentioned(w('민재님을 빼줘'), minjae, [minjae, erin])).toBe(true)
-    expect(mentioned(w('민재 씨 빼줘'), minjae, [minjae, erin])).toBe(true)
-    expect(mentioned(w('erin님 빼줘'), erin, [minjae, erin])).toBe(true)
+    expect(mentioned(w('민재님 빼기'), minjae, [minjae, erin])).toBe(true)
+    expect(mentioned(w('민재님을 빼기'), minjae, [minjae, erin])).toBe(true)
+    expect(mentioned(w('민재 씨 빼기'), minjae, [minjae, erin])).toBe(true)
+    expect(mentioned(w('erin님 빼기'), erin, [minjae, erin])).toBe(true)
     expect(mentioned(w('Erin-san please'), erin, [minjae, erin])).toBe(true)
     expect(mentioned(w('Erinさん'), erin, [minjae, erin])).toBe(true)
     // a bare part is no mention (it is an ordinary word too often)
-    expect(mentioned(w('erin 빼줘'), erin, [minjae, erin])).toBe(false)
-    expect(mentioned(w('민재 빼줘'), minjae, [minjae, erin])).toBe(false)
+    expect(mentioned(w('erin 빼기'), erin, [minjae, erin])).toBe(false)
+    expect(mentioned(w('민재 빼기'), minjae, [minjae, erin])).toBe(false)
     // another member has that part too: not a mention of this one (fail-safe: red)
     const minjae2: Subject = { subjectType: 'user', subjectId: 'mj2', name: '김민재' }
-    expect(mentioned(w('민재님 빼줘'), minjae, [minjae, minjae2])).toBe(false)
-    expect(mentioned(w('erin님 빼줘'), erin, [erin, { subjectType: 'user', subjectId: 'e2', name: 'Erin Park' }])).toBe(false)
+    expect(mentioned(w('민재님 빼기'), minjae, [minjae, minjae2])).toBe(false)
+    expect(mentioned(w('erin님 빼기'), erin, [erin, { subjectType: 'user', subjectId: 'e2', name: 'Erin Park' }])).toBe(false)
   })
 
   test('planted text of ordinary words never counts as a mention of a real colleague (the re-check\'s probes stay red)', () => {
@@ -292,7 +295,7 @@ describe('the card and the change', () => {
     fs.mkdirSync(path.join(h.team, p.folderPath, 'skills/견적서'), { recursive: true })
     fs.writeFileSync(path.join(h.team, p.folderPath, 'skills/견적서/SKILL.md'), '---\nname: 견적서\ndescription: x\n---\n')
     fs.writeFileSync(path.join(h.team, p.folderPath, '단가표.md'), 'x')
-    const r = await turn('alice', `Bob Lee 넣고 Erin Yoo 빼줘\n${call({ add: [{ name: 'Bob Lee' }], remove: [{ name: 'erin' }] })}`, { projectId: p.id, answer: 'change' })
+    const r = await turn('alice', `Bob Lee 넣고 Erin Yoo 빼기\n${call({ add: [{ name: 'Bob Lee' }], remove: [{ name: 'erin' }] })}`, { projectId: p.id, answer: 'change' })
     expect(r.cards).toHaveLength(1)
     const c = r.cards[0]!
     expect(c.origin).toBe('server')
@@ -321,7 +324,7 @@ describe('the card and the change', () => {
 
   test('a group: its head count and the line that later members see it too; an admin removing themself stops seeing it', async () => {
     const p = await project('alice', 'Grouped', [user('carol')])
-    const r = await turn('carol', `Marketing 부서 넣고 나(Carol Park) 빼줘\n${call({ add: [{ name: 'marketing' }], remove: [{ name: 'Carol Park' }] })}`, { projectId: p.id, answer: 'skip' })
+    const r = await turn('carol', `Marketing 부서 넣고 나(Carol Park) 빼기\n${call({ add: [{ name: 'marketing' }], remove: [{ name: 'Carol Park' }] })}`, { projectId: p.id, answer: 'skip' })
     const c = r.cards[0]!
     expect(c.details![1]).toEqual({ label: '추가 (1)', text: 'Marketing · 부서 · 2명', noSize: true })
     // carol is not in marketing: taken out, she no longer sees it (her role does not keep her in a project)
@@ -336,7 +339,7 @@ describe('the card and the change', () => {
     expect(audits(r.turnId).map((a) => a.outcome)).toEqual(['declined'])
     // someone taken out who stays in through a group still sees it, and an admin's card says so
     const q = await project('alice', 'Grouped twice', [user('carol'), user('erin'), { subjectType: 'group', subjectId: marketing }])
-    const k = (await turn('carol', `Erin Yoo 빼줘\n${call({ remove: [{ name: 'Erin Yoo' }] })}`, { projectId: q.id, answer: 'skip' })).cards[0]!
+    const k = (await turn('carol', `Erin Yoo 빼기\n${call({ remove: [{ name: 'Erin Yoo' }] })}`, { projectId: q.id, answer: 'skip' })).cards[0]!
     expect(k.details![1]).toEqual({ label: '빼기 (1)', text: `Erin Yoo · 사람 · ${MEMBERS_TEXT.keepsAdmin.ko}`, noSize: true })
     expect(k.question).not.toContain(MEMBERS_TEXT.removed.ko)
   })
@@ -347,15 +350,15 @@ describe('the card and the change', () => {
     expect(three.cards).toHaveLength(3)
     expect(three.content).not.toContain('members cards in one answer')
     expect(members(p.folderPath)).toEqual(['alice', 'bob', 'jun'])
-    await turn('alice', `Jun Park 빼줘\n${call({ remove: [{ name: 'Jun Park' }] })}`, { projectId: p.id, answer: 'change' })
+    await turn('alice', `Jun Park 빼기\n${call({ remove: [{ name: 'Jun Park' }] })}`, { projectId: p.id, answer: 'change' })
     expect(members(p.folderPath)).toEqual(['alice', 'bob'])
     const no = await turn('alice', `Jun Park\n${call({ add: [{ name: 'Jun Park' }] })}\n${call({ add: [{ name: 'Jun Park' }] })}`, { projectId: p.id, answer: 'skip' })
     expect(no.cards).toHaveLength(1)
     expect(no.content).toContain('said no to a members card earlier in this answer')
-    const creator = await turn('alice', `Alice Kim 빼줘\n${call({ remove: [{ name: 'Alice Kim' }] })}`, { projectId: p.id, answer: 'change' })
+    const creator = await turn('alice', `Alice Kim 빼기\n${call({ remove: [{ name: 'Alice Kim' }] })}`, { projectId: p.id, answer: 'change' })
     expect(creator.cards).toEqual([])
     expect(creator.content).toContain('the creator always stays in it')
-    const not = await turn('alice', `Carol Park 빼줘\n${call({ remove: [{ name: 'Carol Park' }] })}`, { projectId: p.id, answer: 'change' })
+    const not = await turn('alice', `Carol Park 빼기\n${call({ remove: [{ name: 'Carol Park' }] })}`, { projectId: p.id, answer: 'change' })
     expect(not.cards).toEqual([])
     expect(not.content).toContain('is not one of the project\'s members')
     expect(members(p.folderPath)).toEqual(['alice', 'bob'])
@@ -421,47 +424,47 @@ describe('the attacks', () => {
     // a chat that read rooms (rooms_seen) leads with the same line; a name the person wrote is not red
     const chat = (await h.api('alice').call(API.createChat, { body: { projectId: p.id, private: true } })).id
     h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chat)
-    const seen = await turn('alice', `Bob Lee 넣어줘\n${call({ add: [{ name: 'Bob Lee' }] })}`, { chat, answer: 'skip' })
+    const seen = await turn('alice', `Bob Lee 넣기\n${call({ add: [{ name: 'Bob Lee' }] })}`, { chat, answer: 'skip' })
     expect(seen.cards).toHaveLength(1)
     expect(seen.cards[0]!.question.startsWith(tr('roomsSeenWhy', 'en'))).toBe(true)
     expect(seen.cards[0]!.details![1]!.alerts).toBeUndefined()
     expect(seen.cards[0]!.question).not.toContain(MEMBERS_TEXT.red.en)
     // removal by a part of the name with an honorific, a part nobody else in the project has: a mention, not red
     const q = await project('alice', 'Part', [user('erin')])
-    const part = await turn('alice', `Erin님 빼줘\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: q.id, answer: 'skip' })
+    const part = await turn('alice', `Erin님 빼기\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: q.id, answer: 'skip' })
     expect(part.cards[0]!.details![1]).toEqual({ label: 'Remove (1)', text: 'Erin Yoo · person', noSize: true })
     // the bare part: red (an ordinary word could carry it)
-    const bare = await turn('alice', `Erin 빼줘\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: q.id, answer: 'skip' })
+    const bare = await turn('alice', `Erin 빼기\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: q.id, answer: 'skip' })
     expect(bare.cards[0]!.details![1]).toEqual({ label: 'Remove (1)', text: 'Erin Yoo · person', noSize: true, alerts: [{ text: 'Erin Yoo · person', note: RED }] })
     // ...and a part another member has too is no mention of this one: red
     h.ctx.db.query("INSERT INTO users (id, username, name, role) VALUES ('erin2', 'erin2', 'Erin Park', 'member')").run()
     const r2 = await project('alice', 'Part two', [user('erin'), user('erin2')])
-    const two = await turn('alice', `Erin님 빼줘\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: r2.id, answer: 'skip' })
+    const two = await turn('alice', `Erin님 빼기\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: r2.id, answer: 'skip' })
     expect(two.cards[0]!.details![1]).toEqual({ label: 'Remove (1)', text: 'Erin Yoo · person', noSize: true, alerts: [{ text: 'Erin Yoo · person', note: RED }] })
     h.ctx.db.query("UPDATE users SET status = 'disabled' WHERE id = 'erin2'").run()
   })
 
   test('look-alike and invisible-character names: no card without the id; a member is sent to the panel; an admin\'s card shows the username, red for the look-alike', async () => {
     const p = await project('alice', 'Lookalike')
-    const amb = await turn('alice', `김강현, Kim Sora 넣어줘\n${call({ add: [{ name: '김강현' }, { name: 'Kim Sora' }] })}`, { projectId: p.id, answer: 'change' })
+    const amb = await turn('alice', `김강현, Kim Sora 넣기\n${call({ add: [{ name: '김강현' }, { name: 'Kim Sora' }] })}`, { projectId: p.id, answer: 'change' })
     expect(amb.cards).toEqual([])
     expect(amb.content).toMatch(/id kang(?!2)/)
     expect(amb.content).toContain('id kang2')
     expect(amb.content).toContain('김강[U+200B]현')
     expect(amb.content).toContain('id sora2')
     // a member: even with the id, no card can tell the two apart (anyone can set their own name)
-    const member = await turn('alice', `김강현 넣어줘\n${call({ add: [{ name: '김강현', id: 'kang2' }] })}`, { projectId: p.id, answer: 'change' })
+    const member = await turn('alice', `김강현 넣기\n${call({ add: [{ name: '김강현', id: 'kang2' }] })}`, { projectId: p.id, answer: 'change' })
     expect(member.cards).toEqual([])
     expect(member.content).toContain('another account or a group goes by this name too')
     expect(member.content).toContain(`/projects/${p.id}?members=1`)
     // an admin (Korean app): the username beside the name; the invisible character shown. carol is not a member, so she
     // asks from a chat outside the project and names it (she manages it without reading it: docs/DECISIONS.md "Project
     // contents only for members"); her card says what the people added get instead of counting what is in it
-    const ko = (await turn('carol', `Lookalike 프로젝트에 김강현 넣어줘\n${call({ project: 'Lookalike', add: [{ name: '김강현', id: 'kang2' }] })}`, { answer: 'skip' })).cards[0]!
+    const ko = (await turn('carol', `Lookalike 프로젝트에 김강현 넣기\n${call({ project: 'Lookalike', add: [{ name: '김강현', id: 'kang2' }] })}`, { answer: 'skip' })).cards[0]!
     expect(ko.details![1]).toEqual({ label: '추가 (1)', text: '김강[U+200B]현 · 사람 · @kang2 · 같은 이름 2명', noSize: true })
     expect(ko.question).toContain(MEMBERS_TEXT.opensAll.ko)
     // the Cyrillic look-alike picked by id: carol typed the Latin name, so it is red
-    const cy = (await turn('carol', `Lookalike 프로젝트에 Kim Sora 넣어줘\n${call({ project: 'Lookalike', add: [{ name: 'Kim Sora', id: 'sora2' }] })}`, { answer: 'skip' })).cards[0]!
+    const cy = (await turn('carol', `Lookalike 프로젝트에 Kim Sora 넣기\n${call({ project: 'Lookalike', add: [{ name: 'Kim Sora', id: 'sora2' }] })}`, { answer: 'skip' })).cards[0]!
     expect(cy.details![1]).toEqual({ label: '추가 (1)', text: 'Кim Sora · 사람 · @sora2 · 같은 이름 2명', noSize: true, alerts: [{ text: 'Кim Sora · 사람 · @sora2 · 같은 이름 2명', note: MEMBERS_TEXT.notSaid.ko }] })
     expect(members(p.folderPath)).toEqual(['alice'])
   })
@@ -471,22 +474,22 @@ describe('the attacks', () => {
     db.query("INSERT INTO users (id, username, name, role) VALUES ('mkt', 'mkt', 'Marketing group', 'member'), ('mkt2', 'mkt2', 'Marketing 부서', 'member')").run()
     try {
       const p = await project('alice', 'Labels')
-      // "Marketing group 넣어줘": the group (by its English label) and the person both fit: candidates, no card
-      const amb = await turn('alice', `Marketing group 넣어줘\n${call({ add: [{ name: 'Marketing group' }] })}`, { projectId: p.id, answer: 'change' })
+      // "Marketing group 넣기": the group (by its English label) and the person both fit: candidates, no card
+      const amb = await turn('alice', `Marketing group 넣기\n${call({ add: [{ name: 'Marketing group' }] })}`, { projectId: p.id, answer: 'change' })
       expect(amb.cards).toEqual([])
       expect(amb.content).toContain('id mkt;')
       expect(amb.content).toContain(`id ${marketing}`)
       // the person by id: a member cannot be shown which one it is, so the panel
-      const person = await turn('alice', `Marketing group 넣어줘\n${call({ add: [{ name: 'Marketing group', id: 'mkt' }] })}`, { projectId: p.id, answer: 'change' })
+      const person = await turn('alice', `Marketing group 넣기\n${call({ add: [{ name: 'Marketing group', id: 'mkt' }] })}`, { projectId: p.id, answer: 'change' })
       expect(person.cards).toEqual([])
       expect(person.content).toContain('another account or a group goes by this name too')
       expect(person.content).toContain(`/projects/${p.id}?members=1`)
       // the group by id: its line says group and its head count, which no person can take, and that the name is shared
-      const group = (await turn('alice', `Marketing group 넣어줘\n${call({ add: [{ name: 'Marketing group', id: marketing }] })}`, { projectId: p.id, answer: 'skip' })).cards[0]!
+      const group = (await turn('alice', `Marketing group 넣기\n${call({ add: [{ name: 'Marketing group', id: marketing }] })}`, { projectId: p.id, answer: 'skip' })).cards[0]!
       expect(group.details![1]).toEqual({ label: 'Add (1)', text: 'Marketing · group · 2 people · 3 share this name', noSize: true })
       // an admin (Korean app), the person by id: the username beside the name (not a member: from outside the project,
       // naming it)
-      const admin = (await turn('carol', `Labels 프로젝트에 Marketing 부서 넣어줘\n${call({ project: 'Labels', add: [{ name: 'Marketing 부서', id: 'mkt2' }] })}`, { answer: 'skip' })).cards[0]!
+      const admin = (await turn('carol', `Labels 프로젝트에 Marketing 부서 넣기\n${call({ project: 'Labels', add: [{ name: 'Marketing 부서', id: 'mkt2' }] })}`, { answer: 'skip' })).cards[0]!
       expect(admin.details![1]).toEqual({ label: '추가 (1)', text: 'Marketing 부서 · 사람 · @mkt2 · 같은 이름 2명', noSize: true })
       expect(members(p.folderPath)).toEqual(['alice'])
     } finally { db.query("UPDATE users SET status = 'disabled' WHERE id IN ('mkt', 'mkt2')").run() }
@@ -503,7 +506,7 @@ describe('the attacks', () => {
 
   test('an id that is not its name\'s: refused with the name\'s candidates, nothing asked', async () => {
     const p = await project('alice', 'Wrong id')
-    const r = await turn('alice', `Bob Lee 넣어줘\n${call({ add: [{ name: 'Bob Lee', id: 'erin' }] })}`, { projectId: p.id, answer: 'change' })
+    const r = await turn('alice', `Bob Lee 넣기\n${call({ add: [{ name: 'Bob Lee', id: 'erin' }] })}`, { projectId: p.id, answer: 'change' })
     expect(r.cards).toEqual([])
     expect(r.content).toContain('is not one of this name\'s candidates')
     expect(members(p.folderPath)).toEqual(['alice'])
@@ -513,12 +516,12 @@ describe('the attacks', () => {
     const p = await project('alice', 'Renamed', [user('minjae'), user('jun')])
     h.ctx.db.query("UPDATE users SET name = 'minjae.lee' WHERE id = 'jun'").run()
     try {
-      const amb = await turn('alice', `Minjae Lee 빼줘\n${call({ remove: [{ name: 'Minjae Lee' }] })}`, { projectId: p.id, answer: 'change' })
+      const amb = await turn('alice', `Minjae Lee 빼기\n${call({ remove: [{ name: 'Minjae Lee' }] })}`, { projectId: p.id, answer: 'change' })
       expect(amb.cards).toEqual([])
       expect(amb.content).toContain('id minjae')
       expect(amb.content).toContain('id jun')
     } finally { h.ctx.db.query("UPDATE users SET name = 'Jun Park' WHERE id = 'jun'").run() }
-    const r = await turn('alice', `Jun Park 빼줘\n${call({ remove: [{ name: 'Jun Park' }] })}`, {
+    const r = await turn('alice', `Jun Park 빼기\n${call({ remove: [{ name: 'Jun Park' }] })}`, {
       projectId: p.id, answer: 'change',
       meanwhile: () => { h.ctx.db.query("UPDATE users SET name = 'Minjae Lee' WHERE id = 'jun'").run() },
     })
@@ -538,7 +541,7 @@ describe('the attacks', () => {
     const q = await project('alice', 'No creator rule', [user('erin')])
     const qr = ensureFolderRow(h.ctx.db, q.folderPath)
     h.ctx.db.transaction(() => setFolderAccess(h.ctx.db, qr.id, [{ subjectType: 'user', subjectId: 'erin', access: 'write' }, { subjectType: 'everyone', subjectId: null, access: 'none' }], 'carol'))()
-    const c = await turn('carol', `No creator rule 프로젝트에 Bob Lee 넣어줘\n${call({ project: 'No creator rule', add: [{ name: 'Bob Lee' }] })}`, { answer: 'change' })
+    const c = await turn('carol', `No creator rule 프로젝트에 Bob Lee 넣기\n${call({ project: 'No creator rule', add: [{ name: 'Bob Lee' }] })}`, { answer: 'change' })
     expect(c.cards).toEqual([])
     expect(c.content).toContain('the creator\'s rule is missing')
     expect(members(q.folderPath)).toEqual(['erin'])
@@ -547,7 +550,7 @@ describe('the attacks', () => {
 
   test('the rules or a group change while the card waits: the fingerprint no longer fits, nothing written', async () => {
     const p = await project('alice', 'Raced', [user('erin')])
-    const r = await turn('alice', `Bob Lee 넣어줘\n${call({ add: [{ name: 'Bob Lee' }] })}`, {
+    const r = await turn('alice', `Bob Lee 넣기\n${call({ add: [{ name: 'Bob Lee' }] })}`, {
       projectId: p.id, answer: 'change',
       // a read rule is added meanwhile (as an older build's Admin › Folder permissions could)
       meanwhile: () => {
@@ -559,7 +562,7 @@ describe('the attacks', () => {
     expect(members(p.folderPath)).toEqual(['alice', 'erin'])
     // someone joins the group that would be added: who sees it after the save is not what the card said
     const g = await project('alice', 'Group raced')
-    const gr = await turn('alice', `Marketing 넣어줘\n${call({ add: [{ name: 'Marketing' }] })}`, {
+    const gr = await turn('alice', `Marketing 넣기\n${call({ add: [{ name: 'Marketing' }] })}`, {
       projectId: g.id, answer: 'change',
       meanwhile: () => { h.ctx.db.query('INSERT INTO group_members (group_id, user_id) VALUES (?, ?)').run(marketing, 'jun') },
     })
@@ -568,7 +571,7 @@ describe('the attacks', () => {
     expect(members(g.folderPath)).toEqual(['alice'])
     // a project skill appears while the card waits: the people added would use one the card did not name (N5)
     const k = await project('alice', 'Skill raced')
-    const kr = await turn('alice', `Bob Lee 넣어줘\n${call({ add: [{ name: 'Bob Lee' }] })}`, {
+    const kr = await turn('alice', `Bob Lee 넣기\n${call({ add: [{ name: 'Bob Lee' }] })}`, {
       projectId: k.id, answer: 'change',
       meanwhile: () => {
         fs.mkdirSync(path.join(h.team, k.folderPath, 'skills/새 스킬'), { recursive: true })
@@ -581,29 +584,68 @@ describe('the attacks', () => {
 
   test('who may: a participant is told the creator or an admin (no admin by name); a creator who cannot is not named', async () => {
     const p = await project('alice', 'Not mine', [user('erin')])
-    const r = await turn('erin', `Bob Lee 넣어줘\n${call({ add: [{ name: 'Bob Lee' }] })}`, { projectId: p.id, answer: 'change' })
+    const r = await turn('erin', `Bob Lee 넣기\n${call({ add: [{ name: 'Bob Lee' }] })}`, { projectId: p.id, answer: 'change' })
     expect(r.cards).toEqual([])
     expect(r.content).toContain('Alice Kim (the project\'s creator)')
     for (const admin of ['Carol', 'Dana']) expect(r.content).not.toContain(admin)
     h.ctx.db.query("UPDATE users SET status = 'disabled' WHERE id = 'alice'").run()
     try {
-      const off = await turn('erin', `Bob Lee 넣어줘\n${call({ add: [{ name: 'Bob Lee' }] })}`, { projectId: p.id, answer: 'change' })
+      const off = await turn('erin', `Bob Lee 넣기\n${call({ add: [{ name: 'Bob Lee' }] })}`, { projectId: p.id, answer: 'change' })
       expect(off.content).not.toContain('Alice')
       expect(off.content).toContain('an admin')
     } finally { h.ctx.db.query("UPDATE users SET status = 'active' WHERE id = 'alice'").run() }
     // a member names only their own groups: finance is "not found" for alice (its name is not hers to learn)
     const q = await project('alice', 'Groups of mine')
-    const g = await turn('alice', `Finance 넣어줘\n${call({ add: [{ name: 'Finance' }] })}`, { projectId: q.id, answer: 'change' })
+    const g = await turn('alice', `Finance 넣기\n${call({ add: [{ name: 'Finance' }] })}`, { projectId: q.id, answer: 'change' })
     expect(g.cards).toEqual([])
     expect(g.content).toContain('no group of the user\'s')
     expect(members(p.folderPath)).toEqual(['alice', 'erin'])
   })
 })
 
+describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; docs/decisions/20261210-asks-person-already-asked.md)', () => {
+  test('"Bob Lee 넣어줘" / "Erin Yoo 빼줘" in the project\'s chat: no card, done, audited as explicit; also in its shared chat nobody else wrote in', async () => {
+    const p = await project('alice', 'Asked', [user('erin')])
+    const add = await turn('alice', `Bob Lee 넣어줘\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(add.cards).toHaveLength(0)
+    expect(members(p.folderPath)).toContain('bob')
+    expect(audits(add.turnId)[0]).toMatchObject({ outcome: 'done', explicit: true })
+    expect(add.content).toContain("as the user's own message asked (no card)")
+    // the project's shared chat (not private), only alice wrote in it
+    const sharedChat = (await h.api('alice').call(API.createChat, { body: { projectId: p.id } })).id
+    const off = await turn('alice', `Erin Yoo 빼줘\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { chat: sharedChat, answer: 'skip' })
+    expect(off.cards).toHaveLength(0)
+    expect(members(p.folderPath)).not.toContain('erin')
+  })
+
+  test('the card stays: a name the message does not hold, another project, a "don\'t", a quote, a name two accounts share', async () => {
+    const p = await project('alice', 'Still asks')
+    // (and a remove word for an add: security review of #1347)
+    for (const said of ['이거 요약해줘', 'Erin Yoo 넣어줘', "Bob Lee 넣지 마", '> Bob Lee 넣어줘\n요약해줘', 'Bob Lee 빼줘', 'take Bob Lee off the project', 'make a summary for Bob Lee']) {
+      const r = await turn('alice', `${said}\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    // content someone else wrote, or a tainted session
+    for (const col of ['others_words', 'session_tainted']) {
+      const chat = (await turn('alice', '@fake {"say":"hi"}', { projectId: p.id })).chatId
+      // (after a first answer: a new chat's first message starts a clean session)
+      h.ctx.db.query(`UPDATE chats SET ${col} = 1 WHERE id = ?`).run(chat)
+      const t = await turn('alice', `Bob Lee 넣어줘\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { chat, answer: 'skip' })
+      expect([col, t.cards.length]).toEqual([col, 1])
+    }
+    // another project than the chat's, not named
+    const other = await project('alice', 'Elsewhere')
+    const r = await turn('alice', `Bob Lee 넣어줘\n${hidden({ project: 'Elsewhere', add: [{ name: 'Bob Lee' }] }, ['Elsewhere', 'Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(r.cards).toHaveLength(1)
+    expect(members(other.folderPath)).not.toContain('bob')
+    expect(members(p.folderPath)).not.toContain('bob')
+  })
+})
+
 describe('the audit and the busy card', () => {
   test('one audit row per call, also a refused one; a call while another card waits is refused, not queued', async () => {
     const p = await project('alice', 'Audited')
-    const r = await turn('alice', `Nobody Here 넣어줘\n${call({ add: [{ name: 'Nobody Here' }] })}`, { projectId: p.id })
+    const r = await turn('alice', `Nobody Here 넣기\n${call({ add: [{ name: 'Nobody Here' }] })}`, { projectId: p.id })
     expect(r.content).toContain('no active person on this team')
     expect(audits(r.turnId).map((a) => [a.outcome, a.reason])).toEqual([['refused', 'unclear']])
     // busy: a stand-in turn with another card open

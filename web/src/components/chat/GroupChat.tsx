@@ -159,13 +159,12 @@ export function FloatChip({ children, onClick, testId }: { children: ReactNode; 
   )
 }
 
-/** A people message. `mine`: on the right; else on the left under its writer's face and name. `readBy`: "Read by N" on
- * my newest one. `onReply`: 답장; `onJump`: a tap on its quote. */
-export function PeopleMessageView({ p, chatId, mine, readBy, mentioned, people = [], meId, onReply, onJump }: {
+/** A people message. `mine`: on the right; else on the left under its writer's face and name. No read count, as in
+ * rooms (docs/decisions/20261210-group-chat-no-read-count.md). `onReply`: 답장; `onJump`: a tap on its quote. */
+export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meId, onReply, onJump }: {
   p: ViewPeople
   chatId: string
   mine: boolean
-  readBy?: number
   mentioned: { id: string; name: string }[]
   /** who may be mentioned now (the people who see the chat): an edit may add an "@name" of theirs */
   people?: readonly { id: string; name: string }[]
@@ -233,10 +232,9 @@ export function PeopleMessageView({ p, chatId, mine, readBy, mentioned, people =
             <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]"><MentionedText text={p.content} mentioned={mentioned} meId={meId} /></p>
           </div>
         )}
-        {/* beside the bubble, toward the middle: my time and "read by N"; "(edited)" */}
+        {/* beside the bubble, toward the middle: my time; "(edited)" */}
         {!editing && !p.deleted && (
           <span className={clsx('flex shrink-0 flex-col pb-0.5 text-micro leading-4 text-faint tabular-nums', mine ? 'items-end' : 'items-start')}>
-            {mine && readBy !== undefined && readBy > 0 && <span className="font-medium text-accent-text" data-testid="people-read-by">{t('chat.group.readBy', { n: readBy })}</span>}
             {p.editedAt && <span data-testid="people-edited">{t('rooms.edited')}</span>}
             {mine && !p.local && <time dateTime={p.createdAt}>{formatTime(p.createdAt, locale)}</time>}
           </span>

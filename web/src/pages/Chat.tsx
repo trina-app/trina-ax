@@ -23,7 +23,7 @@
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
 import { AI_CALL_NAMES, sendRoute } from '@mycel/shared'
-import { mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../lib/groupChat'
 import { usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
 import { ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView } from '../components/chat/GroupChat'
@@ -43,7 +43,7 @@ import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProj
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
-import { useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
+import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
 import { workCardRoom, workFiles, workFolder } from '../lib/workCard'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
@@ -366,13 +366,15 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   // who sees it; QA TC-b4s s2, the faces showed 정하늘 while the line said 3)
   const seers = projectChat && projectPeople ? projectPeople.people.filter((x) => !x.guest || x.id === shared?.by.id) : null
   const faces = seers && seers.length > 1 ? seers : null
+  // who has it open now, me last: the work card's list and the header's green rings, one read (a confidential chat: none)
+  const here = useChatHere(chatId, groupView && !chat?.confidential && !me.server.allChatsConfidential, me.user)
   // a side chat: whose room it is beside, or (shared with the room) the room's people
   const whoWords = !chat ? null : sideRoomId && !shared ? (sideRoomName ? t('chat.sideOf', { room: sideRoomName }) : t('chat.whoMe'))
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
-  const headerWho = faces ? <PeopleStack people={faces} onOpen={() => setMembers(true)} testId="chat-header" />
-    : whoWords ? <WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /> : null
+  const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
+    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /></> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
   const wasSharedWithMe = useRef(false)
   if (people && shared && shared.by.id !== me.user.id) wasSharedWithMe.current = true
@@ -455,7 +457,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   // (older people messages are read only on the way up, never all at once on opening: onScroll)
   const timeline = useMemo(() => (groupView ? mergeTimeline(messages, peopleView.items, !thread.nextCursor, !peopleView.nextCursor) : messages.map((m, i) => ({ kind: 'message' as const, m, i }))), [groupView, messages, peopleView.items, thread.nextCursor, peopleView.nextCursor])
   // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
-  const myNewestPeople = groupView ? myLatestPeople(peopleView.items, me.user.id) : null
   const dirById = usePeople((s) => s.byId)
   /** a waiting reply's quote, from what this page holds (the conversation or the people messages) */
   const queuedQuote = (r: { kind: 'message' | 'people'; id: string }): ReplyQuote | null => {
@@ -561,8 +562,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     const files = workFiles(messages)
     const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
     if (!files.length && folder == null && !groupView) return null
-    return { chatId, files, folder, shared: groupView, meId: me.user.id }
-  }, [chat, messages, project?.folderPath, groupView, chatId, me.user.id])
+    return { chatId, files, folder, shared: groupView, meId: me.user.id, here }
+  }, [chat, messages, project?.folderPath, groupView, chatId, me.user.id, here])
   const workRoom = workCardRoom(areaW)
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
@@ -1155,6 +1156,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
         {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
+        {chat && phone && <HereFaces here={here} testId="chat-header" />}
         {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
         {/* the work card where it cannot float (or folded): a popover, a phone's sheet */}
         {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
@@ -1190,7 +1192,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
                   <Fragment key={p.id}>
                     {before}
                     <ViewerMeta sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
-                      <PeopleMessageView p={p} chatId={chatId} mine={own} readBy={own && p.id === myNewestPeople ? p.readBy : undefined} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
+                      <PeopleMessageView p={p} chatId={chatId} mine={own} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
                     </ViewerMeta>
                   </Fragment>
                 )

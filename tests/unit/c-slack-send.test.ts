@@ -1,9 +1,8 @@
 // "슬랙에 보내기" (docs/SLACK.md "Send to Slack", docs/decisions/20261210-slack-notices-and-send-cards.md;
 // server/src/integrations/slack/send.ts) against the fake Slack (tests/lib/fake-slack.ts): the channels offered (mine AND
 // the app's, never Slack Connect), the card (who sent it, the title, an excerpt, "Open in Trina" to the item's own
-// address in Trina, plain text only), the check of sharing wider (a team-wide file goes at once; my own file or an answer
-// that read another Slack channel asks first, and goes only with the key the warning carried), a confidential chat
-// refused, a file I cannot open refused, and nothing about access in Trina changed. No real Slack is contacted.
+// address in Trina, plain text only), the press sends (my own file or an answer that read another Slack channel goes at
+// once, no warning: docs/decisions/20261210-answer-share-just-sends.md), a confidential chat refused, a file I cannot open refused, and nothing about access in Trina changed. No real Slack is contacted.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type ApiError } from '@mycel/shared/api'
 import { sealSecret } from '../../web/src/lib/seal'
@@ -100,19 +99,13 @@ describe('a file', () => {
     expect(JSON.parse(audit.detail)).toMatchObject({ channel: C, kind: 'file' })
   })
 
-  test('my own file: a warning first (my folder, how many of the channel cannot open it), sent only with its key', async () => {
+  test('my own file: sent on the press, no warning; an older app\'s key is ignored', async () => {
     const before = cards().length
-    const r = await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' } })
-    if (r.status !== 'confirm') throw new Error('expected a confirm')
-    expect(r.own).toContain('folder')
-    // bob (linked, cannot open it) and the unlinked outsider; never alice or the app
-    expect(r.unable).toBe(2)
-    expect(cards().length).toBe(before)
-    // a wrong key asks again; the key bound to another channel does not carry over
-    expect((await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' }, confirmKey: 'x'.repeat(43) })).status).toBe('confirm')
-    expect((await send('alice', { channel: R, item: { kind: 'file', path: 'users/alice/todo.md' }, confirmKey: r.key })).status).toBe('confirm')
-    expect(await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' }, confirmKey: r.key })).toEqual({ status: 'sent' })
-    expect(cards().length).toBe(before + 1)
+    expect(await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' } })).toEqual({ status: 'sent' })
+    expect(await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' }, confirmKey: 'x'.repeat(43) })).toEqual({ status: 'sent' })
+    expect(cards().length).toBe(before + 2)
+    const audit = db().query("SELECT detail FROM audit_log WHERE action = 'slack.posted' ORDER BY id DESC LIMIT 1").get() as { detail: string }
+    expect(JSON.parse(audit.detail)).toEqual({ channel: C, kind: 'file' })
   })
 
   test('a file I cannot open is refused like a missing one; nothing posted', async () => {
@@ -134,15 +127,25 @@ describe('an answer', () => {
     expect(blocks).toContain(`${ORIGIN}/c/${a.chatId}/m/${a.messageId}`)
   })
 
-  test('an answer that read another Slack channel: the warning names it; sent only with the key', async () => {
+  test('an answer that read another Slack channel: sent on the press', async () => {
     const a = await answer('alice', 'from random')
     addSources(db(), a.chatId, [{ type: 'slack', id: R, userId: 'alice', kind: 'channel', name: 'random' }])
-    const r = await send('alice', { channel: C, item: { kind: 'answer', ...a } })
-    if (r.status !== 'confirm') throw new Error('expected a confirm')
-    expect(r.places).toContainEqual({ kind: 'service', name: 'Slack #random' })
     const before = cards().length
-    expect(await send('alice', { channel: C, item: { kind: 'answer', ...a }, confirmKey: r.key })).toEqual({ status: 'sent' })
+    expect(await send('alice', { channel: C, item: { kind: 'answer', ...a } })).toEqual({ status: 'sent' })
     expect(cards().length).toBe(before + 1)
+  })
+
+  test('an answer that read a room with an old answer hidden from someone: sent on the press (no slack_hidden any more)', async () => {
+    const a = await answer('alice', 'from a room')
+    db().query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(a.chatId)
+    db().exec('PRAGMA foreign_keys = OFF')
+    const room = crypto.randomUUID()
+    try { db().query("INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, 'bob', ?, 1)").run(room, crypto.randomUUID()) } finally { db().exec('PRAGMA foreign_keys = ON') }
+    try {
+      const before = cards().length
+      expect(await send('alice', { channel: C, item: { kind: 'answer', ...a } })).toEqual({ status: 'sent' })
+      expect(cards().length).toBe(before + 1)
+    } finally { db().query('DELETE FROM room_hidden_answers WHERE room_id = ?').run(room) }
   })
 
   test('a confidential chat is refused, with or without a key; nothing posted', async () => {
