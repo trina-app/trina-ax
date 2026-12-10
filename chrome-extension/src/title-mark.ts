@@ -13,7 +13,7 @@ export const MARK_BRAND = PRODUCT.shortName.trim().split(/\s+/)[0] || PRODUCT.sh
 /** the mark: "[Trina] " */
 export const TITLE_MARK = `[${MARK_BRAND}] `
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-/** the mark and the space after it; also the form 0.15.0–0.16.8 put on, "[Trina|<profile name>] " (a name of at most 31
+/** the mark and the space after it; also the form 0.15.0–0.16.9 put on, "[Trina|<profile name>] " (a name of at most 31
  * characters), still in open tabs and Chrome's history */
 export const MARK_SOURCE = `\\[${esc(MARK_BRAND)}(?:\\|[^\\]\\n]{1,31})?\\] ?`
 const MARK_RE = new RegExp(MARK_SOURCE, 'g')

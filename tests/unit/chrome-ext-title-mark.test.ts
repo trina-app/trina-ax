@@ -1,7 +1,7 @@
 // The AI's tabs say so in their title, "[Trina] Inbox" (chrome-extension/src/title-mark.ts; plan
 // docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md, no profile name since
 // docs/decisions/20261210-chrome-title-mark-plain.md): one mark only, and the AI never reads it (tool results, history
-// search), the "[Trina|<name>] " form 0.15.0–0.16.8 put on included.
+// search), the "[Trina|<name>] " form 0.15.0–0.16.9 put on included.
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,7 +12,7 @@ import { toResult } from '../../chrome-extension/src/calls'
 
 const B = MARK_BRAND
 const P = TITLE_MARK
-/** the form 0.15.0–0.16.8 put on: still in open tabs and Chrome's history */
+/** the form 0.15.0–0.16.9 put on: still in open tabs and Chrome's history */
 const OLD = (name: string) => `[${B}|${name}] `
 
 describe('the mark', () => {

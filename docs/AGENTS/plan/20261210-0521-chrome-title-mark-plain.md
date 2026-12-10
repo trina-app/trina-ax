@@ -4,7 +4,7 @@
 - Branch: `fix/chrome-title-mark-plain`
 - Status: done
 - Where: chrome-extension/src. Why: the mark lives in the extension (see docs/REPOSITORY-RULES.md)
-- Version impact: patch, extension 0.16.8 → 0.16.9 (dev; last released 0.16.2): a shorter title prefix, no new feature, no format change
+- Version impact: patch, extension 0.16.9 → 0.16.10 (dev; last released 0.16.2): a shorter title prefix, no new feature, no format change
 
 ## Goal
 
@@ -15,7 +15,7 @@ never with a profile name. Chrome's Window menu still shows which windows are th
 
 In: `title-mark.ts` makes one fixed mark; the profile-name code (markName, oneProfile, markNameClean, the worker's
 name source, the `titleMark` worker message the wake window asked) is removed. The wake window sets its own title from
-the fixed mark. `stripMark` still removes the old "[Trina|anything] " form, so tabs and history marked by 0.15.0–0.16.8 never
+the fixed mark. `stripMark` still removes the old "[Trina|anything] " form, so tabs and history marked by 0.15.0–0.16.9 never
 reach the AI or the server with it. Unit and e2e tests, DEVELOPING.md, a decision file superseding the name part of
 plan 20261209-0806-chrome-trina-title-prefix.md, `changes/chrome-title-mark-plain.md`, `bun run chrome:bump patch`.
 
@@ -44,6 +44,6 @@ bun test ./tests/e2e/chrome-title-mark.test.ts`.
 ## Result
 
 Built as planned. `TITLE_MARK` is the one mark; `markedTitle` takes no prefix. The wake window sets its title from
-`TITLE_MARK` at once (no worker message, no retry). The bump script made 0.16.9 (dev was at 0.16.8, released 0.16.2)
-and moved the unreleased 0.16.8 protocol file to 0.16.9. Tests: typecheck, check:prepush, 613 chrome unit tests, the
+`TITLE_MARK` at once (no worker message, no retry). The bump script made 0.16.10 (dev was at 0.16.9, released 0.16.2)
+and moved the unreleased 0.16.9 protocol file to 0.16.10. Tests: typecheck, check:prepush, 613 chrome unit tests, the
 title-mark e2e in real Chromium (a labelled linked profile gets "[Trina] ").
