@@ -33,7 +33,8 @@ const realFetch = globalThis.fetch
 const status = useSession.getState().status
 beforeAll(() => {
   installDom()
-  ;(globalThis.navigator as unknown as { clipboard: unknown }).clipboard = { writeText: async (s: string) => { copied.push(s) } }
+  // navigator.clipboard is a read-only getter in CI's DOM: define it, never assign it.
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (s: string) => { copied.push(s) } } })
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
