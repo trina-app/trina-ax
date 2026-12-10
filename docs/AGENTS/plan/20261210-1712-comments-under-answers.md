@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11
 - Branch: `feat/comments-under-answers`
-- Status: in progress
+- Status: done
 - Where: server/ + shared/ + web/ (Trina AX core, public repo). Why: chat, people messages, notices and the AI's input
   are core.
 - Version impact: minor (a visible change to how people talk in shared chats; additive migration)
@@ -61,4 +61,11 @@ share-chat-people at 1440 and 390.
 
 ## Result
 
-(filled in at the end)
+Built as planned in https://github.com/trina-app/trina-ax/pull/1371, including the chatter hint, "이 채팅의 댓글" and
+chat-level comments. Differences:
+- Migration 489, not 488: #1368, on hold, holds 488.
+- A comment line's count is live for comments that arrive while the chat is open; the server's count comes with the next
+  read.
+- Placing old people messages is done by the migration, not at read time.
+- The Chrome extension moved to 0.16.15, because the shared API it is built from changed.
+- share-existing-chat.spec and shared-project-chats.spec still expected the who-sees line that #1360 removed; they are updated.
