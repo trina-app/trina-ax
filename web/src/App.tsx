@@ -4,6 +4,7 @@ import { GuestLanding, NotForGuests, NotForRoomGuests, useGuestPlacePath } from 
 import { ShareChatHost } from './components/chat/ShareChat'
 import { ChatShareHost } from './components/chat/ChatShareDialog'
 import { FileShareHost } from './components/FileShareDialog'
+import { SendToSlackHost } from './components/SendToSlack'
 import { WideningDraftHost } from './components/WideningDraftHost'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, unstable_HistoryRouter as HistoryRouter, useLocation, useNavigate, useNavigationType, useParams, type Location } from 'react-router-dom'
@@ -566,6 +567,7 @@ export default function App() {
         <ShareChatHost />
         <ChatShareHost />
         <FileShareHost />
+        <SendToSlackHost />
         <WideningDraftHost />
         <StatusDialogHost />
         <StepUpDialogHost />

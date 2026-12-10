@@ -326,7 +326,7 @@ export class Rooms {
 
   /** What alerts me besides each room's level (GET /api/rooms `alerts`): thread replies, quiet hours, the time zone. */
   alerts(userId: string): RoomAlertSettings {
-    return alertSettings(this.db, getPreferences(this.db, userId))
+    return alertSettings(this.db, getPreferences(this.db, userId), userId)
   }
 
   /** My level for the room (notifyLevel; null: my default; the older apps' muted: true is 'off', false brings 'off' back

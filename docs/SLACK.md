@@ -277,6 +277,9 @@ Every scope traces to a feature a reviewer can test (Slack Marketplace review). 
 | `channels:read`, `groups:read` | `conversations.info` just before *Post to channel*: a channel shared with another organization since the question (or one Slack says nothing about) gets nothing; whether the bot is in a channel and its name, the channels a person shares with the bot (`users.conversations`), a channel by its name |
 | `channels:history` | the public channel thread `@trina-ax` was asked in, given with the question; `slack_read_thread` / `slack_read_channel` in a public channel the app was invited to and the person is in (test: invite the app, ask "summarize this thread" in a thread) |
 | `groups:history` | the same in a private channel the app was invited to and the person is in |
+| (`im:write`, `chat:write`, `im:history`) | also notices by Slack DM and replies in their thread (no new scope) |
+| (`channels:read`, `groups:read`, `chat:write`) | also *Send to Slack*: the channels offered, its card (no new scope); `conversations.members` for the warning's count needs `channels:read` / `groups:read` |
+| `files:write` (optional, not in the manifest) | only a thumbnail on a *Send to Slack* card of a picture; without it the card goes without one |
 
 The redirect URL is for "Sign in with Slack" (OpenID Connect; docs.slack.dev "Sign in with Slack"), which asks for
 `openid` and `profile` in its own flow: they are not in the app's user scopes (Slack does not let them be asked for
@@ -299,6 +302,65 @@ section 1d). Nothing changes for a team's own app except the Home tab above.
 `im:history`, `mpim:history`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `search:read`), so
 none is left. The hosting service's `signin/read/*` calls are gone from the contract (`shared/src/cloud-protocol/slack-broker.ts`);
 `SLACK_BROKER_BOT_SCOPES` has the two history scopes, and a team server takes an install without them (reading off).
+
+## Notices in Slack
+
+Settings › Notifications › "Where to get notices" (알림 받을 곳): **In Trina** (the default) or **As a Slack DM**. The row
+shows only to someone whose Slack account is linked (`GET /api/notifications/preferences` leaves `delivery` out for
+anyone else; saving `slack` without a link is 409 `slack_not_linked`). Exactly one place gets each notice
+(`docs/decisions/20261210-slack-notices-and-send-cards.md`).
+
+- **What goes:** the notices that would ring: a person's message in a shared chat that mentions me (or every message at
+  my "all" level), and a room DM or mention (`room.dm`, `room.mention`): the same set the 알림 badge counts. Thread
+  replies and work notices (a run finished, an access request) stay in Trina.
+- **Held in Trina:** a notice for Slack is a quiet record (a chat notice `suppressed = 1`, a room notice `quiet = 1,
+  silent = 1`): no number, no sound, no push, no desktop notice (the rooms list's `alerts.slackDelivery` tells windows not
+  to ring). It waits in `slack_notice_dms` (migration `375_c_slack_notice_dms.sql`).
+- **The DM** (`server/src/integrations/slack/notices.ts`, sent on the connector's tick): `conversations.open` with the
+  linked Slack user, then one `chat.postMessage` there, never into a channel. It says who called me and where, the push's
+  preview line (`push-preview.ts`: my preview switch, never a secret, a withheld answer or a quote I may not see), "Open
+  in Trina" to `/c/<chat>/m/<message>` (or the room), all as `plain_text` blocks. A confidential chat (safe operations)
+  says only "You have a notice in Trina" with the link. Asked again right before it goes: read in Trina meanwhile, the
+  chat gone, the level changed → nothing is sent (a later unread notice of the same run goes in its place).
+- **One DM per unread run:** while a DM of a chat or room is waiting or sent and its notice is unread, later notices of
+  that place are `merged` into it (no DM of their own, held in Trina the same way, and back to Trina with it when it
+  cannot go), as a run is one push. Reading the place starts a new run. The tick sends at most 20 DMs, after the answers
+  people asked for in Slack, each on its own (one that fails is tried again, then given back to Trina, and never ends the
+  tick). Rows done with (sent, skipped, failed, merged) are swept after 7 days, as the Slack requests are; a reply in an
+  older DM's thread is no longer taken.
+- **Back to Trina:** the link ended, Slack was turned off or removed, I chose Trina again, the notice is a day old, or
+  Slack refused the DM (after up to three tries for rate limits and network errors): the notice rings and counts in
+  Trina as if it had never been held. Settings says so when a saved Slack choice no longer has a link
+  (`deliveryFellBack`).
+- **A reply:** a message in the DM's thread posts in that chat as my people message (`sendPeople`, the same gate as a
+  send from the app: `chatFor 'continue'`), quoting the message the notice was about, marked "from Slack" (`via`,
+  migration `485_b_notice_delivery.sql`). Who wrote it comes from Slack's event and the link table: only the notice's own
+  person, linked now, active and not a guest, in the DM the notice went to. Anyone else, an unlinked or other-workspace
+  user, someone who lost access to the chat, or a reply too long: one short line to them only, nothing posted
+  (`slack.reply_refused` in the audit log). The text is untrusted plain text (Slack markup turns into words; it makes no
+  mention and starts no turn). A room's notice takes no reply ("reply in Trina").
+
+## Send to Slack
+
+"슬랙에 보내기" in ⋯ under my finished answer in a chat that is not confidential, and in a file's ⋯ in Files, for
+someone with a linked Slack account (`server/src/integrations/slack/send.ts`, `web/src/components/SendToSlack.tsx`).
+
+- **Channels:** `GET /api/slack/channels`: the channels my Slack account and the app are both in (`users.conversations`
+  with and without `user`), never one shared with another organization; kept 30 seconds per person for the picker, and
+  asked of Slack again (with `conversations.info`) right before posting.
+- **Limits:** per person in 15 minutes, 60 channel lists and 30 sends (429 past them; the sign-in limiter's table, as
+  the Chrome pairing), so one account cannot spend the workspace's Slack rate on the app's token.
+- **The check:** `POST /api/slack/send` runs the check of sharing wider (`post-check.ts` `sendCheck`, the same as *Post
+  to channel*: what the answer used, or the file itself, against every active member). Narrower → `confirm` with the
+  places I may look myself and how many people of the channel cannot open it in Trina (members not linked, and linked
+  ones who miss it); it posts only with the key that warning carried (bound to me, the channel, the item and what the
+  warning said). A confidential chat (409 `slack_confidential`), a room read with old answers hidden from someone (409
+  `slack_hidden`), an answer or file I cannot open (404) are never posted.
+- **The card:** "<me> shared", the title (the chat's as a push names it, or the file's name), a short excerpt of an
+  answer (never a secret), a thumbnail of a picture file only when the bot token has `files:write` (uploaded as the app's
+  own file, not shared into the channel by itself), and "Open in Trina" to the item's own address (`/c/…/m/…`, a file's
+  `/f/<id>`). Plain text only. It shares nothing in Trina: someone without access gets the sign-in or no-access page.
+  Audit `slack.posted` (`{ channel, kind, confirmed }`).
 
 ## Limits
 
@@ -380,12 +442,12 @@ after 1, 2, 4 … seconds (at most a minute).
 `server/src/integrations/slack/` (`home.ts` the Home tab, `read.ts` the AI's Slack tools, the thread given with a question and its section of
 the instructions, `api.ts` the Web API, `socket.ts` Socket Mode, `broker.ts` the official app through
 the hosting service, `envelope.ts` the shapes, `manifest.ts`, `post-check.ts` what an answer used before it is posted,
-`service.ts`, `text.ts`), `server/src/routes/slack.ts`, migrations `server/migrations/335_c_slack.sql`,
+`service.ts`, `text.ts`, `notices.ts` and `notice-delivery.ts` notices by Slack DM, `send.ts` Send to Slack), `server/src/routes/slack.ts`, migrations `server/migrations/335_c_slack.sql`,
 `345_c_slack_official.sql`, `348_c_slack_read.sql` (the earlier user tokens) and `350_c_slack_bot_reading.sql`
 (`bot_scopes`), the wire contract with the hosting service `shared/src/cloud-protocol/slack-broker.ts` (MIT),
 contract `shared/src/api/slack.ts`, screens `web/src/pages/admin/Slack.tsx` (a page of Admin › Connected apps,
 `web/src/pages/admin/Integrations.tsx`), `web/src/pages/SlackLink.tsx`,
-`web/src/components/settings/SlackAccount.tsx`. Tests: `tests/unit/c-slack-broker.test.ts` (the sealed-token vector
+`web/src/components/settings/SlackAccount.tsx`, `web/src/components/SendToSlack.tsx`. Tests: `tests/unit/c-slack-notices.test.ts`, `tests/unit/c-slack-send.test.ts`, `tests/security/slack-notice-reply.test.ts`, `tests/security/slack-share-card.test.ts`, `tests/unit/c-slack-broker.test.ts` (the sealed-token vector
 shared with the control plane, signatures, the long poll) and `tests/unit/c-slack-official.test.ts` (the official app
 against the fake broker `tests/lib/fake-slack-broker.ts`), `tests/unit/c-slack-read.test.ts` (Marketplace-safe reading:
 no user scopes, the bot's scopes and "Update Slack permissions", the tools' shared-membership rule, the thread given
