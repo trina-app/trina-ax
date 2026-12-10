@@ -96,13 +96,11 @@ describe('which runs a flag reaches (H3)', () => {
     expect(cdTargets('cd && make', '/w/a', '/h')).toBeNull()
   })
 
-  test('a run in the home folder (picked for this run) reaches a folder synced from another project under home: asked, no Always, the line names it', async () => {
+  test('a run in the home folder (picked for this run) reaches a folder synced from another project under home: asked, the line names it', async () => {
     const { t, flags } = setup({ home: true })
     flags.set(join(HOME, 'Trina-test-synced-elsewhere'), ['src/scene.js'])
     const r = await clickRun(t, 'make build', (ask) => {
       expect(ask.home).toBe(true)
-      expect(ask.why).toBe('pulled')
-      expect(ask.offer).toEqual([])
       expect(ask.pulled).toEqual(['src/scene.js'])
     })
     expect(r.terminal?.outcome).toBe('ran')

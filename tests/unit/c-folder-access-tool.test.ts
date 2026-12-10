@@ -8,7 +8,9 @@
 //   checks, the audit rows, the shared card record (Step.shared.teamFolder) with no path in it;
 // - "Always allow" (kind folder_access, its own: the owner's 11-13 rule; docs/decisions/20261116-sharing-all-integration.md):
 //   offered on the card; once chosen no card (Rule A), also after outside content; a narrowing with file links keeps
-//   them; other kinds on (project members, shares) → the card still shows; an explicit ask → still a card;
+//   them; other kinds on (project members, shares) → the card still shows;
+// - the asker's own explicit ask that names the folder and who → no card (chat/explicit-change.ts), never after another
+//   person's words or a room read;
 // - M8/T18: a member asking for a folder they can open gets "Ask an admin" (the existing share-fixes offer, run by their
 //   own tap: a 1:1 message to the admins); a hidden folder answers exactly like a missing one (no button, same words);
 // - M8: a file someone else wrote plus a room read → refused unless the admin's own message names the folder (path or
@@ -42,12 +44,15 @@ import { TurnFiles } from '../../server/src/files/service'
 
 setDefaultTimeout(120_000)
 const cm = () => 'cm-' + crypto.randomUUID()
-const call = (args: Record<string, unknown>) => '@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args, sayResult: true })
+/** the request words of a call's JSON ("add", "remove", "change") as escapes: the directive line is not the person
+ * asking for the change in words, so the explicit-ask skip (chat/explicit-change.ts) leaves the card to these tests */
+const noAsk = (line: string) => line.replace(/"(add|remove|change)"/g, (_m, w: string) => `"\\u${w.charCodeAt(0).toString(16).padStart(4, '0')}${w.slice(1)}"`)
+const call = (args: Record<string, unknown>) => noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args, sayResult: true }))
 const esc = (v: string) => [...v].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
 /** a call whose folder and names are written as JSON escapes: they never appear in the message itself (an AI that took
  * them from somewhere else than the person's own words) */
 const hidden = (args: { folder: string; action: string; who: { name: string }; access?: string }) =>
-  '@fake ' + `{"tool":"${FOLDER_ACCESS_TOOL}","args":{"folder":"${esc(args.folder)}","action":"${args.action}","who":{"name":"${esc(args.who.name)}"}${args.access ? `,"access":"${args.access}"` : ''}},"sayResult":true}`
+  noAsk('@fake ' + `{"tool":"${FOLDER_ACCESS_TOOL}","args":{"folder":"${esc(args.folder)}","action":"${args.action}","who":{"name":"${esc(args.who.name)}"}${args.access ? `,"access":"${args.access}"` : ''}},"sayResult":true}`)
 type Card = { question: string; origin?: string; options?: { label: string; value: string }[]; details?: { label: string; text: string }[]; buttons?: true; note?: string }
 type StepOut = { tool?: string; label: string; shared?: StepShared; fixes?: StepFix[] }
 
@@ -146,7 +151,7 @@ describe('where it runs', () => {
 
 describe('an admin: the card every time, then the dialog\'s own save', () => {
   test('add a group: before → after and who gains on the card; saved via ai; audited; the shared card record has no path', async () => {
-    const r = await turn('carol', `give the finance group view access to Reports\n${call({ folder: 'Reports', action: 'add', who: { name: 'finance' }, access: 'view' })}`, { answer: 'change' })
+    const r = await turn('carol', call({ folder: 'Reports', action: 'add', who: { name: 'finance' }, access: 'view' }), { answer: 'change' })
     expect(r.cards).toHaveLength(1)
     const c = r.cards[0]!
     expect(c.origin).toBe('server')
@@ -168,11 +173,11 @@ describe('an admin: the card every time, then the dialog\'s own save', () => {
     expect(JSON.stringify(shared)).not.toContain('Reports/')
   })
 
-  test('M8: "Always allow" for project members and shares on (other kinds), and an explicit ask → the card still shows', async () => {
+  test('M8: "Always allow" for project members and shares on (other kinds) → the card still shows', async () => {
     const at = new Date().toISOString()
     for (const k of ['project_members', 'share_files', 'post_to_room']) h.ctx.db.query('INSERT OR IGNORE INTO card_always_allow (user_id, kind, created_at) VALUES (?, ?, ?)').run('carol', k, at)
     try {
-      const r = await turn('carol', `Please change Erin to edit access on "Plans"\n${call({ folder: 'Plans', action: 'add', who: { name: 'Erin Yoo' }, access: 'edit' })}`, { answer: 'no' })
+      const r = await turn('carol', call({ folder: 'Plans', action: 'add', who: { name: 'Erin Yoo' }, access: 'edit' }), { answer: 'no' })
       expect(r.cards).toHaveLength(1)
       // this card's own "Always allow" is offered (kind folder_access), with its own risk words
       expect(r.cards[0]!.options!.map((o) => o.value)).toEqual(['change', '__always', 'no'])
@@ -402,11 +407,91 @@ describe('T19: the yes is bound to the plan; the person decides about file share
   })
 })
 
+describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; docs/decisions/20261210-asks-person-already-asked.md)', () => {
+  test('the message asks for exactly this change and names the folder and the person: no card, done, audited as explicit', async () => {
+    const r = await turn('carol', `give Bob Lee view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no' })
+    expect(r.cards).toHaveLength(0)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+    expect(audits('folder.ai_access', r.turnId)[0]).toMatchObject({ outcome: 'done', explicit: true })
+    expect(r.content).toContain("as the user's own message asked (no card)")
+    expect(r.content).not.toContain('confirmed by the user')
+    // a removal the same way
+    const off = await turn('carol', `take Bob Lee off "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+    expect(off.cards).toHaveLength(0)
+    expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    // a group named as a group (a folder name more than one folder has counts only quoted or as its path)
+    const g = await turn('carol', `give the finance group view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'finance' }, access: 'view' })}`, { answer: 'no' })
+    expect(g.cards).toHaveLength(0)
+    expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(true)
+    // an add word with a removal call: the card
+    const wrong = await turn('carol', `give the finance group view access to "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'finance' } })}`, { answer: 'no' })
+    expect(wrong.cards).toHaveLength(1)
+    expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(true)
+    const offG = await turn('carol', `remove the finance group from "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'finance' } })}`, { answer: 'no' })
+    expect(offG.cards).toHaveLength(0)
+    expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
+  })
+
+  test('the card stays: no request word, a "don\'t", another person or folder than the message names, another person\'s words or a room read in the chat', async () => {
+    const cases: [string, ((chatId: string) => void) | undefined][] = [
+      // no request word
+      [`Bob Lee and "Archive"\n`, undefined],
+      // a "don't"
+      [`don't give Bob Lee access to "Archive" yet\n`, undefined],
+      // the folder not named (only a bare word that is not the folder's place)
+      [`give Bob Lee view access\n`, undefined],
+      // another person named
+      [`give Erin Yoo view access to "Archive"\n`, undefined],
+      // another person wrote in this chat, or it read a room
+      [`give Bob Lee view access to "Archive"\n`, (chatId) => { h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'alice', 'hi', 'done')").run(uuidv7(), chatId) }],
+      [`give Bob Lee view access to "Archive"\n`, (chatId) => { h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chatId) }],
+      // words that are not an add request
+      [`make a summary of "Archive" for Bob Lee\n`, undefined],
+      [`let Bob Lee know about "Archive"\n`, undefined],
+      [`take Bob Lee off "Archive"\n`, undefined],
+    ]
+    for (const [said, before] of cases) {
+      const r = await turn('carol', `${said}${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no', ...(before ? { before } : {}) })
+      expect([said, r.cards.length]).toEqual([said, 1])
+      expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    }
+    // content someone else wrote, or a tainted session (security review of #1347; set after a first answer: a new
+    // chat's first message starts a clean session)
+    for (const col of ['others_words', 'session_tainted']) {
+      const first = await turn('carol', '@fake {"say":"hi"}')
+      h.ctx.db.query(`UPDATE chats SET ${col} = 1 WHERE id = ?`).run(first.chatId)
+      const r = await turn('carol', `give Bob Lee view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { chat: first.chatId, answer: 'no' })
+      expect([col, r.cards.length]).toEqual([col, 1])
+      expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    }
+    // the level typed is not the call's: "view access" with an edit call, an edit word with a view call
+    for (const [said, access] of [[`give Bob Lee view access to "Archive"\n`, 'edit'], [`give Bob Lee edit access to "Archive"\n`, 'view']] as const) {
+      const r = await turn('carol', `${said}${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access })}`, { answer: 'no' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+      expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    }
+  })
+
+  test('several changes in one call: no card when the message names every one', async () => {
+    const r = await turn('carol', `give Bob Lee view access to "Archive" and "Docs"\n${noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args: { changes: [{ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }, { folder: 'Docs', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }] }, sayResult: true }))}`, { answer: 'no' })
+    expect(r.cards).toHaveLength(0)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+    expect(rulesAt('Docs')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+    // one change the message does not name: the one card
+    // (the call's own folder and names as escapes: only the person's words count)
+    const escNames = (line: string) => ['Archive', 'Docs', 'Bob Lee'].reduce((l, v) => l.split(JSON.stringify(v)).join(`"${esc(v)}"`), line)
+    const r2 = await turn('carol', `take Bob Lee off "Archive"\n${escNames(noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args: { changes: [{ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } }, { folder: 'Docs', action: 'remove', who: { name: 'Bob Lee' } }] }, sayResult: true })))}`, { answer: 'change_keep' })
+    expect(r2.cards).toHaveLength(1)
+    expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    expect(rulesAt('Docs').some((x) => x.s === 'bob')).toBe(false)
+  })
+})
+
 describe('"Always allow" for team folder access (kind folder_access; Rule A)', () => {
   const kind = () => h.ctx.db.query("SELECT 1 FROM card_always_allow WHERE user_id = 'carol' AND kind = 'folder_access'").get()
   test('picked on the card: the change is made and kept; the next change goes without a card, audited as always', async () => {
     try {
-      const r = await turn('carol', `give Bob Lee view access to "Plans"\n${call({ folder: 'Plans', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: '__always' })
+      const r = await turn('carol', call({ folder: 'Plans', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }), { answer: '__always' })
       expect(r.cards).toHaveLength(1)
       expect(rulesAt('Plans')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
       expect(kind()).not.toBeNull()

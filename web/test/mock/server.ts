@@ -115,17 +115,17 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // the address card's words as server/src/tools/url-gate.ts TEXT says them (that module is not imported: it would pull the
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
-  unseen: { ko: 'AI가 새 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}' },
+  unseen: { ko: 'AI가 이 페이지를 열려고 해요.\n\n{url}' },
   siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
-    unseen: "The AI wants to open a new address. Check that it holds none of your information.\n\n{url}",
+    unseen: "The AI wants to open this page.\n\n{url}",
     siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
     all: 'Allow all websites:',
-    options: ['Open', 'Always allow this site (example.co.kr)', 'Allow all websites', 'Don’t open'],
+    options: ['Always allow this site (example.co.kr)', 'Open', 'Allow all websites', 'Don’t open'],
   },
-  opaque: { ko: '주소에 알아보기 어려운 긴 글자가 있어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.' },
+  opaque: { ko: '주소 일부가 길고 알아보기 어려워요(강조 표시). 모르는 내용이면 열지 마세요.' },
 }
 import { Sealer } from '../../../server/src/credentials/seal'
 import type { Credential, CredentialKind, CredentialLogin, MessageSourceFile, SealedSecret } from '@mycel/shared/api'
@@ -2447,16 +2447,18 @@ export class MockServer {
         : /siteask/i.test(prompt)
         ? (() => {
           const en = user.locale === 'en'
-          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['열기', '이 사이트 항상 허용 (example.co.kr)', '모든 사이트 허용', '열지 않기'] }
+          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['이 사이트 항상 허용 (example.co.kr)', '열기', '모든 사이트 허용', '열지 않기'] }
           return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, row: true as const,
             question: `${w.unseen.replace('{url}', siteUrl)}\n\n${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}`,
-            options: ['allow', 'site', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
+            options: ['site', 'allow', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
             note: w.siteAlways.replace('{site}', 'example.co.kr') }
         })()
         : /markask/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
           question: `${URL_TEXT.unseen.ko.replace('{url}', markUrl)}\n\n${URL_TEXT.opaque.ko}`,
-          options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
+          // (since 2026-12-10 a marked address offers its site too, first: docs/decisions/20261210-asks-person-already-asked.md)
+          buttons: true as const,
+          options: [{ label: '이 사이트 항상 허용 (example.co.kr)', value: 'site' }, { label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
           details: [{ label: '주소', text: markUrl, marks: ['c2fsyxj5ltk4nzy1ndmy'] }] }
         : /safety/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, question: URL_TEXT.unseen.ko.replace('{url}', 'https://example.com/?d=1'), options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }], allowText: false }

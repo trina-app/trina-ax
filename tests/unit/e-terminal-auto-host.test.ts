@@ -163,7 +163,7 @@ describe('the order of a run', () => {
     t.setAutoMode('team', 'A', 'auto')
     flags.set(folder, ['src/app.ts'])
     const ask = await asks(t, run('npm run build', VERDICT))
-    expect(ask?.why).toBe('pulled')
+    expect(ask?.pulled).toEqual(['src/app.ts'])
   })
   test('no verdict in 자동 (an older or self-hosted server): the card', async () => {
     const { t } = setup()
@@ -400,7 +400,7 @@ describe('the security review of #1179', () => {
     expect((await p).prompt).toEqual({ allow: true })
     // the run that follows still asks the received-code question
     const ask = await asks(t, run('npm run build'))
-    expect(ask?.why).toBe('pulled')
+    expect(ask?.pulled).toEqual(['src/app.ts'])
     const outside = t.aiPrompt('team', 'A', { callId: 'pr-c', chatId: 'chat1', turnId: TURN, tool: 'terminal_prompt', args: { command: 'cat ../../x' }, user: 'A' })
     const o = await press(t, false)
     expect(o.risk).not.toBeNull()
