@@ -348,6 +348,7 @@ test('1440: 답장 on Trina\'s answer leaves the box empty; with "@트리나" it
   expect(await q.getByTestId('user-text').evaluate((e) => getComputedStyle(e).userSelect)).toBe('text')
   expect(await answer.locator('.answer').first().evaluate((e) => getComputedStyle(e).userSelect)).toBe('text')
   // a real drag with the mouse across the answer's first line selects its words
+  await answer.locator('.answer p').first().scrollIntoViewIfNeeded()
   const line = (await answer.locator('.answer p').first().boundingBox())!
   await page.mouse.move(line.x + 2, line.y + line.height / 2)
   await page.mouse.down()
