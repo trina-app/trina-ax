@@ -433,42 +433,33 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
   })
 
-  test('add and remove in one message: the person counts for the action next to them; "write" alone is no edit level', async () => {
-    // the words take the finance group off and give Bob Lee view access; the call gives finance access: the card
-    const swapped = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'finance' }, access: 'view' })}`, { answer: 'no' })
-    expect(swapped.cards).toHaveLength(1)
-    expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
-    // "so he can write": an edit call gets the card
-    const write = await turn('carol', `give Bob Lee access to "Archive" so he can write the summary\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
-    expect(write.cards).toHaveLength(1)
-    expect(rulesAt('Archive')).not.toContainEqual({ t: 'user', s: 'bob', a: 'write' })
-    // the review's probe: the folder named for Bob is "Plans"; a call that adds him to "Archive" gets the card
-    const probe = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access to "Plans"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no' })
-    expect(probe.cards).toHaveLength(1)
-    expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
-    // the right way round: no card (the folder named elsewhere in the message: explicit-change askedInClause's unit tests)
-    const right = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no' })
-    expect(right.cards).toHaveLength(0)
-    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
-    // Bob now has access: a call that takes him off on those words gets the card
-    const swappedOff = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
-    expect(swappedOff.cards).toHaveLength(1)
-    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
-    // (independent review of #1363) the folder in the person's own clause: a message that names another folder there
-    // ("… to "Plans"") never adds them to "Archive" without the card
-    const elsewhere = await turn('carol', `remove the finance group from "Archive" and give Bob Lee edit access to "Plans"\n${hidden({ folder: 'Archive', action: 'change', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
-    expect(elsewhere.cards).toHaveLength(1)
-    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
-    // someone the message leaves out never skips: "Bob Lee는 빼고 finance 그룹 추가해줘" with a call that changes Bob
-    const leftOut = await turn('carol', `"Archive"\uC5D0\uC11C Bob Lee\uB294 \uBE7C\uACE0 finance \uADF8\uB8F9\uC5D0 \uD3B8\uC9D1 \uAD8C\uD55C \uC918\n${hidden({ folder: 'Archive', action: 'change', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
-    expect(leftOut.cards).toHaveLength(1)
-    const instead = await turn('carol', `give the finance group edit access to "Archive" instead of Bob Lee\n${hidden({ folder: 'Archive', action: 'change', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
-    expect(instead.cards).toHaveLength(1)
-    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
-    // (re-review of #1363) a person in a sentence of their own with no request word belongs to no clause
-    const sentence = await turn('carol', `remove the finance group from "Archive". Bob Lee is new here, add Erin Yoo\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
-    expect(sentence.cards).toHaveLength(1)
-    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+  test('the card for anything but one plain change of one person or group in one folder (the coordinator\'s rule after the reviews of #1363)', async () => {
+    // every one of these gets the card, whatever the call: two people or groups, mixed add and remove words, someone
+    // left out, a second folder, "write" alone for an edit
+    const cases: [string, Parameters<typeof hidden>[0]][] = [
+      ['remove the finance group from "Archive" and give Bob Lee view access', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['remove the finance group from "Archive" and give Bob Lee view access to "Plans"', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['Erin Yoo \uBE7C\uC8FC\uACE0 Bob Lee\uC5D0\uAC8C "Archive" \uD3B8\uC9D1 \uAD8C\uD55C \uC918', { folder: 'Archive', action: 'add', who: { name: 'Erin Yoo' }, access: 'edit' }],
+      ['give the finance group view access to "Archive" instead of Bob Lee', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['give Bob Lee view access to "Plans"', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['give Bob Lee view access to "Archive" and "Docs"', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['give Bob Lee access to "Archive" so he can write the summary', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'edit' }],
+    ]
+    for (const [said, call] of cases) {
+      const r = await turn('carol', `${said}\n${hidden(call)}`, { answer: 'no' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    expect(rulesAt('Archive').some((x) => x.s === 'bob' || x.s === 'erin')).toBe(false)
+    // the plain one: no card, and the same with write access in words
+    const ok = await turn('carol', `give Bob Lee write access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
+    expect(ok.cards).toHaveLength(0)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'write' })
+    // now that Bob has access: a removal of him on words that also add someone, in another sentence or after a comma
+    for (const said of ['remove the finance group from "Archive". Bob Lee is new here, add Erin Yoo', 'remove the finance group from "Archive", Bob Lee is new here, add Erin Yoo']) {
+      const r = await turn('carol', `${said}\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'write' })
     // (back as it was for the next tests)
     await turn('carol', `take Bob Lee off "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
     expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
@@ -514,9 +505,10 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     }
   })
 
-  test('several changes in one call: no card when the message names every one', async () => {
-    const r = await turn('carol', `give Bob Lee view access to "Archive" and "Docs"\n${noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args: { changes: [{ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }, { folder: 'Docs', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }] }, sayResult: true }))}`, { answer: 'no' })
-    expect(r.cards).toHaveLength(0)
+  test('several changes in one call: the card (more than one folder); one the message does not name too', async () => {
+    const r = await turn('carol', `give Bob Lee view access to "Archive" and "Docs"\n${noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args: { changes: [{ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }, { folder: 'Docs', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }] }, sayResult: true }))}`, { answer: 'change' })
+    // two folders: the card (one place per skip); the yes on it saves both
+    expect(r.cards).toHaveLength(1)
     expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
     expect(rulesAt('Docs')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
     // one change the message does not name: the one card

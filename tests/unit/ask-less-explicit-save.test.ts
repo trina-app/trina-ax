@@ -10,7 +10,7 @@ import path from 'node:path'
 import { API, CARD_ALWAYS_KINDS, LOCALE_ORDER, uuidv7, type Locale } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '../../server/src/chat/explicit-place'
-import { PLACE_IN_CLAUSE, actionPart, askedInClause, clausesFor, leftOutPart, saysChange } from '../../server/src/chat/explicit-change'
+import { onePlace, saysChange, singleAsk } from '../../server/src/chat/explicit-change'
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -406,61 +406,31 @@ describe('saysChange: the typed words ask for this very action and level (chat/e
   })
 })
 
-describe('actionPart: each person counts for the action next to them (chat/explicit-change.ts)', () => {
-  test('one kind asked: all the words; more than one: only that action\'s clauses', () => {
-    expect(actionPart('add Mina and Joon', 'add', ['add', 'remove'])).toBe('add Mina and Joon')
-    expect(actionPart('add Mina and Joon', 'remove', ['add', 'remove'])).toBe('')
-    const said = 'remove Mina and add Joon'
-    expect(actionPart(said, 'add', ['add', 'remove'])).toContain('Joon')
-    expect(actionPart(said, 'add', ['add', 'remove'])).not.toContain('Mina')
-    expect(actionPart(said, 'remove', ['add', 'remove'])).toContain('Mina')
-    expect(actionPart(said, 'remove', ['add', 'remove'])).not.toContain('Joon')
-    // a comma, a sentence, a new line, Korean 그리고 split the same way
-    expect(actionPart('add Joon, remove Mina', 'add')).not.toContain('Mina')
-    expect(actionPart('Mina \uBE7C\uC918. Joon \uCD94\uAC00\uD574\uC918', 'add', ['add', 'remove'])).not.toContain('Mina')
-    expect(actionPart('Mina \uBE7C\uC918 \uADF8\uB9AC\uACE0 Joon \uCD94\uAC00\uD574\uC918', 'remove', ['add', 'remove'])).not.toContain('Joon')
-    // a piece with no request word belongs to the clause before it (the first one: to the one after it)
-    const mixed = 'add Mina, Joon; remove Bob'
-    expect(actionPart(mixed, 'add', ['add', 'remove'])).toBe('add Mina, Joon')
-    expect(actionPart(mixed, 'remove', ['add', 'remove'])).toBe('remove Bob')
-    // never forward: a piece before any request word is in no clause ("Mina, Joon 추가해줘": Mina gets the card)
-    expect(clausesFor('Mina, Joon \uCD94\uAC00\uD574\uC918', 'add')).toEqual(['Joon \uCD94\uAC00\uD574\uC918'])
-    expect(clausesFor('add Mina and Joon to "Archive"', 'add')).toEqual(['add Mina and Joon to "Archive"'])
-    // never across a sentence end (re-review of #1363)
-    expect(clausesFor('remove the finance group from "Archive". Bob Lee is new here, add Erin Yoo', 'remove')).toEqual(['remove the finance group from "Archive"'])
-    expect(clausesFor('remove Bob Lee. Erin Yoo is on holiday, add Carol', 'remove')).toEqual(['remove Bob Lee'])
-    expect(clausesFor('remove Bob Lee! Erin Yoo too', 'remove')).toEqual(['remove Bob Lee'])
-    expect(clausesFor('remove Bob Lee\nErin Yoo', 'remove')).toEqual(['remove Bob Lee'])
-    expect(clausesFor('Bob Lee \uBE7C\uC918. Erin Yoo\uB294 \uD734\uAC00\uC608\uC694. Carol \uCD94\uAC00\uD574\uC918', 'remove')).toEqual(['Bob Lee \uBE7C\uC918'])
+describe('singleAsk and onePlace: one plain kind of change, one place (chat/explicit-change.ts; the coordinator\'s rule after the reviews of #1363)', () => {
+  test('one kind of change, nothing left out or turned around', () => {
+    expect(singleAsk('give Bob Lee view access to "Archive"', 'add', 'view')).toBe(true)
+    expect(singleAsk('Mina\uB97C Spring \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', 'add')).toBe(true)
+    expect(singleAsk('take Bob Lee off "Archive"', 'remove')).toBe(true)
+    expect(singleAsk('change Bob Lee to edit on "Archive"', 'change', 'edit')).toBe(true)
+    // mixed kinds, left out, turned around: the card
+    for (const said of ['remove Mina and add Joon', 'add Joon, remove Mina', 'remove Bob Lee; Erin Yoo is on holiday; add Carol',
+      'Erin Yoo \uBE7C\uC8FC\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918', 'Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918',
+      'Erin Yoo \uB9D0\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918', 'Erin Yoo \uB300\uC2E0 Bob Lee \uCD94\uAC00\uD574\uC918',
+      'add Bob Lee instead of Erin Yoo', 'add everyone except Erin Yoo', 'add Bob Lee, not Erin Yoo', 'add Bob Lee rather than Erin Yoo'])
+      expect([said, singleAsk(said, 'add', 'view'), singleAsk(said, 'remove')]).toEqual([said, false, false])
+    expect(singleAsk('remove the finance group from "Archive", Bob Lee is new here, add Erin Yoo', 'remove')).toBe(false)
   })
-  test('someone left out (빼고, 말고, 대신, instead of, except, rather than, not) is in no clause and in leftOutPart', () => {
-    const ko = 'Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918'
-    expect(leftOutPart(ko)).toContain('Erin Yoo')
-    expect(clausesFor(ko, 'add')).toEqual(['Bob Lee \uCD94\uAC00\uD574\uC918'])
-    for (const k of ['\uB9D0\uACE0', '\uB300\uC2E0', '\uC81C\uC678\uD558\uACE0']) {
-      const said = `Erin Yoo ${k} Bob Lee \uCD94\uAC00\uD574\uC918`
-      expect([k, leftOutPart(said).includes('Erin Yoo'), clausesFor(said, 'add').join('|').includes('Erin')]).toEqual([k, true, false])
-    }
-    for (const said of ['add Bob Lee instead of Erin Yoo', 'add everyone except Erin Yoo', 'add Bob Lee rather than Erin Yoo', 'add Bob Lee, not Erin Yoo', 'add Bob Lee but not Erin Yoo']) {
-      expect([said, leftOutPart(said).includes('Erin Yoo'), clausesFor(said, 'add').join('|').includes('Erin')]).toEqual([said, true, false])
-    }
-    expect(leftOutPart('add Bob Lee and Erin Yoo')).toBe('')
-  })
-  test('askedInClause: the person and the place in one clause; the place named elsewhere only when it is the only one', () => {
-    const who = (n: string) => (t: string) => t.includes(n)
-    const place = (n: string) => (t: string) => t.includes(`"${n}"`)
-    expect(askedInClause('give Bob view access to "Archive"', 'add', 'view', who('Bob'), place('Archive'))).toBe(true)
-    expect(askedInClause('remove the finance group from "Archive" and give Bob view access', 'add', 'view', who('Bob'), place('Archive'))).toBe(true)
-    expect(askedInClause('remove the finance group from "Archive" and give Bob view access to "Plans"', 'add', 'view', who('Bob'), place('Archive'))).toBe(false)
-    // another place anywhere in the message, a sentence with no request word too
-    expect(askedInClause('remove the finance group from "Archive". "Plans" is his, give Bob view access', 'add', 'view', who('Bob'), place('Archive'))).toBe(false)
-    expect(askedInClause('remove the finance group from "Archive". Bob is new here, add Erin', 'remove', undefined, who('Bob'), place('Archive'))).toBe(false)
-    expect(askedInClause('add Erin to "Archive" instead of Bob', 'add', 'view', who('Bob'), place('Archive'))).toBe(false)
-  })
-  test('a place in a clause', () => {
-    for (const c of ['give Bob view access to "Plans"', 'give Bob access to Plans', 'Bob\uC744 Plans\uC5D0 \uCD94\uAC00\uD574\uC918', 'add Bob to Sales/Reports', 'Plans \uD3F4\uB354\uC5D0 Bob \uCD94\uAC00'])
-      expect([c, PLACE_IN_CLAUSE.test(c)]).toEqual([c, true])
-    for (const c of ['give Bob Lee view access', 'change Bob to edit', 'Bob\uC5D0\uAC8C \uBCF4\uAE30 \uAD8C\uD55C \uC918', 'add Bob Lee'])
-      expect([c, PLACE_IN_CLAUSE.test(c)]).toEqual([c, false])
+  test('one place: every quoted name and path is it, at most one place phrase', () => {
+    const archive = (t: string) => /archive/i.test(t)
+    const folders = (n: string) => ['Archive', 'Plans'].includes(n)
+    expect(onePlace('give Bob Lee view access to "Archive"', archive, folders)).toBe(true)
+    expect(onePlace('Archive\uC5D0 Bob \uCD94\uAC00\uD574\uC918', archive, folders)).toBe(true)
+    // a quoted name that is no folder is no place
+    expect(onePlace('give Bob Lee view access to "Archive" for "the Q3 summary"', archive, folders)).toBe(true)
+    expect(onePlace('give Bob Lee view access to "Plans"', archive, folders)).toBe(false)
+    expect(onePlace('give Bob Lee view access to "Archive" and "Plans"', archive, folders)).toBe(false)
+    expect(onePlace('give Bob Lee access to "Archive" and Sales/Reports', archive, folders)).toBe(false)
+    expect(onePlace('give Bob view access to Archive, not to Plans', archive, folders)).toBe(false)
   })
 })
+

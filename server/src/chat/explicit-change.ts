@@ -84,121 +84,51 @@ export function saysChange(said: string, action: 'add' | 'remove' | 'change', ac
 
 type Kind = 'add' | 'remove' | 'change'
 const KIND_ASK: Record<Kind, RegExp> = { add: ADD_ASK, remove: REMOVE_ASK, change: CHANGE_ASK }
-/** a clause's end inside a sentence: , ; and, then, also, plus; dan, lalu; y, e; 그리고; 、，；; 和, 然后 */
-const CLAUSE_END = /[,;\u3001\uFF0C\uFF1B]+|\s(?:and|then|also|plus|dan|lalu|y|e)\s|\uADF8\uB9AC\uACE0|\u548C|\u7136\u540E/giu
-/** a sentence's end: . ! ? a new line, 。！？ (Korean endings 요. 다. 고요? end in one of them): nothing joins across it */
-const SENTENCE_END = /[!?\n\u3002\uFF01\uFF1F]+|\.(?=\s|$)/gu
-/** a person left out, the words before it: 빼고, 말고, 대신(에), 제외하고 ("Erin Yoo는 빼고 Bob Lee 추가해줘") */
-const LEFT_OUT_BEFORE = /\uBE7C\uACE0|\uB9D0\uACE0|\uB300\uC2E0(?:\uC5D0)?|\uC81C\uC678\uD558\uACE0/gu
-/** a person left out, the words after it: instead of, except, rather than, but not, not ("add Bob, not Erin") */
-const LEFT_OUT_AFTER = /\b(?:instead\s+of|except(?:\s+for)?|rather\s+than|but\s+not|not)\b/giu
-
-type Piece = { start: number; end: number; out: boolean; /** a sentence ends right before it */ fresh: boolean }
-
-/** The person's words cut at the clause and sentence ends and the left-out words, each piece with whether it is left
- * out and whether a sentence ends before it. */
-function pieces(said: string): Piece[] {
-  const cuts: { at: number; end: number; outBefore: boolean; outAfter: boolean; hard: boolean }[] = []
-  for (const m of said.matchAll(CLAUSE_END)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: false, outAfter: false, hard: false })
-  for (const m of said.matchAll(SENTENCE_END)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: false, outAfter: false, hard: true })
-  for (const m of said.matchAll(LEFT_OUT_BEFORE)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: true, outAfter: false, hard: false })
-  for (const m of said.matchAll(LEFT_OUT_AFTER)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: false, outAfter: true, hard: false })
-  cuts.sort((a, b) => a.at - b.at)
-  const out: Piece[] = []
-  let from = 0
-  let nextOut = false
-  let fresh = true
-  for (const c of cuts) {
-    if (c.at < from) { if (c.hard) fresh = true; continue }
-    out.push({ start: from, end: c.at, out: nextOut || c.outBefore, fresh })
-    nextOut = c.outAfter
-    fresh = c.hard
-    from = c.end
-  }
-  out.push({ start: from, end: said.length, out: nextOut, fresh })
-  // (an empty piece passes its sentence end on to the next one)
-  const kept: Piece[] = []
-  let carry = false
-  for (const p of out) {
-    if (!said.slice(p.start, p.end).trim()) { carry ||= p.fresh; continue }
-    kept.push({ ...p, fresh: p.fresh || carry })
-    carry = false
-  }
-  return kept
-}
-
-/** The words that leave someone out ("Erin Yoo는 빼고", "instead of Erin", "not Erin"): a person named there never skips
- * the card (pure). */
-export function leftOutPart(said: string): string {
-  return pieces(said).filter((p) => p.out).map((p) => said.slice(p.start, p.end)).join('\n')
-}
-
-/**
- * The clauses of the person's words that ask for `action` (pure). The words are cut at clause ends ("," "and" 그리고 …),
- * sentence ends and the words that leave someone out (빼고, 말고, 대신, instead of, except, rather than, not: those
- * pieces are no clause at all, leftOutPart). A piece with no request word belongs to the clause before it in the same
- * sentence ("add Mina and Joon to "Archive"" is one clause); one before any request word, or after a sentence end, to
- * none ("Mina, Joon 추가해줘": Mina gets the card). A clause counts for `action`
- * when it holds its word and no word of another kind of `kinds` the message asks for: so a name and a place count for
- * the action next to them ("remove Mina and add Joon" never adds Mina). The caller looks for the person and the place in
- * one clause.
- */
-export function clausesFor(said: string, action: Kind, kinds: readonly Kind[] = ['add', 'remove', 'change']): string[] {
-  const present = kinds.filter((k) => KIND_ASK[k].test(said))
-  if (!present.includes(action)) return []
-  return groupsOf(said, present).filter((c) => KIND_ASK[action].test(c) && present.every((k) => k === action || !KIND_ASK[k].test(c)))
-}
-
-/** Every piece of the person's words (clausesFor's cut, a left-out one and one with no request word too), for "does the
- * message name another place anywhere" (pure). */
-export function allClauses(said: string): string[] {
-  return pieces(said).map((p) => said.slice(p.start, p.end).trim())
-}
-
-function groupsOf(said: string, present: readonly Kind[]): string[] {
-  const asks = (p: Piece) => present.some((k) => KIND_ASK[k].test(said.slice(p.start, p.end)))
-  // a piece without a request word joins the clause right before it in the same sentence (after a comma, "and",
-  // 그리고: "add Mina and Joon to "Archive""), never across a sentence end ("remove Bob Lee. Erin Yoo is on holiday, add
-  // Carol": Erin is in no clause; re-review of #1363), never a left-out piece between, and never forward: a piece
-  // before any request word of its sentence is in no clause
-  const groups: Piece[] = []
-  let open = false
-  for (const p of pieces(said)) {
-    if (p.out) { open = false; continue }
-    if (asks(p)) { groups.push({ ...p }); open = true; continue }
-    if (open && !p.fresh) groups[groups.length - 1]!.end = p.end
-    else open = false
-  }
-  return groups.map((g) => said.slice(g.start, g.end).trim())
-}
-
-/** The clauses of `action` as one text (clausesFor), '' when none. */
-export function actionPart(said: string, action: Kind, kinds: readonly Kind[] = ['add', 'remove', 'change']): string {
-  return clausesFor(said, action, kinds).join('\n')
-}
-
-/** a place in a clause: quotation marks, a path, "to / in / on / into / from / under X" (not a level: "to edit"), X에 /
- * X에서 / X 폴더 (not 에게), ke / di / dari X, en X. A clause with none may take the folder the message names elsewhere,
- * when it names exactly one (the caller) */
-export const PLACE_IN_CLAUSE = re([
-  '["\'\u201C\u201D\u2018\u2019\u00AB\u00BB\u300C\u300D\u300E\u300F`]', '\\S/\\S',
-  '\\b(?:to|in|on|into|from|under|inside)\\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access)\\b)\\S',
-  '\\S(?:\\uC5D0\\uC11C|\\uC5D0(?!\\uAC8C))(?=\\s|$|[,.!?])', '\\s?\\uD3F4\\uB354',
-  '\\b(?:ke|di|dari|en)\\s+\\S',
+/** words that leave someone out or turn the ask around: 빼고, 말고, 대신, 제외; instead of, except, rather than, not, but */
+const LEFT_OUT = re([
+  '\\uBE7C\\uACE0', '\\uBE7C\\uC8FC\\uACE0', '\\uB9D0\\uACE0', '\\uB300\\uC2E0', '\\uC81C\\uC678',
+  '\\b(?:instead|except|rather than|not|but|without|kecuali|selain|excepto|salvo|menos|sin)\\b',
+  '\\u4EE5\\u5916', '\\u306E\\u4EE3\\u308F\\u308A', '\\u9664\\u4E86', '\\u4E0D\\u8981', '\\u800C\\u4E0D\\u662F',
 ])
 
 /**
- * Did the person's words ask for this change for this person in this place (pure)? Someone they leave out never; else a
- * clause of this action (clausesFor) that asks for it at this level (saysChange), names them (`namesWho`) and names the
- * place (`namesPlace`); a clause that names no place takes the one the message names, when that is the only place it
- * names ("remove the finance group from "Archive" and give Bob view access"; never "… and give Bob view access to
- * "Plans"": independent review of #1363). Fails closed.
+ * One kind of change, asked plainly (pure; the coordinator's rule after three review rounds of #1363): the person's
+ * words hold this action's request word and no word of another kind (an add with no remove or level word, a removal
+ * with no add or level word, a level change with neither), no word that leaves someone out or turns it around (빼고,
+ * 말고, 대신, instead of, except, not …), and, for an add or a level change, this level (saysChange). Anything mixed:
+ * the card.
  */
-export function askedInClause(said: string, action: Kind, access: 'view' | 'edit' | undefined, namesWho: (text: string) => boolean, namesPlace: (text: string) => boolean): boolean {
-  const out = leftOutPart(said)
-  if (out && namesWho(out)) return false
-  const only = namesPlace(said) && allClauses(said).every((c) => !PLACE_IN_CLAUSE.test(c) || namesPlace(c))
-  return clausesFor(said, action).some((c) => saysChange(c, action, access) && namesWho(c) && (namesPlace(c) || (only && !PLACE_IN_CLAUSE.test(c))))
+export function singleAsk(said: string, action: Kind, access?: 'view' | 'edit'): boolean {
+  if (!KIND_ASK[action].test(said)) return false
+  if ((Object.keys(KIND_ASK) as Kind[]).some((k) => k !== action && KIND_ASK[k].test(said))) return false
+  if (LEFT_OUT.test(said)) return false
+  return saysChange(said, action, access)
+}
+
+/** a place phrase: to / in / on / into / from / under X (not a level: "to edit"), X에 / X에서 (not 에게), ke / di / dari X,
+ * en X */
+const PLACE_PHRASE = /\b(?:to|in|on|into|from|under|inside|ke|di|dari|en)\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access|it|them|him|her)\b)\S|\S(?:\uC5D0\uC11C|\uC5D0(?!\uAC8C))(?=\s|$|[,.!?])/giu
+/** a quoted name: "…", “…”, '…', ‘…’, «…», 「…」, 『…』, `…` */
+const QUOTED = /"([^"\n]{1,200})"|\u201C([^\u201D\n]{1,200})\u201D|'([^'\n]{1,200})'|\u2018([^\u2019\n]{1,200})\u2019|\u00AB([^\u00BB\n]{1,200})\u00BB|\u300C([^\u300D\n]{1,200})\u300D|\u300E([^\u300F\n]{1,200})\u300F|`([^`\n]{1,200})`/gu
+/** a path of two parts or more */
+const PATH = /(?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_.-]+/gu
+
+/**
+ * Does the message name one place only (pure)? Every quoted name that is a place (`isPlace`: a folder the person sees by
+ * that name) and every path in it is this place (`isThis`), and it has at most one place phrase ("to "Archive"",
+ * "Archive에"). Two places, more quoted names than this looks at, or a place this cannot tell: the card.
+ */
+export function onePlace(said: string, isThis: (text: string) => boolean, isPlace: (name: string) => boolean): boolean {
+  // (what could be a folder's name: a letter, no braces, colons or backslashes; each name once)
+  const quoted = new Map<string, string>()
+  for (const m of said.matchAll(QUOTED)) {
+    const name = m.slice(1).find((x) => x !== undefined)!.trim()
+    if (/\p{L}/u.test(name) && !/[{}:\\]/.test(name)) quoted.set(name, m[0])
+  }
+  if (quoted.size > 20) return false
+  for (const [name, text] of quoted) if (!isThis(text) && isPlace(name)) return false
+  for (const m of said.matchAll(PATH)) if (!isThis(m[0])) return false
+  return [...said.matchAll(PLACE_PHRASE)].length <= 1
 }
 
 export type ChangeExec = Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt' | 'shared' | 'otherAuthors' | 'roomsSeen'>

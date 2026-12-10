@@ -71,8 +71,8 @@ import { neutralizeTags } from './prompt'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { LIVE_CLIENTS, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesFolder, namesGroup, othersWordsIn } from './shared-actions'
-import { askedInClause, explicitChangeWords } from './explicit-change'
-import { placeFacts } from './explicit-place'
+import { explicitChangeWords, onePlace, singleAsk } from './explicit-change'
+import { placeFacts, visibleFoldersNamed } from './explicit-place'
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
@@ -563,22 +563,28 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
   function askedFor(path: string, subject: Subject, L: Locale, action: 'add' | 'change' | 'remove', access?: 'view' | 'edit'): boolean {
     try {
       const all = explicitChangeWords(exec)
-      if (!all) return false
+      // one kind of change at this level, plainly (no other kind's word, nothing left out or turned around), naming one
+      // person or group and one folder: anything more and the card shows (the coordinator's rule after the reviews of
+      // #1363: "remove Mina and add Joon", "Erin은 빼고 Bob 추가해줘", a folder named for someone else)
+      if (!all || !singleAsk(all, action, access)) return false
+      const people = everyone()
       // (a name another account or group goes by too never skips: the AI picked one of them by its id)
-      if (sameNames(subject, everyone()) !== 1) return false
-      const names = subject.subjectType === 'group' ? [] : (() => {
-        const username = (db.query('SELECT username FROM users WHERE id = ?').get(subject.subjectId) as { username: string | null } | null)?.username ?? null
-        return [subject.name, ...(subject.aliases ?? []), ...(username ? [username] : [])]
-      })()
-      const namesWho = (text: string) => !!text && (subject.subjectType === 'group' ? namesGroup(text, subject.name) : namedInFull(text, names) || names.some((n) => saidName(foldName(text), n)))
+      if (sameNames(subject, people) !== 1) return false
+      const usernames = new Map((db.query('SELECT id, username FROM users WHERE username IS NOT NULL').all() as { id: string; username: string }[]).map((u) => [u.id, u.username]))
+      const folded = foldName(all)
+      const named = (s: Subject) => {
+        if (s.subjectType === 'group') return namesGroup(all, s.name) || (s.aliases ?? []).some((a) => saidName(folded, a))
+        const names = [s.name, ...(s.aliases ?? []), ...(usernames.get(s.subjectId) ? [usernames.get(s.subjectId)!] : [])]
+        return namedInFull(all, names) || names.some((n) => saidName(folded, n))
+      }
+      const hits = people.filter(named)
+      if (hits.length !== 1 || hits[0]!.subjectType !== subject.subjectType || hits[0]!.subjectId !== subject.subjectId) return false
       const place = placeWords(db, path, L, spec.userId)
       const attached = attachedPaths(db, askerMessageId(exec))
-      const namesThis = (text: string) => namesFolder(text, path, { place, attached }) || namedInFull(text, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
-      // someone the message leaves out ("Erin Yoo는 빼고", "instead of Erin") never skips; the words ask for this very
-      // action and level ("view access" never lets an edit through: security review of #1347) in one clause with this
-      // person and this folder (chat/explicit-change.ts askedInClause: "remove Mina and add Joon" never adds Mina; a
-      // folder named for someone else never counts: independent review of #1363)
-      return askedInClause(all, action, access, namesWho, namesThis)
+      const names = placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names
+      const namesThis = (text: string) => namesFolder(text, path, { place, attached }) || namedInFull(text, names, { place: true })
+      // (a quoted name counts as a place when a folder the person sees has it: "Plans" yes, "the summary" no)
+      return namesThis(all) && onePlace(all, namesThis, (n) => !!n && visibleFoldersNamed(rt.files, spec.userId, n) > 0)
     } catch { return false }
   }
 

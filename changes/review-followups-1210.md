@@ -1,9 +1,9 @@
 - The desktop terminal now asks before it reads a Google OAuth client file (`client_secret_*.json`), a saved
   `token.json` or a Firebase admin key (`*-firebase-adminsdk-*.json`), like other secret files.
-- Asking Trina to change folder access or project members skips the confirm card only when your message asks for
-  exactly that change for each person: "write" alone no longer counts as asking for edit access, and in "remove Mina
-  and add Joon" each name counts only for the action next to it. The folder or project has to be named for that person
-  too, and someone you leave out ("Erin은 빼고", "instead of Erin") always gets the card.
+- Asking Trina to change folder access or project members skips the confirm card only for one plain change: one person
+  or group, one folder or project, and one kind of request ("give Bob Lee view access to "Archive"", "Mina를 Spring
+  프로젝트에 추가해줘"). A message that adds and removes, names two people or places, or leaves someone out ("Erin은 빼고
+  …", "instead of Erin") shows the card. "write" alone no longer counts as asking for edit access.
 - After a server restart, a cut-off answer that Trina continued shows one quiet line instead of two.
 - The web address card shows the address once.
 - In a chat only you wrote in that others can see, how many people see it is now written next to the Auto control,
