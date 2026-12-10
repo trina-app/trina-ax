@@ -20,6 +20,8 @@ import { SLACK_BROKER_TEAM_INSTALL_RETURN_PATH } from '@mycel/shared/cloud-proto
 import type { AppContextC } from '../http/env'
 import { refusal } from '../integrations/slack/text'
 import { registerSlackRead } from '../integrations/slack/read'
+import { sendToSlack, slackChannels } from '../integrations/slack/send'
+import { mapErrors } from '../team-files/errors'
 import type { Locale } from '@mycel/shared/api'
 
 async function safe<T>(locale: Locale, fn: () => T | Promise<T>): Promise<T> {
@@ -141,5 +143,8 @@ export const slackRoutes: RouteModule = {
     kit.handle(API.previewSlackLink, ({ c, body, auth }) => safe(c.get('locale'), () => slack().preview(auth.user.id, body.token)))
     kit.handle(API.confirmSlackLink, ({ c, body, auth }) => safe(c.get('locale'), () => slack().confirm(auth.user.id, body.token)))
     kit.handle(API.cancelSlackLink, ({ c, body, auth }) => safe(c.get('locale'), () => { slack().cancel(auth.user.id, body.token) }))
+    // "슬랙에 보내기" (integrations/slack/send.ts): the channels, and the card
+    kit.handle(API.slackChannels, async ({ c, auth }) => { c.header('Cache-Control', 'no-store'); return { items: await slackChannels(slack(), auth.user.id) } })
+    kit.handle(API.sendToSlack, ({ c, body, auth }) => mapErrors(c.get('locale'), () => sendToSlack(slack(), auth.user.id, body, c.get('locale'))))
   },
 }

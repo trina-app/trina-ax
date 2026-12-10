@@ -70,6 +70,7 @@ import { SecretWarning, useSecretHold } from './SecretWarning'
 import SuggestSkillDialog from '../SuggestSkillDialog'
 import ProblemReportSheet, { type ReportedAnswer } from '../ProblemReportSheet'
 import ShareToRoom from './ShareToRoom'
+import { openSendToSlack, useSlackLinked } from '../SendToSlack'
 import { isProjectRoom } from '../../lib/rooms'
 import { useRooms } from '../../store/rooms'
 import { roomsHiddenFor } from '../../lib/teamChat'
@@ -821,12 +822,17 @@ export function AssistantMessage({
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
   const shareAction: MessageAction[] = shareable && sendable && !sendHere && !noRoomToSend ? [{ id: 'sendToChat', label: t('chat.shareToRoom'), run: () => setSharing(true), testId: 'share-to-room', menuTestId: 'answer-sheet-share' }] : []
+  // "슬랙에 보내기" (components/SendToSlack.tsx): a finished answer, for someone with a linked Slack account; never in a
+  // confidential chat (`shareable` is off there; the server refuses it too)
+  const slackLinked = useSlackLinked()
+  const slackTitle = useChats((s) => s.chats.find((c) => c.id === chatId)?.title ?? '')
+  const slackAction: MessageAction[] = shareable && sendable && slackLinked && !m.withheld ? [{ id: 'sendToSlack', label: t('slackSend.action'), run: () => openSendToSlack({ item: { kind: 'answer', chatId, messageId: m.id }, title: slackTitle, excerpt: m.content.replace(/[#*_`>\[\]()!|~-]+/g, ' ').replace(/\s+/g, ' ').trim() }), testId: 'send-to-slack', menuTestId: 'answer-sheet-slack' }] : []
   // the newest failed answer has "Try again" in its error box: one control for one action
   const retryAction: MessageAction[] = canRetry ? [{ id: 'regenerate', label: t('chat.regenerate'), run: () => onRegenerate(m), disabled: busy, testId: 'regenerate', menuTestId: 'side-answer-regenerate' }] : []
   // a guest has no skills (docs/DECISIONS.md "Guests: only what they were invited to")
   const suggestAction: MessageAction[] = canSuggest && !guest && finished ? [{ id: 'suggestSkill', label: t('suggest.button'), run: () => setSuggesting(true), testId: 'suggest-skill', menuTestId: 'side-answer-suggest' }] : []
   const reportAction: MessageAction[] = reportable ? [{ id: 'report', label: t('problemReport.thumbsDown'), run: openReport, testId: 'report-answer', menuTestId: 'side-answer-report' }] : []
-  const rowMore = [...threadAction, ...shareAction, ...retryAction, ...suggestAction, ...reportAction]
+  const rowMore = [...threadAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction, ...reportAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
   const sheetActions: MessageAction[] = streaming ? [] : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
 

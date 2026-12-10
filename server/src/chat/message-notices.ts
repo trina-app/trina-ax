@@ -36,6 +36,7 @@ import { getChatRuntime } from './runtime'
 import { quoteFor, quotePreview, type ReplyCols } from './reply-quote'
 import { tellReceipts } from './people-messages'
 import { tr } from './i18n'
+import { queueNoticeDm, slackDeliveryFor } from '../integrations/slack/notice-delivery'
 
 type Kind = 'message' | 'answer'
 /** A shared chat (a chat shared with people, or a project's shared chat): its people's messages and Trina's answers
@@ -187,13 +188,16 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
     const muted = new Set((db.query('SELECT user_id FROM chat_mutes WHERE chat_id = ?').all(chat.id) as { user_id: string }[]).map((r) => r.user_id))
     const own = new Map(ids.map((uid) => [uid, withLegacyMute(levels.get(uid) ?? null, muted.has(uid))] as const).filter((x): x is readonly [string, ChatNotifyLevel] => !!x[1]))
     const prefs = getPreferencesOf(db, ids.filter((id) => active.has(id)))
+    // people whose notices go to their Slack DM (integrations/slack/notice-delivery.ts): one that would ring is kept here
+    // as a quiet record and goes to Slack instead (one place only)
+    const slack = slackDeliveryFor(db, ids.filter((id) => active.has(id)))
     // an answer: who this one answer is hidden from, worked out before the write transaction from its own branch only
     // (shared-answers.ts answerHiddenFrom), never held inside the write
     const hiddenFrom = answer ? answerHiddenFrom(db, ctx.files, chat.id, source.id, ids.filter((uid) => active.has(uid))) : new Set<string>()
     const tz = teamTimeZone(db), now = Date.now(), at = new Date(now).toISOString()
     const mentioned = new Set(mentions)
     const insert = db.query(`INSERT INTO ${source.table} (id, user_id, event_type, source_id, chat_id, by_user, kind, created_at, suppressed, quiet, mention)
-      VALUES (?, ?, 'chat.message', ?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT DO NOTHING`)
+      VALUES (?, ?, 'chat.message', ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
     const told: string[] = []
     db.transaction(() => {
       for (const uid of ids) {
@@ -204,8 +208,13 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
         const mention = kind === 'message' && mentioned.has(uid)
         // the room rule: at 'all' every person's message rings, at 'mentions' one that mentions me, at 'off' nothing;
         // never an answer of Trina's to someone else; outside my quiet hours and with my room default not "nothing"
-        const ring = kind === 'message' && level !== 'off' && (level === 'all' || mention) && !!p && mayRing(p, tz, now)
-        const r = insert.run(newId(), uid, source.id, chat.id, how === 'message' ? by : null, kind, at, ring ? 0 : 1, mention ? 1 : 0)
+        const wouldRing = kind === 'message' && level !== 'off' && (level === 'all' || mention) && !!p && mayRing(p, tz, now)
+        const toSlack = wouldRing && slack.has(uid)
+        const ring = wouldRing && !toSlack
+        const id = newId()
+        // (Slack's: a ringing notice held back here, suppressed: no number, no push; given back to Trina, it rings)
+        const r = insert.run(id, uid, source.id, chat.id, how === 'message' ? by : null, kind, at, toSlack ? 1 : 0, ring || toSlack ? 0 : 1, mention ? 1 : 0)
+        if (r.changes && toSlack) queueNoticeDm(db, uid, 'chat', id, at)
         if (r.changes && how === 'message' && level !== 'off') told.push(uid)
         if (r.changes && ring) rings.set(uid, { messageId: source.id, ...(mention ? { mention: true } : {}) })
       }
@@ -256,9 +265,11 @@ function sourceThere(db: Database, n: Notice): boolean {
  * outside quiet hours and still outside them, the room default not "nothing", the person's level now still rings for it
  * ('all'; 'mentions' only a mention, so a project chat's mention rings; never 'off'), the message still there, the chat
  * still shared and still the person's to see. */
-export function chatMessageWanted(ctx: AppContext, notificationId: string, now = Date.now()): boolean {
+export function chatMessageWanted(ctx: AppContext, notificationId: string, now = Date.now(), o: { slack?: boolean } = {}): boolean {
   const n = noticeOf(ctx.db, notificationId)
-  if (!n || n.kind !== 'message' || n.read_at || n.suppressed || n.quiet) return false
+  // `slack`: a notice kept quiet here because it goes to the person's Slack DM (integrations/slack/notices.ts): the
+  // same rules but its suppressed mark, which is that very choice
+  if (!n || n.kind !== 'message' || n.read_at || (n.suppressed && !o.slack) || n.quiet) return false
   const prefs = getPreferences(ctx.db, n.user_id)
   if (!mayRing(prefs, teamTimeZone(ctx.db), now)) return false
   const chat = ctx.db.query('SELECT id, shared_at, project_id, people_shared_at FROM chats WHERE id = ?').get(n.chat_id) as Pick<ChatRow, 'id' | 'shared_at' | 'project_id' | 'people_shared_at'> | null
@@ -305,8 +316,20 @@ function withQuote(ctx: AppContext, chatId: string, r: ReplyCols, text: string, 
  * (notifications/push-preview.ts) as the line while the reader's preview is on. Only while the push would still go
  * (chatMessageWanted). null: the generic words stay. */
 export function chatMessageLabel(ctx: AppContext, notificationId: string, locale: Locale, preview: boolean): { title: string; body: string | null; roomId: string } | null {
+  const p = chatNoticeParts(ctx, notificationId, locale, preview)
+  if (!p) return null
+  const title = plainLabel(p.who && p.place ? `${p.who} · ${p.place}` : p.who || p.place, 120)
+  return title ? { title, body: p.body, roomId: p.chatId } : null
+}
+
+/** The parts of a chat notice's words for its person (the push's title and line, and a Slack DM's,
+ * integrations/slack/notices.ts): who wrote, where, the line (push-preview.ts: the reader's preview switch, never a
+ * secret, never while safe operations are on or for a confidential chat, a quote as the reader sees it now), whether it
+ * mentions them, and the message it is about. Only while the notice still holds (chatMessageWanted; `o.slack`: one held
+ * back for Slack). null: not to be told. */
+export function chatNoticeParts(ctx: AppContext, notificationId: string, locale: Locale, preview: boolean, o: { slack?: boolean } = {}): { who: string | null; place: string; body: string | null; mention: boolean; chatId: string; sourceId: string; sourceKind: 'answer' | 'people'; userId: string } | null {
   const n = noticeOf(ctx.db, notificationId)
-  if (!n || !chatMessageWanted(ctx, notificationId)) return null
+  if (!n || !chatMessageWanted(ctx, notificationId, Date.now(), o)) return null
   const m = n.source_kind === 'people'
     ? ctx.db.query("SELECT 'people' AS role, content, '[]' AS attachments, reply_kind, reply_id, reply_quote FROM chat_people_messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL").get(n.source_id, n.chat_id) as { role: 'people'; content: string; attachments: string } & ReplyCols | null
     : ctx.db.query('SELECT role, content, attachments, reply_kind, reply_id, reply_quote FROM messages WHERE id = ? AND chat_id = ?').get(n.source_id, n.chat_id) as { role: 'user' | 'assistant'; content: string; attachments: string } & ReplyCols | null
@@ -316,9 +339,8 @@ export function chatMessageLabel(ctx: AppContext, notificationId: string, locale
   if (m.role === 'assistant' && answerHiddenFrom(ctx.db, ctx.files, n.chat_id, n.source_id, [n.user_id]).has(n.user_id)) return null
   const who = n.by_user ? activeName(ctx.db, n.by_user) : m.role === 'assistant' ? ROOM_WORDS[locale].ai : null
   const place = chatPlace(ctx, n.chat_id, n.user_id, { preview, locale })
-  const title = plainLabel(who && place ? `${who} · ${place}` : who || place, 120)
-  if (!title) return null
+  if (!who && !place) return null
   const text = m.role === 'assistant' ? plainMarkdown(m.content) : withQuote(ctx, n.chat_id, m, m.content, n.user_id, locale)
   const body = pushPreview(ctx, { preview, text, files: previewFiles(m.attachments), writer: n.by_user, reader: n.user_id, locale, chatId: n.chat_id })
-  return { title, body, roomId: n.chat_id }
+  return { who, place, body, mention: n.mention === 1, chatId: n.chat_id, sourceId: n.source_id, sourceKind: n.source_kind, userId: n.user_id }
 }
