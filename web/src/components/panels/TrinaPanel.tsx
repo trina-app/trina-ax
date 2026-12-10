@@ -1,7 +1,7 @@
 // 트리나's list panel beside the rail (docs/AGENTS/plan/20261112-1839-nav-rail.md §2.1; docs/DECISIONS.md "The Trina
 // list: pinned, recent"). A fixed block on top that never scrolls away, as ChatGPT's and Claude's sidebars have it:
 // "트리나에게 묻기" (a new AI chat, ⇧⌘O; the one word for every AI action, §2.0) and 검색 (⌘K) (예약 작업 and 스킬 are in
-// 더보기: panels/MorePanel.tsx, docs/decisions/20261209-simple-member-ui.md), then
+// the account menu and in Settings: docs/decisions/20261210-remove-more-menu.md), then
 // the owner's setup row while it shows (onboarding/SetupRow.tsx, on every panel: docs/DECISIONS.md W5). Under them, in
 // its own scroll, the Trina list (panels/TrinaList.tsx: 답을 기다려요 · 고정 · 최근 기록; 삭제한 기록 is in 최근 기록's
 // "⋯", rarely needed). No filter and no sections of my own (docs/decisions/20261209-simple-member-ui.md, Phase 1b).

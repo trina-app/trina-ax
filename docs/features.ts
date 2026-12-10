@@ -111,7 +111,6 @@ export const FEATURES: Feature[] = [
 
   // ---------------- Rooms ----------------
   { id: 'rooms.list', name: 'Conversations list, new room, DM and group chat', area: 'Rooms', endpoints: ['listRooms', 'createRoom'], screens: ['/rooms'] },
-  { id: 'nav.more', name: 'More: chat rooms and DMs while the team hides them, scheduled tasks, skills, Continue from Claude Code', area: 'Rooms', endpoints: [], screens: ['/more'] },
   { id: 'rooms.messages', name: 'Room messages: send, edit, delete, read', area: 'Rooms', endpoints: ['getRoom', 'listRoomMessages', 'sendRoomMessage', 'editRoomMessage', 'deleteRoomMessage', 'markRoomRead'], screens: ['/rooms/:roomId'] },
   { id: 'rooms.threads', name: 'Thread replies in a room', area: 'Rooms', endpoints: ['listRoomThread', 'markRoomThreadRead'], screens: ['/rooms/:roomId/t/:messageId', '/rooms/:roomId/m/:target', '/rooms/:roomId/t/:messageId/m/:target'] },
   { id: 'rooms.reactions', name: 'Reactions', area: 'Rooms', endpoints: ['reactRoomMessage'] },
@@ -130,7 +129,7 @@ export const FEATURES: Feature[] = [
   { id: 'rooms.apps', name: 'Apps posting in rooms (Sentry, GitHub, Google Forms, Notion, Typeform, Tally, Jotform, Stripe, Shopify, Zendesk, Jira, HubSpot; more services: Toss Payments, Channel Talk, PortOne; other services in Slack, Discord or JANDI format; Email: forwarded mail as cards, off until an admin turns it on; added from a conversation menu or from "Add to a conversation" in Connectors)', area: 'Rooms', endpoints: ['listRoomApps', 'createRoomApp', 'getRoomAppAddress', 'updateRoomApp', 'setRoomAppSecret', 'rotateRoomApp', 'resumeRoomApp', 'exampleRoomApp', 'deleteRoomApp', 'putRoomAppIcon', 'setRoomAppEmoji', 'deleteRoomAppIcon', 'roomAppIcon'], screens: ['/rooms/:roomId'] },
 
   // ---------------- Skills ----------------
-  { id: 'skills.list', name: 'Skills page: my, group and team skills', area: 'Skills', endpoints: ['listSkills', 'listSkillIssues', 'skillsOverview'], screens: ['/skills'] },
+  { id: 'skills.list', name: 'Skills page (Settings › Skills): my, group and team skills', area: 'Skills', endpoints: ['listSkills', 'listSkillIssues', 'skillsOverview'], screens: ['/skills'] },
   { id: 'skills.move', name: 'Move a skill to another level', area: 'Skills', endpoints: ['skillMoveOptions', 'moveSkill'] },
   { id: 'skills.suggestions', name: 'Suggest a skill; managers approve or reject', area: 'Skills', endpoints: ['*SkillSuggestion*', 'contributeSkills'] },
   { id: 'skills.edits-versions', name: 'Suggest an edit to a team skill; skill versions with a what-changed line and restore', area: 'Skills', endpoints: ['suggestionAsEdit', 'skillVersions', 'skillVersionDiff', 'setSkillVersionNote', 'restoreSkillVersion', 'skillEditDraft', 'saveSkillEdit', 'suggestSkillEdit'] },
@@ -141,7 +140,7 @@ export const FEATURES: Feature[] = [
   { id: 'skills.draft-from-form', name: 'Make a team skill from a form file', area: 'Skills', endpoints: ['startFormSkillDraft'] },
 
   // ---------------- Scheduled tasks ----------------
-  { id: 'schedules.tasks', name: 'Scheduled tasks: list, edit, run now, run history, delete', area: 'Scheduled tasks', endpoints: ['listSchedules', 'updateSchedule', 'runScheduleNow', 'listScheduleRuns', 'scheduleEditCard', 'editSchedule', 'deleteSchedule'], screens: ['/scheduled', '/scheduled/:id'] },
+  { id: 'schedules.tasks', name: "Scheduled tasks (from the account menu; the phone's Me list): list, edit, run now, run history, delete", area: 'Scheduled tasks', endpoints: ['listSchedules', 'updateSchedule', 'runScheduleNow', 'listScheduleRuns', 'scheduleEditCard', 'editSchedule', 'deleteSchedule'], screens: ['/scheduled', '/scheduled/:id'] },
   { id: 'schedules.templates', name: 'Scheduled task templates', area: 'Scheduled tasks', endpoints: ['listScheduleTemplates', 'createScheduleFromTemplate'] },
   { id: 'schedules.review', name: 'Review a paused scheduled task', area: 'Scheduled tasks', endpoints: ['getScheduleReview', 'confirmScheduleReview', 'listSchedulesAwaitingReview'] },
 
@@ -178,9 +177,9 @@ export const FEATURES: Feature[] = [
   { id: 'settings.list', name: 'Settings list and search', area: 'Settings', screens: ['/settings'] },
   { id: 'settings.notifications', name: 'Notifications and inbox', area: 'Settings', endpoints: ['*Notification*'], screens: ['/settings/notifications'] },
   { id: 'settings.push', name: 'Push notifications on phones and computers', area: 'Settings', endpoints: ['*Push*', 'reportMyComputer'] },
-  { id: 'settings.problem-reports', name: 'Report a problem to the Trina AX team (Settings › About, 👎 under an answer)', area: 'Settings', endpoints: ['sendProblemReport'], screens: ['/settings/about'] },
-  { id: 'settings.apps', name: 'Apps to install', area: 'Settings', screens: ['/settings/apps'] },
-  { id: 'settings.about', name: 'About this app', area: 'Settings', screens: ['/settings/about'] },
+  { id: 'settings.problem-reports', name: 'Report a problem to the Trina AX team (Settings › Apps and about, 👎 under an answer)', area: 'Settings', endpoints: ['sendProblemReport'], screens: ['/settings/about'] },
+  { id: 'settings.apps', name: 'Apps to install (Settings › Apps and about; /settings/apps opens it)', area: 'Settings', screens: ['/settings/apps'] },
+  { id: 'settings.about', name: 'About this app (Settings › Apps and about)', area: 'Settings', screens: ['/settings/about'] },
 
   // ---------------- Admin ----------------
   { id: 'admin.home', name: 'Admin home and owner checklist', area: 'Admin', endpoints: ['afterUpdateActions', 'dismissAfterUpdate', 'managedNotices', 'plan'], screens: ['/admin'] },

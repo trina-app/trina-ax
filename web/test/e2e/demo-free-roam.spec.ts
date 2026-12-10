@@ -15,7 +15,7 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoInfo } from '@mycel/shared/api'
 import { reset } from './helpers'
-import { openMore } from './nav'
+import { trinaRowLink } from './nav'
 
 /** the mock's member account, shown as the snapshot's person (scripts/demo/steepling: Mina at Steepling) */
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -157,11 +157,10 @@ for (const width of [1440, 390] as const) {
         await page.goto('/files')
         await expect(page.getByTestId('free-roam-bar')).toBeVisible()
         await expect(page.getByTestId('free-roam-chip')).toHaveCount(0)
-        // no Scheduled in 더보기 (예약 작업 and 스킬 moved there from the Trina panel and the phone's drawer:
-        // docs/decisions/20261209-simple-member-ui.md); 스킬 stays
-        await openMore(page)
-        await expect(page.getByTestId('nav-skills')).toBeVisible()
-        await expect(page.getByTestId('nav-scheduled')).toHaveCount(0)
+        // no 예약 작업 in 나 (docs/decisions/20261210-remove-more-menu.md); 스킬 stays
+        await expect(await trinaRowLink(page, 'skills')).toBeVisible()
+        await expect(page.getByTestId('settings-scheduled')).toHaveCount(0)
+        await page.keyboard.press('Escape')
 
         // in questions right to the end, never a %
         used.now = 255_000
@@ -325,10 +324,16 @@ for (const width of [1440, 390] as const) {
         await expect(page.getByTestId('account-deletion-link')).toHaveCount(0)
         await expect(page.getByTestId('account-deletion-keep')).toHaveCount(0)
         await shot(page, `${at}-8-profile`)
-        for (const to of ['/settings/account/delete', '/settings/security', '/settings/apps']) {
+        for (const to of ['/settings/account/delete', '/settings/security']) {
           await page.goto(to)
           await expect(page).toHaveURL(/\/settings$/)
         }
+        // the apps are part of 앱 받기·정보 (docs/decisions/20261210-remove-more-menu.md): their old address opens it, with
+        // only the version in a demo
+        await page.goto('/settings/apps')
+        await expect(page).toHaveURL(/\/settings\/about$/)
+        await expect(page.getByTestId('about-version')).toBeVisible()
+        await expect(page.getByTestId('apps-team-address')).toHaveCount(0)
         await page.goto('/settings/notifications')
         await expect(page.getByTestId('notifications-device')).toBeVisible()
         await expect(page.getByTestId('notification-sound')).toBeVisible()

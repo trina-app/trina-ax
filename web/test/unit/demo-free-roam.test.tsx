@@ -10,7 +10,7 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { DemoBar, useDemoInfo } from '../../src/components/demo/Demo'
 import { DemoLimitDialog, DemoLimitNotice, FreeRoamChips, FreeRoamStart, FreeRoamSwitchSheet, FreeRoamUnavailable } from '../../src/components/demo/FreeRoam'
 import { api, API, ApiError, errorText } from '../../src/lib/api'
-import { demoAnswerKey, demoAnswerText, demoMeter, demoQuestionsLeft, demoReason, demoRestUntil, failedAnswerOf, failedChatFor, formatRestTime, FREE_ROAM_HIDDEN_PAGES, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
+import { demoAnswerKey, demoAnswerText, demoMeter, demoQuestionsLeft, demoReason, demoRestUntil, failedAnswerOf, failedChatFor, formatRestTime, FREE_ROAM_HIDDEN_PAGES, FREE_ROAM_HIDDEN_SETTINGS, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
 import { FREE_ROAM_HIDDEN_WORK_KEYS } from '../../src/components/settings/Notifications'
 import { micState } from '../../src/lib/voice'
 import { settingsTabs } from '../../src/pages/settingsTabs'
@@ -743,10 +743,11 @@ describe('words and hidden surfaces', () => {
     expect(errorText(busy, 'en', 'network')).toBe('The demo is busy, try again in a bit.')
   })
 
-  test('Settings has no usage, AI providers, AI apps, dev environment, Security & devices or Apps sections; nobody picks the AI', async () => {
+  test('Settings has no usage, AI providers, AI apps, dev environment, or Security & devices sections (앱 받기·정보 shows only 정보); nobody picks the AI', async () => {
     const ids = (freeRoam: boolean) => settingsTabs(false, true, true, false, false, freeRoam).map((x) => x.id)
-    const hidden = ['usage', 'providers', 'ai-apps', 'dev-env-sites', 'security', 'apps']
+    const hidden = ['usage', 'providers', 'ai-apps', 'dev-env-sites', 'security']
     expect(ids(false)).toEqual(expect.arrayContaining(hidden))
+    expect(FREE_ROAM_HIDDEN_SETTINGS.has('apps')).toBe(true)
     expect(ids(true).filter((x) => hidden.includes(x))).toEqual([])
     // and the pages under the sections, by address: the account deletion, the password, the devices
     expect([...FREE_ROAM_HIDDEN_PAGES].sort()).toEqual(['account-delete', 'security-devices', 'security-password'])

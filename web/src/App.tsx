@@ -102,7 +102,6 @@ const SlackSignInReturn = lazy(() => import('./pages/SlackSignIn').then((m) => (
 const SlackDone = lazy(() => import('./pages/SlackSignIn').then((m) => ({ default: m.SlackDone })))
 const Welcome = lazy(() => import('./pages/Welcome'))
 const Rooms = lazy(() => import('./pages/Rooms'))
-const MorePage = lazy(() => import('./pages/More'))
 const RoomPage = lazy(() => import('./pages/Room'))
 const Activity = lazy(() => import('./pages/Activity'))
 
@@ -455,8 +454,8 @@ function Gate() {
           {/* a phone notification's tap at one message (a path names no ?m=): the same as ?m=, in place of it */}
           <Route path="rooms/:roomId/m/:target" element={<RoomPage />} />
           <Route path="rooms/:roomId/t/:messageId/m/:target" element={<RoomPage />} />
-          {/* 더보기 (pages/More.tsx): a phone's photo opens it; on a computer the rail's last place (its rows are the panel) */}
-          <Route path="more" element={<NotForGuests><MorePage /></NotForGuests>} />
+          {/* 더보기 is gone (docs/decisions/20261210-remove-more-menu.md): an old link opens Home */}
+          <Route path="more" element={<Navigate to="/" replace />} />
           <Route path="activity" element={<Activity key={`${status.me.user.id}:${status.me.session.id}`} />} />
           {/* one notice by its id alone: a phone notification's tap names a path, never a query (an access request to a file:
               docs/decisions/20261116-file-share-push-gaps.md) */}

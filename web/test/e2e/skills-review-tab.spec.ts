@@ -1,11 +1,11 @@
-// Team skills › 검토 대기 shows only what waits, and the navigation's 스킬 row (더보기's since
-// docs/decisions/20261209-simple-member-ui.md) counts it
+// Team skills › 검토 대기 shows only what waits, and Settings' 스킬 row (docs/decisions/20261210-remove-more-menu.md)
+// counts it
 // (docs/decisions/20261116-skills-review-tab.md): a decided suggestion leaves the list and folds under "검토한 제안";
 // the row's count (the rooms' unread pill: components/CountPill.tsx) shows when a suggestion comes, without a reload,
-// on the computer's 더보기 panel and on the phone's 더보기 page, and goes when it is reviewed.
+// in Settings on a computer and in 나's list on a phone, and goes when it is reviewed.
 import { expect, test, type Page } from '@playwright/test'
 import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
-import { openMore, openTrinaRow } from './nav'
+import { trinaRowLink } from './nav'
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const lastAnswer = (page: Page) => page.getByTestId('assistant-message').last()
@@ -30,24 +30,25 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   const owner = await ctx.newPage()
   const errors = watchConsole(owner)
   await signIn(owner, OWNER)
-  await owner.goto('/scheduled')
-  // 스킬 is 더보기's row (docs/decisions/20261209-simple-member-ui.md): its panel shows beside /scheduled
-  const row = owner.getByTestId('more-panel').getByTestId('nav-skills')
+  // 스킬 is a row of Settings (docs/decisions/20261210-remove-more-menu.md)
+  await owner.goto('/settings')
+  const row = owner.getByTestId('settings-link-skills')
   await expect(row).toBeVisible()
   // nothing waits: no count
-  await expect(owner.getByTestId('nav-skills-count')).toHaveCount(0)
+  await expect(owner.getByTestId('settings-skills-count')).toHaveCount(0)
 
   // a suggestion comes while the owner is elsewhere: the count shows without a reload
   await suggest(page, 'how do we write the weekly report', '주간 보고')
   // the live notice says the place in words, not "skills/"
   await expect(owner.getByTestId('toast').filter({ hasText: '주간 보고' })).toContainText('→ 팀 스킬')
   await expect(owner.getByTestId('toast').filter({ hasText: '주간 보고' })).not.toContainText('skills/')
-  const count = row.getByTestId('nav-skills-count')
+  const count = row.getByTestId('settings-skills-count')
   await expect(count).toHaveText(/^1/)
   await expect(count).toContainText('검토를 기다리는 제안 1개')
   // the suggester reviews nothing: no count for him
-  await openTrinaRow(page, 'skills')
-  await expect(page.getByTestId('nav-skills-count')).toHaveCount(0)
+  await expect(await trinaRowLink(page, 'skills')).toBeVisible()
+  await expect(page.getByTestId('settings-skills-count')).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   // a second one: 2; the review tab says the same number
   await suggest(page, 'how do we answer a quote', '견적 답장')
@@ -64,13 +65,17 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   await expect(owner.getByTestId('review-list').getByTestId('suggestion-meta').first()).toContainText('팀 스킬에 제안 · ')
   await expect(owner.getByTestId('review-list')).not.toContainText('skills/')
 
-  // the phone's 더보기 (the photo's page) shows the same count
+  // the account menu's Settings item carries the same count
+  await owner.getByTestId('account-menu').click()
+  await expect(owner.getByTestId('account-settings').getByTestId('settings-skills-count')).toHaveText(/^2/)
+  await owner.keyboard.press('Escape')
+  // the phone's 나 list shows the same count
   await owner.setViewportSize({ width: 390, height: 844 })
   await owner.goto('/')
-  const more = await openMore(owner)
-  await expect(more.getByTestId('nav-skills').getByTestId('nav-skills-count')).toHaveText(/^2/)
+  const phoneRow = await trinaRowLink(owner, 'skills')
+  await expect(phoneRow.getByTestId('settings-skills-count')).toHaveText(/^2/)
   // the row opens Team skills
-  await more.getByTestId('nav-skills').click()
+  await phoneRow.click()
   await expect(owner).toHaveURL(/\/skills/)
   await expect(owner.getByTestId('review-list')).toBeVisible()
   await owner.setViewportSize({ width: 1360, height: 860 })

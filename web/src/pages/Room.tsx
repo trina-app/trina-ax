@@ -145,7 +145,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   const pending = useMemo(() => allPending.filter((p) => !p.threadRootId), [allPending])
   const roomMembers = useRooms((s) => s.members[roomId]) as RoomMember[] | undefined
   // the ✦ side chat's entry points (the header's ✦, the one-time hint, "Ask Trina" on a message): not for a guest whose AI
-  // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from 더보기, the side chat
+  // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from its notice, the side chat
   // does not start from it; a project's own room is never hidden and keeps it)
   const guestNoAi = useGuestAiOff()
   const roomsHidden = useRoomsHidden()

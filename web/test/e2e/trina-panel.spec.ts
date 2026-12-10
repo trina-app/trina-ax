@@ -1,6 +1,6 @@
 // 트리나's list in the rail's panel (docs/DECISIONS.md "The Trina list: pinned, recent", "Projects: a place of their
 // own…", "Trina history: Group by defaults to None", "Panels: three levels…"). A fixed top (트리나에게 묻기 · 검색; 예약
-// 작업 and 스킬 moved to 더보기, docs/decisions/20261209-simple-member-ui.md), then 고정 · 트리나 기록 (one flat list: a project's chat carries its project's name, small, at the row's
+// 작업 and 스킬 moved to the photo's menu and Settings, docs/decisions/20261210-remove-more-menu.md), then 고정 · 트리나 기록 (one flat list: a project's chat carries its project's name, small, at the row's
 // end), as the filter's default "Group by: None" says; no folders; 삭제한 기록 is in 트리나 기록's "⋯"; a section folded by
 // hand stays folded; the filter in the panel's header shows the filtered history and comes back; "Group by: Project"
 // chosen by hand groups it (five projects, three rows each, "N more", "Show all", the other chats last).
@@ -49,7 +49,7 @@ test('order 고정 · 트리나 기록, by date with each project chat\'s projec
   await page.reload()
   await expect(labels(page)).toHaveText([t['chat.pinned'], HISTORY])
   const p = panel(page)
-  // the fixed top: ask, search (예약 작업 and 스킬 are 더보기's: docs/decisions/20261209-simple-member-ui.md)
+  // the fixed top: ask, search (예약 작업 and 스킬 are not here: docs/decisions/20261210-remove-more-menu.md)
   for (const id of ['new-chat', 'nav-search']) await expect(p.getByTestId(id)).toBeVisible()
   for (const id of ['nav-scheduled', 'nav-skills']) await expect(p.getByTestId(id)).toHaveCount(0)
   await expect(rowTitles(p.getByTestId('trina-pinned'))).toHaveText(['Pinned plan'])
@@ -140,7 +140,7 @@ test('a waiting chat: the rail\'s "?" opens it, no extra row on top of the list;
   await page.goto('/')
   await expect(panel(page).getByTestId('trina-waiting')).toHaveCount(0)
   await expect(panel(page).locator(`li[data-chat-id="${waits}"]`)).toHaveCount(1)
-  // the fixed top in sight, without a scroll (예약 작업 · 스킬 left it for 더보기: docs/decisions/20261209-simple-member-ui.md)
+  // the fixed top in sight, without a scroll (예약 작업 · 스킬 left it: docs/decisions/20261210-remove-more-menu.md)
   for (const id of ['new-chat', 'nav-search']) await expect(panel(page).getByTestId(id)).toBeInViewport()
 })
 
@@ -153,7 +153,7 @@ test('트리나에게 묻기 while Home is already on show puts the focus in its
   await page.getByTestId('nav-search').focus()
   await panel(page).getByTestId('new-chat').click()
   await expect(box).toBeFocused()
-  // from another page of 트리나's, as before (삭제한 기록: 예약 작업 is 더보기's now, docs/decisions/20261209-simple-member-ui.md)
+  // from another page of 트리나's, as before (삭제한 기록: 예약 작업 is the photo's menu's now, docs/decisions/20261210-remove-more-menu.md)
   await panel(page).getByTestId('trina-recent-menu').click()
   await page.getByTestId('nav-trash').click()
   await expect(page).toHaveURL(/\/trash$/)

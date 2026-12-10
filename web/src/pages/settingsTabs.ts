@@ -2,7 +2,9 @@
 // groups (docs/decisions/20261209-simple-member-ui.md, Phase 1b): the main list (profile, security, notices, Connectors:
 // the AI using other services with your accounts, pages/Connectors.tsx, its pages under it at /settings/connectors/<id>;
 // AI providers: your own AI accounts, while the team lets members add their own or one is still there; what the AI
-// remembers about you, your own usage, the apps to install, about) and a folded **고급** (advanced) group: a ZIP of your
+// remembers about you, 스킬 (a row that opens the Skills page, /skills: docs/decisions/20261210-remove-more-menu.md), your
+// own usage, and 앱 받기·정보 (the apps to install, then about; one section since 20261210-remove-more-menu, its old address
+// /settings/apps opens it) and a folded **고급** (advanced) group: a ZIP of your
 // own chats (export), what you allowed the AI in advance (트리나에게 허용한 것, components/settings/AiAllowances.tsx, with
 // the Auto switch), the browser, AI apps (outside AI apps such as Claude using this server: <app> MCP) and "Dev
 // environment sites" (the sites the person allowed for her own dev-environment commands, and her Full internet switch;
@@ -12,7 +14,7 @@
 // turned off again (Me.user.webAllowAll, while the team allows it: Me.team.webAllowAll). Old addresses: /settings/integrations
 // and /connectors (Connectors), /settings/drive (Connectors › Google Drive), /settings/credentials (AI providers,
 // /settings/providers), SettingsDialog.tsx and App.tsx.
-import { Bell, Bot, Brain, Cable, Download, FileArchive, Gauge, Globe, Info, KeyRound, Laptop, Network, ShieldCheck, User } from 'lucide-react'
+import { Bell, BookMarked, Bot, Brain, Cable, FileArchive, Gauge, Globe, Info, KeyRound, Laptop, Network, ShieldCheck, User } from 'lucide-react'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { FREE_ROAM_HIDDEN_SETTINGS } from '../lib/freeRoam'
@@ -26,6 +28,8 @@ export interface SettingsTab {
   group: SettingsGroup
   /** other words the dialog's search finds it by (a product name inside the section) */
   keywords?: string[]
+  /** a row that opens a page of its own (스킬: /skills), not a section of the dialog */
+  to?: string
 }
 
 /** `main`: the list itself, no heading; `advanced`: the folded 고급 group at its end */
@@ -40,9 +44,11 @@ const TABS: SettingsTab[] = [
   { id: 'connectors', label: 'integrations.title', find: 'settings.find.services', icon: Cable, group: 'main', keywords: ['Google', 'Drive', 'Gmail', 'Slack', 'Notion', 'MCP'] },
   { id: 'providers', label: 'settings.providers', find: 'settings.find.credentials', icon: KeyRound, group: 'main', keywords: ['Claude', 'Codex', 'ChatGPT', 'AI'] },
   { id: 'memory', label: 'settings.memory', find: 'settings.find.memory', icon: Brain, group: 'main' },
+  // the team's skills (pages/Skills.tsx, its own page; 더보기's row until 20261210-remove-more-menu): not a guest's
+  { id: 'skills', label: 'settings.skills', find: 'settings.find.skills', icon: BookMarked, group: 'main', to: '/skills' },
   { id: 'usage', label: 'settings.usage', find: 'settings.find.usage', icon: Gauge, group: 'main' },
-  { id: 'apps', label: 'settings.apps', find: 'settings.find.apps', icon: Download, group: 'main' },
-  { id: 'about', label: 'settings.about', find: 'settings.find.about', icon: Info, group: 'main' },
+  // the apps to install, then about (one section, so 스킬 did not make the list longer; /settings/apps opens it)
+  { id: 'about', label: 'settings.appsAbout', find: 'settings.find.appsAbout', icon: Info, group: 'main' },
   // 고급: a ZIP of the person's own AI chats (components/settings/MyExport.tsx; QA AP-038)
   { id: 'export', label: 'settings.export', find: 'settings.find.export', icon: FileArchive, group: 'advanced' },
   // named after the AI where the product is (트리나에게 허용한 것), else "AI에게 허용한 것"
@@ -64,7 +70,8 @@ export function settingsTabs(withBrowser: boolean, withCredentials = false, with
  * members (connected apps, AI apps, the AI's allowances, the browser, the dev environment) and the AI's memory are not
  * theirs: the server refuses those to a guest (server/src/auth/guest-endpoints.ts has no memories and no own export). With their AI off
  * (`guestAiOff`) also the AI's usage and AI accounts: nothing to see or sign in to (their own sign-in keeps AI accounts). */
-const GUEST_HIDDEN = new Set(['browser', 'allowances', 'connectors', 'ai-apps', 'dev-env-sites', 'memory', 'export'])
+// (스킬: a guest has no Skills page, App.tsx NotForGuests)
+const GUEST_HIDDEN = new Set(['skills', 'browser', 'allowances', 'connectors', 'ai-apps', 'dev-env-sites', 'memory', 'export'])
 const GUEST_AI_OFF_HIDDEN = new Set(['usage', 'providers'])
 
 /** Is there a Browser section: inside a desktop app that offers its site setting (the app's own browser); on a computer

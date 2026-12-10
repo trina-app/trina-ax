@@ -6,14 +6,14 @@ description: Pídalo una vez y deje que la IA repita el trabajo según un horari
 Una tarea programada ejecuta una petición una y otra vez: cada mañana de lunes a viernes, cada lunes, el primer día del mes. Se ejecuta como la persona que la creó.
 
 :::note
-Desde la versión 0.4.0, las tareas programadas tienen su propia página **Programadas**: una fila cerca de la parte superior de su lista de Trina (en un teléfono, en el menú **☰** de la pestaña **Trina**); **Nueva tarea programada** en ⌘K también la abre. Antes de esa versión están en **Configuración › Tareas programadas**.
+Desde la versión 0.4.0, las tareas programadas tienen su propia página **Programadas**: una fila del menú de su foto, abajo a la izquierda (en un teléfono, toque su foto arriba a la derecha); **Nueva tarea programada** en ⌘K también la abre. Antes de esa versión están en **Configuración › Tareas programadas**.
 :::
 
 ![La página de tareas programadas junto a la lista de Trina: una tarea de resumen semanal con lo que hace y cuándo, y un botón Nueva tarea](../../images/scheduled/list.webp "Tareas programadas")
 
 ## Crear una tarea
 
-Abra **Programadas** cerca de la parte superior de su lista de Trina y pulse **Nueva tarea** arriba a la derecha. Un
+Abra **Programadas** desde el menú de su foto y pulse **Nueva tarea** arriba a la derecha. Un
 menú pequeño ofrece dos formas:
 
 ![El menú Nueva tarea con Descríbala en un chat y Desde una plantilla](../../images/scheduled/new-task.webp "Nueva tarea")

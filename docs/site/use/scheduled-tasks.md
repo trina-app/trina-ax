@@ -6,14 +6,14 @@ description: Ask once and let the AI repeat the work on a schedule, in the team'
 A scheduled task runs a request again and again: every weekday morning, every Monday, the first of the month. It runs as the person who made it.
 
 :::note
-From 0.4.0, scheduled tasks have their own **Scheduled** page: a row near the top of your Trina list (on a phone, in the **☰** menu of the **Trina** tab); **New scheduled task** in ⌘K opens it too. Before that, they are under **Settings › Schedules**.
+From 0.4.0, scheduled tasks have their own **Scheduled** page: a row in the menu of your photo at the bottom left (on a phone, tap your photo at the top right); **New scheduled task** in ⌘K opens it too. Before that, they are under **Settings › Schedules**.
 :::
 
 ![The Scheduled tasks page beside the Trina list: a weekly summary task with what it does and when, and a New task button](../images/scheduled/list.webp "Scheduled tasks")
 
 ## Create a task
 
-Open **Scheduled** near the top of your Trina list and press **New task** at the top right. A small menu offers two
+Open **Scheduled** from your photo's menu and press **New task** at the top right. A small menu offers two
 ways:
 
 ![The New task menu with Describe it in a chat and From a template](../images/scheduled/new-task.webp "New task")

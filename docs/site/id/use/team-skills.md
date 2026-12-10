@@ -28,7 +28,7 @@ memakainya.
 
 - Di chat, ketik `/` lalu pilih skill, atau tulis `/nama-skill` di pesan Anda.
 - AI juga bisa menemukan dan memuat skill sendiri jika skill itu cocok dengan permintaan.
-- **Skill tim**, baris di dekat bagian atas daftar Trina Anda (di ponsel, di menu **☰** pada tab **Trina**), menampilkan skill yang bisa Anda pakai.
+- **Skill tim**, baris di **Pengaturan** (di ponsel, ketuk foto Anda di kanan atas), menampilkan skill yang bisa Anda pakai.
 
 ![Mengetik / di kotak pesan menampilkan skill tim yang bisa Anda pakai](../../images/skills/slash-menu.webp "Skill tim di kotak pesan")
 

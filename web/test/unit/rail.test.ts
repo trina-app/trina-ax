@@ -61,12 +61,13 @@ const DECIDED: Record<string, RailItem | null> = {
   trash: 'ai',
   // "Files you sent" (pages/SentFiles.tsx): the person's own files
   'sent-files': 'files',
-  // 더보기 (pages/More.tsx) and what is in it: scheduled tasks and skills
-  more: 'more',
-  skills: 'more',
-  'skills/share/:id': 'more',
-  scheduled: 'more',
-  'scheduled/:id': 'more',
+  // 더보기 is gone (docs/decisions/20261210-remove-more-menu.md): its old address opens Home; scheduled tasks (the
+  // account menu) and skills (Settings) are 트리나's, as before it
+  more: null,
+  skills: 'ai',
+  'skills/share/:id': 'ai',
+  scheduled: 'ai',
+  'scheduled/:id': 'ai',
   welcome: 'ai',
   'connectors/authorize': 'ai',
   'browser-ask/:id': 'ai',
@@ -94,7 +95,7 @@ describe('every route has a place or none', () => {
 
 describe('the places', () => {
   test('five, in the order of the phone tabs: 트리나 · 대화 · 프로젝트 · 파일 · 활동', () => {
-    expect(RAIL_ITEMS).toEqual(['ai', 'files', 'projects', 'chats', 'activity', 'more'])
+    expect(RAIL_ITEMS).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
     for (const i of RAIL_ITEMS) expect(railOf(new URL(RAIL_ROOT[i], 'http://x').pathname)).toBe(i)
   })
 

@@ -83,10 +83,11 @@ export function PhoneTopBar({ pageFailed = false }: { pageFailed?: boolean } = {
         <MeButton />
       </div>
     )
-  // while the team hides its chat rooms the list is a page under 더보기: its ‹ back, no tab's buttons (lib/teamChat.ts)
+  // while the team hides its chat rooms the list is a page under 알림 (an old link): its ‹ back, no tab's buttons
+  // (lib/teamChat.ts)
   const rooms = path === '/rooms' && !roomsHidden
   const titleKey = pageTitleKey(path)
-  const title = path === '/' ? aiName(t) : path === '/rooms' ? (roomsHidden ? t('more.rooms') : t('tabs.chats')) : titleKey ? t(titleKey) : ''
+  const title = path === '/' ? aiName(t) : rooms || path === '/rooms' ? t('tabs.chats') : titleKey ? t(titleKey) : ''
   // a tab's own list at the bottom of its stack: no ‹, it is where the tab starts (the list opened on top of another
   // tab's screens, from search, keeps its ‹ back there)
   const root = !!rootTab(`${path}${search}`) && !stackNow()?.below

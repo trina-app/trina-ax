@@ -1,4 +1,4 @@
-// The team's chat rooms on screen or in 더보기 only (Me.team.teamChat, lib/teamChat.ts; docs/decisions/
+// The team's chat rooms on screen or reached only from their notices (Me.team.teamChat, lib/teamChat.ts; docs/decisions/
 // 20261209-simple-member-ui.md, plan Phase 1a): the rail's places and the phone's tabs per teamChat, the place an old
 // /rooms/<id> link lights, a room's phone parent, who it applies to, and the welcome card's count without "Say hi".
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -28,32 +28,33 @@ describe('who it applies to', () => {
 })
 
 describe('the rail and the tabs', () => {
-  test('hidden: 트리나 · 파일 · 프로젝트 · 활동 (더보기 at the bottom); shown: 대화방 after 프로젝트', () => {
+  test('hidden: 트리나 · 파일 · 프로젝트 · 활동 (no 더보기); shown: 대화방 after 프로젝트', () => {
     expect(railItems(true)).toEqual(['ai', 'files', 'projects', 'activity'])
     expect(railItems(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
     expect(phoneTabs(true)).toEqual(['ai', 'files', 'projects', 'activity'])
     expect(phoneTabs(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
   })
-  test('an old /rooms/<id> link lights 더보기 while hidden, 대화방 while shown', () => {
+  test('a /rooms/<id> link (a DM\'s or a mention\'s notice) lights 알림 while hidden, 대화방 while shown', () => {
     for (const p of ['/rooms', '/rooms/r1', '/rooms/r1/t/m1', '/rooms/r1/m/m2']) {
-      expect(railOf(p, '', true)).toBe('more')
+      expect(railOf(p, '', true)).toBe('activity')
       expect(railOf(p, '', false)).toBe('chats')
     }
-    // scheduled tasks and skills are 더보기's either way; a chat stays 트리나's
-    for (const p of ['/more', '/scheduled', '/scheduled/s1', '/skills']) expect(railOf(p, '', false)).toBe('more')
+    // scheduled tasks and skills are 트리나's either way (no 더보기: docs/decisions/20261210-remove-more-menu.md)
+    for (const p of ['/scheduled', '/scheduled/s1', '/skills']) expect(railOf(p, '', false)).toBe('ai')
+    expect(railOf('/more', '', false)).toBeNull()
     expect(railOf('/c/x', '', true)).toBe('ai')
-    // a 대화방 entry kept from before the switch lights 더보기
+    // a 대화방 entry kept from before the switch lights 알림
     signIn(me('member', 'hidden'))
-    expect(railState({ rail: 'chats' })).toBe('more')
+    expect(railState({ rail: 'chats' })).toBe('activity')
+    expect(railState({ rail: 'more' })).toBeNull()
   })
-  test('a phone: a room is no tab\'s while hidden, its list under 더보기; 더보기 is the photo\'s page', () => {
+  test('a phone: a room is no tab\'s while hidden, its list under 알림', () => {
     expect(tabOf('/rooms/r1', true)).toBeNull()
     expect(tabOf('/rooms/r1', false)).toBe('chats')
-    expect(isMePath('/more')).toBe(true)
+    expect(isMePath('/more')).toBe(false)
     signIn(me('member', 'hidden'))
-    expect(screenOf('/rooms')).toMatchObject({ tab: null, parent: '/more' })
+    expect(screenOf('/rooms')).toMatchObject({ tab: null, parent: '/activity' })
     expect(screenOf('/rooms/r1')).toMatchObject({ tab: null, parent: '/rooms' })
-    expect(screenOf('/more')).toMatchObject({ tab: null, parent: null })
     signIn(me('member'))
     expect(screenOf('/rooms')).toMatchObject({ tab: 'chats', parent: null })
     expect(screenOf('/rooms/r1')).toMatchObject({ tab: 'chats', parent: '/rooms' })
@@ -91,11 +92,11 @@ describe('a project\'s own room is never hidden (owner, 2026-12-09)', () => {
   const PROJECT = '01900000-0000-7000-8000-0000000000p1'.replace('p1', 'a1')
   const projectRoom = room({ kind: 'group', name: 'Launch', projectRoom: true, project: { id: PROJECT, name: 'Launch', folderPath: 'projects/launch', canSave: true, room: true } } as never)
   const general = room({ kind: 'group', name: 'random' })
-  test('hidden: its address lights 프로젝트, its phone parent is its project; a general room\'s lights 더보기', () => {
+  test('hidden: its address lights 프로젝트, its phone parent is its project; a general room\'s lights 알림', () => {
     signIn(me('member', 'hidden'))
     useRooms.setState({ rooms: [projectRoom, general], loaded: true })
     expect(railOf(`/rooms/${projectRoom.id}`)).toBe('projects')
-    expect(railOf(`/rooms/${general.id}`)).toBe('more')
+    expect(railOf(`/rooms/${general.id}`)).toBe('activity')
     expect(screenOf(`/rooms/${projectRoom.id}`)).toMatchObject({ tab: 'projects', parent: `/projects/${PROJECT}` })
     expect(screenOf(`/rooms/${general.id}`)).toMatchObject({ tab: null, parent: '/rooms' })
   })

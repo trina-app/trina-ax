@@ -16,8 +16,9 @@ const ADMIN: [MessageKey, MessageKey[]][] = [
   ['admin.group.activity', ['admin.usage', 'admin.audit']],
   ['admin.group.team', ['admin.settings', 'admin.system']],
 ]
-/** Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): one main list, then a folded 고급 */
-const SETTINGS_MAIN: MessageKey[] = ['settings.profile', 'settings.security', 'notifications.title', 'integrations.title', 'settings.providers', 'settings.memory', 'settings.usage', 'settings.apps', 'settings.about']
+/** Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): one main list, then a folded 고급; 스킬 and one
+ * 앱 받기·정보 since docs/decisions/20261210-remove-more-menu.md (still nine rows) */
+const SETTINGS_MAIN: MessageKey[] = ['settings.profile', 'settings.security', 'notifications.title', 'integrations.title', 'settings.providers', 'settings.memory', 'settings.skills', 'settings.usage', 'settings.appsAbout']
 
 async function start(page: Page) {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })

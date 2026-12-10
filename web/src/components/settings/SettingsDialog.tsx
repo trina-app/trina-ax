@@ -25,7 +25,7 @@
 import { isGuestMe } from '../../lib/guests'
 import { useGuestAiOff } from '../GuestView'
 import clsx from 'clsx'
-import { ArrowLeftRight, ChevronDown, ChevronRight, LogOut, Search, Shield, Smile, UserPlus, X } from 'lucide-react'
+import { ArrowLeftRight, CalendarClock, ChevronDown, ChevronRight, LogOut, Search, Shield, Smile, UserPlus, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, API } from '../../lib/api'
@@ -53,6 +53,9 @@ import type { MessageKey } from '../../i18n'
 import { useFreeRoam } from '../../store/demo'
 import { mobileApp } from '../../lib/mobile'
 import { FREE_ROAM_HIDDEN_PAGES } from '../../lib/freeRoam'
+import { badgeText } from '../../lib/rooms'
+import { useSkillsWaiting } from '../../store/skillsWaiting'
+import { CountPill } from '../CountPill'
 
 const SettingsPane = lazy(() => import('../../pages/Settings'))
 /** sections a phone's list shows on top instead of in their group: the profile (the photo row) */
@@ -62,6 +65,13 @@ const readOwnCredentials = () => api.call(API.myCredentials).then((r) => r.allow
 
 /** the open section is one of 고급's (so the group starts open) */
 const isAdvanced = (tabs: readonly SettingsTab[], tab: string | undefined) => !!tab && tabs.some((x) => x.id === tab && x.group === 'advanced')
+
+/** 스킬's row (settingsTabs.ts: a row that opens /skills): how many things wait for my review in Team skills
+ * (store/skillsWaiting.ts), as 더보기's row showed it before (docs/decisions/20261210-remove-more-menu.md). 0 for a guest. */
+export function SkillsWaitingPill({ n, className }: { n: number; className?: string }) {
+  const t = useT()
+  return n > 0 ? <CountPill text={badgeText(n)} label={t('skills.waitingReview', { n })} className={className} testId="settings-skills-count" /> : null
+}
 
 /** sections a phone shows as parts of 트리나에게 허용한 것 (the AI's sites), not as rows of their own */
 const PHONE_FOLDED = new Set(['browser', 'dev-env-sites'])
@@ -124,6 +134,8 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   const guestAiOff = useGuestAiOff()
   // a free-roam demo (store/demo.ts): no AI account, usage or developer pages
   const freeRoam = useFreeRoam()
+  // 스킬's count (its row opens /skills: settingsTabs.ts)
+  const skillsWaiting = useSkillsWaiting(!isGuestMe(me))
   const tabs = settingsTabs(browserTabShown(Boolean(browserSettingsBridge()), me.team.webAllowAll, webOn, chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam })), Boolean(own), Boolean(sites), isGuestMe(me), guestAiOff, freeRoam)
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -160,6 +172,9 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   if (tab === 'drive') return <Navigate to={connectorHref('google-drive')} replace />
   // AI connections are now AI providers (the same accounts, by provider)
   if (tab === 'credentials') return <Navigate to="/settings/providers" replace />
+  // 앱 받기 is part of 정보 now (one section: docs/decisions/20261210-remove-more-menu.md); 스킬's row opens its own page
+  if (tab === 'apps') return <Navigate to={`/settings/about${location.search}`} replace />
+  if (tab === 'skills') return <Navigate to="/skills" replace />
   // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것, which opens at that part (pages/Settings.tsx
   // FoldedPartScroll). Also when the part itself is not there for this person (/settings/browser while "Allow all
   // websites" is off): the page that lists the sites they allowed, never the 나 list (QA TC-9547)
@@ -231,11 +246,17 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
               </div>
             </div>
             {phone ? (
-              <PhoneSettingsList tabs={tabs} navRef={listRef} current={tab} />
+              <PhoneSettingsList tabs={tabs} navRef={listRef} current={tab} skillsWaiting={skillsWaiting} />
             ) : (
               <nav aria-label={t('settings.title')} className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3" data-testid="settings-menu">
                 {groups.map((g) => {
-                  const link = (x: SettingsTab) => (
+                  const link = (x: SettingsTab) => x.to ? (
+                    // a row that opens a page of its own (스킬: /skills); the dialog closes as the page opens
+                    <Link key={x.id} to={x.to} className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm hover:bg-hover focus-visible:-outline-offset-2" data-testid={`settings-link-${x.id}`}>
+                      <x.icon size={16} className="shrink-0 text-muted" aria-hidden /> <span className="min-w-0 flex-1 truncate">{t(x.label)}</span>
+                      {x.id === 'skills' && <SkillsWaitingPill n={skillsWaiting} />}
+                    </Link>
+                  ) : (
                     <NavLink
                       key={x.id}
                       to={`/settings/${x.id}`}
@@ -297,10 +318,10 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   )
 }
 
-/** The 나 list on a phone: the team (PhoneTeamGroup: 팀원 초대 and 관리자 for owners and admins), who is signed in (it
- * opens the profile), my status, the phone app's notifications when they are off, the main sections and the folded 고급,
+/** The 나 list on a phone (the photo in each tab's top bar opens it, MeButton.tsx): the team (PhoneTeamGroup: 팀원 초대 and
+ * 관리자 for owners and admins), who is signed in (it opens the profile), my status and 예약 작업, the phone app's notifications when they are off, the main sections and the folded 고급,
  * and 로그아웃. Every row pushes its page, so Back comes back here. */
-function PhoneSettingsList({ tabs, navRef, current }: { tabs: SettingsTab[]; navRef: React.Ref<HTMLElement>; current?: string }) {
+function PhoneSettingsList({ tabs, navRef, current, skillsWaiting }: { tabs: SettingsTab[]; navRef: React.Ref<HTMLElement>; current?: string; skillsWaiting: number }) {
   const t = useT()
   const me = useMeStrict()
   const logout = useLogout()
@@ -329,15 +350,17 @@ function PhoneSettingsList({ tabs, navRef, current }: { tabs: SettingsTab[]; nav
           </Link>
         </li>
       </PhoneListGroup>
-      {/* my status (the computer's account menu) */}
+      {/* my status and 예약 작업 (the computer's account menu has both: docs/decisions/20261210-remove-more-menu.md); no
+          scheduled tasks for a guest or in a free-roam demo (server/src/demo/guard.ts refuses them as background work) */}
       <PhoneListGroup testId="settings-phone-top">
         <PhoneStatusRows />
+        {!isGuestMe(me) && !freeRoam && <PhoneListRow icon={<CalendarClock size={16} />} title={t('sidebar.scheduled')} to="/scheduled" testId="settings-scheduled" />}
       </PhoneListGroup>
       {/* the phone app with its notifications off in the phone's Settings: says so, with the way there */}
       <PhonePushLine />
       {main.length > 0 && (
         <PhoneListGroup testId="settings-group-main">
-          {main.map((x) => <PhoneListRow key={x.id} icon={<x.icon size={16} />} title={t(x.label)} to={`/settings/${x.id}`} testId={`settings-row-${x.id}`} />)}
+          {main.map((x) => <PhoneListRow key={x.id} icon={<x.icon size={16} />} title={t(x.label)} to={x.to ?? `/settings/${x.id}`} badge={x.id === 'skills' && skillsWaiting > 0 ? <SkillsWaitingPill n={skillsWaiting} /> : undefined} testId={`settings-row-${x.id}`} />)}
         </PhoneListGroup>
       )}
       {advanced.length > 0 && (

@@ -1,7 +1,7 @@
 // The phone 트리나 tab's drawer (below 768 px; ☰ in the top bar on Home, components/PhoneTopBar.tsx), as it was before
 // the navigation redesign (the owner, 2026-11-13: "the phone 트리나 tab must be identical to how it was before"; docs/
 // DECISIONS.md "Phones: Home like the AI apps, the history behind ☰"): the AI's name with the product's mark on top, then
-// 검색 (예약 작업 and 스킬 are in 더보기, pages/More.tsx), then "트리나 기록" (it folds; my pins, then the whole history by date: 오늘, 어제 …,
+// 검색 (예약 작업 and 스킬 are in 나's list: components/settings/SettingsDialog.tsx), then "트리나 기록" (it folds; my pins, then the whole history by date: 오늘, 어제 …,
 // nav/HistoryList.tsx; no filter and no sections of my own since docs/decisions/20261209-simple-member-ui.md), and at the bottom my status and 삭제한 기록. It closes when a page opens and
 // on Back (lib/backCloses.ts), on Esc, and with a tap beside it.
 import clsx from 'clsx'
@@ -96,7 +96,7 @@ function DrawerBody({ close }: { close: () => void }) {
           name={t('sidebar.search')}
           testId="drawer-search"
         />
-        {/* (예약 작업 and 스킬 are in 더보기: the photo's page, pages/More.tsx) */}
+        {/* (예약 작업 and 스킬 are in 나's list, the photo's page: docs/decisions/20261210-remove-more-menu.md) */}
       </ul>
       <div
         className={clsx('scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pb-2', scrolled ? 'border-line' : 'border-transparent')}

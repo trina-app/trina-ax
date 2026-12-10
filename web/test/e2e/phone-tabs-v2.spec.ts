@@ -1,6 +1,7 @@
 // A phone's tabs (docs/decisions/20261201-phone-activity-tab.md, "Projects: a place of their own…", "Phones: the 트리나
 // tab as before the redesign", docs/decisions/20261209-simple-member-ui.md): 트리나 · 파일 · 프로젝트 · 채팅 · 활동, and
-// 더보기 (예약 작업, 스킬, then 나's Settings) from my photo at the right of each tab's top. 트리나 opens on Home's message box with ☰,
+// 나 (its list: 예약 작업, 스킬 among Settings' rows; no 더보기 since docs/decisions/20261210-remove-more-menu.md) from my
+// photo at the right of each tab's top. 트리나 opens on Home's message box with ☰,
 // which opens the history drawer (검색, the history, my status, 삭제한 기록); `/new` comes back to `/`;
 // every "new chat with something ready" lands on that box with it (a file asked about, a scheduled task's start
 // sentence, /?prompt= and /?project= links); 프로젝트 is every project and its page; 파일 is the team folder's places; 활동
@@ -69,7 +70,7 @@ test('트리나 · 파일 · 프로젝트 · 채팅 · 활동; 트리나 is Home
   const drawer = page.getByTestId('trina-drawer')
   await expect(drawer).toBeVisible()
   for (const id of ['drawer-search', 'recents-toggle', 'my-status-row', 'nav-trash']) await expect(drawer.getByTestId(id)).toBeVisible()
-  // 예약 작업 and 스킬 are 더보기's, from the photo (docs/decisions/20261209-simple-member-ui.md)
+  // 예약 작업 and 스킬 are 나's, from the photo (docs/decisions/20261210-remove-more-menu.md)
   for (const id of ['nav-scheduled', 'nav-skills']) await expect(drawer.getByTestId(id)).toHaveCount(0)
   await expect(drawer.getByTestId('trina-group')).toHaveCount(0)
   await expect(drawer.getByTestId('trina-all-projects')).toHaveCount(0)
@@ -200,15 +201,14 @@ test('프로젝트 is every project and its page; Back stays in each tab', async
 test('나 from my photo: headed 나 with ‹ back, the team with 팀원 초대 and 관리자 (owner), status and away, no 활동 row; a member sees no invite or Admin', async ({ page }) => {
   await start(page)
   await page.goto('/')
-  // the photo opens 더보기 (its rows, then Settings: docs/decisions/20261209-simple-member-ui.md)
+  // the photo opens 나's list (no 더보기: docs/decisions/20261210-remove-more-menu.md), with 예약 작업 by the status and
+  // 스킬 among the sections
   await page.getByTestId('me-open').click()
-  await expect(page).toHaveURL(/\/more$/)
-  for (const id of ['nav-scheduled', 'nav-skills', 'more-settings', 'logout']) await expect(page.getByTestId(id)).toBeVisible()
-  await page.getByTestId('more-settings').click()
   await expect(page).toHaveURL(/\/settings$/)
+  for (const id of ['settings-scheduled', 'settings-row-skills', 'settings-logout']) await expect(page.getByTestId(id)).toBeVisible()
   await expect(page.getByTestId('settings-title')).toHaveText(t['tabs.me'])
-  // ‹ names 더보기, the page under it
-  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['more.title'])
+  // ‹ names 트리나, the tab under it
+  await expect.soft(page.getByTestId('settings-leave')).toContainText(ai)
   await expect(page.getByTestId('settings-team')).toBeVisible()
   await expect(page.getByTestId('settings-invite')).toBeVisible()
   await expect(page.getByTestId('settings-admin')).toBeVisible()
@@ -253,20 +253,13 @@ test('my photo: the same place at the right end of every tab\'s top, none on a p
   // one place on every tab (the bar's right edge, 4 px in)
   expect(new Set(right).size).toBe(1)
   expect(right[0]).toBeGreaterThan(380)
-  // 활동 stays marked under 더보기 and 나; each ‹ names the page under it and goes back (the photo opens 더보기 first:
-  // docs/decisions/20261209-simple-member-ui.md)
+  // 활동 stays marked under 나; its ‹ names the page under it and goes back
   await page.getByTestId('me-open').click()
-  await expect(page).toHaveURL(/\/more$/)
-  await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('topbar-back')).toContainText(t['inbox.title'])
-  await page.getByTestId('more-settings').click()
   await expect(page).toHaveURL(/\/settings$/)
   await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
-  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['more.title'])
+  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['inbox.title'])
   await shot(page, 'me-from-activity')
   await page.getByTestId('settings-leave').click()
-  await expect(page).toHaveURL(/\/more$/)
-  await page.getByTestId('topbar-back').click()
   await expect(page).toHaveURL(/\/activity$/)
   // a page under a tab: no photo
   await tabs(page).getByTestId('tab-projects').click()

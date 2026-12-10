@@ -103,7 +103,8 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
   const me = useMeStrict()
   const browser = browserSettingsBridge()
   const phone = useMediaQuery('(max-width: 767.98px)')
-  const chrome = chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam: useFreeRoam() })
+  const freeRoam = useFreeRoam()
+  const chrome = chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam })
   return (
     <>
       {tab === 'profile' && <Profile />}
@@ -126,9 +127,15 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
       {tab === 'ai-apps' && <AiApps key={`${me.user.id}:${me.session.id}`} />}
       {tab === 'dev-env-sites' && <DevEnvSites key={`${me.user.id}:${me.session.id}`} />}
       {tab === 'notifications' && <Notifications key={`${me.user.id}:${me.session.id}`} />}
-      {tab === 'apps' && <Apps />}
       {tab === 'providers' && <MyCredentials />}
-      {tab === 'about' && <About />}
+      {/* 앱 받기·정보: the apps to install, then about (one section: docs/decisions/20261210-remove-more-menu.md); a
+          free-roam demo installs nothing (lib/freeRoam.ts) */}
+      {tab === 'about' && (
+        <>
+          {!freeRoam && <Apps />}
+          <About />
+        </>
+      )}
       {tab === 'account-delete' && <AccountDeletion key={`${me.user.id}:${me.session.id}`} />}
     </>
   )
@@ -1150,7 +1157,8 @@ function About() {
     setParams((p) => { p.delete('report'); return p }, { replace: true })
   }, [askedReport, me, reportsOn, setParams])
   return (
-    <Section title={t('settings.about')} page>
+    // (under the apps in one section, so its heading shows on a phone too)
+    <Section title={t('settings.about')}>
       {app && <p className="text-sm" data-testid="about-app-version">{app.appBuild ? t('about.appVersionBuild', { version: app.appVersion, build: app.appBuild }) : t('about.appVersion', { version: app.appVersion })}</p>}
       {version && <p className={app ? 'mt-1 text-sm' : 'text-sm'} data-testid="about-version">{app ? t('about.serverVersion', { version }) : t('about.version', { version })}</p>}
       {/* "문제 신고" (docs/decisions/20261126-problem-reports.md): under the version line, where people look when something
