@@ -17,8 +17,9 @@ const ADMIN: [MessageKey, MessageKey[]][] = [
   ['admin.group.team', ['admin.settings', 'admin.system']],
 ]
 /** Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): one main list, then a folded 고급; one
- * 앱 받기·정보 since docs/decisions/20261210-remove-more-menu.md */
-const SETTINGS_MAIN: MessageKey[] = ['settings.profile', 'settings.security', 'notifications.title', 'integrations.title', 'settings.providers', 'settings.memory', 'settings.usage', 'settings.appsAbout']
+ * 앱 받기·정보 since docs/decisions/20261210-remove-more-menu.md; AI 브라우저 after Connectors since
+ * docs/decisions/20261210-settings-ai-browser-general.md (a computer's browser shows it for "Your Chrome") */
+const SETTINGS_MAIN: MessageKey[] = ['settings.profile', 'settings.security', 'notifications.title', 'integrations.title', 'settings.browser', 'settings.providers', 'settings.memory', 'settings.usage', 'settings.appsAbout']
 
 async function start(page: Page) {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
