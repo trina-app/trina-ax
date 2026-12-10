@@ -765,6 +765,9 @@ export const SPECS: Record<string, Spec> = {
   // a person's restore of a page version (POST /api/artifacts/:id/restore): whoever may continue alice's chat, so only
   // alice; everyone else gets the 404 of a missing one, the owner and admins included
   restoreArtifact: { build: (c, w) => c.post(`/api/artifacts/${w.ids.artifact}/restore`), scope: 'own-alice' },
+  // Drive에 저장 (POST /api/artifacts/:id/drive, artifacts PR 13): a version alice sees in her own, unshared chat becomes
+  // her free-form Drive artifact; everyone else (the owner and admins too) gets the 404 of a missing one, a guest 403
+  saveArtifactToDrive: { build: (c, w) => c.post(`/api/artifacts/${w.ids.artifact}/drive`, {}), scope: 'own-alice' },
   getJob: { build: (c, w) => c.get(`/api/jobs/${w.ids.jobAlice}`), scope: 'own-alice' },
   cancelJob: { build: (c, w) => c.post(`/api/jobs/${w.ids.jobAlice}/cancel`), scope: 'own-alice' },
   transcribe: { build: (c, w) => c.req('POST', '/api/transcribe', undefined, { form: tform(w.ids.chatA) }), scope: 'own-alice-chat' },

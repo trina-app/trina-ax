@@ -109,7 +109,6 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | `post.room.files` | `server/src/chat/post-to-room.ts:692` | The same card when the post carries copies of linked files. Skipped like `post.room` when every copy is the asker's own, made in this answer or named by them; a source the person sent on a card in this chat goes to the next named place without a card (one card per source, `post_sources`). | as `post.room` + Files sent with it | Send / Always allow / Don't send | `card:post_files` | Settings › 고급 › 트리나에게 허용한 것 | as `post.room` | as `post.room` | sends-to-others, shows-private-to-others | OK |
 | `post.room.pick` | `server/src/chat/shared-actions.ts:61` | Shared chat: several rooms or people match. A title ("팀장님") that resolves to one person picks them; the person's pick for a title is kept as their alias (Settings › 고급 › 트리나에게 허용한 것) and not asked again. | Several rooms or people match '{ref}'. Where should it go? / '{ref}'에 맞는 곳이 여러 개예요… (`postRoomPick`) | each / Don't send | none | n/a | no answer | same | other:choice | OK |
 | `project.members` | `server/src/chat/project-members.ts:458` | `change_project_members`. One at a time; none after a no. | Change the members of the project '{project}'? / '{project}' 프로젝트의 멤버를 바꿀까요? (`MEMBERS_TEXT.ask`) | Change members / Always allow / Don't change | `card:project_members` | Settings › 고급 › 트리나에게 허용한 것 | runs under Always (with the person's own project rights), else refused | Always holds with a guest too (one Always, decision 20261123-one-always-allow) | shows-private-to-others, sends-to-others | OK (offered in shared chats with this card, that chat's own project only, decision 20261126-shared-chat-everything; Always holds in the person's scheduled run; a guest is refused; decision 20261123-ask-registry-findings) |
-| `dialog.answer.room` | `server/src/chat/answer-share.ts:911` | The answer's "Send to a conversation" button: the first press is a preview; it sends at once (with Undo in the toast) when the server marks the confirm `direct` (nothing from a source some members cannot see, every copy the person's own), else it asks; asks again when files or the state changed. Skipped under `post_to_room` / `post_files` Always. | {n} people in this conversation will see it… / 이 대화에 있는 {n}명이 보게 돼요. (`shareRoom.audience`) | Send (Attach and send) / Cancel | reuses `card:post_to_room` and `card:post_files` | Settings › 고급 › 트리나에게 허용한 것 | n/a | same (the person's own press) | sends-to-others, shows-private-to-others | OK |
 | `dialog.chat.people` | `server/src/chat/people-share.ts:590` | The chat Share dialog brings in new people (its confirm key is missing or stale). | what the new people would see; Share "{title}" / "{title}" 공유 (`chat.share.title`) | Share / Cancel | none (a one-off) | n/a | n/a | guests cannot be added | shows-private-to-others | OK |
 | `dialog.chat.people.files` | `server/src/chat/people-share.ts:564` | "Share the files too": the files' key is missing or changed. | Share the files too ({n}) / 파일도 같이 공유 ({n}개) (`chat.shareFiles.*`) | Share / Cancel | none | n/a | n/a | same | shows-private-to-others | OK |
 | `dialog.chat.project` | `server/src/chat/share-chat.ts:138` | Sharing a chat with its project's members. | Share this chat so {n} people can see it? … Sharing can't be undone. / 이 채팅을 공유해서 {n}명이 볼 수 있게 할까요? (`chat.shareChat.title`) | Share / Cancel | none | n/a | n/a | same | irreversible, shows-private-to-others | OK |
@@ -198,7 +197,7 @@ open, `share.read` come first; the hard blocks (read permission, the safety chec
 
 | id | where | trigger | text (en / ko) | buttons | always | revoke | scheduled | guests | reason | rule A |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `ai.ask_user` | `server/src/chat/tools.ts:1615` | The AI calls `ask_user` in a chat someone watches. The card is saved and waits with no time limit; the answer starts the next turn (decision 20261118-questions-wait-and-todo-card). | The AI's own question / AI가 확인하고 싶어 해요 (web `ask.title`) | the AI's options; Skip; free text when allowed | none (a question, not a permission) | n/a | see `ai.ask_user.in_call` | shared chat: only the asker answers; the answer is their message, everyone reads it | other:question | OK |
+| `ai.ask_user` | `server/src/chat/tools.ts:1615` | The AI calls `ask_user` in a chat someone watches. The card is saved and waits with no time limit; the answer starts the next turn (decision 20261118-questions-wait-and-todo-card). Options that are artifact template ids (two or more) show as the template picker: a card per template with its preview and layouts, "템플릿 없이" last (decision 20261209-artifacts-template-picker). | The AI's own question / AI가 확인하고 싶어 해요 (web `ask.title`) | the AI's options; Skip; free text when allowed | none (a question, not a permission) | n/a | see `ai.ask_user.in_call` | shared chat: only the asker answers; the answer is their message, everyone reads it | other:question | OK |
 | `ai.ask_user.in_call` | `server/src/chat/tools.ts:1618` | `ask_user` in a scheduled run, a Slack turn or a turn the server started: the card waits inside the call (Slack shows it in Slack). | as `ai.ask_user` | as `ai.ask_user` | none | n/a | refused at once (`unattended`), the call says skipped | same | other:question | OK |
 
 ### When guests are there (게스트가 있을 때)
@@ -231,8 +230,6 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.share.chat` | `web/src/components/chat/ChatShareDialog.tsx:395` | Share or Save in the chat Share dialog; the server's preview may show a warning in place (`dialog.chat.people`). | Share / 공유 (`chat.share.share`) | Cancel / Share | none | n/a | n/a | guests listed as unavailable | shows-private-to-others, sends-to-others | OK |
 | `ui.share.sideRoom` | `web/src/components/chat/SideChatShareDialog.tsx:103` | Share with the room on a room's side chat: who in the room will see it; the server's check may show a warning in place (decision 20261202-side-chat-share-room). | Share with the room / 방 사람에게 공유 (`chat.roomShare.title`) | Cancel / Share | none | n/a | n/a | guests never see it | shows-private-to-others, sends-to-others | OK |
 | `ui.share.chatFiles` | `web/src/components/chat/ChatShareDialog.tsx:462` | The chat made files the people in it cannot open: an unticked "Share the files too" box. | Share the files too ({n}) / 파일도 같이 공유 ({n}개) (`chat.shareFiles.include`) | checkbox + Share | none (unticked every time, decision 20261121-share-chat-files) | n/a | n/a | same | shows-private-to-others | OK, kept exception: starts unticked (decision 20261121-share-chat-files; decision 20261123-ask-registry-findings) |
-| `ui.share.room` | `web/src/components/chat/ShareToRoom.tsx:79` | "Send to a conversation" on an answer: the server's confirm step (`dialog.answer.room`), shown only when the confirm is not `direct`. | Send to a conversation / 대화에 보내기 (`chat.shareToRoom`) | Cancel / Send (Attach and send) | the server skips it under `card:post_to_room` / `card:post_files` | Settings › 고급 › 트리나에게 허용한 것 | n/a | hidden in a confidential chat | sends-to-others, shows-private-to-others | OK |
-| `ui.share.roomSideChat` | `web/src/components/rooms/SendHere.tsx:54` | The one-click send from a room side chat, when the server says confirm and not `direct` (a direct one sends and its toast offers Undo). | as `ui.share.room` | Cancel / Send | as `ui.share.room` | Settings › 고급 › 트리나에게 허용한 것 | n/a | same | sends-to-others, shows-private-to-others | OK |
 | `ui.access.approve` | `web/src/components/AccessRequestNotice.tsx:34` | The owner approves an access request and the server answers confirm (`dialog.access.chat`). | Share this chat with {by}? / 이 채팅을 {by}님에게 공유할까요? | Cancel / Share | none | n/a | n/a | same | shows-private-to-others | OK |
 | `ui.files.bulkMove.narrow` | `web/src/pages/Files.tsx:560` | A bulk move into my personal folder where others lose sight, only when people would lose link shares; otherwise it moves with Undo. | Make it private? / 나만 보게 옮길까요? (`files.narrowTitle`) | Move anyway / Cancel | none | n/a | n/a | hidden for guests | shows-private-to-others | OK |
 | `ui.files.bulkMove.widen` | `web/src/pages/Files.tsx:562` | A bulk move that adds viewers. | Show it to more people? / 더 많은 사람이 보게 옮길까요? (`files.widenTitle`) | Move anyway / Cancel | none | n/a | n/a | hidden for guests | shows-private-to-others | OK |
@@ -414,7 +411,7 @@ and one with `sends-to-others` is never `auto`.
 |---|---|---|
 | `always:room_change` | `room.change`, `room.read`, `room.change.widen`, `browser.shared.change` | ask |
 | `always:save_wider` | `save.wider`, `room.change.widen` | auto-if |
-| `always:post_to_room` | `post.room`, `dialog.answer.room`, `ui.share.room` | ask |
+| `always:post_to_room` | `post.room` | ask |
 | `always:shared_read` | `share.read`, `share.skill`, `share.copy`, `share.chat_file` | ask |
 | `always:shared_save` | `share.save` | ask |
 | `always:move_files` | `files.move`, `files.copy`, `files.copy.places` | auto-if |
@@ -424,7 +421,7 @@ and one with `sends-to-others` is never `auto`.
 | `always:project_members` | `project.members` | ask |
 | `always:video` | `video.make` | ask |
 | `always:share_files` | `share.files` | ask |
-| `always:post_files` | `post.room.files`, `dialog.answer.room` | ask |
+| `always:post_files` | `post.room.files` | ask |
 | `always:share_folder` | `share.folder` | ask |
 | `always:folder_access` | `folder.access`, `folder.access.many` | ask |
 | `always:dev_login` | `dev.login` | ask |
@@ -504,7 +501,7 @@ lines than the row fails the test; fewer passes.
 | `mobile/src/strings.ts` | 24 | `os.phone.camera`, `os.phone.mic`, `os.phone.photos`, `os.phone.speech` |
 | `server/src/chat/access-requests.ts` | 1 | `dialog.access.chat` |
 | `server/src/chat/always-allow.ts` | 1 | `definition` |
-| `server/src/chat/answer-share.ts` | 3 | `dialog.answer.room`, `helper` |
+| `server/src/chat/answer-share.ts` | 3 | `helper` |
 | `server/src/chat/connect-paste.ts` | 3 | `conn.connect.program`, `helper` |
 | `server/src/chat/connect-service.ts` | 10 | `conn.connect.service`, `conn.connect.reconnect`, `conn.connect.template`, `conn.connect.drive`, `conn.connect.google_app`, `helper` |
 | `server/src/chat/delete-files.ts` | 3 | `files.delete` |
@@ -556,7 +553,6 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/chat/ChatThreadPanel.tsx` | 1 | `ui.chat.threadDelete` |
 | `web/src/components/chat/SideChatShareDialog.tsx` | 1 | `ui.share.sideRoom` |
 | `web/src/components/chat/ShareChat.tsx` | 1 | `ui.share.chatProject` |
-| `web/src/components/chat/ShareToRoom.tsx` | 3 | `ui.share.room`, `definition` |
 | `web/src/components/handover/HandoverNotice.tsx` | 1 | `ui.handover.remove` |
 | `web/src/components/integrations/AnswerDialog.tsx` | 1 | `ui.conn.requestDecline` |
 | `web/src/components/integrations/DriveConnector.tsx` | 2 | `ui.drive.confirmAccount` |
@@ -574,7 +570,6 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/rooms/RoomComposer.tsx` | 1 | `room.mentionAll` |
 | `web/src/components/rooms/RoomMessages.tsx` | 1 | `ui.room.messageDelete` |
 | `web/src/components/rooms/SaveToTeamSheet.tsx` | 2 | `ui.room.saveWiden` |
-| `web/src/components/rooms/SendHere.tsx` | 1 | `ui.share.roomSideChat` |
 | `web/src/components/rooms/apps/AppsDialog.tsx` | 3 | `ui.roomApp.newAddress`, `ui.roomApp.remove`, `not-an-ask` |
 | `web/src/components/settings/AccountDeletion.tsx` | 2 | `ui.settings.accountDelete` |
 | `web/src/components/settings/DevEnvSites.tsx` | 2 | `ui.devEnv.siteRemove`, `ui.devEnv.fullInternet` |

@@ -359,6 +359,7 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
   reg.register({
     name: 'artifact',
     description: 'Create, change, read or restore an artifact shown next to the chat (html, react, svg, mermaid, markdown, code). ' +
+      'Where the artifact_doc tool is offered, a new page is made there instead (template "page": saved in Drive, shared and versioned); this tool then changes only the pages this chat already has. ' +
       '"create" or "rewrite" with full `content` (and `type`); "update" with `edits` [{ old, new }] (each `old` must appear exactly once in the newest version); ' +
       '"read" gives a page\'s content and its versions (who asked for each; `version` for an earlier one); "restore" with `version` brings that version back as the newest. ' +
       '`key` names the artifact within this chat; every change is a new version, and nothing is deleted. To change a page of this chat, even one someone else asked for, read it and save the change on its key: a new key makes a separate page. ' +

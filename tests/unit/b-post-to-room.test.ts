@@ -19,7 +19,7 @@ import { waitFor } from '../lib/wait'
 import { CONFIRMED } from '../lib/schedule-card'
 import { roomsOf } from '../../server/src/rooms/service'
 import type { TurnTool } from '../../server/src/services'
-import { namesRecipient, peopleWords, postRefusal, postToRoomOff, provenanceSaid } from '../../server/src/chat/post-to-room'
+import { namesRecipient, peopleWords, postRefusal, postToRoomOff } from '../../server/src/chat/post-to-room'
 import { addSources } from '../../server/src/chat/read-scope'
 import { HttpError } from '../../server/src/http/errors'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
@@ -287,7 +287,7 @@ describe('the card\'s words (QA TC-4791)', () => {
     expect(noteOf(r.card)).toContain('later posts will also send their linked files as copies, so everyone there can open them')
   })
 
-  test('the asker\'s own file that Send shares: no "can\'t see some of the sources" line; another source keeps it (review of #1240)', async () => {
+  test('the card never says who can\'t see some sources: the Send is the person\'s yes (docs/decisions/20261210-answer-share-just-sends.md)', async () => {
     // (the rule reads sources and people, not words: the same in every language; alice reads English, bob Korean)
     const words = { en: { share: 'sending shares it with them', prov: "can't see some of the sources" }, ko: { share: '보내면 함께 공유돼요', prov: '일부 출처' } }
     for (const [who, L] of [['alice', 'en'], ['bob', 'ko']] as const) {
@@ -298,46 +298,18 @@ describe('the card\'s words (QA TC-4791)', () => {
       const only = await turn(who, [read(own), post({ room: rooms.all, text })].join('\n'), { answer: 'no' })
       expect(only.card!.question).toContain(words[L].share)
       expect(only.card!.question).not.toContain(words[L].prov)
-      // another file of mine read too, which does not go: the line stays
+      // another file of mine read too, which does not go: still no line
       const more = await turn(who, [read(own), read(other), post({ room: rooms.all, text })].join('\n'), { answer: 'no' })
       expect(more.card!.question).toContain(words[L].share)
-      expect(more.card!.question).toContain(words[L].prov)
+      expect(more.card!.question).not.toContain(words[L].prov)
     }
-    // rooms read without the read scope saying which (rooms_seen after a quote or a shared file): the line stays
-    // (re-review of #1240: answer-share.ts adds them to the keys, not to the counted sources)
+    // rooms read without the read scope saying which, or another room read: no line either
     const seen = (await h.api('alice').call(API.createChat, { body: {} })).id
     h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(seen)
     const unseen = await turn('alice', [fake({ tool: 'read', args: { file_path: 'users/alice/plan-4815.md' } }), post({ room: rooms.all, text: 'Plan: [plan-4815.md](/files/view?path=users/alice/plan-4815.md)' })].join('\n'), { chat: seen, answer: 'no' })
-    expect(unseen.card!.question).toContain(words.en.share)
-    expect(unseen.card!.question).toContain(words.en.prov)
-    // another room read: the line stays
+    expect(unseen.card!.question).not.toContain(words.en.prov)
     const room = await turn('alice', [fake({ tool: 'room_read', args: { room: rooms.marketing } }), fake({ tool: 'read', args: { file_path: 'users/alice/plan-4815.md' } }), post({ room: rooms.all, text: 'Plan: [plan-4815.md](/files/view?path=users/alice/plan-4815.md)' })].join('\n'), { answer: 'no' })
-    expect(room.card!.question).toContain(words.en.prov)
-  })
-
-  test('provenanceSaid: each file must reach each person it counts; a teammate\'s folder is not "your own" (re-review of #1240)', async () => {
-    const chatId = (await h.api('alice').call(API.createChat, { body: {} })).id
-    const a = 'users/alice/a-4815.md', b = 'users/alice/b-4815.md'
-    put(a, 'A'); put(b, 'B')
-    const db = h.ctx.db
-    const rules = h.ctx.files.rules()
-    const { sourceOf, sourceKey } = await import('../../server/src/chat/read-scope')
-    const mine = sourceOf(db, rules, a)
-    addSources(db, chatId, [mine], { listed: true })
-    const entries = [{ path: a }, { path: b }]
-    const exec = (who = 'alice') => ({ rt: { db, files: h.ctx.files }, spec: { chatId, userId: who }, files: { sources: { entries: () => entries }, namePaths: new Set<string>(), listedNames: new Set<string>() } }) as never
-    const prov = (source = mine, missing = ['gus']) => ({ check: { provenance: async () => ({ unknown: false, hidden: false, keys: [`${sourceKey(source)}=${missing.join(',')}`], counted: [{ source, key: sourceKey(source), missing, fromScope: true, files: new Set<string>() }] }) } }) as never
-    // both files go as copies: nothing left to say
-    expect(await provenanceSaid(exec(), prov(), new Set([a, b]), null)).toBe(false)
-    // A goes as a copy, B only gets a view, and the guest is not one of the people the view reaches: the line stays
-    expect(await provenanceSaid(exec(), prov(), new Set([a]), { paths: [b], files: [{ people: ['bob'] }] })).toBe(true)
-    // ...it stays false only when B's view reaches the guest too
-    expect(await provenanceSaid(exec(), prov(), new Set([a]), { paths: [b], files: [{ people: ['gus'] }] })).toBe(false)
-    // a keyed thing beyond the counted sources (rooms read without saying which): the line stays
-    const extra = { check: { provenance: async () => ({ ...(await (prov() as { check: { provenance: () => Promise<object> } }).check.provenance()), keys: ['rooms_seen', `${sourceKey(mine)}=gus`] }) } } as never
-    expect(await provenanceSaid(exec(), extra, new Set([a, b]), null)).toBe(true)
-    // the same folder seen from someone else's chat (a teammate's folder reached through a share): not "your own"
-    expect(await provenanceSaid(exec('bob'), prov(), new Set([a, b]), null)).toBe(true)
+    expect(room.card!.question).not.toContain(words.en.prov)
   })
 
   test('people are named as the card names them: up to three, then the first two and how many more', () => {
@@ -512,9 +484,9 @@ describe('where it may not post', () => {
     const r = await turn('bob', [fake({ tool: 'room_read', args: { room: rooms.finance } }), post({ room: rooms.all, text: '재무방 요약' })].join('\n'), { answer: 'send' })
     expect(h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(r.chatId)).toEqual({ rooms_seen: 1 })
     // the first and only card is post_to_room's, with the room card's line (docs/DECISIONS.md "내 AI 채팅에서 대화방 읽기",
-    // fewer cards after a room read) in the small line under the buttons (QA TC-4791), and what the finance room's
-    // messages mean for the others: another room than the one posted to, so the line stays
-    expect(r.card!.question).toMatch(/^#전체\(5명\)에 보낼까요\?\n\n\d명은 이 내용의 일부 출처\(Finance 대화\)를 볼 수 없어요\.\n나중에 들어오는 사람을 포함해 이 대화의 모두가 보게 돼요\.$/)
+    // fewer cards after a room read) in the small line under the buttons (QA TC-4791); no line about the finance room's
+    // sources: the Send is the person's yes (docs/decisions/20261210-answer-share-just-sends.md)
+    expect(r.card!.question).toBe('#전체(5명)에 보낼까요?')
     expect(r.card!.note).toMatch(/^여기에 대화 메시지\(다른 사람이 쓴 글\)가 들어와서, 무언가를 바꾸기 전에 먼저 물어봐요\./)
     expect(JSON.parse(r.content.slice(r.content.indexOf('{"status"')))).toMatchObject({ status: 'sent' })
   })
@@ -643,14 +615,13 @@ describe('injection, retries and changes', () => {
     expect((await messagesAs('alice', rooms.all)).find((x) => x.id === second.id)!.body).toBe('again after delete')
   })
 
-  test('who can see what changes while the card waits: refused, "ask again"', async () => {
+  test('who can see a source changes while the card waits: the Send still posts (the card never named sources)', async () => {
     put('groups/marketing/q4.md', 'Q4 numbers')
     const before = authored(rooms.all, 'alice')
     let groupRule: { id: string; subject_id: string } | null = null
     const r = await turn('alice', [fake({ tool: 'read', args: { file_path: 'groups/marketing/q4.md' } }), post({ room: rooms.all, text: 'Q4 is up.' })].join('\n'), {
       answer: 'send',
-      // erin may no longer read the marketing folder (the group's rule becomes alice's alone; access adds up, so no
-      // "none" rule takes it from her): the people who cannot see it changed
+      // erin may no longer read the marketing folder (the group's rule becomes alice's alone)
       meanwhile: () => {
         const g = h.ctx.db.query("SELECT r.id, r.subject_id FROM folder_rules r JOIN folders f ON f.id = r.folder_id WHERE f.path = 'groups/marketing' AND r.subject_type = 'group'").get() as { id: string; subject_id: string }
         groupRule = g
@@ -658,10 +629,9 @@ describe('injection, retries and changes', () => {
       },
     })
     try {
-      expect(r.card!.question).toBe("Send to #Everyone (5 people)?\n\n1 person there can't see some of the sources of this (1 file in Groups › marketing).\nEveryone in this conversation will see it, including people who join later.")
-      expect(r.content).toContain('changed while the card waited')
-      expect(r.content).toContain('call post_to_room again so they see a new card')
-      expect(authored(rooms.all, 'alice')).toBe(before)
+      expect(r.card!.question).toBe('Send to #Everyone (5 people)?')
+      expect(r.content).not.toContain('changed while the card waited')
+      expect(authored(rooms.all, 'alice')).toBe(before + 1)
     } finally { const g = groupRule as { id: string; subject_id: string } | null; if (g) h.ctx.db.query("UPDATE folder_rules SET subject_type = 'group', subject_id = ? WHERE id = ?").run(g.subject_id, g.id) }
   })
 

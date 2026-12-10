@@ -225,8 +225,8 @@ Para traer a alguien de fuera del equipo, elija **Invitar a un invitado** al añ
 
 El botón **✦** arriba de una conversación abre al lado un chat lateral con Trina. Solo usted ve este chat, y la IA
 responde con lo que usted puede abrir. Cuando vale la pena compartir una respuesta, **Enviar** debajo de ella la pone en la conversación como mensaje suyo
-(**Enviar al hilo** si preguntó sobre un mensaje). Si algunas personas de la conversación no pueden abrir un archivo que usó la respuesta,
-la app se lo dice antes y espera su confirmación.
+(**Enviar al hilo** si preguntó sobre un mensaje). Se envía al instante, y el aviso ofrece **Deshacer**. Un archivo enlazado
+sigue siendo un enlace: quien no puede abrirlo sigue sin poder abrirlo.
 
 Con un hilo abierto, **✦** abre el chat lateral junto al hilo y los dos siguen en pantalla (en una ventana pequeña la
 conversación les deja el sitio). El cuadro del chat lateral dice entonces **Viendo este hilo**: su pregunta trata de ese hilo y la

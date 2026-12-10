@@ -30,6 +30,7 @@ import { useSession } from '../../store/session'
 import { Button, inputCls } from '../ui'
 import { SecretWarning, useSecretHold } from './SecretWarning'
 import { ShareAskRows } from './ShareCard'
+import { TemplatePicker } from './TemplatePicker'
 import { Markdown } from '../LazyMarkdown'
 import { destinations, foldsField, isPayload, payloadLines } from '../../lib/cardPayload'
 import { gathers, joinLock, pressPlan, type CardLike } from '../../lib/cardBatch'
@@ -203,6 +204,9 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
 
   const options = r.options ?? []
   const fromServer = r.origin === 'server'
+  // which artifact template (AskUserRequest.templates, added by the server): the picker, one press answers
+  if (!fromServer && r.templates?.length && !r.multiple && !r.questions)
+    return <TemplatePicker r={r} busy={busy} picked={picked[0]} error={error} titleId={`${name}-q`} onPick={(v) => { setPicked([v]); void run({ kind: 'ask_user', provenance: TYPED, answer: v }) }} onSkip={() => void run({ kind: 'ask_user', provenance: TYPED, answer: null })} />
   // the AI asks several things at once (shared/src/ask-questions.ts): one short form, one send
   if (!fromServer && r.questions && r.questions.length > 1) return <AskForm r={r} questions={r.questions} run={run} busy={busy} error={error} inBox={!onAnswer && boxAnswers === r.requestId} />
   // the message box under the chat answers this question (lib/askAnswer.ts, docs/DECISIONS.md "The message box answers
