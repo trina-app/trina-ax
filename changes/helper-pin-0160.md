@@ -1,1 +1,0 @@
-- The desktop app now sets up the Chrome helper from chrome-v0.16.0, so Claude Code and Codex can attach files from this computer to a page.

@@ -24,7 +24,8 @@
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
 import { AI_CALL_NAMES, sendRoute } from '@mycel/shared'
-import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteOfMessage, quoteOfPeople } from '../lib/groupChat'
+import { groupRunItems, mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
+import { MessageRuns } from '../components/rooms/MessageRun'
 import { usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
 import { ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView } from '../components/chat/GroupChat'
@@ -377,7 +378,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
-  // who sees it, opened from the header (the words or faces; a phone's people mark: a group chat has no line under its box)
+  // who sees it, opened from the header (the words or faces). A phone's people mark opens it only for a chat shared with
+  // people and groups: its Share dialog lists them and has 나가기; a shared project chat's read-only members dialog offers
+  // nothing to do there, so its mark stays a plain mark
   const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
   const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
     : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={openWho} testId="chat-who-sees" /></> : null
@@ -461,9 +464,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // the whole history is here (a group chat: its people messages too): what goes at its very top shows
   const allHere = !thread.nextCursor && (!groupView || !peopleView.nextCursor)
   // (older people messages are read only on the way up, never all at once on opening: onScroll)
-  const timeline = useMemo(() => (groupView ? mergeTimeline(messages, peopleView.items, !thread.nextCursor, !peopleView.nextCursor) : messages.map((m, i) => ({ kind: 'message' as const, m, i }))), [groupView, messages, peopleView.items, thread.nextCursor, peopleView.nextCursor])
+  const timeline = useMemo((): TimelineItem<ViewMessage>[] => (groupView ? mergeTimeline(messages, peopleView.items, !thread.nextCursor, !peopleView.nextCursor) : messages.map((m, i) => ({ kind: 'message' as const, m, i }))), [groupView, messages, peopleView.items, thread.nextCursor, peopleView.nextCursor])
+  // a group chat: the timeline and its who-sees lines as the rooms' run items (lib/groupChat.ts groupRunItems)
+  const runItems = useMemo(() => (groupView ? groupRunItems(timeline, audienceEvents, allHere) : []), [groupView, timeline, audienceEvents, allHere])
   // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
   const dirById = usePeople((s) => s.byId)
+  // a group chat: the directory, for its runs' faces and names and its mentions' names (one read per page load)
+  useEffect(() => { if (groupView) void usePeople.getState().load() }, [groupView])
   /** a waiting reply's quote, from what this page holds (the conversation or the people messages) */
   const queuedQuote = (r: { kind: 'message' | 'people'; id: string }): ReplyQuote | null => {
     if (r.kind === 'people') { const p = peopleView.items.find((x) => x.id === r.id); return p ? (p.deleted ? { kind: 'people', id: p.id, author: p.author, text: '', deleted: true } : quoteOfPeople(p)) : null }
@@ -866,6 +873,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const replyTo = (quote: ReplyQuote) => {
     setReply({ quote, to: { kind: quote.kind, id: quote.id } })
     composer.current?.focus()
+    // again once a long press's sheet or the hover bar's menu has closed and given the focus back to its row (the row
+    // would stay lit, and a phone's keyboard would not come up)
+    requestAnimationFrame(() => composer.current?.focus())
   }
   /** a tap on a quote: the original, lit for a moment (older pages read as needed), and "Back to latest" */
   const jumpTo = async (q: ReplyQuote) => {
@@ -1032,6 +1042,40 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     return <ChatOfTrashedProject projectId={loadError.body.params.projectId} />
   // a shared chat of a project I was taken out of (or left): its name, plainly (QA TC-1067)
   const goneFrom = loadError ? noLongerMemberOf(loadError) : null
+  /** One row of the timeline: a people message, a question, an answer (a group chat draws them inside the rooms' runs:
+   * their face, name and time are the run's, components/rooms/MessageRun.tsx) */
+  const rowOf = (item: TimelineItem<ViewMessage>) => {
+    if (item.kind === 'people') {
+      const p = item.p
+      return (
+        <ViewerMeta key={p.id} sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
+          <PeopleMessageView p={p} chatId={chatId} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
+        </ViewerMeta>
+      )
+    }
+    const { m, i } = item
+    if (m.role === 'user')
+      return (
+        <ViewerMeta key={m.id} sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
+          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
+            {...(groupView ? { group: { mine: mine(m.author?.id) }, onReply: canReply ? (x: typeof m) => replyTo(quoteOfMessage(x)) : undefined, onJump: (q: ReplyQuote) => void jumpTo(q) } : {})} />
+        </ViewerMeta>
+      )
+    const prevAssistant = messages.slice(0, i).reverse().find((x) => x.role === 'assistant')
+    const switchedFrom = prevAssistant?.engine && m.engine && prevAssistant.engine !== m.engine ? (prevAssistant.engine as EngineId) : null
+    return (
+      <ViewerMeta key={m.id} sender={{ kind: 'ai' }} at={m.createdAt}>
+        <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))}
+          group={groupView ? { onReply: canReply ? () => replyTo(quoteOfMessage(m)) : undefined, onNewChat: chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined } : undefined} />
+        {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
+        {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
+          <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
+            ownChat={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} confidential={!chat || !!chat.confidential || !!me.server.allChatsConfidential} />
+        )}
+      </ViewerMeta>
+    )
+  }
+
   if (goneFrom)
     return (
       <div className="flex h-full flex-col justify-center" data-testid="chat-not-found" data-gone="">
@@ -1152,7 +1196,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           {/* my own level there, off or mentions: a small mark after the title */}
           {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
           {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
-          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && openWho ? { onOpen: openWho } : {})} />}
+          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && people && !chat?.deletedAt ? { onOpen: () => openChatShare(chat!) } : {})} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}
@@ -1193,54 +1237,26 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           <ImageGroup>
             {/* a chat made by "Continue in a chat only you see": where it came from, above its first message */}
             {chat?.forkedFrom && messages.length > 0 && allHere && !loading && <ForkedFromLine from={chat.forkedFrom} />}
-            {timeline.map((item, k) => {
+            {groupView ? (
+              // a group chat: the rooms' runs, one layout with them (components/rooms/MessageRun.tsx MessageRuns;
+              // docs/decisions/20261210-group-chat-rooms-look.md)
+              <div data-testid="group-runs">
+                <MessageRuns messages={runItems} line={(f) => (f.kind === 'event' ? <div className="px-6 pt-3 pb-1"><ChatEventLine e={f.e} /></div> : null)} row={(x) => (x.kind === 'event' ? null : rowOf(x.row))} />
+              </div>
+            ) : timeline.map((item, k) => {
               // who changed its people since the row before (a chat shared with people; nothing before the oldest row
               // read while older ones are still to load)
               const at = item.kind === 'message' ? item.m.createdAt : item.p.createdAt
               const prevAt = k ? (timeline[k - 1]!.kind === 'message' ? (timeline[k - 1] as { m: { createdAt: string } }).m.createdAt : (timeline[k - 1] as { p: { createdAt: string } }).p.createdAt) : null
               const lines = audienceEvents.length ? eventsBetween(audienceEvents, prevAt, at).filter(() => k > 0 || allHere) : []
-              const before = lines.map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)
-              if (item.kind === 'people') {
-                const p = item.p
-                const own = p.author?.id === me.user.id
-                return (
-                  <Fragment key={p.id}>
-                    {before}
-                    <ViewerMeta sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
-                      <PeopleMessageView p={p} chatId={chatId} mine={own} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
-                    </ViewerMeta>
-                  </Fragment>
-                )
-              }
-              const { m, i } = item
-              if (m.role === 'user')
-                return (
-                  <Fragment key={m.id}>
-                    {before}
-                    <ViewerMeta sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
-                      <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
-                        {...(groupView ? { group: { mine: mine(m.author?.id) }, onReply: canReply ? (x: typeof m) => replyTo(quoteOfMessage(x)) : undefined, onJump: (q: ReplyQuote) => void jumpTo(q) } : {})} />
-                    </ViewerMeta>
-                  </Fragment>
-                )
-              const prevAssistant = messages.slice(0, i).reverse().find((x) => x.role === 'assistant')
-              const switchedFrom = prevAssistant?.engine && m.engine && prevAssistant.engine !== m.engine ? (prevAssistant.engine as EngineId) : null
               return (
-                <Fragment key={m.id}>
-                {before}
-                <ViewerMeta sender={{ kind: 'ai' }} at={m.createdAt}>
-                  <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))}
-                    group={groupView ? { asker: messages.find((x) => x.id === m.parentId)?.author ?? null, onReply: canReply ? () => replyTo(quoteOfMessage(m)) : undefined, onNewChat: chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined } : undefined} />
-                  {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
-                  {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
-                    <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
-                      ownChat={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} confidential={!chat || !!chat.confidential || !!me.server.allChatsConfidential} />
-                  )}
-                </ViewerMeta>
+                <Fragment key={item.kind === 'message' ? item.m.id : item.p.id}>
+                  {lines.map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
+                  {rowOf(item)}
                 </Fragment>
               )
             })}
-            {eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || allHere).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
+            {!groupView && eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || allHere).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
           </ImageGroup>
           </ChatLinks.Provider>
           </BoxAnswers.Provider>

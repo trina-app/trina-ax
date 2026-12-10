@@ -17,12 +17,12 @@
 // a reply shows its mentions as the rooms do (rooms/MessageText.tsx MentionedText).
 import clsx from 'clsx'
 import { Loader2 } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type Chat, type ChatThreadReply, type Message, type UserRef } from '@mycel/shared/api'
 import { errorText, isApiError } from '../../lib/api'
 import { lookingAt, onWindowFocus } from '../../lib/attention'
 import { useServerUpdating } from '../../lib/serverUpdating'
-import { groupRuns, localDayKey } from '../../lib/rooms'
+import { groupRuns } from '../../lib/rooms'
 import { holdPlace, ROOM_ROW, useStickToBottom } from '../../lib/stickToBottom'
 import { useLocale, useT } from '../../i18n'
 import { reloadAsked } from '../../store/live'
@@ -34,7 +34,7 @@ import { answerHtml, Markdown } from '../LazyMarkdown'
 import { MentionedText } from '../rooms/MessageText'
 import { MessageActions, MessageActionSheet, ROOM_PRESS_SKIP, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import Steps from './Steps'
-import { DayLine, messageRowClass, RunFace, RunName, RunShell, sameTimeAsAbove, timeOf, WORDS } from '../rooms/MessageRun'
+import { messageRowClass, MessageRuns, RunFace, RunName, RunShell, WORDS } from '../rooms/MessageRun'
 import { ThreadCountLine, ThreadHead } from '../rooms/ThreadParts'
 import { ErrorNote, Skeleton, confirmDialog } from '../ui'
 import { composerInset } from './composerBox'
@@ -259,24 +259,10 @@ function ThreadAnswer({ root }: { root: Message }) {
 /** The replies in runs (lib/rooms.ts groupRuns, as a room thread's), a date line for a new day (none for the answer's
  * own day), then mine on their way under them. */
 function Replies({ chatId, rootId, replies, pending, meId, people, readOnly, dayBefore }: { chatId: string; rootId: string; replies: ChatThreadReply[]; pending: PendingReply[]; meId: string; people: UserRef[]; readOnly: boolean; dayBefore: string | null }) {
-  const locale = useLocale()
-  const runs = useMemo(() => groupRuns(replies), [replies])
-  // phones: a run's time only when it differs from the run above it
-  const repeats = useMemo(() => sameTimeAsAbove(runs, (iso) => timeOf(iso, locale)), [runs, locale])
-  const lastMine = runs.at(-1)?.messages[0]?.author?.id === meId
+  const lastMine = useMemo(() => groupRuns(replies).at(-1)?.messages[0]?.author?.id === meId, [replies, meId])
   return (
     <div data-testid="chat-thread-replies">
-      {runs.map((run, i) => {
-        const first = run.messages[0]!
-        return (
-          <Fragment key={run.key}>
-            {run.newDay && !(i === 0 && dayBefore && localDayKey(dayBefore) === localDayKey(first.createdAt)) && <DayLine at={first.createdAt} />}
-            <RunShell face={<RunFace user={first.author} />} name={<RunName user={first.author} />} at={first.createdAt} repeat={repeats[i]}>
-              {run.messages.map((r) => <ReplyRow key={r.id} chatId={chatId} rootId={rootId} r={r} meId={meId} people={people} readOnly={readOnly} />)}
-            </RunShell>
-          </Fragment>
-        )
-      })}
+      <MessageRuns messages={replies} dayBefore={dayBefore} row={(r) => <ReplyRow chatId={chatId} rootId={rootId} r={r} meId={meId} people={people} readOnly={readOnly} />} />
       {pending.length > 0 && (
         <div className={clsx('pl-11', !lastMine && 'pt-2')}>
           {pending.map((p) => <PendingRow key={p.clientId} chatId={chatId} rootId={rootId} p={p} people={people} meId={meId} />)}
