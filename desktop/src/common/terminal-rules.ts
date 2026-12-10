@@ -1202,11 +1202,7 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string, gitFolde
   if (!READ_ONLY.has(c.value)) return false
   if (!roFlagsOk(c.value, w.slice(1))) return false
   // grep -r reads what it finds: the secret files under it left out by the line's excludes (secretsLeftOut)
-  if (c.value === 'grep' && w.slice(1).some((x) => /^-[a-zA-Z]*r/.test(x.value) || x.value === '--recursive')) {
-    const t = readTargets('grep', w)
-    if (!t) return false
-    for (const r of t.roots.length ? t.roots : ['.']) if (!secretsLeftOut(resolve(cwd, r), 'grep', w)) return false
-  }
+  if (!contentWalkSafe(w, cwd, cwd)) return false
   if (c.value === 'diff' && !diffOperandsOk(w.slice(1), cwd)) return false
   if (c.value === 'which' && w.slice(1).some((x) => /^(-i|--read-alias|--read-functions|--tty-only)$/.test(x.value))) return false
   if (c.value === 'cd' && (w.length !== 2 || w[1]!.value === '-' || w[1]!.value.startsWith('-'))) return false
@@ -1237,6 +1233,7 @@ export const SECRET_PLACES: readonly string[] = [
   '.psql_history', '.mysql_history', '.lesshst', '.viminfo', '.tfx', '.wrangler', '.vercel', '.fly', '.supabase', '.stripe', '.netlify', '.heroku', '.config/glab-cli',
   '.config/trina', '.config/gws', '.config/configstore', '.config/stripe', '.config/netlify', '.config/vercel', '.config/heroku', '.config/hub', '.config/Slack',
   '.config/discord', '.config/Code/User/globalStorage', '.config/Cursor/User/globalStorage', '.local/share/password-store', '.terraformrc', '.boto', '.s3cfg',
+  '.config/.wrangler', '.local/share/fish/fish_history', '.zhistory', '.zsh_sessions', '.config/rclone', '.oci', '.config/sops', '.config/hcloud', '.config/doctl',
   '.config/gcloud', '.config/gh', '.config/op', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.config/microsoft-edge', '.config/vivaldi',
   '.local/share/keyrings',
   // Mac
@@ -1244,7 +1241,7 @@ export const SECRET_PLACES: readonly string[] = [
   'Library/Application Support/Google/Chrome', 'Library/Application Support/Chromium', 'Library/Application Support/BraveSoftware',
   'Library/Application Support/Microsoft Edge', 'Library/Application Support/Arc', 'Library/Application Support/Firefox',
   'Library/Application Support/Vivaldi', 'Library/Application Support/com.apple.TCC', 'Library/Application Support/1Password',
-  'Library/Application Support/Slack', 'Library/Application Support/discord', 'Library/Application Support/Code/User/globalStorage',
+  'Library/Preferences/.wrangler', 'Library/Application Support/Claude', 'Library/Application Support/Slack', 'Library/Application Support/discord', 'Library/Application Support/Code/User/globalStorage',
   'Library/Application Support/Cursor/User/globalStorage', 'Library/Application Support/Signal', 'Library/Application Support/Telegram Desktop',
   'Library/Application Support/KakaoTalk', 'Library/Group Containers', 'Library/Containers/com.tinyspeck.slackmacgap', 'Library/Containers/com.apple.mail',
   // Windows
@@ -1257,7 +1254,7 @@ export const SECRET_PLACES: readonly string[] = [
 
 /** file names that hold secrets wherever they are: `.env` and `.env.*` (not the examples), credentials, keys and
  * certificates with their private part, ssh keys, password files */
-const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|credentials([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
+const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|credentials([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
 
 const slashes = (p: string) => p.replace(/\\/g, '/')
 const fold = (p: string) => slashes(p).toLowerCase().replace(/\/+$/, '')
@@ -1401,7 +1398,8 @@ function readTargets(cmd: string, words: Word[]): { paths: string[]; walk: boole
     if (!names && v.startsWith('-') && v !== '-') {
       const eq = v.indexOf('=')
       if (v.startsWith('--')) {
-        if (eq > 0) paths.push(...embedded(v).paths, v.slice(eq + 1))
+        // (a name pattern of grep or rg is not a file it opens)
+        if (eq > 0 && !NAME_PATTERN_OPT.test(v)) paths.push(...embedded(v).paths, v.slice(eq + 1))
         // rg --file / grep --file name a file; --regexp a pattern
         if (/^--(file|regexp)$/.test(v) && rest[k + 1]) { if (v === '--file') paths.push(rest[k + 1]!.value); k++ }
         continue
@@ -1557,15 +1555,29 @@ function freeRead(n: Normal, p: Part, cwd: string, at: FreeReadAt): string | nul
     // a walk that reads what it finds (grep -r, rg, not rg --files): the secret files under it must be left out by the
     // line's own excludes (`grep --exclude=.env`, `rg -g '!.env'`), else asked (final security review of #1345: a
     // `grep -rn SECRET .` read `.env`). rg leaves hidden files out unless told otherwise.
-    const content = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && !(cmd === 'rg' && w.some((x) => x.value === '--files'))
     for (const r of t.roots.length ? t.roots : [cwd]) {
       const abs = r === cwd ? cwd : absOf(r, cwd, at.home)
       const real = realOrAbove(abs)
       if (walkReachesSecret(abs, at.home, at.roots) || !real || walkReachesSecret(real, at.home, at.roots)) return null
-      if (content && !secretsLeftOut(real, cmd, w)) return null
     }
+    if (!contentWalkSafe(w, cwd, at.home)) return null
   }
   return ''
+}
+
+/** A walk that reads what it finds (`grep -r`, `rg` but `rg --files`): every secret file under each start left out
+ * (secretsLeftOut). True for any other part. Checked for free reads, the read-only set and saved rules alike. */
+function contentWalkSafe(w: readonly Word[], cwd: string, home: string): boolean {
+  const cmd = w[0]?.value ?? ''
+  const grep = cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep'
+  if (!(grep && w.slice(1).some((x) => /^-[a-zA-Z]*[rR]/.test(x.value) || /^--(recursive|dereference-recursive)$/.test(x.value))) && !(cmd === 'rg' && !w.some((x) => x.value === '--files'))) return true
+  const t = readTargets(cmd, [...w])
+  if (!t) return false
+  for (const r of t.roots.length ? t.roots : [cwd]) {
+    const real = realOrAbove(absOf(r, cwd, home))
+    if (!real || !secretsLeftOut(real, cmd, [...w])) return false
+  }
+  return true
 }
 
 /** at most this many entries are looked at under a content walk's start (more: asked) */
@@ -1579,20 +1591,29 @@ function secretsLeftOut(root: string, cmd: string, w: Word[]): boolean {
   const vals = w.slice(1).map((x) => x.value)
   const excl: string[] = []
   const exclDir: string[] = []
+  let includes = false
   for (let k = 0; k < vals.length; k++) {
     const v = vals[k]!
     if (cmd === 'rg') {
       const g = v.startsWith('--glob=') || v.startsWith('--iglob=') ? v.slice(v.indexOf('=') + 1) : (v === '-g' || v === '--glob' || v === '--iglob') ? vals[++k] ?? '' : v.startsWith('-g') && v.length > 2 ? v.slice(2) : null
-      if (g && g.startsWith('!')) excl.push(g.slice(1).replace(/^\*\*\//, ''))
+      // an include glob or a file type (rg: the last glob wins, and an include brings back what an exclude left out):
+      // nothing is left out for certain (re-review of #1345)
+      if (g !== null && !g.startsWith('!')) includes = true
+      if (g && g.startsWith('!') && !v.startsWith('--iglob')) excl.push(g.slice(1).replace(/^\*\*\//, ''))
+      if (/^(-t|--type|--type-add|--type-clear|-T|--type-not)(=|$)/.test(v) || /^-t./.test(v)) includes = true
     } else {
       if (v.startsWith('--exclude=')) excl.push(v.slice(10))
       if (v.startsWith('--exclude-dir=')) exclDir.push(v.slice(14))
+      // grep: with --include the last of them wins over an exclude (`--exclude='*' --include='.e*v'` reads .env)
+      if (/^--include(-dir)?(=|$)/.test(v)) includes = true
     }
   }
   const globRx = (g: string) => { try { return new RegExp('^' + g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'su') } catch { return null } }
   const ex = excl.map(globRx).filter((x): x is RegExp => !!x)
   const exd = exclDir.map(globRx).filter((x): x is RegExp => !!x)
-  const hiddenToo = cmd !== 'rg' || vals.some((v) => v === '--hidden' || v === '-.' || /^-[a-zA-Z]*u[a-zA-Z]*u/.test(v) || v === '--unrestricted' || /^-[a-zA-Z]*\./.test(v))
+  // (hidden names count for rg too: `-u -u`, a `.ignore` or `.rgignore` with `!.env` bring them in; re-review of #1345)
+  const hiddenToo = true
+  if (includes) { ex.length = 0; exd.length = 0 }
   let left = WALK_SCAN_MAX
   let st
   try { st = lstatSync(root) } catch { return true }
@@ -1663,10 +1684,14 @@ function plainGlobs(n: Normal, cwd: string, home: string): Normal {
   return { ...n, words: words as Word[], wrapperArgs: wrapperArgs as Word[] }
 }
 
+/** grep's and rg's options whose value is a name pattern, never a file they open */
+const NAME_PATTERN_OPT = /^--(exclude|exclude-dir|include|include-dir|glob|iglob)=/
+
 /** Does a part name a secret place or a secret's file (as written or by its real path)? */
 function namesSecret(n: Normal, cwd: string, at: FreeReadAt): boolean {
   for (const w of n.words.slice(1)) {
     const v = w.value
+    if (NAME_PATTERN_OPT.test(v)) continue
     for (const x of [v, ...(v.startsWith('--') && v.includes('=') ? [v.slice(v.indexOf('=') + 1)] : []), ...embedded(v).paths]) {
       if (!x || (x.startsWith('-') && x === v)) continue
       if (!pathLike(x, cwd) && !SECRET_NAME.test(x)) continue
@@ -2060,7 +2085,7 @@ export function decide(i: MatchInput): Decision {
     }
     // a part that names a secret place or a secret's file: never covered by a rule, never offered one (final security
     // review of #1345: a `cat *` rule of the home folder covered `cat .ssh/id_ed25519`)
-    if (namesSecret(n, cwd, free)) { allCovered = false; why ??= 'outside'; changedBefore = true; continue }
+    if (namesSecret(n, cwd, free) || !contentWalkSafe(n.words, cwd, i.home)) { allCovered = false; why ??= 'outside'; changedBefore = true; continue }
     // a wrapper that writes (nohup, time -o) never rides on a rule of the command inside it: the whole part, exactly
     const writes = wrapperWrites(n)
     const text = fileRedirect ? withRedirects(writes ? p.words.map((x) => x.raw).join(' ') : textOf(n), p) : writes ? p.words.map((x) => x.raw).join(' ') : textOf(n)

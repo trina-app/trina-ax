@@ -129,7 +129,7 @@ describe('what still asks', () => {
     for (const c of ['find ~ -name x', 'grep -r x ~', 'du -sh ~', 'ls -R ~', 'rg x', 'find . -name x', 'du -sh ~/Library', 'rg token ~/.config', 'grep -r x ~/Library'])
       expect([c, free(c)]).toEqual([c, false])
     // the same walk from a folder in the home folder is fine
-    expect(free('cd ~/treesoop && rg x')).toBe(true)
+    expect(free('cd ~/work/Site && rg x')).toBe(true)
   })
   test('a glob whose matches are plain names is read as those; one that names a flag, a link or a secret asks', () => {
     expect(free('ls ~/treesoop/*.md')).toBe(true)
@@ -266,7 +266,8 @@ describe('final security review of #1345 (scratchpad/atk)', () => {
     // left out by the line's own excludes, or hidden from rg: free
     expect(free('grep -rn SECRET --exclude=.env* .', { folder: r })).toBe(true)
     expect(free("rg --hidden -g '!.env*' SECRET .", { folder: r })).toBe(true)
-    expect(free('rg SECRET .', { folder: r })).toBe(true)
+    // (rg's hidden-file skip does not count: `-u -u`, a .ignore with `!.env` bring them back; re-review of #1345)
+    expect(free('rg SECRET .', { folder: r })).toBe(false)
     // listing walks stay free
     for (const c of ['rg --files', 'find . -name .env -print', 'ls -R .'])
       expect([c, free(c, { folder: ts })]).toEqual([c, true])
@@ -294,6 +295,39 @@ describe('final security review of #1345 (scratchpad/atk)', () => {
       expect([c, free(c, { folder: ts })]).toEqual([c, false])
     const roots = secretRoots(home)
     for (const p of ['Library/Application Support/Slack/x', 'Library/Group Containers/x', 'AppData/Roaming/Slack/x', '.config/trina/x', '.wrangler/config'])
+      expect([p, secretPath(join(home, p), roots)]).toEqual([p, true])
+  })
+})
+
+describe('re-review of #1345', () => {
+  const repo2 = () => {
+    const r = join(ts, 'repo2')
+    mkdirSync(r, { recursive: true })
+    writeFileSync(join(r, '.env'), 'S=1')
+    writeFileSync(join(r, '.ignore'), '!.env\n')
+    writeFileSync(join(r, 'a.txt'), 'x')
+    return r
+  }
+  test('rg: hidden files count, include globs and types ask', () => {
+    const r = repo2()
+    for (const c of ['rg -u -u SECRET', 'rg -u -u -u SECRET .', 'rg -g .env SECRET', "rg -g '!.env' -g .env SECRET", 'rg -t env SECRET', "rg --type-add 'x:*.env' -tx SECRET", "rg --iglob '!.ENV' SECRET"])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    expect(free("rg -g '!.env' SECRET .", { folder: r })).toBe(true)
+  })
+  test('grep: an --include anywhere means the excludes do not count', () => {
+    const r = repo2()
+    for (const c of ["grep -r --exclude='*' --include='.e*v' SECRET .", 'grep -r --exclude=.env --include=* SECRET .', 'grep -r --include-dir=. --exclude=.env SECRET .'])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    expect(free('grep -r --exclude=.env SECRET .', { folder: r })).toBe(true)
+  })
+  test('a saved rule never covers a content walk that would read a secret', () => {
+    const r = repo2()
+    expect(d('grep -r x .', { folder: r, rules: [rule('grep *', r)] }).kind).toBe('ask')
+    expect(d('rg x', { folder: r, rules: [rule('rg *', r)] }).kind).toBe('ask')
+  })
+  test('more secret places and names', () => {
+    const roots = secretRoots(home)
+    for (const p of ['Library/Preferences/.wrangler/config/default.toml', '.config/.wrangler/x', '.local/share/fish/fish_history', '.zhistory', '.zsh_sessions/x', '.config/rclone/rclone.conf', '.oci/config', '.config/sops/age/keys.txt', '.config/hcloud/cli.toml', '.config/doctl/config.yaml', 'Library/Application Support/Claude/x', 'w/.dev.vars', 'w/prod.tfvars', 'w/terraform.tfstate', 'w/terraform.tfstate.backup'])
       expect([p, secretPath(join(home, p), roots)]).toEqual([p, true])
   })
 })

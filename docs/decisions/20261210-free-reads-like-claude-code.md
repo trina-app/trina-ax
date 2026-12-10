@@ -27,17 +27,20 @@
   `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.config/gh`, password stores and key rings, the
   Keychains, Cookies, Mail and Messages, the browsers' profiles (Chrome, Chromium, Edge, Brave, Arc, Firefox, Vivaldi,
   Safari) on Mac, Linux and Windows, Windows' Credentials, Protect and Vault, shell histories, `~/.claude.json`, CLI
-  sign-ins (wrangler, vercel, fly, supabase, stripe, netlify, heroku, glab, gws, `~/.config/trina`, `~/.tfx`), chat apps'
+  sign-ins (wrangler, vercel, fly, supabase, stripe, netlify, heroku, glab, gws, rclone, oci, sops, hcloud, doctl,
+  `~/.config/trina`, `~/.tfx`, the Claude app's data), fish and zsh session histories, chat apps'
   data (Slack, Discord, Signal, Telegram, KakaoTalk), `~/Library/Group Containers`, editors' secret storage, and the
   app's own data folder; and files
   anywhere named `.env` / `.env.*` (not `.example`, `.sample`, `.template`), `credentials*`, ssh keys, `*.pem`, `*.key`,
-  `*.p12`, `*.pfx`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, `.pgpass`. A walk (find, du, rg, `grep -r`, `ls
+  `*.p12`, `*.pfx`, `.dev.vars`, `*.tfvars`, `terraform.tfstate*`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, `.pgpass`. A walk (find, du, rg, `grep -r`, `ls
   -R`) that starts at the home folder or above, or in a folder that holds a secret place, asks as before. Paths outside
   the home folder ask. A card asked for a secret is the usual run card.
 - **Rule, content walks (final security review of #1345):** a walk that reads what it finds (`grep -r`, `rg` without
   `--files`) runs with no click only when every file with a secret's name under its start is left out by the line's own
-  excludes (`grep --exclude=.env*`, `rg -g '!.env*'`; rg leaves hidden names out unless `--hidden`, `-.` or `-uu`), and
-  the tree has at most 20 000 entries; else it asks. Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
+  excludes (`grep --exclude=.env*`, `rg -g '!.env*'`), and the tree has at most 20 000 entries; else it asks. Hidden
+  files count for rg too (`-u -u` or a `.ignore` with `!.env` bring them back), and any include (`grep --include`,
+  `rg -g <glob>` without `!`, `-t`, `--type-add`) makes the excludes not count. Saved rules never cover such a walk
+  either (re-review of #1345). Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
   has no free content walk (its read-only cmdlets take no `-Recurse`), so it is at least as strict.
 - **Rule, rules and secrets:** no Always rule ever covers a part that names a secret place or a secret's file, and none
   is offered for it. In the home folder (or above) only exact rules are offered and matched, never a ` *` rule.
