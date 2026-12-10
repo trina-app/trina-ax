@@ -35,6 +35,9 @@ describe('cp949Text', () => {
   test('Windows-1252 is refused: a smart quote before an ASCII letter is not a syllable', () => {
     // "don’t" in Windows-1252; 0x92 0x74 alone would decode to the extension syllable 뭪
     expect(cp949Text(bytes(0x64, 0x6f, 0x6e, 0x92, 0x74))).toBeNull()
+    // nine "가" before it, so the syllable count and both shares pass and only the smart-quote rule refuses it
+    const nine = Array.from({ length: 9 }, () => [0xb0, 0xa1]).flat()
+    expect(cp949Text(bytes(...nine, 0x64, 0x6f, 0x6e, 0x92, 0x74))).toBeNull()
   })
 
   test('any Hanja is refused', () => {
@@ -47,6 +50,9 @@ describe('cp949Text', () => {
     expect(cp949Text(bytes(0xb0, 0xa1, 0xb3, 0xaa, 0xb4, 0xd9, 0xb6, 0xf3, 0xa1, 0xa1))).toBe('가나다라\u3000')
     // the same 4 syllables and two spaces: 4 of 6
     expect(cp949Text(bytes(0xb0, 0xa1, 0xb3, 0xaa, 0xb4, 0xd9, 0xb6, 0xf3, 0xa1, 0xa1, 0xa1, 0xa1))).toBeNull()
+    // just under: seven "가" and two spaces, 7 of 9 (0.78)
+    const seven = Array.from({ length: 7 }, () => [0xb0, 0xa1]).flat()
+    expect(cp949Text(bytes(...seven, 0xa1, 0xa1, 0xa1, 0xa1))).toBeNull()
   })
 
   test('KS X 1001 share of the syllables, at the 90% boundary', () => {
@@ -55,6 +61,8 @@ describe('cp949Text', () => {
     expect(cp949Text(bytes(...nine, 0x81, 0x81))).toBe('가'.repeat(9) + '걖')
     // one more extension syllable: 9 of 11
     expect(cp949Text(bytes(...nine, 0x81, 0x81, 0x81, 0x81))).toBeNull()
+    // just under: eight "가" and one extension syllable, 8 of 9 (0.89)
+    expect(cp949Text(bytes(...nine.slice(2), 0x81, 0x81))).toBeNull()
   })
 
   test('a trailing lead byte with no trail is refused', () => {
