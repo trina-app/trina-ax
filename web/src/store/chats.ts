@@ -701,8 +701,10 @@ export const useChats = create<ChatsState>((set, get) => {
         }
         // the server's reason is already in the person's words (budget used up, attachment gone, …); a network
         // failure has only the browser's English text, so the screen says "not sent" without it
-        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', e instanceof ApiError ? (e.code === 'validation' ? tr('chat.notSentInvalid') : e.message) : undefined, undefined, e instanceof ApiError && e.code === 'budget_exceeded') }))
-        job.failed = e instanceof ApiError ? { error: e.message } : {}
+        // a refused send in plain words, never the bare "check the input" (QA 12-10), also once the outbox is read again
+        const why = e instanceof ApiError ? (e.code === 'validation' ? tr('chat.notSentInvalid') : e.message) : undefined
+        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', why, undefined, e instanceof ApiError && e.code === 'budget_exceeded') }))
+        job.failed = why ? { error: why } : {}
         keepUnsent(job.chatId)
         throw e
       }

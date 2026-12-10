@@ -28,6 +28,9 @@ describe('placeholder from the first message', () => {
     // a group chat's call is no part of the title (QA 12-10): "@트리나 견적 정리해 줘" and "견적 정리해 줘 @트리나" alike
     expect(placeholderTitle('@트리나 견적 정리해 줘')).toBe('견적 정리해 줘')
     expect(placeholderTitle('견적 정리해 줘 @트리나')).toBe('견적 정리해 줘')
+    // nothing but the call: no title from it (the default stays), never "@트리나"
+    expect(placeholderTitle('@트리나')).toBe('')
+    expect(placeholderTitle('@트리나야')).toBe('')
   })
 
   test('a secret inside a good line is cut out; a line that is mostly a secret is skipped', () => {

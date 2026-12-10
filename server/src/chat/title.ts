@@ -9,7 +9,7 @@
 // docs/decisions/20261128-fork-retitle-first-message.md).
 import type { Database } from 'bun:sqlite'
 import { hideThreadRef, SIDE_CHAT_QUICK, sideQuickOf, sideQuoteOf, skillLabel, type Attachment } from '@mycel/shared/api'
-import { hasSecret, maskSecrets, withoutCalls } from '@mycel/shared'
+import { hasSecret, maskSecrets, onlyCalls, withoutCalls } from '@mycel/shared'
 import { HIDDEN } from '../integrations/connections/hide'
 
 /** Placeholder length in graphemes (a row of the Trina list shows about this much). */
@@ -94,8 +94,9 @@ function lineTitle(line: string, known?: KnownSecrets): string | null {
  * alone: the quote. Any other chat: a quote typed by hand is a line like any other.
  */
 export function placeholderTitle(sent: string, atts: Pick<Attachment, 'name' | 'source'>[] = [], known?: KnownSecrets, sideChat = false): string {
-  // the request without "@트리나" (a group chat's call: shared chat-send-route.ts; QA 12-10), as Trina reads it
-  const content = withoutCalls(sent)
+  // the request without "@트리나" (a group chat's call: shared chat-send-route.ts; QA 12-10), as Trina reads it; a
+  // message of nothing but the call names nothing: no title from it (the chat keeps its default)
+  const content = onlyCalls(sent) ? '' : withoutCalls(sent)
   const quote = sideChat ? sideQuoteOf(content) : null
   if (quote) {
     // (a thread line names no message: the question is the title)

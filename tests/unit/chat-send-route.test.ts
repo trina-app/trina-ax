@@ -102,7 +102,9 @@ test('a decomposed (NFD) "@트리나" pasted from a Mac is a call and is taken o
   const nfd = '@트리나 견적 정리해 줘'.normalize('NFD')
   expect(nfd).not.toBe('@트리나 견적 정리해 줘')
   expect(callsAi(nfd)).toBe(true)
-  expect(withoutCalls(nfd)).toBe('견적 정리해 줘')
+  // only the call's spot is touched: the rest stays as typed (NFD here)
+  expect(withoutCalls(nfd)).toBe('견적 정리해 줘'.normalize('NFD'))
+  expect(onlyCalls('@트리나야'.normalize('NFD'))).toBe(true)
 })
 
 test('nothing but the call (QA 12-10: a reply of just "@트리나"): a send to her, never an empty request', () => {
@@ -110,4 +112,14 @@ test('nothing but the call (QA 12-10: a reply of just "@트리나"): a send to h
   for (const t of ['@트리나 정리해 줘', '정리해 줘', '@Bob', '`@트리나`']) expect({ t, only: onlyCalls(t) }).toEqual({ t, only: false })
   // it goes to her (the box sends it as typed; the server gives her the quote or the chat as the request)
   expect(sendRoute({ shared: true, text: '@트리나', aiNames: NAMES })).toEqual({ to: 'trina', text: '@트리나' })
+})
+
+test('code and quotes keep their "@트리나" (review of #1356): a fenced block, an unclosed fence, inline code, a quote line', () => {
+  expect(withoutCalls('```\necho @트리나\n```\n@트리나 위 코드 봐')).toBe('```\necho @트리나\n```\n위 코드 봐')
+  expect(withoutCalls('@트리나 이거 봐\n```\necho @트리나\nls')).toBe('이거 봐\n```\necho @트리나\nls')
+  expect(callsAi('```\necho @트리나\nls')).toBe(false)
+  expect(withoutCalls('`@트리나` 쓰는 법 @트리나 알려 줘')).toBe('`@트리나` 쓰는 법 알려 줘')
+  expect(withoutCalls('> @트리나 예전 질문\n@트리나 새 질문')).toBe('> @트리나 예전 질문\n새 질문')
+  // around the call only: other spaces and lines as typed
+  expect(withoutCalls('  들여쓴 줄\n견적 정리해 줘 @트리나  ')).toBe('  들여쓴 줄\n견적 정리해 줘')
 })
