@@ -15,7 +15,7 @@ opens it; Trina reads that thread herself when asked in the chat (no "결론 보
 ## Scope
 
 In:
-- Migration 710 (additive): `room_messages.shared_chat_id`, `shared_message_id` for a message sent with the button (a
+- Migration 488 (additive): `room_messages.shared_chat_id`, `shared_message_id` for a message sent with the button (a
   timeline message, not a thread reply); index on the answer.
 - The send: records the link; the toast's Open goes to the thread.
 - The room card: "채팅에서 보기 ›" to the answer, only for a viewer who may open that chat (else no link and no id).
@@ -45,7 +45,7 @@ Out: Slack, the work card, reactions, a "결론 보내기" button.
 ## Risks
 
 Leaks to non-members (count, text, preview, ids) through the chat API, page, search, notices; prompt injection through
-thread text; withheld/confidential. Migration number: 710 (highest on dev 709).
+thread text; withheld/confidential. Migration number: 488 (component B range; highest B on dev 487).
 
 ## Tests
 

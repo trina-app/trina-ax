@@ -44,6 +44,7 @@ import { noLongerMember } from '../chat/project-joins'
 import { chatEnginesFor, checkChatEngineChange, clampEffort, newChatEngine, type TurnEngine } from '../admin/engine-choice'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
+import { answerRoomThreads } from '../chat/answer-room-threads'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
 import { markStepsUndone } from '../chat/step-undone'
 import { roomsOf } from '../rooms/service'
@@ -258,8 +259,13 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
   const slice = pathRows.slice(start, end)
   const items = slice.map((m) => messageFor(rt, chat, m, viewer, locale, view))
   // threads under the finished answers I see (chat/threads.ts): their summaries, read once for the page
-  const threads = threadSummaries(rt.db, items.filter((m) => m.role === 'assistant' && !m.withheld && (m.status === 'done' || m.status === 'stopped')).map((m) => m.id), viewer)
-  return { items: threads.size ? items.map((m) => { const th = threads.get(m.id); return th ? { ...m, thread: th } : m }) : items, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
+  const finished = items.filter((m) => m.role === 'assistant' && !m.withheld && (m.status === 'done' || m.status === 'stopped')).map((m) => m.id)
+  const threads = threadSummaries(rt.db, finished, viewer)
+  // answers sent to a room, where they started a thread (chat/answer-room-threads.ts): a member sees where and how many
+  // replies, anyone else only that it is discussed, a guest nothing
+  const roomThreads = answerRoomThreads(rt.ctx, chat.id, finished, viewer)
+  const out = threads.size || roomThreads.size ? items.map((m) => { const th = threads.get(m.id); const rth = roomThreads.get(m.id); return th || rth ? { ...m, ...(th ? { thread: th } : {}), ...(rth ? { roomThread: rth } : {}) } : m }) : items
+  return { items: out, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
 }
 
 /** The turn's engine and model (chat/send-gates.ts, shared with the server's continue after a restart) */

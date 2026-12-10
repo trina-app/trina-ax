@@ -47,10 +47,12 @@ import { teamTimeZone } from '../admin/settings'
 import { welcomeTeamGroupId } from '../onboarding/welcome'
 import { alertSettings, ownLevel, setOwnLevel } from './alerts'
 import {
-  canSee, groupName, isHiddenFor, mayManageApps, LIST_SQL, seenSeq, seesFrom, hideable, isOwnerOrAdmin, managerOf, mayRename, roomAuditRef, memberRow, members, membersOut, messageRow, messagesOut, MSG_COLS, reactionsOf, roomOut, roomRow, rulesOnce, seeArgs, setRoomPathCheck, sharedAnswerOf,
+  canSee, groupName, isHiddenFor, mayManageApps, LIST_SQL, seenSeq, seesFrom, hideable, isOwnerOrAdmin, managerOf, mayRename, roomAuditRef, memberRow, members, membersOut, messageRow, messagesOut, MSG_COLS, reactionsOf, roomOut, roomRow, rulesOnce, seeArgs, setRoomPathCheck, setRoomSharedFrom, sharedAnswerOf,
   dmPeerGone, lastSeqFor, MENTIONS_SQL, refsOf, PIN_COUNTS_SQL, pinOf, threadable, threadSummary, threadsUnread, TIMELINE_SQL, unreadCount,
   type EventData, type MemberRow, type MessageRow, type RoomRow,
 } from './store'
+import { sharedFromFor } from '../chat/answer-room-threads'
+import { chatVisibleTo } from '../chat/threads'
 import { roomClosed, roomFilesOf } from './files'
 import { roomFileRefsOf } from './file-refs'
 import { historyRoom, openHistories } from './history'
@@ -1487,6 +1489,7 @@ export function roomsOf(ctx: AppContext): Rooms {
     services.set(ctx, s)
     // an AI answer's file links: shown as links only to people who may open the file now (store.ts openableFor)
     setRoomPathCheck(ctx.db, (userId) => fileOpener(ctx, userId))
+    setRoomSharedFrom(ctx.db, (viewer, ids) => sharedFromFor(ctx, ids, viewer, (chatId) => chatVisibleTo(ctx, viewer, chatId)))
     // a project room's files kept in the team folder, as each viewer may see them now (rooms/file-refs.ts)
     roomFileRefsOf(ctx)
   }

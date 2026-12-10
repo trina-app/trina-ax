@@ -6750,6 +6750,8 @@ export const ko = {
   "shareRoom.placeConversation": "다이렉트 메시지·비공개 채널",
   "shareRoom.sent": "{room}에 보냈어요",
   "shareRoom.open": "열기",
+  "shareRoom.viewInChat": "채팅에서 보기",
+  "chat.roomThread.discussing": "대화방에서 이야기 중",
   "shareRoom.quoteHead": "{ai} 답변",
   "shareRoom.videoAsPage": "영상 파일이 아직 준비되지 않아 영상 대신 페이지로 보냈어요. 방에서 그대로 재생돼요.",
   "shareRoom.olderServer": "보내지 않았어요: 팀 서버를 먼저 업데이트해야 해요. 관리자에게 부탁한 뒤 다시 보내 주세요.",

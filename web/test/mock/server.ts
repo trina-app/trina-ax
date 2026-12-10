@@ -524,6 +524,9 @@ export class MockServer {
   roomMessages = new Map<string, RoomMessage[]>()
   /** a shared answer's clientMessageId → its room message (the same id sent again gets it back) */
   sharedByClientId = new Map<string, RoomMessage>()
+  /** an answer sent to a room with the button → the thread it started there (its room and root; server
+   * chat/answer-room-threads.ts) */
+  answerRoomLinks = new Map<string, { roomId: string; rootId: string }>()
   /** POST /__test/share-changed: a "confirm" key given before this is stale (something changed meanwhile) */
   shareEpoch = 0
   /** POST /__test/widening {items}: the widening list (POST /api/sharing/widening-answers) of every project, and its
@@ -886,6 +889,7 @@ export class MockServer {
     this.rooms = []
     this.roomMessages = new Map()
     this.sharedByClientId = new Map()
+    this.answerRoomLinks = new Map()
     this.shareEpoch = 0
     this.sources.clear()
     this.messages = []
@@ -3737,7 +3741,14 @@ export class MockServer {
       chat.deletedAt = null
       return chat
     },
-    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => { const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null; return th ? { ...m, thread: th } : m }), nextCursor: null }),
+    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => {
+      const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null
+      // sent to a room where it started a thread: every room here is the person's own, so a member's line with its count
+      const link = m.role === 'assistant' ? this.answerRoomLinks.get(m.id) : undefined
+      const live = link && (this.roomMessages.get(link.roomId) ?? []).find((x) => x.id === link.rootId && !x.deletedAt)
+      const rth = live ? { roomId: link!.roomId, rootId: link!.rootId, replyCount: (this.roomMessages.get(link!.roomId) ?? []).filter((x) => x.threadRootId === link!.rootId && !x.deletedAt).length } : null
+      return th || rth ? { ...m, ...(th ? { thread: th } : {}), ...(rth ? { roomThread: rth } : {}) } : m
+    }), nextCursor: null }),
     listChatThread: (c) => {
       const { chat, m } = this.threadRoot(c.params.id!, c.params.messageId!)
       const view = this.view(m)
@@ -3877,7 +3888,10 @@ export class MockServer {
       const message = RoomMessage.parse({
         id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body, replyTo: null,
         mentions: [], files, createdAt: now(), editedAt: null, deletedAt: null, sharedAnswer: { at, cut }, openable,
+        ...(c.body.threadRootId ? { threadRootId: c.body.threadRootId } : { sharedFrom: { chatId: m.chatId, messageId: m.id } }),
       })
+      // a message of the timeline starts a thread there: the chat's line under the answer (server answer-room-threads.ts)
+      if (!c.body.threadRootId) this.answerRoomLinks.set(m.id, { roomId: room.id, rootId: message.id })
       list.push(message)
       this.roomMessages.set(room.id, list)
       this.sharedByClientId.set(c.body.clientMessageId, message)
@@ -4037,6 +4051,18 @@ export class MockServer {
       const mime = mimeOf(path) ?? 'application/octet-stream'
       const file = { id: uuidv7(), name, size: n!.data!.byteLength, mime, kind: mime.startsWith('image/') ? 'image' : 'document', thumb: false }
       return { status: 201, body: { file, unable: path.startsWith('users/') ? room.peers.length : 0 } }
+    },
+    // a thread in a room: its root and the replies sent here (a reply in it: sendRoomMessage with threadRootId)
+    listRoomThread: (c) => {
+      const list = this.roomMessages.get(c.params.id!) ?? []
+      const root = list.find((x) => x.id === c.params.messageId && !x.threadRootId) ?? fail('not_found', 404)
+      const items = list.filter((x) => x.threadRootId === root.id)
+      const last = items.at(-1)
+      return { root: items.length ? { ...root, thread: { replyCount: items.length, lastReplyAt: last!.createdAt, repliers: [...new Map(items.map((x) => [x.author?.id, x.author])).values()].filter((x): x is { id: string; name: string } => !!x).slice(0, 3), newReplies: false } } : root, items, nextCursor: null }
+    },
+    markRoomThreadRead: (c) => {
+      const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
+      return { lastReadSeq: c.body.seq, room }
     },
     markRoomRead: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
@@ -8315,7 +8341,7 @@ export class MockServer {
       const list = this.roomMessages.get(room.id) ?? []
       const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
       const files = (c.body.fileIds as string[]).map((id) => sentFiles.get(id) ?? fail('validation', 400))
-      const message = RoomMessage.parse({ id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body: c.body.body, replyTo: null, mentions: c.body.mentions ?? [], files, createdAt: now(), editedAt: null, deletedAt: null })
+      const message = RoomMessage.parse({ id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body: c.body.body, replyTo: null, mentions: c.body.mentions ?? [], files, createdAt: now(), editedAt: null, deletedAt: null, ...(c.body.threadRootId ? { threadRootId: c.body.threadRootId } : {}) })
       list.push(message)
       this.roomMessages.set(room.id, list)
       Object.assign(room, { lastSeq: seq, lastReadSeq: seq, activityAt: message.createdAt, lastMessage: { id: message.id, seq, author: message.author, excerpt: message.body.slice(0, 120), fileCount: files.length, deleted: false, createdAt: message.createdAt } })

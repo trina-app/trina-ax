@@ -6749,6 +6749,8 @@ export const id: Record<MessageKey, string> = {
   "shareRoom.placeConversation": "Pesan langsung dan saluran privat",
   "shareRoom.sent": "Terkirim ke {room}",
   "shareRoom.open": "Buka",
+  "shareRoom.viewInChat": "Lihat di chat",
+  "chat.roomThread.discussing": "Sedang dibahas di percakapan",
   "shareRoom.quoteHead": "Jawaban {ai}",
   "shareRoom.videoAsPage": "File video belum siap, jadi video dikirim sebagai halaman. Tetap bisa diputar di percakapan.",
   "shareRoom.olderServer": "Belum terkirim: server tim Anda perlu diperbarui dulu. Minta admin Anda, lalu coba lagi.",

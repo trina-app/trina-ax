@@ -78,6 +78,7 @@ import { badSegment, hiddenEntry } from '../policy/names'
 import { redactorFor } from '../integrations/connections/redact'
 import { confidentialChat } from '../safe-ops/confidential'
 import { fileOpener, roomsOf } from '../rooms/service'
+import { linkAnswerMessage } from './answer-room-threads'
 import { roomFilesOf } from '../rooms/files'
 import { messagesOut, MSG_COLS, roomRow, type MemberRow as RoomMemberRow, type MessageRow as RoomMessageRow, type RoomRow } from '../rooms/store'
 import { HISTORY_ROOM_SQL, historyRoom, openHistories } from '../rooms/history'
@@ -693,7 +694,16 @@ export async function shareAnswerToRoom(ctx: AppContext, userId: string, chat: C
   await waitForAnswerRenders(ctx, userId, message.id)
   const p = await prepareShare(ctx, userId, chat.id, { messageId: message.id, content }, { roomId: b.roomId, ...(b.note !== undefined ? { note: b.note } : {}), ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}), clientMessageId: b.clientMessageId }, locale, { firstToken: false })
   if (p.status === 'sent') return p
-  return await sendShare(ctx, userId, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}) }, locale, { pressed: true })
+  const sent = await sendShare(ctx, userId, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}) }, locale, { pressed: true })
+  // a message of the room's timeline starts a thread there: it remembers the answer it came from (the chat's line under
+  // the answer, Trina's reading of the thread, the card's "View in chat": chat/answer-room-threads.ts). A reply in a
+  // thread (a side chat's "send here") starts none
+  if (sent.status === 'sent' && !b.threadRootId) {
+    linkAnswerMessage(ctx, sent.message.id, chat.id, message.id)
+    // (the message as the room now shows it to me: with where it came from)
+    return { ...sent, message: { ...sent.message, sharedFrom: { chatId: chat.id, messageId: message.id } } }
+  }
+  return sent
 }
 
 /** One share, checked up to the question whether it may go: the room and me, the message it becomes (`body`, where the

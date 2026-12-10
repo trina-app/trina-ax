@@ -535,6 +535,9 @@ export const RoomMessage = z.object({
    * AI's answer"; its team-file links are checked in `openable` like an AI message's). The author is still me. cut: the
    * answer was longer than fits and ends with a line that says so. Never on a deleted message */
   sharedAnswer: z.object({ at: z.number().int().nonnegative(), cut: z.boolean() }).optional(),
+  /** a shared answer sent with the button: the chat and the answer it came from ("View in chat"), only for a viewer who
+   * may open that chat now (docs/decisions/20261210-answer-to-room-thread.md); absent for everyone else */
+  sharedFrom: z.object({ chatId: z.string(), messageId: z.string() }).optional(),
   /** a shared answer that went with copies of the files it links to ("첨부해서 보내기"): its links (as `answerFilePaths`
    * names them, text its body has) whose file is one of `files`, with that file's id. The app opens the team file when
    * the link is in `openable`, else this copy, and shows a lock only when there is neither. Only files of this message;

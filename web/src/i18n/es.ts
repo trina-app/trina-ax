@@ -6705,6 +6705,8 @@ export const es: Record<MessageKey, string> = {
   "shareRoom.placeConversation": "Mensajes directos y canales privados",
   "shareRoom.sent": "Enviado a {room}",
   "shareRoom.open": "Abrir",
+  "shareRoom.viewInChat": "Ver en el chat",
+  "chat.roomThread.discussing": "En debate en una conversación",
   "shareRoom.quoteHead": "Respuesta de {ai}",
   "shareRoom.videoAsPage": "El archivo de vídeo aún no estaba listo, así que el vídeo se envió como página. Se reproduce igual en la conversación.",
   "shareRoom.olderServer": "No se envió: primero hay que actualizar el servidor de su equipo. Pídaselo a su administrador y vuelva a intentarlo.",

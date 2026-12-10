@@ -6705,6 +6705,8 @@ export const ja: Record<MessageKey, string> = {
   "shareRoom.placeConversation": "ダイレクトメッセージ・プライベートチャンネル",
   "shareRoom.sent": "{room}に送りました",
   "shareRoom.open": "開く",
+  "shareRoom.viewInChat": "チャットで見る",
+  "chat.roomThread.discussing": "トークで話し合い中",
   "shareRoom.quoteHead": "{ai}の回答",
   "shareRoom.videoAsPage": "動画ファイルがまだ用意できていないため、動画の代わりにページとして送りました。トークでそのまま再生できます。",
   "shareRoom.olderServer": "送信していません: 先にチームのサーバーの更新が必要です。管理者に依頼してから、もう一度送ってください。",

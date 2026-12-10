@@ -68,9 +68,10 @@ test('an answer goes to a room as my message: pick, note, one press, the toast, 
   const toast = page.getByTestId('toast').filter({ hasText: '마케팅팀에 보냈어요' })
   await expect(toast).toBeVisible()
   await toast.getByRole('button', { name: '열기' }).click()
-  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}$`))
+  // it started a thread there: Open goes to it (docs/decisions/20261210-answer-to-room-thread.md)
+  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}/t/`))
   // in the room: my note, then the answer as a quote with its file links
-  const msg = page.getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
+  const msg = page.getByTestId('room-scroller').getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
   await expect(msg).toHaveCount(1)
   await expect(msg).toContainText('회의 전에 봐 주세요')
   await expect(msg.getByTestId('room-shared-answer-head')).toHaveText('트리나 답변')
@@ -97,8 +98,8 @@ test('linked files stay links: the press sends at once, nothing is attached, and
   await expect(toast).toBeVisible()
   await expect(toast).not.toContainText('첨부')
   await toast.getByRole('button', { name: '열기' }).click()
-  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}$`))
-  const msg = page.getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
+  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}/t/`))
+  const msg = page.getByTestId('room-scroller').getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
   await expect(msg).toContainText('acme-quote.md')
   await expect(msg.getByTestId('room-file')).toHaveCount(0)
   // the file I cannot open: its name after a lock, and why on hover; nothing to open
@@ -125,7 +126,7 @@ test('a long answer is said to be cut before it goes, and arrives cut; Esc close
   await dialog.getByTestId('share-room-send').click()
   await expect(page.getByTestId('toast').filter({ hasText: 'Bob · 1:1에 보냈어요' })).toBeVisible()
   await page.goto(`/rooms/${DM}`)
-  const quote = page.getByTestId('room-shared-answer')
+  const quote = page.getByTestId('room-scroller').getByTestId('room-shared-answer')
   await expect(quote).toContainText('아이디어 1:')
   await expect(quote).not.toContainText('아이디어 400:')
   await expect(quote).toContainText('전체는 내 트리나 기록에서')
@@ -159,3 +160,52 @@ test.describe('a phone (390 px)', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   })
 })
+
+// It starts a thread in the room (docs/decisions/20261210-answer-to-room-thread.md): the chat shows one line under the
+// answer, "대화방에서 이야기 중", which opens the thread; a reply there shows as "답글 1개" in the chat; the card's "채팅에서
+// 보기" goes back to the answer. Trina reading the thread is the server's (tests/security/answer-room-thread.test.ts).
+const SHOTS = '/private/tmp/claude-501/-Users-potenlab-orca-workspaces-trina-ax-Trina-ax/b3b3f754-6c71-4fcc-bafd-879c933581a5/scratchpad/answer-thread-shots'
+for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+  test.describe(`${label}`, () => {
+    test.use({ viewport: size, ...(label === '390' ? { hasTouch: true, isMobile: true } : {}) })
+    test(`${label}: send → the thread in the room → the line under the answer with its count → back to the answer`, async ({ page }) => {
+      const shot = async (name: string) => { if (process.env.ANSWER_THREAD_SHOTS) await page.screenshot({ path: `${SHOTS}/${label}-${name}.png` }) }
+      await start(page)
+      await ask(page, '시안 B와 C 중에 뭐가 나아?')
+      const chatUrl = page.url()
+      await expect(page.getByTestId('room-thread-line')).toHaveCount(0)
+      const share = page.getByTestId('share-to-room')
+      if (label === '390') {
+        // a phone: the answer's row is in its long-press sheet only when older; the newest keeps its row
+        await expect(share).toBeVisible()
+      }
+      await share.click()
+      const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
+      await dialog.getByTestId('share-room-option').filter({ hasText: '마케팅팀' }).click()
+      await dialog.getByTestId('share-room-send').click()
+      await expect(dialog).toHaveCount(0)
+      // at once under the answer: the line, no count yet
+      const line = page.getByTestId('room-thread-line')
+      await expect(line).toHaveText(/대화방에서 이야기 중/)
+      await expect(line).not.toContainText('답글')
+      await shot('chat-line')
+      await audit(page, `chat line (${label})`)
+      // it opens the thread, the answer card on top
+      await line.click()
+      await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}/t/`))
+      const thread = page.getByTestId('room-thread')
+      await expect(thread.getByTestId('room-shared-answer')).toBeVisible()
+      await thread.getByTestId('room-composer').getByRole('textbox').fill('B안으로 가요')
+      await thread.getByTestId('room-send').click()
+      await expect(thread).toContainText('B안으로 가요')
+      await shot('thread')
+      await audit(page, `thread (${label})`)
+      // back to the answer from the card
+      await thread.getByTestId('room-shared-answer-chat').click()
+      await expect(page).toHaveURL(new RegExp(`${new URL(chatUrl).pathname}\\?answer=`))
+      await expect(page.getByTestId('room-thread-line')).toHaveText(/대화방에서 이야기 중\s*· 답글 1개/)
+      await shot('chat-count')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width)
+    })
+  })
+}

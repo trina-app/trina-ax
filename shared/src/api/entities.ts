@@ -848,6 +848,17 @@ export type Usage = z.infer<typeof Usage>
  * messages. Conversations are trees: editing a user message or regenerating an answer adds a sibling with the
  * same parentId; the chat shows one path (chats.active_leaf_id). `branch` lets the UI show "< 2/3 >".
  */
+/** An answer sent to a team chat room starts a thread there (docs/decisions/20261210-answer-to-room-thread.md): the
+ * line under the answer in the chat. A member of that room now: the room, the thread's root (its first message, the
+ * answer card) and how many replies they see; anyone else who sees the chat: an empty object (only "being discussed in
+ * a room": no room, no root, no count). Absent: no thread, or not for me (a guest; a team that hides its chat rooms). */
+export const AnswerRoomThread = z.object({
+  roomId: Uuid7.optional(),
+  rootId: Uuid7.optional(),
+  replyCount: z.number().int().nonnegative().optional(),
+})
+export type AnswerRoomThread = z.infer<typeof AnswerRoomThread>
+
 /** The talk under an AI answer of a shared chat (docs/decisions/20261116-chat-answer-threads.md), as I see it: how many
  * replies, the time of the last one, up to 3 people who replied (the latest first) and whether a thread I follow (I
  * asked the answer or replied) has a reply I have not read. The rooms' RoomThreadSummary, for chats. */
@@ -976,6 +987,8 @@ export const Message = z.object({
   withheld: z.literal(true).optional(),
   /** a finished answer of a shared chat with replies under it that I may see: the thread's summary (absent: none) */
   thread: ChatThreadSummary.optional(),
+  /** a finished answer that someone sent to a team chat room, where it started a thread (AnswerRoomThread) */
+  roomThread: AnswerRoomThread.optional(),
   /** questions only: this message is the person's answer on the AI's cards (its questions, a website, a delete, a
    * share: chat/open-questions.ts), picked with the cards' buttons, not typed. Each card's choice in words, null for
    * Skip. The apps show it as one quiet line under the answer that asked, never as a message the person wrote.

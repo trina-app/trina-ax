@@ -205,6 +205,7 @@ import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
 import { guestInChat, soloChat } from './solo-chat'
+import { roomThreadsForPrompt } from './answer-room-threads'
 import { mergeByTime, othersPeopleBetween, othersWrotePeople, peopleForPrompt, type PeoplePromptItem } from './people-messages'
 import { quoteFor, quoteOfOthers, quotePromptLine } from './reply-quote'
 import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
@@ -1963,7 +1964,17 @@ export class TurnExec {
         }
       } catch (e) { rt.log.warn('reply quote for the turn failed', { err: e, turn: this.id }) }
     }
-    const answered = (quoteQ ? `${quoteQ}\n\n` : '') + (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
+    // threads in rooms that answers of this chat started (chat/answer-room-threads.ts): their replies, as this person may
+    // read them in the room now (none for someone not in that room), other people's words given as data
+    let threadsQ = ''
+    if (userMsg.parent_id && !this.restricted) {
+      try {
+        const answers = rt.store.pathTo(userMsg.parent_id).filter((m) => m.role === 'assistant').map((m) => m.id)
+        const t = roomThreadsForPrompt(rt.ctx, spec.chatId, spec.userId, answers, this.sharedWithheld, (id) => labelName(rt.store, id))
+        if (t.block) { threadsQ = t.block; if (t.others) { this.taint(); this.markOthersWords() } }
+      } catch (e) { rt.log.warn('room threads for the turn failed', { err: e, turn: this.id }) }
+    }
+    const answered = (threadsQ ? `${threadsQ}\n\n` : '') + (quoteQ ? `${quoteQ}\n\n` : '') + (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(typed, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(typed)

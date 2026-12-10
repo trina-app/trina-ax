@@ -106,6 +106,10 @@ const pathChecks = new WeakMap<Database, (userId: string) => (rel: string) => bo
 export function setRoomPathCheck(db: Database, check: (userId: string) => (rel: string) => boolean) { pathChecks.set(db, check) }
 /** One viewer's test of the team files they may open (none set: undefined, nothing opens). */
 export const pathCheckFor = (db: Database, userId: string): ((rel: string) => boolean) | undefined => pathChecks.get(db)?.(userId)
+/** "View in chat" on messages sent from an answer (chat/answer-room-threads.ts sharedFromFor): the chat and the answer,
+ * for a viewer who may open that chat; set by the rooms service (it knows the chat runtime) */
+const sharedFroms = new WeakMap<Database, (viewer: string, ids: readonly string[]) => Map<string, { chatId: string; messageId: string }>>()
+export function setRoomSharedFrom(db: Database, f: (viewer: string, ids: readonly string[]) => Map<string, { chatId: string; messageId: string }>) { sharedFroms.set(db, f) }
 
 
 /** The seq that decides who sees a message: its own, or for a thread reply its root's (a thread follows its root). */
@@ -353,6 +357,9 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, 
   // the file links of each, for the files this viewer may open
   const ai = rows.some((r) => r.author_kind === 'ai')
   const opens = ai || rows.some((r) => sharedAnswerOf(r)) ? pathChecks.get(db)?.(viewer.user_id) : undefined
+  // a shared answer sent with the button: where it came from, for a viewer who may open that chat
+  const sharedIds = rows.filter((r) => sharedAnswerOf(r) && !r.thread_root_id).map((r) => r.id)
+  const from = sharedIds.length ? sharedFroms.get(db)?.(viewer.user_id, sharedIds) : undefined
   // messages apps posted (rooms/apps): the app as it is now (or as it was, once removed) and its card
   const apps = appRefsOf(db, rows)
   // the messages they link to, as this viewer may see them (rooms/link-previews.ts)
@@ -397,6 +404,7 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, 
       ...(r.author_kind === 'ai' && !r.deleted_at ? { openable: openableFor(opens, r.body) } : {}),
       // an answer of the author's own AI chat: the links of its answer part, for the files this viewer may open
       ...(shared ? { sharedAnswer: shared, openable: openableFor(opens, r.body.slice(shared.at)), ...(attached.get(r.id)?.length ? { attachedLinks: attached.get(r.id)! } : {}) } : {}),
+      ...(shared && from?.get(r.id) ? { sharedFrom: from.get(r.id)! } : {}),
       ...(r.thread_root_id ? { threadRootId: r.thread_root_id, ...(r.also_in_room ? { alsoInRoom: true as const } : {}), ...(followed.has(r.thread_root_id) ? { following: true as const } : {}) } : {}),
       ...(thread ? { thread } : {}),
       ...(reacted?.length ? { reactions: reacted } : {}),

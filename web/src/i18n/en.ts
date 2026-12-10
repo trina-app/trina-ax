@@ -6751,6 +6751,8 @@ export const en: Record<MessageKey, string> = {
   "shareRoom.placeConversation": "Direct messages and private channels",
   "shareRoom.sent": "Sent to {room}",
   "shareRoom.open": "Open",
+  "shareRoom.viewInChat": "View in chat",
+  "chat.roomThread.discussing": "Discussed in a conversation",
   "shareRoom.quoteHead": "{ai}'s answer",
   "shareRoom.videoAsPage": "The video file wasn't ready yet, so the video went as a page. It plays in the conversation all the same.",
   "shareRoom.olderServer": "Not sent: your team's server needs an update first. Ask your admin, then try again.",
