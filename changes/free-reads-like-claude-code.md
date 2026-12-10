@@ -9,3 +9,5 @@
 - **Always allow** is offered for more commands: ones with a file pattern such as `cp *.csv out/`, ones with a
   variable such as `$HOME` (that exact line), and runs in the home folder. Copying files between the team and the
   chat's folder asks once per chat and direction (sending out of a shared chat still asks every time).
+- A search through folders (`grep -r`, `rg`) that would read `.env` or key files asks unless it leaves them out. Shell
+  histories, command-line sign-ins and chat apps' data count as secret places too.

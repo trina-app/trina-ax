@@ -251,3 +251,49 @@ describe('Always for more lines (asks audit #9)', () => {
     expect(d('printf x', { folder: home })).toEqual({ kind: 'ask', offer: ['printf x'] })
   })
 })
+
+describe('final security review of #1345 (scratchpad/atk)', () => {
+  const repoDir = () => {
+    const r = join(ts, 'repo')
+    if (spawnSync('git', ['init', '-q', r]).status !== 0) throw new Error('git init failed')
+    writeFileSync(join(r, '.env'), 'S=1')
+    return r
+  }
+  test('content walks that would read a .env or key file ask, unless the line leaves them out', () => {
+    const r = repoDir()
+    for (const [c, folder] of [['grep -rn SECRET .', ts], ['grep -r SECRET ~/treesoop', site], ['grep -rn S .', r], ['rg --hidden -uu SECRET .', ts], ['rg -uuu SECRET', ts], ['grep -rl . repo', ts], ['grep -r x treesoop', home]] as const)
+      expect([c, free(c, { folder })]).toEqual([c, false])
+    // left out by the line's own excludes, or hidden from rg: free
+    expect(free('grep -rn SECRET --exclude=.env* .', { folder: r })).toBe(true)
+    expect(free("rg --hidden -g '!.env*' SECRET .", { folder: r })).toBe(true)
+    expect(free('rg SECRET .', { folder: r })).toBe(true)
+    // listing walks stay free
+    for (const c of ['rg --files', 'find . -name .env -print', 'ls -R .'])
+      expect([c, free(c, { folder: ts })]).toEqual([c, true])
+  })
+  test('a rule never covers a part that names a secret; the home folder gets exact rules only', () => {
+    expect(d('cat *', { folder: home })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })
+    for (const c of ['cat .ssh/id_ed25519', 'cat treesoop/.env', 'cp .ssh/id_ed25519 x'])
+      expect([c, d(c, { folder: home, rules: [rule('cat *', home), rule('cp *', home)] }).kind]).toEqual([c, 'ask'])
+    expect(d('cp a b', { folder: home })).toEqual({ kind: 'ask', offer: ['cp a b'] })
+  })
+  test("git's option prefixes and branch writes", () => {
+    const r = repoDir()
+    for (const c of ['git diff --ext-dif', 'git log -p --ext-di', 'git show --textco', 'git show --show-sig', 'git log --show-signatur', 'git branch --sor=x',
+      'git branch --set-up=other', 'git branch --unset-up', 'git branch --edit-desc', 'git branch --edit-d', 'git status --ignore-sub=none'])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    for (const c of ['git branch -a', 'git branch --list', 'git log --oneline -3', 'git status --porcelain'])
+      expect([c, free(c, { folder: r })]).toEqual([c, true])
+  })
+  test('more secret places: shell history, CLI sign-ins, chat apps', () => {
+    writeFileSync(join(home, '.zsh_history'), 'export TOKEN=x')
+    writeFileSync(join(home, '.claude.json'), '{}')
+    mkdirSync(join(home, '.tfx', 'keys'), { recursive: true })
+    mkdirSync(join(home, '.config', 'gws-claude-x'), { recursive: true })
+    for (const c of ['cat ~/.zsh_history', 'cat ~/.claude.json', 'ls ~/.tfx/keys', 'ls ~/.config/gws-claude-x'])
+      expect([c, free(c, { folder: ts })]).toEqual([c, false])
+    const roots = secretRoots(home)
+    for (const p of ['Library/Application Support/Slack/x', 'Library/Group Containers/x', 'AppData/Roaming/Slack/x', '.config/trina/x', '.wrangler/config'])
+      expect([p, secretPath(join(home, p), roots)]).toEqual([p, true])
+  })
+})

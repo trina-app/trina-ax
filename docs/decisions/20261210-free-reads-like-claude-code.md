@@ -26,11 +26,23 @@
   read of a secret place, by the path as written and by its real path (a link to one counts): `~/.ssh`, `~/.gnupg`,
   `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.config/gh`, password stores and key rings, the
   Keychains, Cookies, Mail and Messages, the browsers' profiles (Chrome, Chromium, Edge, Brave, Arc, Firefox, Vivaldi,
-  Safari) on Mac, Linux and Windows, Windows' Credentials, Protect and Vault, and the app's own data folder; and files
+  Safari) on Mac, Linux and Windows, Windows' Credentials, Protect and Vault, shell histories, `~/.claude.json`, CLI
+  sign-ins (wrangler, vercel, fly, supabase, stripe, netlify, heroku, glab, gws, `~/.config/trina`, `~/.tfx`), chat apps'
+  data (Slack, Discord, Signal, Telegram, KakaoTalk), `~/Library/Group Containers`, editors' secret storage, and the
+  app's own data folder; and files
   anywhere named `.env` / `.env.*` (not `.example`, `.sample`, `.template`), `credentials*`, ssh keys, `*.pem`, `*.key`,
   `*.p12`, `*.pfx`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, `.pgpass`. A walk (find, du, rg, `grep -r`, `ls
   -R`) that starts at the home folder or above, or in a folder that holds a secret place, asks as before. Paths outside
   the home folder ask. A card asked for a secret is the usual run card.
+- **Rule, content walks (final security review of #1345):** a walk that reads what it finds (`grep -r`, `rg` without
+  `--files`) runs with no click only when every file with a secret's name under its start is left out by the line's own
+  excludes (`grep --exclude=.env*`, `rg -g '!.env*'`; rg leaves hidden names out unless `--hidden`, `-.` or `-uu`), and
+  the tree has at most 20 000 entries; else it asks. Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
+  has no free content walk (its read-only cmdlets take no `-Recurse`), so it is at least as strict.
+- **Rule, rules and secrets:** no Always rule ever covers a part that names a secret place or a secret's file, and none
+  is offered for it. In the home folder (or above) only exact rules are offered and matched, never a ` *` rule.
+- **Rule, git options:** git takes any unique start of a long option, so one that starts a refused option is refused
+  (`--ext-dif`, `--show-sig`, `--unset-up`); `git branch` takes only an exact list of listing flags.
 - **Rule, the folder question:** only for work that needs a folder. A line that only reads runs in the chat's folder
   when one is linked, else in the home folder, and links nothing.
 - **Rule, received team files (and asks audit #4 the same day):** the card "지난번 실행 뒤에 팀 파일이 이 폴더에
@@ -58,9 +70,7 @@
 - **Why:** Claude Code is the floor (memory rule "AI should match Claude Code"): its Read, Grep, Glob and read-only Bash
   need no question, and a non-developer cannot judge a card about `git rev-list`. Asking for reads taught people to
   click 실행 without reading, which makes the cards that matter (writes, deletes, installs) weaker.
-- **Accepted risk:** the AI reads the person's own files outside the chat's folder with no click, as Claude Code does.
-  A recursive grep inside a folder reads a `.env` file in it (only named paths and walk roots are checked, as Claude
-  Code's Grep with no deny rule). Unquoted globs (`cat *.md`) still ask: one can expand to a flag (`--pre=…` makes rg run
+- **Accepted risk:** the AI reads the person's own files outside the chat's folder with no click, as Claude Code does. Unquoted globs (`cat *.md`) still ask: one can expand to a flag (`--pre=…` makes rg run
   a program) or through a link.
 - **Left out:** Auto mode (#1159) and the automatic project folder (#1287) build on this unchanged; reads outside the
   home folder; globs on read lines; `while`, `if` and nested loops.

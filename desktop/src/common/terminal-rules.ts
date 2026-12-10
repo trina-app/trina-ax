@@ -1155,11 +1155,25 @@ export function gitRunsPrograms(folder: string): boolean {
   return false
 }
 
+/** git takes any unique start of a long option (`--ext-dif`, `--textco`, `--show-sig`, `--sor=x`): one that starts a
+ * refused option is refused too, for the reads in the folder and anywhere (final security review of #1345) */
+const REFUSED_LONG = ['--output', '--ext-diff', '--textconv', '--exec-path', '--no-index', '--open-files-in-pager', '--show-signature', '--sort', '--format', '--set-upstream-to', '--unset-upstream', '--edit-description', '--delete', '--move', '--copy', '--force', '--track', '--no-track', '--create-reflog', '--recurse-submodules', '--ignore-submodules', '--upload-pack', '--receive-pack']
+function gitLongRefused(sub: string, args: readonly string[]): boolean {
+  for (const v of args) {
+    if (!v.startsWith('--') || v === '--') continue
+    const name = v.split('=')[0]!
+    if (name.length >= 4 && REFUSED_LONG.some((r) => r.startsWith(name) && (sub === 'branch' || sub === 'tag' || !['--sort', '--format'].includes(r)))) return true
+  }
+  return false
+}
+
 /** `git status`, `log`, `diff`, `show`, `branch` (no name) or `rev-parse` with no output file, in a repository whose own
  * config starts no program (`words[0]` is git). Also the PowerShell reader's git reads (terminal-rules-ps.ts). */
 export function gitReadOk(w: readonly Word[], cwd: string, runsPrograms: (folder: string) => boolean = gitRunsPrograms): boolean {
   const sub = w[1]?.value
   if (!sub || !GIT_READS.has(sub)) return false
+  if (gitLongRefused(sub, w.slice(2).map((x) => x.value))) return false
+  if (sub === 'branch' && w.slice(2).some((x) => !/^(-a|-r|-l|--list|-v|-vv|--all|--remotes|--verbose|--show-current|--no-color|--color|--no-column|-i|--ignore-case)$/.test(x.value))) return false
   if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
   // a signature check runs gpg (or ssh-keygen): `--show-signature`, and %G placeholders in a format (review of #1035)
   if (w.slice(2).some((x) => /signature/i.test(x.value) || x.value.includes('%G'))) return false
@@ -1187,6 +1201,12 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string, gitFolde
   if (c.value === 'git') return !gitAfterCd && gitReadOk(w, gitFolder)
   if (!READ_ONLY.has(c.value)) return false
   if (!roFlagsOk(c.value, w.slice(1))) return false
+  // grep -r reads what it finds: the secret files under it left out by the line's excludes (secretsLeftOut)
+  if (c.value === 'grep' && w.slice(1).some((x) => /^-[a-zA-Z]*r/.test(x.value) || x.value === '--recursive')) {
+    const t = readTargets('grep', w)
+    if (!t) return false
+    for (const r of t.roots.length ? t.roots : ['.']) if (!secretsLeftOut(resolve(cwd, r), 'grep', w)) return false
+  }
   if (c.value === 'diff' && !diffOperandsOk(w.slice(1), cwd)) return false
   if (c.value === 'which' && w.slice(1).some((x) => /^(-i|--read-alias|--read-functions|--tty-only)$/.test(x.value))) return false
   if (c.value === 'cd' && (w.length !== 2 || w[1]!.value === '-' || w[1]!.value.startsWith('-'))) return false
@@ -1213,7 +1233,10 @@ function roTakesPath(n: Normal): boolean {
 export const SECRET_PLACES: readonly string[] = [
   '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.password-store', '.pki', '.mozilla', '.vault-token', '.terraform.d',
   '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.pgpass', '.my.cnf', '.cargo/credentials', '.cargo/credentials.toml', '.gem/credentials',
-  '.claude/.credentials.json', '.codex/auth.json',
+  '.claude/.credentials.json', '.claude.json', '.codex/auth.json', '.zsh_history', '.bash_history', '.history', '.sh_history', '.python_history', '.node_repl_history',
+  '.psql_history', '.mysql_history', '.lesshst', '.viminfo', '.tfx', '.wrangler', '.vercel', '.fly', '.supabase', '.stripe', '.netlify', '.heroku', '.config/glab-cli',
+  '.config/trina', '.config/gws', '.config/configstore', '.config/stripe', '.config/netlify', '.config/vercel', '.config/heroku', '.config/hub', '.config/Slack',
+  '.config/discord', '.config/Code/User/globalStorage', '.config/Cursor/User/globalStorage', '.local/share/password-store', '.terraformrc', '.boto', '.s3cfg',
   '.config/gcloud', '.config/gh', '.config/op', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.config/microsoft-edge', '.config/vivaldi',
   '.local/share/keyrings',
   // Mac
@@ -1221,10 +1244,15 @@ export const SECRET_PLACES: readonly string[] = [
   'Library/Application Support/Google/Chrome', 'Library/Application Support/Chromium', 'Library/Application Support/BraveSoftware',
   'Library/Application Support/Microsoft Edge', 'Library/Application Support/Arc', 'Library/Application Support/Firefox',
   'Library/Application Support/Vivaldi', 'Library/Application Support/com.apple.TCC', 'Library/Application Support/1Password',
+  'Library/Application Support/Slack', 'Library/Application Support/discord', 'Library/Application Support/Code/User/globalStorage',
+  'Library/Application Support/Cursor/User/globalStorage', 'Library/Application Support/Signal', 'Library/Application Support/Telegram Desktop',
+  'Library/Application Support/KakaoTalk', 'Library/Group Containers', 'Library/Containers/com.tinyspeck.slackmacgap', 'Library/Containers/com.apple.mail',
   // Windows
   'AppData/Local/Google/Chrome/User Data', 'AppData/Local/Chromium', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Local/BraveSoftware',
   'AppData/Roaming/Mozilla', 'AppData/Roaming/Opera Software', 'AppData/Roaming/Microsoft/Credentials', 'AppData/Local/Microsoft/Credentials',
   'AppData/Roaming/Microsoft/Protect', 'AppData/Local/Microsoft/Vault', 'AppData/Roaming/Microsoft/Crypto',
+  'AppData/Roaming/Slack', 'AppData/Roaming/discord', 'AppData/Roaming/Code/User/globalStorage', 'AppData/Roaming/Cursor/User/globalStorage',
+  'AppData/Roaming/Signal', 'AppData/Roaming/Telegram Desktop', 'AppData/Local/Kakao', 'AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine',
 ]
 
 /** file names that hold secrets wherever they are: `.env` and `.env.*` (not the examples), credentials, keys and
@@ -1245,6 +1273,8 @@ export function secretRoots(home: string, extra: readonly string[] = []): string
  * real path too) */
 export function secretPath(abs: string, roots: readonly string[]): boolean {
   if (roots.some((r) => underFold(abs, r))) return true
+  // folders named after a tool's sign-in with a suffix (`~/.config/gws-claude-…`)
+  if (/\/\.config\/gws[^/]*(\/|$)/i.test(slashes(abs))) return true
   const last = slashes(abs).split('/').filter(Boolean).pop() ?? ''
   return SECRET_NAME.test(last)
 }
@@ -1436,6 +1466,9 @@ function gitFreeRead(w: Word[], cwd: string, home: string, roots: readonly strin
   const args = w.slice(i + 1).map((x) => x.value)
   if (!readablePath(dir, home, roots)) return null
   if (args.some((v) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec|^--no-index$|^--open-files-in-pager|^-O/.test(v))) return null
+  if (gitLongRefused(sub, args)) return null
+  // branch: a list only, by an exact short list of its flags
+  if (sub === 'branch' && args.some((v) => !/^(-a|-r|-l|--list|-v|-vv|--all|--remotes|--verbose|--show-current|--no-color|--color|--contains|--no-contains|--merged|--no-merged|--points-at|--column|--no-column|--abbrev=\d+|--no-abbrev|-i|--ignore-case)$/.test(v) && !/^[0-9a-f]{4,40}$|^HEAD(~\d+)?$/i.test(v))) return null
   // a signature check runs gpg (or ssh-keygen); ref-filter --sort/--format atoms can too (third review of #1035)
   if (args.some((v) => /signature/i.test(v) || v.includes('%G'))) return null
   if ((sub === 'branch' || sub === 'tag') && args.some((v) => /^--(sort|format)(=|$)/.test(v))) return null
@@ -1521,13 +1554,69 @@ function freeRead(n: Normal, p: Part, cwd: string, at: FreeReadAt): string | nul
     }
   }
   if (t.walk) {
+    // a walk that reads what it finds (grep -r, rg, not rg --files): the secret files under it must be left out by the
+    // line's own excludes (`grep --exclude=.env`, `rg -g '!.env'`), else asked (final security review of #1345: a
+    // `grep -rn SECRET .` read `.env`). rg leaves hidden files out unless told otherwise.
+    const content = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && !(cmd === 'rg' && w.some((x) => x.value === '--files'))
     for (const r of t.roots.length ? t.roots : [cwd]) {
       const abs = r === cwd ? cwd : absOf(r, cwd, at.home)
       const real = realOrAbove(abs)
       if (walkReachesSecret(abs, at.home, at.roots) || !real || walkReachesSecret(real, at.home, at.roots)) return null
+      if (content && !secretsLeftOut(real, cmd, w)) return null
     }
   }
   return ''
+}
+
+/** at most this many entries are looked at under a content walk's start (more: asked) */
+const WALK_SCAN_MAX = 20_000
+
+/** Every file with a secret's name under `root` (not through links: neither grep -r nor rg follows them) is left out
+ * by the line's excludes: grep's `--exclude=GLOB` / `--exclude-dir=GLOB`, rg's `-g '!GLOB'` / `--glob=!GLOB`
+ * (by the name, as both match it); rg also leaves hidden names out unless `--hidden`, `-.` or `-uu` is given. A tree
+ * too big to look through asks. */
+function secretsLeftOut(root: string, cmd: string, w: Word[]): boolean {
+  const vals = w.slice(1).map((x) => x.value)
+  const excl: string[] = []
+  const exclDir: string[] = []
+  for (let k = 0; k < vals.length; k++) {
+    const v = vals[k]!
+    if (cmd === 'rg') {
+      const g = v.startsWith('--glob=') || v.startsWith('--iglob=') ? v.slice(v.indexOf('=') + 1) : (v === '-g' || v === '--glob' || v === '--iglob') ? vals[++k] ?? '' : v.startsWith('-g') && v.length > 2 ? v.slice(2) : null
+      if (g && g.startsWith('!')) excl.push(g.slice(1).replace(/^\*\*\//, ''))
+    } else {
+      if (v.startsWith('--exclude=')) excl.push(v.slice(10))
+      if (v.startsWith('--exclude-dir=')) exclDir.push(v.slice(14))
+    }
+  }
+  const globRx = (g: string) => { try { return new RegExp('^' + g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'su') } catch { return null } }
+  const ex = excl.map(globRx).filter((x): x is RegExp => !!x)
+  const exd = exclDir.map(globRx).filter((x): x is RegExp => !!x)
+  const hiddenToo = cmd !== 'rg' || vals.some((v) => v === '--hidden' || v === '-.' || /^-[a-zA-Z]*u[a-zA-Z]*u/.test(v) || v === '--unrestricted' || /^-[a-zA-Z]*\./.test(v))
+  let left = WALK_SCAN_MAX
+  let st
+  try { st = lstatSync(root) } catch { return true }
+  if (!st.isDirectory()) return !SECRET_NAME.test(root.split(/[\\/]/).pop() ?? '') || ex.some((r) => r.test(root.split(/[\\/]/).pop() ?? ''))
+  const walk = (dir: string): boolean => {
+    let names: string[]
+    try { names = readdirSync(dir) } catch { return true }
+    for (const name of names) {
+      if (--left < 0) return false
+      if (!hiddenToo && name.startsWith('.')) continue
+      const full = join(dir, name)
+      let s2
+      try { s2 = lstatSync(full) } catch { continue }
+      if (s2.isSymbolicLink()) continue
+      if (s2.isDirectory()) {
+        if (exd.some((r) => r.test(name))) continue
+        if (!walk(full)) return false
+        continue
+      }
+      if (SECRET_NAME.test(name) && !ex.some((r) => r.test(name))) return false
+    }
+    return true
+  }
+  return walk(root)
 }
 
 /** at most this many names one glob may match for its matches to be checked */
@@ -1969,10 +2058,14 @@ export function decide(i: MatchInput): Decision {
       if (isGit) roGit.push(n)
       continue
     }
+    // a part that names a secret place or a secret's file: never covered by a rule, never offered one (final security
+    // review of #1345: a `cat *` rule of the home folder covered `cat .ssh/id_ed25519`)
+    if (namesSecret(n, cwd, free)) { allCovered = false; why ??= 'outside'; changedBefore = true; continue }
     // a wrapper that writes (nohup, time -o) never rides on a rule of the command inside it: the whole part, exactly
     const writes = wrapperWrites(n)
     const text = fileRedirect ? withRedirects(writes ? p.words.map((x) => x.raw).join(' ') : textOf(n), p) : writes ? p.words.map((x) => x.raw).join(' ') : textOf(n)
-    const starOk = !writes && !fileRedirect && !onlyExact(n, cwd, changedBefore)
+    // (in the home folder or above it, exact rules only: a ` *` rule there would reach every folder of the person)
+    const starOk = !writes && !fileRedirect && !onlyExact(n, cwd, changedBefore) && !homeOrAbove(i.folder, i.home)
     const hit = n.unsafeEnv ? undefined : rules.find((r) => (!r.pattern.includes('*') || (starOk && starRuleHolds(n, cwd))) && patternMatches(r.pattern, text))
     if (hit) {
       if (!used.includes(hit)) used.push(hit)
@@ -1984,7 +2077,9 @@ export function decide(i: MatchInput): Decision {
     let offer = writes || fileRedirect ? (text.includes('*') ? null : text) : offerFor(n, i.folder, cwd, changedBefore)
     // a plain glob (`cp *.csv out/`): the exact line would read as a pattern, so the program's ` *` rule, as Claude Code
     // offers `cp:*` (asks audit #9); never for a runner of code, a shell or a build tool (their lines stay exact)
-    if (!offer && globbed && !writes && !fileRedirect && !n.unsafeEnv && !c.quoted && PLAIN.test(c.value) && !isRunner(c.value) && !BUILD_TOOLS.has(c.value) && !RUNNERS_OF_SCRIPTS.has(c.value)) offer = `${c.value} *`
+    // (the home folder: the exact line only, never a ` *` rule)
+    if (offer && homeOrAbove(i.folder, i.home) && offer.endsWith(' *')) offer = text.includes('*') ? null : text
+    if (!offer && globbed && !homeOrAbove(i.folder, i.home) && !writes && !fileRedirect && !n.unsafeEnv && !c.quoted && PLAIN.test(c.value) && !isRunner(c.value) && !BUILD_TOOLS.has(c.value) && !RUNNERS_OF_SCRIPTS.has(c.value)) offer = `${c.value} *`
     changedBefore = true
     if (!offer) why ??= 'unshowable'
     else if (!offers.includes(offer)) offers.push(offer)
