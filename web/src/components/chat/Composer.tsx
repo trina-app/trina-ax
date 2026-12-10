@@ -620,7 +620,7 @@ export default function Composer({
           data-testid="composer-input"
         />
       }
-      start={<>{group && !group.ai ? null : attachControls}{group?.ai && <AiCallButton onCall={() => callAi('caret')} />}{tools}{autoPill}</>}
+      start={<>{attachControls}{group?.ai && <AiCallButton onCall={() => callAi('caret')} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }
