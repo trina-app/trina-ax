@@ -47,8 +47,9 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
 })
 
-// Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): the main list, then a folded 고급
-const MAIN = ['profile', 'security', 'notifications', 'connectors', 'memory', 'usage', 'apps', 'about']
+// Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): the main list, then a folded 고급. One
+// 앱 받기·정보 section since docs/decisions/20261210-remove-more-menu.md
+const MAIN = ['profile', 'security', 'notifications', 'connectors', 'memory', 'usage', 'about']
 const ADVANCED = ['export', 'allowances', 'ai-apps']
 describe('where Settings > AI browser shows', () => {
   test('a normal browser or the PWA: no Browser tab (the value lives in the desktop app)', () => {
@@ -71,20 +72,22 @@ describe('where Settings > AI browser shows', () => {
     expect(tabs.at(-1)).toMatchObject({ id: 'dev-env-sites', group: 'advanced' })
   })
   test('AI providers: in the main list after Connectors, only while the member may have their own (or still has one)', () => {
-    expect(settingsTabs(false, true).filter((x) => x.group === 'main').map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'apps', 'about'])
+    expect(settingsTabs(false, true).filter((x) => x.group === 'main').map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
     expect(settingsTabs(false, false).some((x) => x.id === 'providers')).toBe(false)
   })
   test('two groups: the main list (8 sections) and 고급 (export, allowances, browser, AI apps, dev environment sites)', () => {
     expect(SETTINGS_GROUPS).toEqual(['main', 'advanced'])
     const by = (g: string) => settingsTabs(true, true, true).filter((x) => x.group === g).map((x) => x.id)
-    expect(by('main')).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'apps', 'about'])
+    expect(by('main')).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
     expect(by('advanced')).toEqual(['export', 'allowances', 'browser', 'ai-apps', 'dev-env-sites'])
     for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(translate(l, 'settings.group.advanced')).not.toBe('settings.group.advanced')
+    // 스킬 is no section: the 트리나 list's row (docs/decisions/20261210-remove-more-menu.md)
+    expect(settingsTabs(false).some((x) => x.id === 'skills')).toBe(false)
     expect(translate('ko', 'settings.group.advanced')).toBe('고급')
   })
   test('a guest: their account, notices, usage and AI sign-in, the app; nothing of 고급 (no export, allowances, browser or AI apps)', () => {
-    expect(settingsTabs(true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'providers', 'usage', 'apps', 'about'])
-    expect(settingsTabs(true, true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'apps', 'about'])
+    expect(settingsTabs(true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'providers', 'usage', 'about'])
+    expect(settingsTabs(true, true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'about'])
   })
 })
 

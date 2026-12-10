@@ -113,7 +113,7 @@ describe('who gets which map', () => {
     expect(member).not.toContain(DICTS.ko['handover.menu'])
     expect(member).toContain(`Also the owner's or an admin's, in ${DICTS.ko['admin.title']}`)
     // what is everyone's is in both
-    for (const s of [staff, member]) for (const k of ['roomApps.menuAdd', 'notifications.quiet', 'settings.apps', 'skills.catalog.bring', 'files.findWork.entryButton'] as const) expect(s).toContain(DICTS.ko[k])
+    for (const s of [staff, member]) for (const k of ['roomApps.menuAdd', 'notifications.quiet', 'settings.appsAbout', 'skills.catalog.bring', 'files.findWork.entryButton'] as const) expect(s).toContain(DICTS.ko[k])
   })
   // QA TC-5570: a free-roam demo visitor was sent to pages the demo fences (demo/guard.ts) or hides (web lib/freeRoam.ts
   // FREE_ROAM_HIDDEN_SETTINGS / FREE_ROAM_HIDDEN_PAGES)
@@ -121,7 +121,7 @@ describe('who gets which map', () => {
     const LOCALES = ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const
     const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const named = (t: string, label: string) => new RegExp(`(^|[\\s›,(:])${esc(label)}($|[\\s(.,;:])`, 'm').test(t)
-    const gone = ['settings.security', 'settings.devices', 'auth.changePassword', 'settings.apps', 'aiApps.title', 'integrations.title',
+    const gone = ['settings.security', 'settings.devices', 'auth.changePassword', 'aiApps.title', 'integrations.title',
       'roomApps.menuAdd', 'roomApps.address', 'openApp.lineLink', 'files.findWork.entryButton', 'handover.menu', 'members.inviteToTeam', 'teamLink.title',
       'admin.members', 'admin.groups', 'admin.integrations', 'admin.usage', 'admin.audit', 'admin.settings', 'admin.plugins', 'admin.providers', 'admin.system',
       'guest.admin.title', 'devEnv.title', 'system.backups'] as const
@@ -135,7 +135,7 @@ describe('who gets which map', () => {
           for (const no of ['own AI and model', 'Pages of ', "Also the owner's or an admin's", 'Guest AI']) expect(t).not.toContain(no)
           expect(t).toContain(`${appLabel('admin.title', L)} and every page in it are not in the demo: never send anyone there, whatever they ask about.`)
           // what the demo has stays
-          for (const k of ['settings.profile', 'settings.about', 'chat.pin', 'notifications.quiet', 'filesPanel.shared', 'projects.share'] as const) expect(t).toContain(appLabel(k, L))
+          for (const k of ['settings.profile', 'settings.appsAbout', 'chat.pin', 'notifications.quiet', 'filesPanel.shared', 'projects.share'] as const) expect(t).toContain(appLabel(k, L))
         }
       }
     }
@@ -143,10 +143,10 @@ describe('who gets which map', () => {
     for (const view of ['staff', 'member', 'shared'] as const) {
       const normal = appMapSection({ ...base, view }, 'en')
       expect(appMapSection({ ...base, view, freeRoam: false }, 'en')).toBe(normal)
-      for (const k of ['settings.security', 'settings.apps', 'aiApps.title', 'integrations.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(normal).toContain(appLabel(k, 'en'))
+      for (const k of ['settings.security', 'settings.appsAbout', 'aiApps.title', 'integrations.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(normal).toContain(appLabel(k, 'en'))
       expect(normal).not.toContain('not in the demo')
       // the place check finds them on a normal install, in every language
-      for (const L of LOCALES) for (const k of ['settings.security', 'settings.apps', 'aiApps.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(named(appMapSection({ ...base, view }, L), appLabel(k, L))).toBe(true)
+      for (const L of LOCALES) for (const k of ['settings.security', 'aiApps.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(named(appMapSection({ ...base, view }, L), appLabel(k, L))).toBe(true)
       if (view !== 'member') for (const k of ['admin.usage', 'admin.providers', 'admin.system', 'handover.menu'] as const) expect(normal).toContain(appLabel(k, 'en'))
     }
   })
@@ -255,10 +255,10 @@ describe('the places people asked about (scenario catalog 2026-11-17)', () => {
 describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/06, CHT-13/14/16, SHR-03, FSH-03, MTG-01/02)', () => {
   const LOCALES = ['ko', 'en', 'ja', 'zh', 'es', 'id'] as const
   const aiNameIn = (L: (typeof LOCALES)[number]) => PRODUCT_NAMED_AFTER_AI ? DICTS[L]['rooms.aiName'] : PRODUCT.shortName
-  test('a shared chat: a group chat, 답장 and the switch; no "Reply in thread" (2026-12-10)', () => {
+  test('a shared chat: a group chat, 답장 and "@AI" the one way to ask; no switch, no "Reply in thread" (2026-12-10)', () => {
     const s = appMapSection({ ...base, view: 'shared' }, 'en')
-    expect(s).toContain(`- Any message here: ${DICTS.en['chat.group.reply']} quotes it (a reply to your answer asks you)`)
-    expect(s).toContain(DICTS.en['chat.group.toPeople'])
+    expect(s).toContain(`- Any message here: ${DICTS.en['chat.group.reply']} quotes it. Only "@${aiNameIn('en')}" in a message asks you`)
+    expect(s).not.toContain('switch')
     expect(s).toContain('Older threads under answers: read only')
     expect(s).not.toContain('Not in a private chat')
     expect(s).not.toContain('Reply in thread')
@@ -269,7 +269,7 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
       const d = DICTS[L] as Record<string, string>
       const want = [
         `${d['sidebar.files']} › ${d['filesPanel.shared']}`, // Drive › Shared with me
-        d['chat.group.reply'], d['chat.group.toPeople'], // a shared chat as a group chat
+        d['chat.group.reply'], `@${aiNameIn(L)}`, // a shared chat as a group chat
         d['openApp.lineLink'], d['openApp.download'], // the desktop app hand-off
         d['folderAccess.menu'], d['fileShare.stop'], d['common.undo'], // folder sharing
       ]
@@ -287,13 +287,13 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
   })
   test('what each one does, as the decisions say', () => {
     const s = appMapSection({ ...base, view: 'member' }, 'en')
-    // a shared chat is a group chat (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any message, a reply to
-    // the AI's answer asks it; the box's switch; shared chats only
+    // a shared chat is a group chat (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any message; "@AI" the
+    // one way to ask it (docs/decisions/20261210-group-chat-at-only.md); shared chats only
     expect(s).toContain("Shared chat (a project's or shared with people) is a group chat")
-    expect(s).toContain("a reply to the AI's answer asks it")
+    expect(s).toContain('" in a message asks the AI (a reply to its answer starts with it)')
     expect(s).not.toContain('unsent')
     const shared = appMapSection({ ...base, view: 'shared' }, 'en')
-    expect(shared).toContain("people's talk does not ask you")
+    expect(shared).toContain('anything else goes to the people and does not ask you')
     expect(shared).not.toContain('unsent')
     expect(shared).not.toMatch(/, then .*Send to/)
     expect(s).not.toContain('the AI does not read')
@@ -317,7 +317,7 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
     const has = (file: string, key: string) => expect({ file, key, there: read(file).includes(`'${key}'`) }).toEqual({ file, key, there: true })
     has('web/src/components/panels/FilesPanel.tsx', 'filesPanel.shared')
     has('web/src/components/chat/Messages.tsx', 'chat.group.reply')
-    has('web/src/components/chat/GroupChat.tsx', 'chat.group.toPeople')
+    has('web/src/components/chat/GroupChat.tsx', 'chat.group.callAi')
     has('web/src/components/onboarding/OpenAppLine.tsx', 'openApp.lineLink')
     has('web/src/pages/OpenApp.tsx', 'openApp.download')
     has('web/src/pages/OpenApp.tsx', 'openApp.mac')

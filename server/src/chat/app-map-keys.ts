@@ -2,7 +2,7 @@
 // (scripts/app-map-labels.ts) reads the list without importing the file it writes (app-map-labels.ts).
 /** The web app's i18n keys this map names (web/src/i18n/en.ts). The generator writes their words to app-map-labels.ts. */
 export const APP_MAP_KEYS = [
-  'settings.title', 'admin.title', 'sidebar.files', 'more.title', 'more.skills', 'rooms.aiName', 'inbox.title', 'projects.title', 'projects.new',
+  'settings.title', 'admin.title', 'sidebar.files', 'sidebar.skills', 'rooms.aiName', 'inbox.title', 'projects.title', 'projects.new',
   // chats
   'chat.rename', 'chat.pin', 'chat.regenerate', 'chat.edit', 'projects.share',
   // account: Settings › Profile and Security & devices, the status from the account menu
@@ -13,13 +13,13 @@ export const APP_MAP_KEYS = [
   'roomApps.menuAdd', 'roomApps.menuList', 'roomApps.address', 'rooms.menu.notify', 'rooms.notify.mentions', 'rooms.notify.off',
   'rooms.info.addPeople', 'rooms.react',
   // Settings
-  'notifications.title', 'notifications.quiet', 'settings.apps', 'settings.about', 'aiApps.title', 'settings.profile', 'integrations.title',
+  'notifications.title', 'notifications.quiet', 'settings.appsAbout', 'aiApps.title', 'settings.profile', 'integrations.title',
   // skills, files
   'skills.catalog.more', 'skills.catalog.bring', 'files.findWork.entryButton',
   // the 2026-11-17 catalog rerun: Shared with me, folder sharing, threads under an answer, the desktop app hand-off
   'filesPanel.shared', 'folderAccess.menu', 'fileShare.stop', 'common.undo',
   // a shared chat as a group chat (2026-12-10): 답장 and the box's "to people"
-  'chat.group.reply', 'chat.group.toPeople',
+  'chat.group.reply',
   'openApp.lineLink', 'openApp.mac', 'openApp.download',
   // Admin
   'admin.members', 'members.inviteToTeam', 'members.inviteMore', 'teamLink.title', 'members.resetLinkButton', 'members.reset', 'admin.groups',

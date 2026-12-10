@@ -63,7 +63,7 @@ async function run(steps: (s: ReturnType<typeof useSignIn>) => Promise<void>) {
 const desktopOnlyAnswer = () => json({ error: { code: 'validation', message: WORDS, params: { reason: 'oauth_desktop_only' } } }, 400)
 const ok = (loopback?: boolean) => () => json({ flowId: 'flow-1', authorizationUrl: 'https://mcp.canva.com/authorize?x=1', expiresAt: '2026-11-15T01:00:00.000Z', ...(loopback ? { loopback } : {}) })
 
-test('on the web: no port, and "only from an app on your computer" with Get the desktop app (Settings › Get the apps) instead of Try again', async () => {
+test('on the web: no port, and "only from an app on your computer" with Get the desktop app (Settings › Apps and about) instead of Try again', async () => {
   answer = desktopOnlyAnswer
   const state = await run(async (s) => { await act(() => s.start(ID, null)) })
   expect(bodies).toEqual([{}])
@@ -72,7 +72,7 @@ test('on the web: no port, and "only from an app on your computer" with Get the 
   try {
     const html = m.html()
     expect(html).toContain(WORDS)
-    expect(html).toContain('href="/settings/apps"')
+    expect(html).toContain('href="/settings/about"')
     expect(html).toContain(translate('en', 'integrations.signIn.getDesktop'))
     expect(html).not.toContain('integration-signin-retry')
     expect(html).toContain(translate('en', 'common.close'))
@@ -122,7 +122,7 @@ test('in the phone app: "Connect Canva on a computer." instead of the download l
   try {
     const html = m.html()
     expect(html).toContain(translate('en', 'integrations.onComputer', { name: 'Canva' }))
-    expect(html).not.toContain('/settings/apps')
+    expect(html).not.toContain('/settings/about')
     expect(html).not.toContain('integration-signin-retry')
     expect(html).toContain(translate('en', 'common.close'))
   } finally { await m.unmount() }

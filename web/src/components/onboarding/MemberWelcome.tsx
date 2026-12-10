@@ -141,7 +141,7 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
     )
 
   const { done, total } = countedSteps(welcome, roomsHidden)
-  // "You're in {rooms}": not while the team hides its chat rooms (they are in 더보기 only)
+  // "You're in {rooms}": not while the team hides its chat rooms (they have no entry point then)
   const rooms = welcome.rooms.length > 0 && !roomsHidden && (
     <Link to="/rooms" className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink" data-testid="member-welcome-rooms">
       {t('memberWelcome.rooms', { rooms: roomList(welcome.rooms, t('rooms.all'), locale) })}

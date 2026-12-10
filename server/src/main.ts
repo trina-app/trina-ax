@@ -200,7 +200,7 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   await migrateBeforeStart({ cfg, file: dbFile, version: SERVER_VERSION, log, entry: import.meta.path, peerIp })
   const db = openDb(dbFile, { log }) // log: a warning per migration renamed after this DB ran it
   syncFollowingLocales(db) // people without their own language see the current team default (a restored DB may differ)
-  // the team's chat rooms on screen or in More only (admin/team-chat.ts): written once, from the last 30 days of talk
+  // the team's chat rooms on screen or hidden (admin/team-chat.ts): written once, from the last 30 days of talk
   try { const v = ensureTeamChat(db); if (v) log.info(`team chat set to "${v}" from the rooms' recent use`) } catch (e) { log.error('could not set the team chat default', { err: e }) }
   // which backup was put back, when and by whom: in the activity log and Admin › System (QA TC-208)
   try { recordRestore(db, restored) } catch (e) { log.error('could not log the restore', { err: e }) }

@@ -33,7 +33,7 @@ import { tr } from './i18n'
  * (teamSettingsGroups.ts) and System groups (systemGroups.ts) the map names, by id, with the label key the map names
  * them by: the test checks each still exists with that label. */
 export const APP_MAP_PLACES = {
-  settings: { allowances: 'settings.allowances', notifications: 'notifications.title', apps: 'settings.apps', about: 'settings.about', 'ai-apps': 'aiApps.title', profile: 'settings.profile', security: 'settings.security', connectors: 'integrations.title' },
+  settings: { allowances: 'settings.allowances', notifications: 'notifications.title', about: 'settings.appsAbout', 'ai-apps': 'aiApps.title', profile: 'settings.profile', security: 'settings.security', connectors: 'integrations.title' },
   admin: { members: 'admin.members', groups: 'admin.groups', connectors: 'admin.integrations', usage: 'admin.usage', audit: 'admin.audit', settings: 'admin.settings', plugins: 'admin.plugins', providers: 'admin.providers', system: 'admin.system' },
   teamSettings: { general: 'teamSettings.section.general', voice: 'speech.title', ai: 'teamSettings.group.engine', limits: 'budgets.title', 'dev-env': 'devEnv.title' },
   system: { storage: 'storage.title', updates: 'system.updates', backups: 'system.backups', export: 'system.export', connection: 'system.connection' },
@@ -82,6 +82,8 @@ const appLabelRaw = (key: string, L: Locale) => APP_MAP_LABELS[key]?.[L] ?? APP_
 export function appMapSection(o: AppMapInput, L: Locale): string {
   // labels in the person's words, a path joined by " › " (no quotes: the labels stand out in an English line)
   const q = (...keys: AppMapKey[]) => keys.map((k) => appLabel(k, L)).join(' › ')
+  // the AI's name as "@" calls it in a group chat (web lib/tabs.ts aiName)
+  const aiName = PRODUCT_NAMED_AFTER_AI ? appLabelRaw('rooms.aiName', L) : PRODUCT.shortName
   const set = (k: AppMapKey) => q('settings.title', k)
   const here = `this team's ${PRODUCT.displayName}`
   const lines = [
@@ -93,10 +95,11 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     // a shared chat's own section (prompt.ts sharedSection, after this one) says how the AI reads the thread
     // (share-words.ts answerCommentsLine): there only the labels and who is told
     // a shared chat is a group chat with the AI in it (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any
-    // message, the box's switch to the AI or to people; threads under answers are read-only since (no "Reply in thread")
+    // message; "@<AI>" in a message is the one way to ask it (docs/decisions/20261210-group-chat-at-only.md); threads
+    // under answers are read-only since (no "Reply in thread")
     o.view === 'shared'
-      ? `- Any message here: ${q('chat.group.reply')} quotes it (a reply to your answer asks you). The box's switch (Tab) sends to you or ${q('chat.group.toPeople')}: people's talk does not ask you. Older threads under answers: read only.`
-      : `- Shared chat (a project's or shared with people) is a group chat: ${q('chat.group.reply')} on any message (a reply to the AI's answer asks it); the box's switch (Tab) sends to the AI or ${q('chat.group.toPeople')}. Not in a private chat.`,
+      ? `- Any message here: ${q('chat.group.reply')} quotes it. Only "@${aiName}" in a message asks you (a reply to your answer starts with it; the box's ✦ puts it in); anything else goes to the people and does not ask you. Older threads under answers: read only.`
+      : `- Shared chat (a project's or shared with people) is a group chat: ${q('chat.group.reply')} on any message; only "@${aiName}" in a message asks the AI (a reply to its answer starts with it), the rest goes to the people. Not in a private chat.`,
     `- ${tr('cardAlways', L)} on a card: not asked again; undo in ${q('settings.title', 'settings.group.advanced', PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi')}.`,
     // a free-roam demo fences adding room apps (demo/guard.ts ROOM_APPS)
     o.freeRoam
@@ -108,9 +111,9 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     // a free-roam demo hides Security, Apps, AI apps (FREE_ROAM_HIDDEN_SETTINGS), fences connecting services and the
     // engine and model (demo/guard.ts connect, usage)
     o.freeRoam
-      ? `- ${q('settings.title')}: ${q('settings.profile')} (photo, name), ${q('settings.about')} (version). Own photo menu: ${q('status.set')}.`
-      : `- ${q('settings.title')}: ${q('settings.profile')} (photo, name${o.pickModel === undefined ? '; own AI and model, if allowed' : o.pickModel ? '; own AI and model for new chats' : ''}), ${q('settings.security')} (${q('auth.changePassword')}; ${q('settings.devices')}: sign one out), ${q('integrations.title')} (own Slack, Google…), ${q('settings.apps')} (phone, computer apps), ${q('settings.about')} (version); folded ${q('settings.group.advanced')}: ${q('aiApps.title')} (team files from Claude or another AI app), the AI's allowances and Auto. Own photo menu: ${q('status.set')}.`,
-    `- ${q('projects.title')} › ${q('projects.new')}: anyone (the team may keep team projects to owners and admins). ${q('more.title')} › ${q('more.skills')}: ${q('skills.catalog.more')} (ready-made; owners and admins see it while some are missing); ${q('skills.catalog.bring')} (on a computer; a member's are reviewed).`,
+      ? `- ${q('settings.title')}: ${q('settings.profile')} (photo, name), ${q('settings.appsAbout')} (version). Own photo menu: ${q('status.set')}.`
+      : `- ${q('settings.title')}: ${q('settings.profile')} (photo, name${o.pickModel === undefined ? '; own AI and model, if allowed' : o.pickModel ? '; own AI and model for new chats' : ''}), ${q('settings.security')} (${q('auth.changePassword')}; ${q('settings.devices')}: sign one out), ${q('integrations.title')} (own Slack, Google…), ${q('settings.appsAbout')} (apps, version); folded ${q('settings.group.advanced')}: ${q('aiApps.title')} (team files from Claude or another AI app), the AI's allowances and Auto. Own photo menu: ${q('status.set')}.`,
+    `- ${q('projects.title')} › ${q('projects.new')}: anyone (the team may keep team projects to owners and admins). ${q('rooms.aiName')} › ${q('sidebar.skills')}: ${q('skills.catalog.more')} (ready-made; owners and admins see it while some are missing); ${q('skills.catalog.bring')} (on a computer; a member's are reviewed).`,
     // QA TC-7391: "several people can edit the PPT at once in Files" (web FilePanel.tsx edits plain text only)
     `- ${q('sidebar.files')} (the app's own file area, not Google Drive): a file opens to view and download (text files edit there; Word, Excel, PowerPoint and PDF are never edited in the app, nobody edits live together). ${q('sidebar.files')} › ${q('filesPanel.shared')}: files and folders shared with them, newest first. In ${ownFolderLabel(L)}, a folder's ⋯ › ${q('folderAccess.menu')}: view only, later files too; take people off or ${q('fileShare.stop')} anytime, ${q('common.undo')} right after; the team can turn members' sharing off. Team folders: owners and admins share.`,
     `- ${q('sidebar.files')} › ${ownFolderLabel(L)}, desktop app (not the Mac App Store one): ${q('files.findWork.entryButton')}; in a Mac or Windows browser ${q('openApp.lineLink')} › ${q('openApp.mac')} (or Windows) opens the desktop app signed in, no password (not opened: ${q('openApp.download')}, press again, a new one-time sign-in; not from a phone).`,

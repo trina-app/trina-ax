@@ -114,7 +114,6 @@ export const FEATURES: Feature[] = [
 
   // ---------------- Rooms ----------------
   { id: 'rooms.list', name: 'Conversations list, new room, DM and group chat', area: 'Rooms', endpoints: ['listRooms', 'createRoom'], screens: ['/rooms'] },
-  { id: 'nav.more', name: 'More: chat rooms and DMs while the team hides them, scheduled tasks, skills, Continue from Claude Code', area: 'Rooms', endpoints: [], screens: ['/more'] },
   { id: 'rooms.messages', name: 'Room messages: send, edit, delete, read', area: 'Rooms', endpoints: ['getRoom', 'listRoomMessages', 'sendRoomMessage', 'editRoomMessage', 'deleteRoomMessage', 'markRoomRead'], screens: ['/rooms/:roomId'] },
   { id: 'rooms.threads', name: 'Thread replies in a room', area: 'Rooms', endpoints: ['listRoomThread', 'markRoomThreadRead'], screens: ['/rooms/:roomId/t/:messageId', '/rooms/:roomId/m/:target', '/rooms/:roomId/t/:messageId/m/:target'] },
   { id: 'rooms.reactions', name: 'Reactions', area: 'Rooms', endpoints: ['reactRoomMessage'] },
@@ -181,9 +180,9 @@ export const FEATURES: Feature[] = [
   { id: 'settings.list', name: 'Settings list and search', area: 'Settings', screens: ['/settings'] },
   { id: 'settings.notifications', name: 'Notifications and inbox', area: 'Settings', endpoints: ['*Notification*'], screens: ['/settings/notifications'] },
   { id: 'settings.push', name: 'Push notifications on phones and computers', area: 'Settings', endpoints: ['*Push*', 'reportMyComputer'] },
-  { id: 'settings.problem-reports', name: 'Report a problem to the Trina AX team (Settings › About, 👎 under an answer)', area: 'Settings', endpoints: ['sendProblemReport'], screens: ['/settings/about'] },
-  { id: 'settings.apps', name: 'Apps to install', area: 'Settings', screens: ['/settings/apps'] },
-  { id: 'settings.about', name: 'About this app', area: 'Settings', screens: ['/settings/about'] },
+  { id: 'settings.problem-reports', name: 'Report a problem to the Trina AX team (Settings › Apps and about, 👎 under an answer)', area: 'Settings', endpoints: ['sendProblemReport'], screens: ['/settings/about'] },
+  { id: 'settings.apps', name: 'Apps to install (Settings › Apps and about; /settings/apps opens it)', area: 'Settings', manual: true },
+  { id: 'settings.about', name: 'Apps and about: the apps to install, then this app\'s version (Settings › Apps and about)', area: 'Settings', screens: ['/settings/about'] },
 
   // ---------------- Admin ----------------
   { id: 'admin.home', name: 'Admin home and owner checklist', area: 'Admin', endpoints: ['afterUpdateActions', 'dismissAfterUpdate', 'managedNotices', 'plan'], screens: ['/admin'] },
