@@ -2027,7 +2027,7 @@ cases:
     checks:
       - { type: tool_used, any: [artifact_doc] }
 
-- id: CHT-21
+- id: CHT-25
   title: How to let a coworker edit an artifact deck
   features: [chat.artifact-docs-share]
   lang: ko
