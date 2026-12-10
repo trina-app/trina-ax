@@ -82,6 +82,7 @@ export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.use
  * this list against the schema). Anything not here and not removed is a leak.
  */
 export const KEPT_WITH_ACCOUNT: Record<string, string> = {
+  'team_cli_tools.added_by': 'who added a team CLI tool (server/src/devenv/team-cli/store.ts): shown to admins as the token\'s owner; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_roots.linked_by': 'who first linked a synced folder (server/src/sync/): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_github.linked_by': 'who set a project folder to use a GitHub repository (server/src/sync/github.ts): only to show "Uses GitHub" on that person\'s own pane; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_pending.user_id': 'whose computer sent a change that waits to be combined (folder sync, a later version closes it within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
