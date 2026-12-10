@@ -60,7 +60,7 @@ export function newestFirst<I extends Pick<InboxNotification, 'createdAt'> & { r
 /** A notice that may fold with others of the same words (foldSame): not a conversation's row, and not one with
  * something to answer or open of its own (a request, a handover, an app's pause, files with a key), whose second copy
  * would be hidden. */
-const OWN_ROW = new Set(['room.dm', 'room.mention', 'chat.thread_reply', 'file.access_requested', 'access.requested', 'service.request', 'room_app.paused', 'room_app.leaver', 'files.stored_key'])
+const OWN_ROW = new Set(['room.dm', 'room.mention', 'chat.thread_reply', 'chat.message', 'file.access_requested', 'access.requested', 'service.request', 'room_app.paused', 'room_app.leaver', 'files.stored_key'])
 export function foldable(item: Pick<InboxNotification, 'code' | 'handover'>): boolean {
   return !OWN_ROW.has(item.code) && !item.handover
 }
