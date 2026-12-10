@@ -1030,7 +1030,7 @@ export function AssistantMessage({
                 sight in its panel on a phone too */}
             {sendHereOn && (
               <span className="flex items-center md:contents" data-testid="answer-actions-send">
-                <SendHere chatId={chatId} answerId={m.id} answer={m.content} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
+                <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
               </span>
             )}
             {!group && <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />}

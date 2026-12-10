@@ -308,7 +308,7 @@ export function attachedPaths(db: Database, messageId: string): Set<string> {
 
 /** file_events detail keys that say a file's content came from somewhere else than the AI's own writing: a copy, a
  * move, a conflict copy, a file built from other files, a page or a room (one list for every place that asks "did the
- * AI write this itself": madeInTurn here, chat/answer-share.ts madeHereOnly) */
+ * AI write this itself": madeInTurn here) */
 export const MADE_FROM_ELSEWHERE = ['sourcePaths', 'conflictCopyOf', 'copiedFrom', 'movedFrom', 'via', 'url', 'from', 'originalPath', 'pieces', 'pages', 'files', 'copy'] as const
 /** ...as SQL on a file_events row `alias`: an event of the AI's own writing: write or edit, or make_file from its own
  * text alone (detail.own, which make_file sets only when no file's bytes went into the output: no source, embedded
