@@ -165,6 +165,18 @@ describe('the card on Home', () => {
     } finally { await m.unmount() }
   })
 
+  test('the team hides its chat rooms: no "You\'re in {rooms}" and no "Say hi" row; the count is tools and ask', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: { ...meOf(), team: { ...meOf().team, teamChat: 'hidden' } } } } as never)
+    const m = await home()
+    try {
+      await m.until(() => m.find('member-welcome'), 'the card')
+      expect(text(m, 'member-welcome-line')).toBe('Alex Kim invited you · 6 people are here')
+      expect(m.find('member-welcome-rooms')).toBeNull()
+      expect(m.find('member-welcome-hi')).toBeNull()
+      expect(text(m, 'member-welcome-progress')).toBe('Get started · 0 of 2 required')
+    } finally { await m.unmount() }
+  })
+
   test('Hide sits on the title\'s line (it closes the whole card); the count line is a plain label', async () => {
     signIn()
     const m = await home()

@@ -9,8 +9,8 @@
 // - One audit row per card it approved (ai.auto_allow), per change of the person's value (ai.auto_mode) and per change
 //   of the team value (admin.auto_mode, routes/admin.ts).
 import type { Database } from 'bun:sqlite'
-import type { AutoApproval, AutoModeTeam, AutoRule, CardAlwaysKind } from '@mycel/shared/api'
-import { CARD_ALWAYS_KINDS } from '@mycel/shared/api'
+import type { AutoApproval, AutoKind, AutoModeTeam, AutoRule } from '@mycel/shared/api'
+import { AUTO_ONLY_KINDS, CARD_ALWAYS_KINDS } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
@@ -62,11 +62,11 @@ export function setAutoMode(db: Database, userId: string, on: boolean, via: 'pil
 }
 
 /** One card auto mode approved: the audit row (plan section 10). */
-export function noteAutoAllow(db: Database, e: { userId: string; kind: CardAlwaysKind; chatId: string; turnId: string; rule: AutoRule }): void {
+export function noteAutoAllow(db: Database, e: { userId: string; kind: AutoKind; chatId: string; turnId: string; rule: AutoRule }): void {
   audit(db, { actor: e.userId, action: 'ai.auto_allow', target: e.userId, detail: { kind: e.kind, chatId: e.chatId, turnId: e.turnId, rule: e.rule } })
 }
 
-const isKind = (k: unknown): k is CardAlwaysKind => typeof k === 'string' && (CARD_ALWAYS_KINDS as readonly string[]).includes(k)
+const isKind = (k: unknown): k is AutoKind => typeof k === 'string' && ((CARD_ALWAYS_KINDS as readonly string[]).includes(k) || (AUTO_ONLY_KINDS as readonly string[]).includes(k))
 
 /** The person's last cards auto mode approved, newest first (Settings › 트리나에게 허용한 것). A chat's title only when
  * the person may still see the chat (theirs, or one shared with them now); never another person's chat title. */

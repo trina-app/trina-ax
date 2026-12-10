@@ -22,6 +22,7 @@ import { useChats } from './chats'
 import { useDeckBuilds } from './deckBuilds'
 import { demoAnswerEnded } from './demo'
 import { useChatThreads } from './chatThreads'
+import { usePeopleMessages } from './peopleMessages'
 import { useAiAccess } from './aiAccess'
 import { useEngines } from './engines'
 import { transferredHere, useHandover } from './handover'
@@ -131,6 +132,12 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
       // my messages waiting in a chat changed, on this device or another (store/sendQueue.ts): the server's queue now
       useSendQueue.getState().apply(ev.data.chatId, ev.data.queue)
       return
+    case 'chat.people':
+      // a people message of a shared chat (store/peopleMessages.ts): a new one, an edit, a delete, my "read by N"; one
+      // that gave me a notice rings as a room's message does (store/roomSound.ts), never an edit or a delete
+      usePeopleMessages.getState().handleEvent(ev.data)
+      if (ev.data.change === 'created' && ev.data.notice) chatMessageSound(ev.data.chatId, { messageId: ev.data.message.id }, meta.replay)
+      return
     case 'chat.thread':
       // a thread under an AI answer of a shared chat (store/chatThreads.ts): its replies and the line under the answer;
       // a reply that gave me a notice is told in the desktop app (store/sessionMarkers.ts)
@@ -230,6 +237,11 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         // app re-reads the policy from the team server itself when the setting is read (it never takes it from here)
         void useSession.getState().refreshMe()
         void browserSettingsBridge()?.get().catch(() => null)
+        return
+      }
+      if (ev.data.code === 'team_chat_changed') {
+        // an admin showed or hid the team's chat rooms: the rail, the tabs and the room entry points follow (GET /api/me)
+        void useSession.getState().refreshMe()
         return
       }
       if (ev.data.code === 'auto_mode_changed') {

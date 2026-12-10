@@ -27,6 +27,10 @@ export type ApprovalKind =
    * room.ts; docs/decisions/20261123-do-then-undo.md "one card per source"): target ''; detail.keys = the sources
    * (sourceKey). A later post to a place their own words name, of content from those sources only, needs no card */
   | 'post_sources'
+  /** a read card's yes in a shared chat (chat/turn.ts sharedReadRefusal; docs/decisions/
+   * 20261210-solo-project-chat-private-rules.md): target = the place (sourceKey, a save's with its save mark); detail.people
+   * = who could not open it then. A later answer's card for that place, with the same or fewer such people, does not come */
+  | 'shared_read'
   // (no "Always in this chat" kinds: shared_connection, shared_unsure_tool, shared_own_act and card_always went with
   // docs/decisions/20261123-one-always-allow.md; migration 445 removed their rows)
 

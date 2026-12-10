@@ -71,8 +71,10 @@ export const BrowserCall = z.object({
   /** a terminal tool's call in a shared, project-shared or side chat (docs/decisions/20261201-terminal-shared-heavy-jobs.md):
    * the chat's title (secrets hidden, at most 120 characters), so the desktop's bar says the run is for that shared
    * chat. Absent in the person's own private chat. Sent only to an app of TERMINAL_BRIDGE_VERSION_SHARED or more (an
-   * older app ignores it) */
-  shared: z.object({ chat: z.string().max(120) }).optional(),
+   * older app ignores it). `solo`: only the asker wrote in it and no guest is in it (server chat/solo-chat.ts; docs/
+   * decisions/20261210-solo-project-chat-private-rules.md): its commands may run in Auto as in a private chat (an older
+   * app drops it and keeps Auto off there) */
+  shared: z.object({ chat: z.string().max(120), solo: z.literal(true).optional() }).optional(),
   /** terminal_files: the team page's own window id, put on the call by the page when it hands the call to its app (never
    * by the server). The app sends it as x-mycel-window with each `out` file and the server compares it with the call's
    * window. The page sets it, so it is no security check of its own: the ticket is the protection

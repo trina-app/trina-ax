@@ -70,7 +70,7 @@ async function run(lang: 'en' | 'ko') {
   const mcp = spawn(path.join(home, '.trina-chrome', 'bin', 'trina-chrome'), ['mcp'], { env, stdio: ['pipe', 'pipe', 'ignore'] })
   mcp.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } } })}\n`)
   mcp.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_browser_profiles', arguments: {} } })}\n`)
-  await guide.waitForFunction(() => document.querySelector('.state.ok')?.textContent?.includes('Claude Code') && !!document.querySelector('button.primary'), undefined, { timeout: 30_000 })
+  await guide.waitForFunction(() => document.querySelector('.state.ok')?.textContent?.replace(/\u00a0/g, ' ').includes('Claude Code') && !!document.querySelector('button.primary'), undefined, { timeout: 30_000 })
   await shot(guide, 'guide-in-use')
   const popup = await ctx.newPage()
   await popup.goto(`chrome-extension://${DEV}/popup.html`)

@@ -640,7 +640,7 @@ idle minutes; a 404 for it starts a new one.
   exchange sends it (refresh sends none) and the answer says `loopback: true`. From the web or the phone app (no port),
   one probe registration for 127.0.0.1 tells whether the desktop app would get in: then `oauth_desktop_only` ("Canva
   only lets you sign in from an app on your computer. Open the Trina desktop app and connect it there."; Get the desktop
-  app → Settings › Get the apps on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
+  app → Settings › Apps and about on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
   (Figma refuses that too). Whether a sign-in server takes 127.0.0.1 (keyed by its issuer and registration address,
   never the team's address) is remembered an hour in memory, and only after a clear answer: it spares the web's probe
   and a desktop try at a server that refused 127.0.0.1. Both reasons count as refused tries. A desktop app from before
@@ -999,7 +999,7 @@ Decision: [Apps on your own computer as connectors](decisions/20261118-local-app
 - **Adding one.** Only the person adds it, in Settings › Connectors in the desktop app: Aside and ego lite have cards of their own in Discover (+ connects their preset command, no picker; web/src/lib/localApps.ts), and any other program is Add custom connector › On this computer (a member, who adds no server by its address, gets only that choice). It cannot be added through `POST /api/integrations/local`'s team counterparts, templates, requests or the connect card.
 - **How calls travel.** The calls go through the local relay (`server/src/realtime/local-relay.ts`, the sibling of the browser relay) to the desktop window the message was sent from. They never go out over the network.
   - From anywhere else, the AI says that the app works only from the desktop app on that computer.
-  - Scheduled runs, shared chats, rooms and sub-agents never get its tools.
+  - Scheduled runs and sub-agents never get its tools. In a shared or project chat it works for the person who asks, with their own app and from their own desktop window; another person's turn never reaches it. Before its first use in any shared chat, a notice only they see says that the others there can see what the AI gets from it (once per person and app, [decision](decisions/20261130-shared-notice-once-team-change-always.md)).
 - **On the computer** (`desktop/src/common/local-apps.ts`):
   - The desktop app asks once in its own dialog ("Connect this program?"), and again only when the command changes.
   - It starts the program from an argument list, never through a shell, and never runs as root.

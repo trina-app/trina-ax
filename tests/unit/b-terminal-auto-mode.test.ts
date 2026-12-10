@@ -195,8 +195,8 @@ const exec = (o: { pane?: number; socket?: boolean; shared?: boolean; clientKind
 
 describe('where a turn runs in Auto (every no is a dontAsk turn)', () => {
   const claude = { authMode: 'managed' as const, gatewayModels: undefined }
-  const off = (e: ReturnType<typeof exec>, o: { engine?: string; claude?: typeof claude | { authMode: 'managed' | 'local-login'; gatewayModels?: { default: string } } | null; othersWords?: boolean } = {}) =>
-    terminalAutoServerOff(e, { engine: o.engine ?? 'claude-code', claude: o.claude === undefined ? claude : o.claude, othersWords: o.othersWords ?? false })
+  const off = (e: ReturnType<typeof exec>, o: { engine?: string; claude?: typeof claude | { authMode: 'managed' | 'local-login'; gatewayModels?: { default: string } } | null; othersWords?: boolean; solo?: boolean } = {}) =>
+    terminalAutoServerOff(e, { engine: o.engine ?? 'claude-code', claude: o.claude === undefined ? claude : o.claude, othersWords: o.othersWords ?? false, ...(o.solo !== undefined ? { solo: o.solo } : {}) })
   test('the team value and the person\'s own choice', () => {
     updateTeamSettings(db, { autoMode: 'off' })
     expect(off(exec())).toBe('team')
@@ -215,6 +215,11 @@ describe('where a turn runs in Auto (every no is a dontAsk turn)', () => {
     expect(off(exec({ clientKind: 'web' }))).toBe('no-terminal')
     expect(AUTO_IN_SHARED_CHATS).toBe(false)
     expect(off(exec({ shared: true }))).toBe('shared')
+    // a shared or project chat only this person wrote in, no guest (chat/solo-chat.ts): Auto as in their own chat;
+    // another person's words there still turn it off
+    expect(off(exec({ shared: true }), { solo: true })).toBeNull()
+    expect(off(exec({ shared: true }), { solo: false })).toBe('shared')
+    expect(off(exec({ shared: true }), { solo: true, othersWords: true })).toBe('shared')
     expect(off(exec(), { othersWords: true })).toBe('shared')
     expect(off(exec(), { engine: 'codex', claude: null })).toBe('engine')
     expect(off(exec(), { engine: 'api', claude: null })).toBe('engine')

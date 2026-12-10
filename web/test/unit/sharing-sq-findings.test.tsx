@@ -1,12 +1,11 @@
 // Sharing findings from the multi-person scenario QA (docs/AGENTS/plan/20261121-2342-sharing-sq-findings.md): a share
-// notice of a chat I lost says whose it was (TC-7047), the Share dialog's warning names only the picks it is about
-// (TC-7042), and "Make it a project" says each reason a file stays in its own line (TC-7046).
+// notice of a chat I lost says whose it was (TC-7047) (the Share dialog's warning of TC-7042 is gone: docs/decisions/
+// 20261210-answer-share-just-sends.md), and "Make it a project" says each reason a file stays in its own line (TC-7046).
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { InboxNotification, uuidv7 } from '@mycel/shared/api'
 import { translate } from '../../src/i18n'
 import { noticeText } from '../../src/components/settings/Notifications'
-import { warnNamesOf } from '../../src/components/chat/ChatShareDialog'
 import { stayCounts } from '../../src/components/rooms/MakeProjectDialog'
 
 const en = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate('en', k, p)
@@ -22,20 +21,6 @@ test('TC-7047: a share notice of a chat I lost says who shared it, or "A chat", 
   expect(text(shared({ name: null, title: null, gone: true }))).toBe('A chat is no longer shared with you.')
   expect(text(shared({ name: 'QA Owner', title: null, gone: true }), ko, 'ko')).toBe('QA Owner님이 공유했던 채팅이 더 이상 공유되어 있지 않아요.')
   expect(text(shared({ name: 'QA Owner', title: 'SQ3 Word offer' }))).toBe('QA Owner shared a chat with you.')
-})
-
-test('TC-7042: the warning names the picks at the places the check lists, in the list it was asked for', () => {
-  const list = [
-    { subjectType: 'group' as const, subjectId: 'g1' },
-    { subjectType: 'user' as const, subjectId: 'erin' },
-    { subjectType: 'user' as const, subjectId: 'bob' },
-  ]
-  const names: Record<string, string> = { g1: 'Sales', erin: 'Erin', bob: 'Bob' }
-  const nameOf = (x: { subjectId: string }) => names[x.subjectId] ?? ''
-  expect(warnNamesOf(en, list, [2], nameOf)).toBe('Bob')
-  expect(warnNamesOf(en, list, [0, 2], nameOf)).toBe(['Sales', 'Bob'].join(en('rooms.nameSep')))
-  // a place past the list (an older answer to another list): nothing named from it
-  expect(warnNamesOf(en, list, [7], nameOf)).toBe('')
 })
 
 test('TC-7046: the files that stay, by why; an older server sends the total only', () => {

@@ -243,7 +243,7 @@ pk_artifacts default; pk_artifacts minimal; pk_artifacts srt`, { PK_BUN: process
     expect(r.code).toBe(0)
     expect(names_(b.dest)).toEqual(['.previous', '150.0.1.2', 'current', PIN].sort())
     // the next switch (a list that pins a newer version): the version it replaces is the previous one now, 150 goes
-    const next = '158.0.0.1'
+    const next = `${Number(PIN.split('.')[0]) + 1}.0.0.1` // newer than any pin
     fs.mkdirSync(path.join(b.dest, next, b.dir), { recursive: true })
     fs.writeFileSync(path.join(b.dest, next, b.dir, 'chrome-headless-shell'), fakeBrowser(true), { mode: 0o755 })
     const l = clone(); l.artifacts['chrome-headless-shell']!.version = next

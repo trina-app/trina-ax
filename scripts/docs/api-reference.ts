@@ -17,6 +17,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   CONNECTED: 'Connected folders',
   FILES: 'Files',
   ARTIFACTS: 'Artifacts',
+  ARTIFACT_DOCS: 'Artifacts from templates (the viewer)',
   JOBS: 'Jobs',
   LOCAL_APPS: 'Apps on your computer',
   BROWSER: 'In-app browser',
@@ -58,13 +59,13 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   FILE_SHARES: 'Files shared one by one (links, Ask for access)',
   ACCESS_REQUESTS: 'Ask for access to a chat or project',
   LINK_NAMES: 'Names of links to things in this app (chips in messages)',
-  PROBLEM_REPORTS: 'Problem reports to the Trina AX team (Settings › About, 👎 under an answer)',
+  PROBLEM_REPORTS: 'Problem reports to the Trina AX team (Settings › Apps and about, 👎 under an answer)',
   CHROME: 'The AI\'s browser in the person\'s own Chrome (the extension linked to the team)',
   SYNC: 'Folder sync from the desktop app (a project folder kept in step with the team folder)',
   SYNC_HISTORY: 'A synced folder\'s whole-folder history and restore (Files › Version history)',
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',
   TERMINAL_AUTO: 'Auto mode for the AI\'s commands: the desktop app checks a verdict the server gave a terminal call',
-  DEV_AGENT: 'Local Claude Code: the desktop app runs the person\'s own Claude Code CLI; its events, permission asks and model requests',
+  BRAND: 'Brand kit: the team\'s logo, colours, font and footer for slides, documents and dashboards, and its tokens',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {

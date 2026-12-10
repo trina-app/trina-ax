@@ -1,3 +1,5 @@
+// READ-ONLY since shared chats became group chats (docs/decisions/20261210-shared-chat-group-chat.md): no new threads
+// and no reply box; the foot says to reply in the chat (답장). What follows describes how an old thread reads.
 // A thread under an AI answer of a shared chat (docs/decisions/20261116-chat-answer-threads.md), at
 // /c/:chatId/t/:messageId: a room's thread (components/rooms/ThreadPanel.tsx) in the column beside the chat on
 // computers (components/rooms/RoomSideColumn.tsx, resizable), the whole screen on phones (a ‹ back to the chat; the
@@ -16,51 +18,31 @@
 import clsx from 'clsx'
 import { Loader2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { CHAT_THREAD_REPLY_MAX, type Chat, type ChatThreadReply, type Message, type UserRef } from '@mycel/shared/api'
+import { type Chat, type ChatThreadReply, type Message, type UserRef } from '@mycel/shared/api'
 import { errorText, isApiError } from '../../lib/api'
 import { lookingAt, onWindowFocus } from '../../lib/attention'
-import { useEndAfterRecording } from '../../lib/autoGrow'
-import { useConfidentialChat } from '../../lib/confidential'
-import { readDraft, writeDraft } from '../../lib/localData'
-import { useVoiceInput } from '../../lib/useVoiceInput'
-import { micState, voiceBlockedHere } from '../../lib/voice'
 import { useServerUpdating } from '../../lib/serverUpdating'
 import { groupRuns, localDayKey } from '../../lib/rooms'
-import { aiName } from '../../lib/tabs'
-import { formatNumber } from '../../lib/format'
 import { holdPlace, ROOM_ROW, useStickToBottom } from '../../lib/stickToBottom'
 import { useLocale, useT } from '../../i18n'
 import { reloadAsked } from '../../store/live'
-import { takeReturned, takeReturnedMentions, threadKey, useChatThreads, type PendingReply } from '../../store/chatThreads'
+import { threadKey, useChatThreads, type PendingReply } from '../../store/chatThreads'
 import { toast } from '../../store/ui'
 import { useNameOf } from '../../store/people'
 import { useMe } from '../../store/session'
 import { answerHtml, Markdown } from '../LazyMarkdown'
 import { MentionedText } from '../rooms/MessageText'
-import { useMentionMenu } from '../rooms/useMentionMenu'
 import { MessageActions, MessageActionSheet, ROOM_PRESS_SKIP, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import Steps from './Steps'
 import { DayLine, messageRowClass, RunFace, RunName, RunShell, sameTimeAsAbove, timeOf, WORDS } from '../rooms/MessageRun'
 import { ThreadCountLine, ThreadHead } from '../rooms/ThreadParts'
-import { ErrorNote, Skeleton, confirmDialog, useMediaQuery } from '../ui'
+import { ErrorNote, Skeleton, confirmDialog } from '../ui'
 import { composerInset } from './composerBox'
-import { ComposerField } from '../composer/ComposerField'
-import { ComposerShell } from '../composer/ComposerShell'
 import { SharedReadOnly } from './SharedChat'
 import { capBlankLines } from '../../lib/blankLines'
 
 const NO_PEOPLE: UserRef[] = []
 
-/** a thread's kept reply (`thread:<chat id>:<answer id>`): its words and the people it mentions */
-function parseKeptReply(raw: string): { text: string; mentions: string[] } | null {
-  try {
-    const v = JSON.parse(raw) as { text?: unknown; mentions?: unknown }
-    if (typeof v.text !== 'string' || !v.text) return null
-    return { text: v.text, mentions: Array.isArray(v.mentions) ? v.mentions.filter((x): x is string => typeof x === 'string') : [] }
-  } catch {
-    return null
-  }
-}
 const NO_PENDING: PendingReply[] = []
 
 /** The names a reply's mentions are looked for by: each person's name now (the directory) and as the thread's list has
@@ -71,11 +53,8 @@ function useMentioned(ids: readonly string[] | undefined, people: UserRef[]): { 
   return useMemo(() => (ids ?? []).flatMap((id) => [...new Set([nameOf({ id, name: '' }) ?? '', people.find((p) => p.id === id)?.name ?? '', me?.id === id ? me.name : ''])].filter(Boolean).map((name) => ({ id, name }))), [ids, people, nameOf, me])
 }
 
-/** the box counts down from here (CHAT_THREAD_REPLY_MAX is 10,000) */
-const COUNT_FROM = 9500
-
 /** `onShownBranch`: the answer is on the version the chat shows (the page knows: its messages). */
-export function ChatThreadPanel({ chat, rootId, meId, onClose, onShownBranch, focusBox = false }: { chat: Chat; rootId: string; meId: string; onClose: () => void; onShownBranch: boolean; focusBox?: boolean }) {
+export function ChatThreadPanel({ chat, rootId, meId, onClose, onShownBranch }: { chat: Chat; rootId: string; meId: string; onClose: () => void; onShownBranch: boolean }) {
   const t = useT()
   const locale = useLocale()
   const chatId = chat.id
@@ -172,9 +151,10 @@ export function ChatThreadPanel({ chat, rootId, meId, onClose, onShownBranch, fo
           {readOnly === 'safe_ops' ? <SharedReadOnly />
             : readOnly ? <p role="status" className="px-1 py-2 text-center text-sm text-muted" data-testid="chat-thread-read-only">{t(readOnly === 'trash' ? 'chat.thread.inTrash' : 'chat.thread.notShared')}</p>
             : view?.full ? <p role="status" className="px-1 py-2 text-center text-sm text-muted" data-testid="chat-thread-full">{t('chat.thread.full')}</p>
-            : <ReplyBox chatId={chatId} rootId={rootId} people={people} meId={meId} autoFocus={focusBox || count === 0} onSent={() => { stick.current = true }} />}
+            // no new replies since the chat became a group chat (docs/decisions/20261210-shared-chat-group-chat.md): 답장 in
+            // the chat itself; the thread stays to read
+            : <p role="status" className="px-1 py-2 text-center text-sm text-muted" data-testid="chat-thread-closed">{t('chat.group.threadClosed')}</p>}
           <ThreadWaitLine slow={slow} />
-          <p className="px-1 pt-1.5 text-micro leading-4 text-faint" data-testid="chat-thread-people-only">{t('chat.thread.peopleOnly', { name: aiName(t) })}</p>
         </div>
       )}
     </div>
@@ -356,111 +336,3 @@ function PendingRow({ chatId, rootId, p, people, meId }: { chatId: string; rootI
   )
 }
 
-/** The reply box (the composer shell every message box has: composer/ComposerShell.tsx): words and "@" mentions of
- * the people who see the thread (`people`; no files: a reply has none), voice input as in every box (the recording names
- * the chat: the server takes a shared chat I see), Enter sends on a keyboard (a touch screen: a new line), off while
- * empty or past the length; it counts down near the end. What is typed is kept on this device with its mentions
- * (`thread:<chat id>:<answer id>`) until it is sent, also after closing the thread or a reload. */
-function ReplyBox({ chatId, rootId, people, meId, autoFocus, onSent }: { chatId: string; rootId: string; people: UserRef[]; meId: string; autoFocus: boolean; onSent: () => void }) {
-  const t = useT()
-  const locale = useLocale()
-  const me = useMe()
-  const [text, setText] = useState('')
-  const ta = useRef<HTMLTextAreaElement>(null)
-  const root = useRef<HTMLDivElement>(null)
-  const phone = useMediaQuery('(max-width: 767.98px)')
-  useEffect(() => { if (autoFocus) ta.current?.focus() }, [autoFocus])
-  const mention = useMentionMenu({ text, setText, input: ta, members: people, meId, everyone: null })
-  const mentionNow = useRef(mention)
-  mentionNow.current = mention
-  // voice input as in every message box, under the team's switch (no mic for a guest); a confidential chat's recording
-  // never goes to an outside speech service (the note instead)
-  const mic = micState(me)
-  const confidential = useConfidentialChat(chatId)
-  const [voiceError, setVoiceError] = useState<string | null>(null)
-  const voice = useVoiceInput({
-    input: ta,
-    root,
-    text,
-    replace: mention.inputProps.onTextChange,
-    append: (said) => setText((cur) => (cur.trim() ? `${cur.trimEnd()} ${said}` : said)),
-    chatId,
-    blocked: voiceBlockedHere(me, confidential),
-    enabled: mic === 'on',
-    menuOpen: mention.open,
-    onError: setVoiceError,
-    afterFocus: mention.inputProps.onSelect,
-  })
-  useEndAfterRecording(ta, voice.recording, voice.busy, text)
-  // the kept draft: read once for this thread, written as it changes (with the people it mentions)
-  const userId = me?.user.id ?? '-'
-  const keptKey = `thread:${chatId}:${rootId}`
-  const keptRead = useRef<string | null>(null)
-  useEffect(() => {
-    if (keptRead.current === keptKey) return
-    keptRead.current = keptKey
-    const kept = parseKeptReply(readDraft(userId, keptKey))
-    if (kept) mentionNow.current.putBack(kept.text, kept.mentions)
-  }, [userId, keptKey])
-  useEffect(() => {
-    if (keptRead.current !== keptKey) return
-    writeDraft(userId, keptKey, text.trim() ? JSON.stringify({ text, mentions: mentionNow.current.mentions() }) : '')
-  }, [userId, keptKey, text, mention.picked])
-  // a reply the server refused (too long, full, read-only now): its words come back here, with the people it mentioned
-  const returned = useChatThreads((s) => s.returned[threadKey(chatId, rootId)])
-  useEffect(() => {
-    if (returned === undefined) return
-    const back = takeReturned(chatId, rootId)
-    const ids = takeReturnedMentions(chatId, rootId)
-    if (back) mentionNow.current.putBack(back, ids)
-  }, [returned, chatId, rootId])
-  const tooLong = text.length > CHAT_THREAD_REPLY_MAX
-  const canSend = text.trim().length > 0 && !tooLong && !voice.busy
-  const send = () => {
-    if (!canSend) return
-    const body = text
-    const mentions = mention.mentions()
-    setText('')
-    mention.reset()
-    onSent()
-    void useChatThreads.getState().send(chatId, rootId, body, mentions)
-  }
-  const left = CHAT_THREAD_REPLY_MAX - text.length
-  const count = text.length >= COUNT_FROM ? <span role="status" className={clsx('px-1 text-xs tabular-nums', tooLong ? 'text-danger' : 'text-faint')} data-testid="chat-thread-count-left">{tooLong ? t('chat.thread.tooLong') : formatNumber(left, locale)}</span> : null
-  const hint = voice.transcribing ? voice.transcribingText : t('rooms.threadPlaceholder')
-  return (
-    <ComposerShell
-      rootRef={root}
-      testId="chat-thread-box"
-      line={phone}
-      text={text}
-      hint={hint}
-      heldTestId="chat-thread-text-held"
-      voice={voice}
-      mic={mic}
-      // a phone: the "@" list floats over the newest replies, right above the box, as in a room's box
-      top={!voice.recording && mention.list && <div className="max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:z-10 max-md:border-t max-md:border-line max-md:bg-canvas max-md:pb-1 max-md:shadow-[0_-4px_12px_rgb(0_0_0/0.06)]">{mention.list}</div>}
-      field={
-        <ComposerField
-          ref={ta}
-          value={text}
-          tokens={mention.inputProps}
-          keys={mention.onKeyDown}
-          voice={voice}
-          onSend={send}
-          placeholder={hint}
-          aria-label={t('rooms.threadPlaceholder')}
-          aria-invalid={tooLong || undefined}
-          readOnly={voice.busy}
-          aria-busy={voice.transcribing || undefined}
-          data-testid="chat-thread-input"
-        />
-      }
-      // the countdown in the row on a computer; under the box in a phone's one line
-      start={phone ? undefined : count ?? undefined}
-      send={{ can: canSend, onSend: send, testId: 'chat-thread-send' }}
-      below={phone && count ? <p className="px-2 pt-1 text-right">{count}</p> : null}
-      notices={{ prefix: 'chat-thread', voiceError }}
-    />
-  )
-}

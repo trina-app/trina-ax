@@ -1,6 +1,6 @@
 // A project page's chat row "···" on a phone (QA TC-248): a bottom sheet across the window (a transform on the button's
 // box held it in a 30 px strip) with the sidebar row's items by the same rules (components/chat/chatMenuItems.tsx):
-// my own chat pin, 링크 복사, rename, 프로젝트 변경, delete; a shared chat of someone else no rename and no move, delete only
+// my own chat pin, its notices (a shared chat: 알림 끄기, plan 3b), 링크 복사, rename, 프로젝트 변경, delete; a shared chat of someone else no rename and no move, delete only
 // for a project editor. Rename and delete change the row at once. TC_SHOTS=<folder> keeps screenshots of the sheet.
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
@@ -52,7 +52,7 @@ test('my own chat: a sheet across the bottom with every item; rename and delete 
   expect(Math.round(box.y + box.height)).toBe(844)
   await expect(page.getByTestId('menu-sheet-title')).toHaveText('Weekly numbers')
   // a shared chat of mine stays in its project: no move; it continues in a chat only I see (components/chat/forkItems.tsx)
-  expect(items).toEqual(['project-chat-pin', 'project-chat-copy-link', 'project-chat-rename', 'project-chat-continue-privately', 'project-chat-delete'])
+  expect(items).toEqual(['project-chat-pin', 'project-chat-mute', 'project-chat-copy-link', 'project-chat-rename', 'project-chat-continue-privately', 'project-chat-delete'])
   await shot(page, 'own-sheet')
 
   await sheet.getByTestId('project-chat-rename').click()
@@ -96,7 +96,7 @@ test('someone else\'s shared chat: no rename; delete only for a project editor',
   await page.goto(`/projects/${id}`)
   await expect(page.getByTestId('project-chat')).toHaveCount(2)
   const owner = await openMenu(page, 'Bob plan')
-  expect(owner.items).toEqual(['project-chat-pin', 'project-chat-copy-link', 'project-chat-continue-privately', 'project-chat-delete'])
+  expect(owner.items).toEqual(['project-chat-pin', 'project-chat-mute', 'project-chat-copy-link', 'project-chat-continue-privately', 'project-chat-delete'])
   await shot(page, 'editor-on-others-chat')
 
   // Bob, a member: the owner's chat has neither (as the server says: canDelete false)
@@ -108,7 +108,7 @@ test('someone else\'s shared chat: no rename; delete only for a project editor',
   await b.goto(`/projects/${id}`)
   await expect(b.getByTestId('project-chat')).toHaveCount(2)
   const member = await openMenu(b, 'Owner plan')
-  expect(member.items).toEqual(['project-chat-pin', 'project-chat-copy-link', 'project-chat-continue-privately'])
+  expect(member.items).toEqual(['project-chat-pin', 'project-chat-mute', 'project-chat-copy-link', 'project-chat-continue-privately'])
   await shot(b, 'member-on-others-chat')
   await b.context().close()
 })

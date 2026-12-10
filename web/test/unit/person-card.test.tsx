@@ -118,3 +118,17 @@ test("a mention's card opens outside the paragraph: React reports no invalid nes
     await m.unmount()
   }
 })
+
+test('the team hides its chat rooms: no Message on someone else\'s card (a DM that exists opens from More)', async () => {
+  directory([{ id: BEN.id, name: 'Ben' }, { id: ME.id, name: ME.name }])
+  useSession.setState({ status: { kind: 'signed-in', me: { ...me, team: { ...me.team, teamChat: 'hidden' } } } } as never)
+  const m = await mount(face(BEN))
+  try {
+    await m.click('person-button')
+    expect(m.get('person-card-name').textContent).toBe('Ben')
+    expect(m.find('person-card-message')).toBeNull()
+  } finally {
+    await m.unmount()
+    useSession.setState({ status: { kind: 'signed-in', me } } as never)
+  }
+})

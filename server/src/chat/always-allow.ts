@@ -10,7 +10,7 @@
 // never call this: an address that may carry data out, a redirect echo, a scheduled task's card, connect_service.
 import type { Database } from 'bun:sqlite'
 import crypto from 'node:crypto'
-import { AUTO_KINDS, CARD_ALWAYS_KINDS, type AutoRule, type CardAllowance, type CardAlwaysKind, type Locale, type PictureAllowance, type PictureAlwaysKey } from '@mycel/shared/api'
+import { AUTO_KINDS, CARD_ALWAYS_KINDS, type AutoKind, type AutoRule, type CardAllowance, type CardAlwaysKind, type Locale, type PictureAllowance, type PictureAlwaysKey } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
 import { isConfidentialChat } from '../safe-ops/confidential'
@@ -44,7 +44,7 @@ export interface AlwaysPlace {
    * wrote in) or content from outside (a site, a connection, the browser, a file someone else wrote). Absent: both true */
   reads?: () => { others: boolean; outside: boolean }
   /** auto mode approved a card of this kind (audited already): the turn shows its step and tells the AI (RAN_UNDER_AUTO) */
-  ranAuto?: (kind: CardAlwaysKind) => void
+  ranAuto?: (kind: AutoKind) => void
 }
 
 const isKind = (k: string): k is CardAlwaysKind => (CARD_ALWAYS_KINDS as readonly string[]).includes(k)
@@ -86,7 +86,7 @@ export interface AutoCall { floorFree: boolean }
  * (docs/decisions/20261207-loosen-outside-gates.md). `quiet`: a check only (kept for callers; nothing to show
  * since the daily pause went). Fails closed on any missing input or error.
  */
-export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind, call?: AutoCall, _o: { quiet?: boolean } = {}): AutoRule | null {
+export function autoHere(p: AlwaysPlace | null | undefined, kind: AutoKind, call?: AutoCall, _o: { quiet?: boolean } = {}): AutoRule | null {
   try {
     if (!p || p.restricted) return null
     if (!LIVE_CLIENTS.has(p.clientKind ?? '')) return null
@@ -109,7 +109,7 @@ export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind
 }
 
 /** Auto mode approves this card now (autoHere): the audit row, then the turn's step. True when it did. */
-export function autoAllow(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind, call?: AutoCall): boolean {
+export function autoAllow(p: AlwaysPlace | null | undefined, kind: AutoKind, call?: AutoCall): boolean {
   const rule = autoHere(p, kind, call)
   if (!rule || !p) return false
   noteAutoAllow(p.db, { userId: p.userId, kind, chatId: p.chatId, turnId: p.turnId, rule })

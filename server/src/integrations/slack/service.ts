@@ -10,9 +10,8 @@
 //   answer, DM       -> in the DM's thread (the "working" message is replaced).
 //   answer, channel  -> ephemeral to the asker with one button, "Post to channel"; posting writes the answer alone to
 //                       the thread, "asked by <name>", without steps, sources or the link to the chat. Ephemeral messages
-//                       are not kept by Slack, so the answer stays in the chat here and the message links to it. An
-//                       answer that used places not everyone on the team can see is not posted at the first press: the
-//                       asker gets a notice naming them, with "Post anyway" and "Cancel" (post-check.ts).
+//                       are not kept by Slack, so the answer stays in the chat here and the message links to it. The
+//                       press posts it (no check of what it used); a confidential conversation is never posted.
 // Envelopes are acknowledged by the socket before any of this runs; an event id or a message seen before is ignored.
 //
 // Two ways to have the Slack app (slack_config.mode): 'own', the team's own app from our manifest, its tokens pasted in
@@ -50,10 +49,11 @@ import { SlackSocket, errorCode } from './socket'
 import { SlackBrokerClient, SlackBrokerError, SlackBrokerFeed, challengeOf, slackBrokerFor, type SlackBrokerOptions } from './broker'
 import { parseSlackBrokerLifecycle, type SlackBrokerEvent, type SlackBrokerInstallInfo } from '@mycel/shared/cloud-protocol'
 import { slackAnswer } from './rich-text'
-import { placesText, postCheck } from './post-check'
 import { confidentialChat } from '../../safe-ops/confidential'
 import { clip, plain, questionText, say } from './text'
 import { askedContext } from './read'
+import { noticeOfThread, noticeReply, sendNoticeDms } from './notices'
+import { releasePending } from './notice-delivery'
 import type { ReadSource } from '../../chat/read-scope'
 
 export const LINK_TTL_MS = 10 * 60_000
@@ -84,7 +84,8 @@ const ANSWER_WAIT_MS = 2 * 60 * 60_000
 const KEEP_MS = 7 * 86_400_000
 const AAD = 'slack:workspace'
 const ACTION_POST = 'trina_post'
-/** the notice's two buttons (post-check.ts): post it after all (its value carries the notice's key), or keep it */
+/** the two buttons of the notice older builds showed before posting ("Post anyway", its value the request id, a dot and
+ * the notice's key; "Cancel"): still in people's Slack, so still answered (Post anyway posts, Cancel shows the answer) */
 const ACTION_POST_ANYWAY = 'trina_post_anyway'
 const ACTION_POST_CANCEL = 'trina_post_cancel'
 const ACTION_LINK = 'trina_link'
@@ -530,11 +531,13 @@ export class SlackConnector {
    * Remove; docs/decisions/20261127-slack-marketplace-gaps.md). A feature that keeps more Slack-derived rows adds its
    * tables HERE, so both removals delete them: e.g. the channel relay's `slack_relay_links`, `slack_relay_outbox` and
    * its `slack_relay_messages` id map (the copied messages in a conversation are that conversation's, not listed). */
-  static readonly SLACK_DATA_TABLES = ['slack_links', 'slack_link_tokens', 'slack_signin_flows', 'slack_threads', 'slack_requests', 'slack_events'] as const
+  static readonly SLACK_DATA_TABLES = ['slack_links', 'slack_link_tokens', 'slack_signin_flows', 'slack_threads', 'slack_requests', 'slack_events', 'slack_notice_dms'] as const
 
   /** Delete the workspace's Slack data: SLACK_DATA_TABLES plus `extra`, and the Slack ids in the audit log's Slack rows.
    * Run inside the caller's transaction where it has one. */
   private dropSlackData(extra: readonly string[] = []) {
+    // notices still waiting for their Slack DM ring in Trina instead (notice-delivery.ts: never none)
+    releasePending(this.db)
     for (const t of [...SlackConnector.SLACK_DATA_TABLES, ...extra]) this.db.query(`DELETE FROM ${t}`).run()
     this.scrubAudit()
   }
@@ -649,6 +652,9 @@ export class SlackConnector {
     this.db.query('DELETE FROM slack_link_tokens WHERE expires_at < ?').run(iso(now - 86_400_000))
     this.db.query('DELETE FROM slack_events WHERE seen_at < ?').run(iso(now - 86_400_000))
     this.db.query("DELETE FROM slack_requests WHERE state != 'waiting' AND created_at < ?").run(iso(now - KEEP_MS))
+    // notice DMs done with (sent, skipped, failed, or merged into the one DM of their unread run), as long as the
+    // requests: a reply in an older DM's thread is no longer taken (noticeOfThread finds nothing)
+    this.db.query("DELETE FROM slack_notice_dms WHERE state IN ('sent', 'skipped', 'failed', 'merged') AND created_at < ?").run(iso(now - KEEP_MS))
     this.db.query('DELETE FROM slack_signin_flows WHERE expires_at < ?').run(iso(now - 86_400_000))
     this.db.query('DELETE FROM slack_install_flows WHERE expires_at < ?').run(iso(now - 86_400_000))
   }
@@ -670,7 +676,7 @@ export class SlackConnector {
   /** an account that may use the app now (no password change pending) and may use Slack: never a guest (an outside
    * person of one group chat and one project never uses the team's Slack connection; docs/DECISIONS.md "Guests never
    * use Slack"), so every link page, Sign in with Slack, a turn and a delivery refuse a guest through this one check */
-  private person(userId: string) {
+  person(userId: string) {
     return this.db.query("SELECT id, name, username, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL AND must_change_password = 0 AND guest = 0").get(userId) as { id: string; name: string; username: string; role: string } | null
   }
 
@@ -1392,7 +1398,11 @@ export class SlackConnector {
       } else if (ev.type === 'message') {
         const m = ImMessage.safeParse(ev)
         if (!m.success || m.data.subtype || m.data.bot_id || m.data.user === cfg!.bot_user_id || !m.data.channel.startsWith('D')) return
-        await this.question(cfg!, { team: cb.data.team_id, enterprise, user: m.data.user, channel: m.data.channel, kind: 'im', ts: m.data.ts, threadTs: m.data.thread_ts ?? null, text: m.data.text, userTeam: m.data.user_team ?? null, extShared: cb.data.is_ext_shared_channel === true })
+        const q: Question = { team: cb.data.team_id, enterprise, user: m.data.user, channel: m.data.channel, kind: 'im', ts: m.data.ts, threadTs: m.data.thread_ts ?? null, text: m.data.text, userTeam: m.data.user_team ?? null, extShared: cb.data.is_ext_shared_channel === true }
+        // a reply in the thread of a notice the app sent there (notices.ts): posted as the notice's person, never a question
+        const notice = noticeOfThread(this, q.team, q.channel, q.threadTs)
+        if (notice) { await noticeReply(this, q, notice); return }
+        await this.question(cfg!, q)
       } else if (ev.type === 'app_home_opened') {
         const h = AppHomeOpened.safeParse(ev)
         if (h.success && h.data.tab === 'home') await this.home(cfg!, h.data.user)
@@ -1425,12 +1435,12 @@ export class SlackConnector {
   private sameToken(bot: string): boolean { return this.tokens()?.bot === bot }
 
   /** true the first time a key is seen (event id or message), across restarts and processes */
-  private seen(key: string): boolean {
+  seen(key: string): boolean {
     return this.db.query('INSERT OR IGNORE INTO slack_events (key, seen_at) VALUES (?, ?)').run(key, iso(this.now())).changes === 1
   }
 
   /** The person this Slack user of the workspace is linked to (the enterprise id is not part of the match) */
-  private ownerOf(team: string, slackUser: string): LinkRow | null {
+  ownerOf(team: string, slackUser: string): LinkRow | null {
     return this.db.query('SELECT * FROM slack_links WHERE team_id = ? AND slack_user_id = ?').get(team, slackUser) as LinkRow | null
   }
 
@@ -1584,6 +1594,9 @@ export class SlackConnector {
         if (!r.asked_notice) await this.noticeQuestion(r)
       }
     } catch (e) { this.log.error('slack delivery failed', { err: String(e) }) }
+    // notices that go to people's Slack DMs (notices.ts): after the answers people asked for in Slack, and on their own,
+    // so a notice that fails (or many of them) never holds an answer back or ends the tick
+    try { if (!this.closed) await sendNoticeDms(this) } catch (e) { this.log.error('slack notice delivery failed', { err: String(e) }) }
     finally { this.delivering = false }
   }
 
@@ -1686,9 +1699,9 @@ export class SlackConnector {
   }
 
   /** The asker's ephemeral answer in a channel, around the answer's own blocks: "only you" (or why it cannot be posted)
-   * and the links, then the one button. A channel shared with another organization (Slack Connect), or `never` (why it
-   * is never posted, post-check.ts): no button; it says why. */
-  private channelBlocks(r: RequestRow, ok: boolean, notes: string, locale: Locale, never: 'postConfidential' | 'postHidden' | null = null) {
+   * and the links, then the one button. A channel shared with another organization (Slack Connect), or a confidential
+   * conversation (`never`): no button; it says why. */
+  private channelBlocks(r: RequestRow, ok: boolean, notes: string, locale: Locale, never: 'postConfidential' | null = null) {
     const postable = ok && !r.ext_shared && !never
     return (answer: unknown[]) => [
       ...answer,
@@ -1709,11 +1722,10 @@ export class SlackConnector {
     } catch { return null }
   }
 
-  /** "Post to channel": the asker's answer alone, in the thread, once. An answer that used places not everyone on the
-   * team can see (post-check.ts) is not posted at the first press: the ephemeral answer becomes a notice naming them, to
-   * the asker only, with "Post anyway" (its value carries the notice's key: every check below runs again, and a key that
-   * is not the one of what the notice says now shows the notice again) and "Cancel" (the answer back, to the asker
-   * only). */
+  /** "Post to channel": the asker's answer alone, in the thread, once. The press is the approval (docs/decisions/
+   * 20261210-answer-share-just-sends.md): what the answer used is not checked against the team and nothing asks again.
+   * Never posted: a confidential conversation (the answer stays, to the asker only, with the reason and no button) and a
+   * channel shared with another organization (Slack Connect). */
   private async action(cfg: ConfigRow, p: BlockActions, enterprise: string) {
     const act = p.actions[0]!
     // the link button opens a page; nothing to do here
@@ -1722,10 +1734,10 @@ export class SlackConnector {
     if (!tk) return
     const respond = (body: { text: string; blocks?: unknown[] }) => p.response_url ? this.api.respond(p.response_url, { replace_original: true, ...body }) : Promise.resolve(false)
     const reply = (text: string) => respond({ text })
-    // the request id; "Post anyway" adds the notice's key after a dot (only it: a key on another button is no value of ours)
+    // the request id (an older notice's "Post anyway" adds its key after a dot: ignored)
     const value = act.value ?? '', dot = value.indexOf('.')
-    const id = dot < 0 ? value : value.slice(0, dot), key = dot < 0 ? null : value.slice(dot + 1)
-    const r = UUID.test(id) && (act.action_id === ACTION_POST_ANYWAY ? !!key : key === null) ? this.db.query('SELECT * FROM slack_requests WHERE id = ?').get(id) as RequestRow | null : null
+    const id = dot < 0 ? value : value.slice(0, dot)
+    const r = UUID.test(id) && (act.action_id === ACTION_POST_ANYWAY || dot < 0) ? this.db.query('SELECT * FROM slack_requests WHERE id = ?').get(id) as RequestRow | null : null
     const locale = this.localeOf(r?.user_id ?? null)
     // only the asker's own answer (an ephemeral message is only theirs; the check holds even if a value is replayed)
     if (!r || r.slack_user_id !== p.user.id || r.team_id !== cfg.team_id || r.enterprise_id !== enterprise || r.channel_kind !== 'channel') { await reply(say('postGone', locale)); return }
@@ -1739,36 +1751,18 @@ export class SlackConnector {
       if (typeof ch?.is_ext_shared === 'boolean') shared = ch.is_ext_shared || ch.is_pending_ext_shared === true
     } catch {}
     if (shared !== false) { await reply(say(shared ? 'sharedChannel' : 'postCheckFailed', locale)); return }
-    // what the answer used, against the whole team (the last wait: from here to the claim nothing waits, and the state
-    // is read again after it)
-    const check = r.state === 'delivered' ? await postCheck(this.ctx, r) : null
+    // (the last wait: from here to the claim nothing waits, and the state is read now)
     const state = this.requestState(r.id)
     if (state === 'posted') { await reply(say('postedAlready', locale)); return }
-    if (state !== 'delivered' || !check) { await reply(say('postGone', locale)); return }
+    if (state !== 'delivered') { await reply(say('postGone', locale)); return }
     if (!this.stillLinked(r)) { await reply(say('notLinked', locale)); return }
     // a chat deleted in the app takes its answer with it
     if (!this.db.query('SELECT 1 FROM chats WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(r.chat_id, r.user_id)) { await reply(say('postGone', locale)); return }
+    // (the secret redactor runs on the text: answerOf)
     const a = this.answerOf(r, locale)
     if (!a.ok) { await reply(say('postGone', locale)); return }
-    // a confidential conversation, or a room read with old answers hidden from someone: never, whatever is pressed (the
-    // answer stays, to the asker only, with the reason and no button)
-    if (check.refused) { await this.showAnswer(cfg, r, a.text, locale, respond, check.refused === 'confidential' ? 'postConfidential' : 'postHidden'); return }
-    // not all of it team-wide, and no yes to this very notice: the notice (again)
-    const confirmed = !check.teamWide && act.action_id === ACTION_POST_ANYWAY && !!key && key.length === check.key.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(check.key))
-    if (!check.teamWide && !confirmed) {
-      const text = say('postCheck', locale, { places: placesText(check, locale) })
-      const button = (action: string, value: string, label: string, style?: 'danger') => ({ type: 'button', action_id: action, value, ...(style ? { style } : {}), text: { type: 'plain_text', text: label.slice(0, 75) } })
-      await respond({
-        text: plain(text),
-        blocks: [
-          // plain text: a folder's or a connection's name is never Slack markup, a mention or a link
-          { type: 'section', text: { type: 'plain_text', text: clip(text, 2900).text, emoji: false } },
-          ...(cfg.link_origin ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: this.chatLink(cfg, r.chat_id, locale) }] }] : []),
-          { type: 'actions', elements: [button(ACTION_POST_ANYWAY, `${r.id}.${check.key}`, say('postAnyway', locale), 'danger'), button(ACTION_POST_CANCEL, r.id, say('postCancel', locale))] },
-        ],
-      })
-      return
-    }
+    // a confidential conversation: never, whatever is pressed
+    if (confidentialChat(this.db, r.chat_id)) { await this.showAnswer(cfg, r, a.text, locale, respond, 'postConfidential'); return }
     const link = this.ownerOf(r.team_id, r.slack_user_id)!
     const body = slackAnswer(a.text, cfg.link_origin, 10)
     // a name as text, never a mention (no ping)
@@ -1783,8 +1777,8 @@ export class SlackConnector {
       await reply(say('postFailed', locale))
       return
     }
-    // `confirmed`: posted after the notice (places not everyone on the team can see); no names, no content
-    audit(this.db, { actor: r.user_id, action: 'slack.posted', target: r.chat_id, detail: { channel: r.channel_id, ...(confirmed ? { confirmed: true } : {}) } })
+    // no names, no content
+    audit(this.db, { actor: r.user_id, action: 'slack.posted', target: r.chat_id, detail: { channel: r.channel_id } })
     await reply(say('posted', locale))
   }
 
@@ -1792,7 +1786,7 @@ export class SlackConnector {
     return (this.db.query('SELECT state FROM slack_requests WHERE id = ?').get(id) as { state: RequestRow['state'] } | null)?.state ?? null
   }
 
-  /** "Cancel" on the notice: the answer back as it came, to the asker only (with its button: pressing it asks again).
+  /** "Cancel" on an older build's notice: the answer back as it came, to the asker only (with its button).
    * Nothing goes to the channel; it goes to the asker only while every check of an answer to them holds. */
   private async keepAnswer(cfg: ConfigRow, r: RequestRow, locale: Locale, respond: (body: { text: string; blocks?: unknown[] }) => Promise<boolean>) {
     const state = this.requestState(r.id)
@@ -1805,7 +1799,7 @@ export class SlackConnector {
   }
 
   /** The asker's answer again in place of the message the button was on, to them only (as it was delivered). */
-  private async showAnswer(cfg: ConfigRow, r: RequestRow, text: string, locale: Locale, respond: (body: { text: string; blocks?: unknown[] }) => Promise<boolean>, never: 'postConfidential' | 'postHidden' | null) {
+  private async showAnswer(cfg: ConfigRow, r: RequestRow, text: string, locale: Locale, respond: (body: { text: string; blocks?: unknown[] }) => Promise<boolean>, never: 'postConfidential' | null) {
     const body = slackAnswer(text, cfg.link_origin, 4, true)
     const notes = [body.cut ? say('more', locale) : '', this.chatLink(cfg, r.chat_id, locale)].filter(Boolean).join('  ')
     const blocks = this.channelBlocks(r, true, notes, locale, never)

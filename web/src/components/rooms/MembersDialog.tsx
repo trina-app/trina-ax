@@ -7,7 +7,6 @@
 // A project's own chat room (Room.project.room; docs/decisions/20261120-project-is-room.md D5): one line says whose room
 // it is, then Manage people (the project's members dialog, for whoever may change them), Mute and Leave project in place
 // of the name, 초대하기 and 내보내기: its people are the project's.
-// Each picture carries the person's online dot, mine too (components/Presence.tsx; docs/DECISIONS.md "접속 상태").
 import { Bell, BellOff, LogOut, Pencil, Plus, UserMinus, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -18,7 +17,6 @@ import { usePeople } from '../../store/people'
 import { markLeaving, useRooms } from '../../store/rooms'
 import { useMe } from '../../store/session'
 import { toast } from '../../store/ui'
-import { PresenceFace, PresenceText } from '../Presence'
 import { StatusEmoji } from '../StatusMessage'
 import { Button, confirmDialog, inputCls, Modal, Skeleton } from '../ui'
 import { MenuButton } from './MenuButton'
@@ -33,6 +31,7 @@ import { useLeaveProject } from '../LeaveProject'
 import { useProjects } from '../../store/projects'
 import { roomNotify } from './RoomNotifyMenu'
 import { isProjectRoom, projectRoomOf } from '../../lib/rooms'
+import { Avatar } from '../Avatar'
 
 export function MembersDialog({ open, onClose, room, members, meId, onInvite }: { open: boolean; onClose: () => void; room: Room | null; members: RoomMember[] | undefined; meId: string | null; onInvite: () => void }) {
   const t = useT()
@@ -69,7 +68,7 @@ export function MembersDialog({ open, onClose, room, members, meId, onInvite }: 
             <Skeleton lines={4} />
           </div>
         ) : (
-          <ul className="px-2 py-1 max-sm:px-1 [--presence-bg:var(--c-surface)]" data-testid="room-members">
+          <ul className="px-2 py-1 max-sm:px-1" data-testid="room-members">
             {sorted.map(({ user }) => {
               const p = byId[user.id]
               const name = p?.name ?? user.name
@@ -77,10 +76,10 @@ export function MembersDialog({ open, onClose, room, members, meId, onInvite }: 
                 <ListRow
                   key={user.id}
                   face
-                  icon={<PresenceFace user={{ ...user, name, avatarVersion: p?.avatarVersion }} size="fill" />}
+                  icon={<Avatar user={{ ...user, name, avatarVersion: p?.avatarVersion }} size="fill" />}
                   testId="room-member"
                   // (the card's button reaches over the row; the row's own "…" stays above it)
-                  li={p ? { className: 'relative rounded-lg hover:bg-hover hover:[--presence-bg:var(--c-hover)] has-[[aria-expanded=true]]:bg-hover' } : undefined}
+                  li={p ? { className: 'relative rounded-lg hover:bg-hover has-[[aria-expanded=true]]:bg-hover' } : undefined}
                   name={
                     // the name is cut first; the status, "· 나" and "· 매니저" always show
                     <span className="flex min-w-0 items-baseline gap-1">
@@ -88,7 +87,6 @@ export function MembersDialog({ open, onClose, room, members, meId, onInvite }: 
                       <PersonButton user={user} look="row" boxClassName="min-w-0" onGo={onClose} testId="room-member-person"><span data-member-name>{name}</span></PersonButton>
                       <GuestTagFor userId={user.id} />
                       <StatusEmoji userId={user.id} tap className="relative shrink-0 self-center" />
-                      <PresenceText userId={user.id} offline />
                       {user.id === meId && <span className="shrink-0 text-meta text-faint">· {t('rooms.you')}</span>}
                       {/* what the word means, on hover and to a screen reader (audit 12-02 #39) */}
                       {group && user.id === room?.managerId && <span className="shrink-0 text-meta text-faint" title={t('rooms.info.managerHint')} data-testid="room-manager">· {t('rooms.info.manager')}<span className="sr-only">: {t('rooms.info.managerHint')}</span></span>}

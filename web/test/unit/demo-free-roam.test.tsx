@@ -10,7 +10,7 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { DemoBar, useDemoInfo } from '../../src/components/demo/Demo'
 import { DemoLimitDialog, DemoLimitNotice, FreeRoamChips, FreeRoamStart, FreeRoamSwitchSheet, FreeRoamUnavailable } from '../../src/components/demo/FreeRoam'
 import { api, API, ApiError, errorText } from '../../src/lib/api'
-import { demoAnswerKey, demoAnswerText, demoMeter, demoQuestionsLeft, demoReason, demoRestUntil, failedAnswerOf, failedChatFor, formatRestTime, FREE_ROAM_HIDDEN_PAGES, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
+import { demoAnswerKey, demoAnswerText, demoMeter, demoQuestionsLeft, demoReason, demoRestUntil, failedAnswerOf, failedChatFor, formatRestTime, FREE_ROAM_HIDDEN_PAGES, FREE_ROAM_HIDDEN_SETTINGS, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
 import { FREE_ROAM_HIDDEN_WORK_KEYS } from '../../src/components/settings/Notifications'
 import { micState } from '../../src/lib/voice'
 import { settingsTabs } from '../../src/pages/settingsTabs'
@@ -181,7 +181,7 @@ describe('the bar', () => {
       await m.until(() => m.find('free-roam-bar'), 'the bar')
       expect(m.get('free-roam-who').textContent).toBe("You're Mina at Steepling, a made-up company.")
       expect(m.get('free-roam-left').textContent).toBe('About 8 questions left')
-      expect(m.get('free-roam-practice').textContent).toBe('Gmail, Drive, Higgsfield: practice only')
+      expect(m.get('free-roam-practice').textContent).toBe('Practice: Gmail, Google Drive, Higgsfield')
       // the chips moved under Home's box (owner, QA 2026-11-22 F9)
       expect(m.find('free-roam-chips')).toBeNull()
       expect(m.find('free-roam-chip')).toBeNull()
@@ -250,8 +250,8 @@ describe('the bar', () => {
       await m.click('free-roam-practice')
       expect(m.find('free-roam-practice-tip')).toBeNull()
     } finally { await m.unmount() }
-    expect(translate('en', 'demo.free.practice')).toBe('Gmail, Drive, Higgsfield: practice only')
-    expect(translate('ko', 'demo.free.practice')).toBe('Gmail·Drive·Higgsfield는 연습용')
+    expect(translate('en', 'demo.free.practice')).toBe('Practice: Gmail, Google Drive, Higgsfield')
+    expect(translate('ko', 'demo.free.practice')).toBe('Gmail·Google Drive·Higgsfield는 연습용')
     expect(translate('en', 'demo.free.practiceTip')).toBe('Gmail, Google Drive and Higgsfield here are practice copies: mail is never really sent, and new pictures come from a prepared set.')
     expect(translate('ko', 'demo.free.practiceTip')).toBe('여기 Gmail·Google Drive·Higgsfield는 연습용이에요. 메일은 실제로 보내지 않고, 새 사진은 준비된 사진 중에서 골라요.')
     for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
@@ -743,10 +743,11 @@ describe('words and hidden surfaces', () => {
     expect(errorText(busy, 'en', 'network')).toBe('The demo is busy, try again in a bit.')
   })
 
-  test('Settings has no usage, AI providers, AI apps, dev environment, Security & devices or Apps sections; nobody picks the AI', async () => {
+  test('Settings has no usage, AI providers, AI apps, dev environment, or Security & devices sections (앱 받기·정보 shows only 정보); nobody picks the AI', async () => {
     const ids = (freeRoam: boolean) => settingsTabs(false, true, true, false, false, freeRoam).map((x) => x.id)
-    const hidden = ['usage', 'providers', 'ai-apps', 'dev-env-sites', 'security', 'apps']
+    const hidden = ['usage', 'providers', 'ai-apps', 'dev-env-sites', 'security']
     expect(ids(false)).toEqual(expect.arrayContaining(hidden))
+    expect(FREE_ROAM_HIDDEN_SETTINGS.has('apps')).toBe(true)
     expect(ids(true).filter((x) => hidden.includes(x))).toEqual([])
     // and the pages under the sections, by address: the account deletion, the password, the devices
     expect([...FREE_ROAM_HIDDEN_PAGES].sort()).toEqual(['account-delete', 'security-devices', 'security-password'])
@@ -925,7 +926,7 @@ describe('web strings of the QA pass', () => {
     for (const l of ['es', 'id'] as const) expect(translate(l, 'notifications.event.chat.thread_mentionNamed', { name: 'Ana', title: 'Launch' })).toContain('“Launch”')
     expect(translate('id', 'home.greeting', { name: 'Mina' })).toBe('Halo Mina, ada yang bisa saya bantu?')
     expect(translate('es', 'projectsPanel.fold.by', { names: 'Ana' })).toBe('Mención de Ana')
-    expect(translate('id', 'notifications.roomThreadRepliesDesc')).toContain('Aktivitas')
+    expect(translate('id', 'notifications.roomThreadRepliesDesc')).toContain('Notifikasi')
   })
 
   test('ja and zh relative time: no space between the number and its word', () => {

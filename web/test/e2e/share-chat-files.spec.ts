@@ -72,7 +72,7 @@ async function blockedHeader(page: Page) {
   const header = panel(page).locator('header')
   await expect(header.getByRole('button')).toHaveCount(1)
   await expect(header.getByRole('button', { name: '닫기' })).toBeVisible()
-  for (const name of ['파일 화면에서 열기', '내려받기', '크게 보기']) await expect(header.getByRole('button', { name })).toHaveCount(0)
+  for (const name of ['드라이브에서 열기', '내려받기', '크게 보기']) await expect(header.getByRole('button', { name })).toHaveCount(0)
   for (const id of ['file-ask-ai', 'file-ask-trina', 'file-add-to-chat', 'file-panel-more', 'panel-expand']) await expect(header.getByTestId(id)).toHaveCount(0)
   const title = panel(page).getByTestId('file-panel-title')
   await expect(title).toHaveAttribute('title', PDF)
@@ -105,10 +105,10 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       const hint = dialog.getByTestId('chat-share-files-hint')
       await expect(hint).toHaveText('채팅에 사본이 생겨요. 원본은 그대로예요.')
       await expect(hint).toHaveAttribute('title', '원본은 내 파일에 그대로 있어요. 채팅을 삭제하면 채팅의 사본도 함께 삭제돼요.')
-      // the chat's own outputs, nothing Bob can't open: ticked by default (QA TC-v1d-02); one Share button, no
-      // "with/without files" pair
+      // unticked until its owner ticks it (no check of who may open what runs before the press since docs/decisions/
+      // 20261210-answer-share-just-sends.md); one Share button, no "with/without files" pair
       const box = dialog.getByTestId('chat-share-files-check')
-      await expect(box).toBeChecked()
+      await expect(box).not.toBeChecked()
       for (const id of ['chat-share-without-files', 'chat-share-with-files']) await expect(dialog.getByTestId(id)).toHaveCount(0)
       await expect(dialog.getByTestId('chat-share-save')).toHaveText('공유')
       await audit(page, 'share step')

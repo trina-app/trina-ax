@@ -112,6 +112,10 @@ export const Me = z.object({
     /** I may send a problem report (Settings › About "문제 신고", 👎 under an answer): this server can send them and the
      * team switch is on (Admin › Team settings problemReports); never for a guest. Absent: no entry points. */
     problemReports: z.literal(true).optional(),
+    /** the team's chat rooms on screen (Admin › Team settings teamChat): `hidden` keeps them in More only (rail, tabs,
+     * the share sheet, ⌘K, a person's card, the welcome card). Never sent to a guest, whose place is their room or
+     * project. Absent: shown (a guest, or an older server). */
+    teamChat: z.literal('hidden').optional(),
   }),
   session: z.object({
     id: Uuid7, client: ClientKind, expiresAt: IsoTime,

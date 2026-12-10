@@ -1,0 +1,654 @@
+// /a/:id — an artifact made from a template, full screen (docs/design/artifacts.md §10.5; decision
+// docs/decisions/20261209-artifacts-viewer.md). No side bar and no source chat beside it.
+// - Header: ← back, the title and kind, ‹ v3 / 5 › (the version shown), Download ▾ (the formats the server offers for
+//   it, meta.exports: PowerPoint, PDF, Word for documents with a writer; the version shown is downloaded. The server
+//   builds the file, so the button says "Preparing…" until it arrives; a failure is a toast. None offered: disabled
+//   with a hint), History (a side column on a computer, open by default; a bottom sheet on a phone), Share and
+//   사본 만들기 (decision docs/decisions/20261209-artifacts-share.md). Share opens the file's Share dialog (can view /
+//   can edit per person or group, Copy link /a/<id>) for someone the folder rules let read it; someone it was shared
+//   with gets Copy link there instead (the dialog works on a path they never see). 사본 만들기 copies the version
+//   shown into their own My files › Artifacts and offers to open it.
+// - Body: the version's pages (GET /api/artifact-docs/:id/pages), drawn by the server from the checked content as
+//   static HTML, shown one at a time in the sandbox frame (the receiver /sandbox/frame; a confidential artifact outside
+//   the desktop app in the static frame, lib/artifacts.ts frameRunsScripts). Slides fit the frame (16:9, centred); a
+//   document or dashboard scrolls. ‹ 3 / 8 ›, ← → PageUp PageDown Home End, and on slides a swipe or a click on the
+//   left or right third (a layer over the frame takes them: the page has no script and nothing to click).
+// - History: newest first, "v4 · 김지민 · '표를 차트로' · 2시간 전" (the request only where the server allows it), the
+//   version shown marked, Restore on older kept versions for someone who may write the file. Restore is one press
+//   with Undo in the toast (docs/decisions/20261123-do-then-undo.md); the view then follows the newest.
+// - 수정 요청 (docs/design/artifacts.md §7, §10.5; decision docs/decisions/20261209-artifacts-ai-edit.md): for someone who
+//   may change it (the owner, a folder writer, an edit grant; never a viewer), the request box above the history on a
+//   computer, a 수정 요청 button and bottom sheet on a phone (components/ArtifactEditBox.tsx). While a request runs or
+//   waits, the page asks every 1.5 s; when one ends, the newest version appears (unless an older one is being looked at).
+// - A free-form artifact (kind page, PR 13; docs/decisions/20261209-artifacts-freeform.md): /pages gives its source,
+//   which components/FreeFormFrame.tsx runs in the sandbox frame as the chat panel runs a page, with the brand's base
+//   colours and font; Download gives the version shown as an HTML file. History, restore, Share and copy as above.
+// Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
+// Request access: the server answers it the same for both, and the request names only the link. One in the trash says
+// so, with the way to Files › Trash, only to someone the server says may see it there.
+import clsx from 'clsx'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
+import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
+import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
+import { isDesktop } from '../lib/desktop'
+import { useFrameFiles } from '../lib/useFrameFiles'
+import { formatRelative } from '../lib/format'
+import { useGoBack } from '../lib/back'
+import { EXPORT_LABEL, exportErrorKey, exportFileName, exportItems, historyWhat, KIND_LABEL, pageForKey } from '../lib/artifactDocs'
+import { useLocale, useT } from '../i18n'
+import { toast } from '../store/ui'
+import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
+import FreeFormFrame, { freeFormDownload } from '../components/FreeFormFrame'
+import { Tooltip } from '../components/Tooltip'
+import { openFileShare } from '../components/FileShareDialog'
+import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
+import { ArtifactEditBox } from '../components/ArtifactEditBox'
+import { MenuButton, type MenuItem } from '../components/rooms/MenuButton'
+import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
+
+const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
+
+export default function ArtifactView() {
+  const { id = '' } = useParams()
+  const t = useT()
+  const locale = useLocale()
+  const wide = useMediaQuery('(min-width: 768px)')
+  const goBack = useGoBack('/files')
+  const [meta, setMeta] = useState<ArtifactDocMeta | null>(null)
+  const [versions, setVersions] = useState<ArtifactDocVersion[] | null>(null)
+  // not found; 'trashed': it is in the trash, and this person may see it there (the server says so only to them)
+  const [missing, setMissing] = useState<false | 'gone' | 'trashed'>(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  // the version shown (null: the newest)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [historyOpen, setHistoryOpen] = useState<boolean | null>(null)
+  const [restoring, setRestoring] = useState<number | null>(null)
+  const [copying, setCopying] = useState(false)
+  // Request access on the 404 card: null not asked, else when (the server's answer is the same for any id)
+  const [asked, setAsked] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  // the request box's AI edits (running, waiting, the caller's own last ones) and the phone's 수정 요청 sheet
+  const [edits, setEdits] = useState<ArtifactDocEdit[]>([])
+  const [sending, setSending] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const navigate = useNavigate()
+  const copyHref = useCopyLink()
+  const origin = useTeamOrigin()
+  const exporter = useArtifactExport(id)
+
+  // the artifact the page shows now: a late answer for another id (/a/x, then quickly /a/y) is dropped
+  const current = useRef(id)
+  current.current = id
+  const load = useCallback(async () => {
+    try {
+      // the artifact first: someone who cannot open it (404) gets the card, and nothing more is asked for it
+      const m = await api.call(API.getArtifactDoc, { params: { id } })
+      if (current.current !== id) return null
+      const [v, e] = await Promise.all([api.call(API.listArtifactDocVersions, { params: { id } }), api.call(API.listArtifactDocEdits, { params: { id } }).catch(() => null)])
+      if (current.current !== id) return null
+      setMeta(m)
+      setVersions(v.items)
+      if (e) setEdits(e.items)
+      setMissing(false)
+      setFailed(null)
+      return m
+    } catch (e) {
+      if (current.current !== id) return null
+      if (isApiError(e, 'not_found')) setMissing(e.body.params?.reason === 'trashed' ? 'trashed' : 'gone')
+      else setFailed(errorText(e, locale, t('error.network')))
+      return null
+    }
+  }, [id, locale, t])
+  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); setEdits([]); setEditOpen(false); void load() }, [load])
+
+  // while a request runs or waits: ask again every 1.5 s; one that ended brings the newest version (and my own says so)
+  const active = edits.filter((e) => e.status === 'running' || e.status === 'queued')
+  const activeKey = active.map((e) => `${e.id}:${e.status}`).join()
+  useEffect(() => {
+    if (!activeKey) return
+    const was = new Set(activeKey.split(',').map((k) => k.split(':')[0]!))
+    // one look at a time: a slow answer never stacks up, and load() runs once for an ended request
+    let busy = false
+    const timer = window.setInterval(async () => {
+      if (busy) return
+      busy = true
+      try { await look() } finally { busy = false }
+    }, 1500)
+    const look = async () => {
+      let next
+      try { next = await api.call(API.listArtifactDocEdits, { params: { id } }) } catch (e) {
+        // no longer open to them (unshared, trashed): stop asking, and show what the page says now
+        if (isApiError(e, 'not_found') && current.current === id) { setEdits([]); await load() }
+        return
+      }
+      if (current.current !== id) return
+      const still = new Set(next.items.filter((e) => e.status === 'running' || e.status === 'queued').map((e) => e.id))
+      const ended = [...was].filter((x) => !still.has(x))
+      setEdits(next.items)
+      if (!ended.length) return
+      await load()
+      const mineDone = next.items.find((e) => e.mine && e.status === 'done' && ended.includes(e.id))
+      if (mineDone?.version) toast({ level: 'success', text: t('artifactDoc.edit.saved', { v: mineDone.version }) })
+    }
+    return () => window.clearInterval(timer)
+  }, [activeKey, id, load, t])
+
+  /** 수정 요청: the AI changes it as the caller (§7); true when it was queued */
+  const sendEdit = async (request: string): Promise<boolean> => {
+    if (sending) return false
+    setSending(true)
+    try {
+      const r = await api.call(API.startArtifactDocEdit, { params: { id }, body: { request } })
+      setEdits((list) => [r.edit, ...list.filter((e) => e.id !== r.edit.id)].sort((a, b) => rank(a) - rank(b)))
+      return true
+    } catch (e) {
+      const reason = isApiError(e, 'conflict') || isApiError(e, 'forbidden') ? e.body.params?.reason : undefined
+      const text = isApiError(e, 'rate_limited') ? t('artifactDoc.edit.limited')
+        : reason === 'queue_full' ? t('artifactDoc.edit.queueFull')
+        : reason === 'no_ai' ? t('artifactDoc.edit.noAi')
+        : reason === 'artifact_confidential' ? t('artifactDoc.edit.confidential')
+        : reason === 'outside' ? t('artifactDoc.outside')
+        : errorText(e, locale, t('error.network'))
+      toast({ level: 'error', text })
+      return false
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const shown = picked ?? meta?.latest ?? null
+  const showHistory = historyOpen ?? wide
+
+  // an earlier version back as the newest; Undo brings back the one that was newest
+  const restore = async (v: number, undo = false) => {
+    if (restoring !== null || !meta) return
+    const was = meta.latest
+    setRestoring(v)
+    try {
+      await api.call(API.restoreArtifactDoc, { params: { id }, body: { version: v } })
+      setPicked(null)
+      await load()
+      toast({ level: 'success', text: undo ? t('artifactDoc.restoreUndone') : t('artifactDoc.restored', { v }), ...(!undo ? { action: { label: t('common.undo'), run: () => void restore(was, true) } } : {}) })
+    } catch (e) {
+      // checked like an edit as the person restoring: a picture they cannot open does not come back, and the toast says
+      // which one and what to do instead
+      const p = isApiError(e, 'conflict') ? e.body.params : undefined
+      const text = p?.reason === 'not_restorable'
+        ? (typeof p.picture === 'string' ? t('artifactDoc.notRestorablePicture', { v, picture: p.picture }) : t('artifactDoc.notRestorable', { v }))
+        : p?.reason === 'outside' ? t('artifactDoc.outside')
+        : p?.reason === 'busy' ? t('artifactDoc.edit.busy') : errorText(e, locale, t('error.network'))
+      toast({ level: 'error', text })
+    } finally {
+      setRestoring(null)
+    }
+  }
+
+  /** A free-form artifact's Download (PR 13): the version shown as one HTML file, built here from what the viewer runs
+   * (through a grant: the server's masked source, http.ts). Saved as octet-stream, never a text/html blob of the app's
+   * origin that a client ignoring `download` could open as a document here (the chat panel's way). The PDF of
+   * script-free types comes with the export route, artifacts PR 9 */
+  const [downloading, setDownloading] = useState(false)
+  const downloadHtml = async () => {
+    if (!meta || shown === null || downloading) return
+    setDownloading(true)
+    try {
+      const p = await api.call(API.getArtifactDocPages, { params: { id }, query: { version: shown } })
+      if (!p.free) return
+      saveBlob(new Blob([freeFormDownload(p.free, meta.title)], { type: 'application/octet-stream' }), `${meta.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'artifact'} v${shown}.html`)
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setDownloading(false)
+    }
+  }
+  /** Copy link: this page's address (the link page checks who opens it) */
+  const copyLink = async () => { if (await copyHref(`${origin}${artifactDocUrl(id)}`)) toast({ level: 'success', text: t('fileLink.copied') }) }
+  /** 사본 만들기: the version shown into my own files, then Open */
+  const makeCopy = async () => {
+    if (copying || !meta) return
+    setCopying(true)
+    try {
+      const r = await api.call(API.copyArtifactDoc, { params: { id }, body: shown && shown !== meta.latest ? { version: shown } : {} })
+      toast({ level: 'success', text: t('artifactDoc.copied'), ms: 10_000, action: { label: t('artifactDoc.openCopy'), run: () => navigate(artifactDocUrl(r.id)) } })
+    } catch (e) {
+      const p = isApiError(e, 'conflict') ? e.body.params : undefined
+      toast({ level: 'error', text: p?.reason === 'not_copyable' ? (typeof p.picture === 'string' ? t('artifactDoc.notCopyablePicture', { picture: p.picture }) : t('artifactDoc.notCopyable')) : errorText(e, locale, t('error.network')) })
+    } finally {
+      setCopying(false)
+    }
+  }
+  const askAccess = async () => {
+    if (asking) return
+    setAsking(true)
+    try {
+      const r = await api.call(API.requestArtifactDocAccess, { params: { id }, body: {} })
+      setAsked(r.askedAt)
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setAsking(false)
+    }
+  }
+
+  if (missing) {
+    return (
+      <div className="flex h-full items-center justify-center bg-canvas p-4" data-testid="artifact-view-missing">
+        <div className="max-w-sm">
+          {missing === 'trashed' ? (
+            <EmptyState icon={<Trash2 size={22} aria-hidden />} title={t('artifactDoc.trashedTitle')}>
+              <p>{t('artifactDoc.trashedBody')}</p>
+              <div className="mt-4 flex justify-center gap-2">
+                <Button onClick={goBack}>{t('artifactDoc.back')}</Button>
+                <Link to="/trash" className={buttonClass({ variant: 'primary' })} data-testid="artifact-view-trash">{t('artifactDoc.openTrash')}</Link>
+              </div>
+            </EmptyState>
+          ) : (
+            <EmptyState title={t('artifactDoc.missingTitle')}>
+              <p>{t('artifactDoc.missingBody')}</p>
+              {asked && <p className="mt-3 text-sm text-ink" role="status" data-testid="artifact-view-asked">{t('artifactDoc.accessAsked')}</p>}
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Button onClick={goBack}>{t('artifactDoc.back')}</Button>
+                {!asked && <Button variant="primary" busy={asking} onClick={() => void askAccess()} data-testid="artifact-view-request">{t('artifactDoc.requestAccess')}</Button>}
+              </div>
+            </EmptyState>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const Icon = meta ? KIND_ICON[meta.kind] : Presentation
+  const nVersions = versions?.length ?? 0
+  const history = versions && meta ? (
+    <HistoryList versions={versions} latest={meta.latest} shown={shown} canEdit={meta.canEdit && !meta.outside} restoring={restoring} onShow={(v) => setPicked(v === meta.latest ? null : v)} onRestore={(v) => void restore(v)} />
+  ) : null
+  // the request box: someone who may change it, while the file is the app's and not from a confidential chat (§6.3)
+  const canAsk = !!meta && meta.canEdit && !meta.outside && !meta.confidential
+  const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} titled={wide} /> : null
+  const runningEdit = active.find((e) => e.status === 'running') ?? null
+  // the phone's ⋯: the downloads (the formats offered, or a free-form page's HTML), 사본 만들기, then Share or Copy link
+  const phoneItems: MenuItem[] = !meta ? [] : [
+    ...(meta.kind === 'page'
+      ? [{ label: t('artifactDoc.downloadHtml'), icon: <Download size={16} aria-hidden />, onSelect: () => void downloadHtml(), disabled: downloading, testId: 'artifact-download' }]
+      : exportItems(meta.exports).length
+        ? exportItems(meta.exports).map((f) => ({ label: t('artifactDoc.downloadFormat', { format: t(EXPORT_LABEL[f]) }), hint: `v${shown ?? meta.latest}`, icon: <Download size={16} aria-hidden />, onSelect: () => void exporter.get(f, meta.title, shown ?? meta.latest), disabled: exporter.busy !== null, testId: `artifact-download-${f}` }))
+        : [{ label: t('artifactDoc.download'), hint: t('artifactDoc.downloadNone'), icon: <Download size={16} aria-hidden />, onSelect: () => {}, disabled: true, testId: 'artifact-download' }]),
+    { label: t('artifactDoc.copy'), icon: <Copy size={16} aria-hidden />, onSelect: () => void makeCopy(), disabled: copying, testId: 'artifact-copy' },
+    meta.canShare && meta.path
+      ? { label: t('artifactDoc.share'), icon: <Share2 size={16} aria-hidden />, onSelect: () => openFileShare(meta.path!), testId: 'artifact-share' }
+      : { label: t('rooms.menu.copyLink'), icon: <Link2 size={16} aria-hidden />, onSelect: () => void copyLink(), testId: 'artifact-copy-link' },
+  ]
+
+  return (
+    <div className="flex h-full flex-col bg-canvas text-ink" data-testid="artifact-view">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line-soft bg-surface px-2 md:gap-3 md:px-4">
+        <IconButton label={t('artifactDoc.back')} onClick={goBack} data-testid="artifact-view-back"><ArrowLeft size={18} aria-hidden /></IconButton>
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-text max-sm:hidden" aria-hidden><Icon size={16} /></span>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-title-sm" data-testid="artifact-view-title">{meta?.title ?? '…'}</h1>
+          {meta && (
+            <p className="truncate text-xs text-muted" data-testid="artifact-view-kind">
+              {/* a phone: the version shown in this line (the History sheet picks another), so the title keeps the room */}
+              {!wide && shown !== null && <><span className="tabular-nums" aria-live="polite" data-testid="artifact-version">v{shown} / {meta.latest}</span>{' · '}</>}
+              {t(KIND_LABEL[meta.kind])}{meta.template.name ? ` · ${meta.template.name}` : ''}
+            </p>
+          )}
+        </div>
+        {wide && meta && shown !== null && (
+          <div className="flex items-center gap-0.5" role="group" aria-label={t('artifactDoc.versions')}>
+            <IconButton label={t('artifactDoc.olderVersion')} disabled={shown <= 1} onClick={() => setPicked(shown - 1)} data-testid="artifact-version-prev"><ChevronLeft size={16} aria-hidden /></IconButton>
+            <span className="min-w-14 text-center text-xs font-medium tabular-nums text-muted" aria-live="polite" data-testid="artifact-version">v{shown} / {meta.latest}</span>
+            <IconButton label={t('artifactDoc.newerVersion')} disabled={shown >= meta.latest} onClick={() => setPicked(shown + 1 >= meta.latest ? null : shown + 1)} data-testid="artifact-version-next"><ChevronRight size={16} aria-hidden /></IconButton>
+          </div>
+        )}
+        {wide && meta?.kind === 'page' && (
+          <Tooltip label={t('artifactDoc.downloadHtml')} description>
+            <Button size="sm" busy={downloading} onClick={() => void downloadHtml()} aria-label={t('artifactDoc.downloadHtml')} data-testid="artifact-download"><Download size={15} aria-hidden />{t('artifactDoc.download')}</Button>
+          </Tooltip>
+        )}
+        {wide && meta && meta.kind !== 'page' && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
+        {wide && meta && (
+          <Tooltip label={t('artifactDoc.copyTip')} description>
+            <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-lg:sr-only">{t('artifactDoc.copy')}</span></Button>
+          </Tooltip>
+        )}
+        {wide && meta && (meta.canShare && meta.path
+          ? <Tooltip label={t('artifactDoc.share')}><Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span>{t('artifactDoc.share')}</span></Button></Tooltip>
+          : <Tooltip label={t('rooms.menu.copyLink')}><Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span>{t('rooms.menu.copyLink')}</span></Button></Tooltip>)}
+        {/* a phone: download, copy and share in one ⋯ (a bottom sheet), so the title is never squeezed */}
+        {!wide && meta && shown !== null && (
+          <>
+            <MenuButton
+              label={t('common.more')}
+              items={phoneItems}
+              sheetTitle={meta.title}
+              buttonClassName="size-11"
+              icon={exporter.busy || downloading ? <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden data-testid="artifact-download-busy" /> : undefined}
+              testId="artifact-more"
+            />
+            <span className="sr-only" role="status" aria-live="polite" data-testid="artifact-download-status">{exporter.busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[exporter.busy]) }) : ''}</span>
+          </>
+        )}
+        {wide && (
+          <Tooltip label={t('artifactDoc.history')}>
+            <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
+              <History size={15} aria-hidden /><span>{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
+            </Button>
+          </Tooltip>
+        )}
+      </header>
+      {meta?.outside && <p className="border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" data-testid="artifact-outside">{t('artifactDoc.outside')}</p>}
+      {failed && <p className="px-4 py-3 text-sm text-danger" role="alert">{failed}</p>}
+      {!wide && runningEdit && !editOpen && (() => {
+        const line = <WaitLine text={runningEdit.mine ? t('artifactDoc.edit.running', { v: (meta?.latest ?? 0) + 1 }) : t('artifactDoc.edit.runningOther', { who: runningEdit.askedBy?.name ?? t('artifactDoc.someone') })} />
+        const cls = 'flex w-full items-center border-b border-line-soft bg-accent-soft px-4 py-2 text-left text-xs text-ink'
+        // a button only for someone who may ask (it opens the box); for a viewer it is a line that says what runs
+        return canAsk
+          ? <button type="button" onClick={() => setEditOpen(true)} className={cls} data-testid="artifact-edit-strip">{line}</button>
+          : <div className={cls} data-testid="artifact-edit-strip">{line}</div>
+      })()}
+      <div className="flex min-h-0 flex-1">
+        <main className="min-w-0 flex-1">
+          {meta && shown !== null ? <Pages id={id} meta={meta} version={shown} /> : <PreviewLoading label={t('artifactDoc.loading')} />}
+        </main>
+        {wide && showHistory && (
+          <aside className="flex w-80 shrink-0 flex-col border-l border-line-soft bg-surface" aria-label={t('artifactDoc.history')} data-testid="artifact-history">
+            {editBox && <div className="border-b border-line-soft p-4">{editBox}</div>}
+            <h2 className="px-4 pt-4 pb-2 text-list-head font-list-head text-list-head-ink">{t('artifactDoc.history')}</h2>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{history}</div>
+          </aside>
+        )}
+      </div>
+      {/* a phone: the side column's two parts as a bottom bar (§10.5: [수정 요청] [기록]) */}
+      {!wide && meta && (
+        <nav className="flex shrink-0 gap-2 border-t border-line-soft bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label={t('artifactDoc.versions')} data-testid="artifact-phone-bar">
+          {canAsk && (
+            <Button variant="primary" className="flex-1" onClick={() => setEditOpen(true)} data-testid="artifact-edit-open"><Sparkles size={15} aria-hidden />{t('artifactDoc.edit.title')}</Button>
+          )}
+          <Button className="flex-1" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} data-testid="artifact-history-toggle">
+            <History size={15} aria-hidden />{t('artifactDoc.history')}{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
+          </Button>
+        </nav>
+      )}
+      {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
+      {!wide && editOpen && editBox && <HistorySheet title={t('artifactDoc.edit.title')} testId="artifact-edit-sheet" onClose={() => setEditOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-edit-open"]')}><div className="px-2">{editBox}</div></HistorySheet>}
+    </div>
+  )
+}
+
+const EXPORT_ICON: Record<ArtifactDocExport, typeof Presentation> = { pptx: Presentation, pdf: FileText, docx: FileText }
+
+/** One download at a time (Download ▾ on a computer, the phone's ⋯): fetches the version's file (built on the server,
+ * then kept) and saves it under the server's name; `busy` is the format being prepared. Leaving the page stops the
+ * request (the server stops the build). A failure is a toast. */
+function useArtifactExport(id: string) {
+  const t = useT()
+  const [busy, setBusy] = useState<ArtifactDocExport | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  useEffect(() => () => abort.current?.abort(), [])
+  const get = async (format: ArtifactDocExport, title: string, version: number) => {
+    if (abort.current) return
+    const ac = new AbortController()
+    abort.current = ac
+    setBusy(format)
+    try {
+      const res = await api.call(API.exportArtifactDoc, { params: { id, format }, query: { version }, signal: ac.signal })
+      const blob = await res.blob()
+      saveBlob(blob, exportFileName(res.headers.get('content-disposition'), `${title} v${version}.${format}`))
+    } catch (e) {
+      if (ac.signal.aborted) return
+      const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
+      toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
+    } finally {
+      if (abort.current === ac) { abort.current = null; setBusy(null) }
+    }
+  }
+  return { busy, get }
+}
+
+/** Download ▾: the formats the server offers for this artifact, one line each (a menu with the arrow keys, Home, End,
+ * Escape back to the button). A line fetches the shown version's file (built on the server, then kept), saves it under
+ * the server's name, and the button says "Preparing PowerPoint…" meanwhile; leaving the page stops the request (the
+ * server stops the build). A failure is a toast. None offered: the button is off, with the reason as its hint. */
+function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta; version: number }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const formats = exportItems(meta.exports)
+  const items = () => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+  const close = () => { setOpen(false); box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus() }
+  useEffect(() => {
+    if (!open) return
+    items()[0]?.focus()
+    // not on losing focus: Safari moves focus off a button when it is pressed, and the click would find the menu gone
+    const outside = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', outside)
+    return () => document.removeEventListener('mousedown', outside)
+  }, [open])
+  const exporter = useArtifactExport(id)
+  const busy = exporter.busy
+  const get = async (format: ArtifactDocExport) => {
+    close()
+    await exporter.get(format, meta.title, version)
+    // the focus back on Download when nothing else took it (the menu's line went with the menu)
+    if (!document.activeElement || document.activeElement === document.body) box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus()
+  }
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (!open) return
+    if (e.key === 'Escape') { e.stopPropagation(); close() }
+    else if (e.key === 'Tab') setOpen(false)
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      const all = items()
+      const at = all.indexOf(document.activeElement as HTMLElement)
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length
+      all[next]?.focus()
+    }
+  }
+  if (!formats.length) {
+    return (
+      <Tooltip label={t('artifactDoc.downloadNone')} description>
+        <span>
+          {/* no-tooltip: the <span> around it carries the Tooltip (a disabled button gets no pointer events) */}
+          <Button size="sm" disabled aria-label={t('artifactDoc.download')} data-testid="artifact-download"><Download size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.download')}</span></Button>
+        </span>
+      </Tooltip>
+    )
+  }
+  return (
+    <div ref={box} className="relative" onKeyDown={onKeyDown}>
+      <Tooltip label={busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}>
+        {/* not disabled while it works (aria-disabled): a disabled button drops the focus the menu gave back to it */}
+        <Button size="sm" aria-haspopup="menu" aria-expanded={open} aria-busy={busy !== null} aria-disabled={busy !== null} aria-label={t('artifactDoc.download')} onClick={() => { if (!busy) setOpen((v) => !v) }} data-testid="artifact-download">
+          {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden data-testid="artifact-download-busy" /> : <Download size={15} aria-hidden />}
+          <span className="max-sm:sr-only" aria-hidden>{busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : t('artifactDoc.download')}</span>
+          {!busy && <ChevronDown size={14} className="text-faint max-sm:hidden" aria-hidden />}
+        </Button>
+      </Tooltip>
+      {/* "Preparing PowerPoint…" said once, outside the labelled button (a live region inside a name is not read) */}
+      <span className="sr-only" role="status" aria-live="polite" data-testid="artifact-download-status">{busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[busy]) }) : ''}</span>
+      {open && (
+        <div role="menu" aria-label={t('artifactDoc.downloadMenu')} className="absolute top-full right-0 z-30 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" data-testid="artifact-download-menu">
+          {formats.map((f) => {
+            const I = EXPORT_ICON[f]
+            return (
+              <button key={f} role="menuitem" type="button" className="flex w-full items-center gap-2.5 rounded px-2 py-2 text-left text-sm -outline-offset-2 hover:bg-hover focus:bg-hover max-md:min-h-11" onClick={() => void get(f)} data-testid={`artifact-download-${f}`}>
+                <I size={15} className="shrink-0 text-muted" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block">{t(EXPORT_LABEL[f])}</span>
+                  <span className="block text-xs text-muted">v{version}{f === 'pptx' ? ` · ${t('artifactDoc.export.editable')}` : ''}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The phone's History: a bottom sheet over a scrim. The app's focus trap (ui.tsx useFocusTrap): the focus stays in it,
+ * Escape closes it, and the focus goes back to the History button. */
+function HistorySheet({ onClose, returnTo, children, title, testId = 'artifact-history-sheet' }: { onClose: () => void; returnTo: HTMLElement | null; children: ReactNode; title?: string; testId?: string }) {
+  const t = useT()
+  const name = title ?? t('artifactDoc.history')
+  const inner = testId === 'artifact-history-sheet' ? 'artifact-history' : `${testId}-body`
+  const ref = useRef<HTMLElement>(null)
+  useFocusTrap(ref, true, onClose, returnTo)
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid={testId}>
+      <button type="button" tabIndex={-1} aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-black/40" onClick={onClose} />
+      <section ref={ref} role="dialog" aria-modal="true" aria-label={name} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid={inner}>
+        <div className="sticky top-0 flex items-center justify-between bg-surface px-4 pt-3 pb-2">
+          <h2 className="text-title-sm">{name}</h2>
+          <IconButton label={t('common.close')} onClick={onClose} data-testid={testId === 'artifact-history-sheet' ? 'artifact-history-close' : `${testId}-close`}><X size={18} aria-hidden /></IconButton>
+        </div>
+        <div className="px-2 pb-4">{children}</div>
+      </section>
+    </div>
+  )
+}
+
+/** One version's pages, one at a time. */
+function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; version: number }) {
+  const t = useT()
+  const locale = useLocale()
+  const [data, setData] = useState<{ for: number; pages: ArtifactDocPages } | { for: number; error: string } | null>(null)
+  const [at, setAt] = useState(0)
+  useEffect(() => {
+    let live = true
+    api.call(API.getArtifactDocPages, { params: { id }, query: { version } }).then(
+      (p) => { if (live) setData({ for: version, pages: p }) },
+      (e) => { if (live) setData({ for: version, error: isApiError(e, 'not_found') ? t('artifactDoc.versionGone') : errorText(e, locale, t('error.network')) }) },
+    )
+    return () => { live = false }
+  }, [id, version, locale, t])
+  const pages = data && data.for === version && 'pages' in data ? data.pages : null
+  const count = pages?.pages.length ?? 0
+  // another version keeps the place (within its pages once they are here; never reset while it loads)
+  useEffect(() => { if (count > 0) setAt((a) => Math.min(a, count - 1)) }, [count])
+  const go = useCallback((n: number) => setAt(Math.max(0, Math.min(count - 1, n))), [count])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName)) && e.key === ' ') return
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      const n = pageForKey(e.key, at, count)
+      if (n === null) return
+      e.preventDefault()
+      go(n)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [at, count, go])
+
+  if (data && data.for === version && 'error' in data) return <div className="flex h-full items-center justify-center p-6 text-sm text-muted" data-testid="artifact-pages-error">{data.error}</div>
+  if (!pages) return <PreviewLoading label={t('artifactDoc.loading')} />
+  // a free-form artifact: run in the sandbox frame, as the chat panel runs a page (components/FreeFormFrame.tsx)
+  if (pages.free) return <FreeFormFrame key={`${id}:${version}`} free={pages.free} title={meta.title} confidential={meta.confidential} />
+  if (!count) return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted" data-testid="artifact-no-pages">{t('artifactDoc.noPreview')}</div>
+  const page = pages.pages[at]!
+  return (
+    <div className="flex h-full flex-col">
+      <div className={clsx('relative min-h-0 flex-1', pages.layout === 'fit' ? 'p-3 md:p-6' : '')}>
+        <PageFrame html={page.html} title={`${meta.title} · ${page.label}`} confidential={meta.confidential} fit={pages.layout === 'fit'} />
+        {pages.layout === 'fit' && count > 1 && <TapLayer at={at} count={count} go={go} />}
+      </div>
+      {count > 1 && (
+        <div className="flex h-12 shrink-0 items-center justify-center gap-3 border-t border-line-soft bg-surface" data-testid="artifact-pager">
+          <IconButton label={t('artifactDoc.prevPage')} disabled={at <= 0} onClick={() => go(at - 1)} data-testid="artifact-page-prev"><ChevronLeft size={18} aria-hidden /></IconButton>
+          <span className="min-w-16 text-center text-sm tabular-nums text-muted" aria-live="polite" data-testid="artifact-page">{at + 1} / {count}</span>
+          <IconButton label={t('artifactDoc.nextPage')} disabled={at >= count - 1} onClick={() => go(at + 1)} data-testid="artifact-page-next"><ChevronRight size={18} aria-hidden /></IconButton>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The page in the sandbox frame; its team pictures inlined as data: addresses with the viewer's own rights. */
+function PageFrame({ html, title, confidential, fit }: { html: string; title: string; confidential: boolean; fit: boolean }) {
+  const t = useT()
+  const scripts = frameRunsScripts({ confidential, desktop: isDesktop() })
+  const files = useFrameFiles(html, { folder: '', scripts: false })
+  const doc = useMemo(() => (files ? wrapHtml(files.html, location.origin) : null), [files])
+  if (!files || !doc) return <PreviewLoading label={t('artifactDoc.loading')} />
+  const cls = 'block h-full w-full border-0 bg-white'
+  const frame = scripts ? <SandboxFrame html={doc} title={title} className={cls} /> : <StaticFrame html={files.html} title={title} className={cls} />
+  // a slide: the frame itself is the 16:9 box, as large as fits (no letterbox inside it: a browser paints an opaque
+  // backdrop behind a frame whose colour scheme differs from the app's, which showed as white bands in dark mode)
+  if (fit) {
+    return (
+      <div className="grid h-full w-full place-items-center [container-type:size]" data-testid="artifact-page-frame">
+        <div className="overflow-hidden rounded-lg bg-white shadow-pop" style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }}>{frame}</div>
+      </div>
+    )
+  }
+  return <div className="h-full w-full" data-testid="artifact-page-frame">{frame}</div>
+}
+
+/** Over a slide: a swipe of 40px or more, or a click on the left or right third, turns the page. */
+function TapLayer({ at, count, go }: { at: number; count: number; go: (n: number) => void }) {
+  const start = useRef<{ x: number; y: number } | null>(null)
+  const down = (e: ReactPointerEvent) => { start.current = { x: e.clientX, y: e.clientY } }
+  const up = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const s = start.current
+    start.current = null
+    if (!s) return
+    const dx = e.clientX - s.x, dy = e.clientY - s.y
+    if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) return go(dx < 0 ? at + 1 : at - 1)
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+      const r = e.currentTarget.getBoundingClientRect()
+      const x = (e.clientX - r.left) / r.width
+      if (x < 1 / 3 && at > 0) go(at - 1)
+      else if (x > 2 / 3 && at < count - 1) go(at + 1)
+    }
+  }
+  return <div className="absolute inset-0 touch-pan-y select-none" aria-hidden onPointerDown={down} onPointerUp={up} data-testid="artifact-tap-layer" />
+}
+
+function HistoryList({ versions, latest, shown, canEdit, restoring, onShow, onRestore }: { versions: ArtifactDocVersion[]; latest: number; shown: number | null; canEdit: boolean; restoring: number | null; onShow: (v: number) => void; onRestore: (v: number) => void }) {
+  const t = useT()
+  const locale = useLocale()
+  // after a restore the rows move under a pointer that did not: no hover look until it moves again, so only the
+  // version shown is marked
+  const [still, setStill] = useState(false)
+  useEffect(() => { setStill(true) }, [latest])
+  return (
+    <ol className="flex flex-col gap-0.5" onPointerMove={() => { if (still) setStill(false) }} data-testid="artifact-history-list">
+      {versions.map((v) => {
+        const current = v.version === shown
+        return (
+          <li key={v.version} data-testid="artifact-history-row" data-version={v.version} data-current={current || undefined}>
+            <div className={clsx('group rounded-lg px-2 py-2 transition-colors duration-150', current ? 'bg-accent-soft' : !still && 'pointer-fine:hover:bg-hover')}>
+              <button type="button" disabled={!v.kept} onClick={() => onShow(v.version)} aria-current={current || undefined} className="flex w-full min-w-0 items-start gap-2.5 text-left disabled:cursor-default">
+                <span className={clsx('mt-0.5 inline-flex h-5 min-w-8 shrink-0 items-center justify-center rounded-md px-1 text-nano font-semibold tabular-nums', current ? 'bg-accent text-accent-ink' : 'bg-subtle text-muted')}>v{v.version}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-row text-ink" data-testid="artifact-history-what">{historyWhat(v, t)}</span>
+                  <span className="block text-xs text-muted">
+                    {formatRelative(v.createdAt, locale)}
+                    {v.version === latest ? ` · ${t('artifactDoc.newest')}` : ''}
+                    {current ? ` · ${t('artifactDoc.viewing')}` : ''}
+                    {!v.kept ? ` · ${t('artifactDoc.notKept')}` : ''}
+                  </span>
+                </span>
+              </button>
+              {canEdit && v.kept && v.version !== latest && (current || restoring === v.version) && (
+                <div className="mt-2 pl-10.5">
+                  <Button size="sm" busy={restoring === v.version} disabled={restoring !== null} onClick={() => onRestore(v.version)} data-testid="artifact-restore"><RotateCcw size={14} aria-hidden />{t('artifactDoc.restore')}</Button>
+                </div>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/** the request box's order: running, waiting (in order), then ended (newest first, as the server sends them) */
+const rank = (e: ArtifactDocEdit) => (e.status === 'running' ? 0 : e.status === 'queued' ? 1 + (e.position ?? 0) / 100 : 2)

@@ -171,15 +171,37 @@ export class ChatFiles {
     return this.ctx.db.query('SELECT * FROM chat_files WHERE id = ? OR root_id = ? ORDER BY COALESCE(version, 1) DESC, rowid DESC LIMIT 1').get(rootId, rootId) as ChatFileRow | null
   }
 
-  /** The messages of its chat that carry the file's chain (its root's id: a message never names a version) */
+  /** The messages of its chat that carry the file's chain (its root's id: a message never names a version): messages
+   * of the conversation, and people messages (chat/people-messages.ts; never hidden from anyone who sees the chat) */
   private carriers(f: Pick<ChatFileRow, 'id' | 'chat_id'> & { root_id?: string | null }): string[] {
-    return (this.ctx.db.query("SELECT DISTINCT m.id FROM messages m, json_each(m.attachments) j WHERE m.chat_id = ? AND json_valid(m.attachments) AND json_extract(j.value, '$.id') = ?").all(f.chat_id, this.chainOf(f)) as { id: string }[]).map((m) => m.id)
+    const chain = this.chainOf(f)
+    return [
+      ...(this.ctx.db.query("SELECT DISTINCT m.id FROM messages m, json_each(m.attachments) j WHERE m.chat_id = ? AND json_valid(m.attachments) AND json_extract(j.value, '$.id') = ?").all(f.chat_id, chain) as { id: string }[]).map((m) => m.id),
+      ...(this.ctx.db.query("SELECT DISTINCT p.id FROM chat_people_messages p, json_each(p.attachments) j WHERE p.chat_id = ? AND p.deleted_at IS NULL AND json_valid(p.attachments) AND json_extract(j.value, '$.id') = ?").all(f.chat_id, chain) as { id: string }[]).map((m) => m.id),
+    ]
   }
 
-  /** Was the file sent in a message of its chat (any branch)? Until then it is its sender's alone. A version counts as
-   * sent when its root is: the messages carry the root. */
+  /** Was the file sent in a message of its chat (any branch), or in a people message of it that is not deleted? Until
+   * then it is its sender's alone. A version counts as sent when its root is: the messages carry the root. */
   sent(f: Pick<ChatFileRow, 'id' | 'chat_id'> & { root_id?: string | null }): boolean {
-    return !!this.ctx.db.query("SELECT 1 FROM messages m, json_each(m.attachments) j WHERE m.chat_id = ? AND json_valid(m.attachments) AND json_extract(j.value, '$.id') = ? LIMIT 1").get(f.chat_id, this.chainOf(f))
+    const chain = this.chainOf(f)
+    return !!this.ctx.db.query("SELECT 1 FROM messages m, json_each(m.attachments) j WHERE m.chat_id = ? AND json_valid(m.attachments) AND json_extract(j.value, '$.id') = ? LIMIT 1").get(f.chat_id, chain)
+      || !!this.ctx.db.query("SELECT 1 FROM chat_people_messages p, json_each(p.attachments) j WHERE p.chat_id = ? AND p.deleted_at IS NULL AND json_valid(p.attachments) AND json_extract(j.value, '$.id') = ? LIMIT 1").get(f.chat_id, chain)
+  }
+
+  /**
+   * Is the chain held by someone or something other than its uploader, so it never goes as an unsent upload (the sweep,
+   * a chip taken out) even when no message of its chat carries it now (a people message deleted, security review of
+   * #1344 F1): another person's version in it (their save, or the AI's for their turn), or a message or people message
+   * of another chat that points to it (a fork's copy by reference, Attachment.fromChat).
+   */
+  held(root: Pick<ChatFileRow, 'id' | 'chat_id'> & { user_id?: string; root_id?: string | null }): boolean {
+    const chain = this.chainOf(root)
+    const owner = root.user_id ?? (this.ctx.db.query('SELECT user_id FROM chat_files WHERE id = ?').get(chain) as { user_id: string } | null)?.user_id
+    if (this.ctx.db.query('SELECT 1 FROM chat_files WHERE root_id = ? AND user_id IS NOT ? LIMIT 1').get(chain, owner ?? null)) return true
+    const elsewhere = (table: 'messages' | 'chat_people_messages') => !!this.ctx.db.query(`SELECT 1 FROM ${table} m, json_each(m.attachments) j WHERE m.chat_id <> ? AND json_valid(m.attachments)
+      AND json_extract(j.value, '$.id') = ? AND json_extract(j.value, '$.fromChat') = ? LIMIT 1`).get(root.chat_id, chain, root.chat_id)
+    return elsewhere('messages') || elsewhere('chat_people_messages')
   }
 
   /** Does an answer of its chat that carries the file's chain have a k group (chat/shared-answers.ts: a connection's
@@ -210,8 +232,11 @@ export class ChatFiles {
    * them, their chain ids. Empty for any other chat. */
   private copiedRefs(chatId: string): Map<string, string[]> {
     const out = new Map<string, string[]>()
+    // (a fork's people messages carry them the same way: chat/people-messages.ts copyPeopleToFork)
     const rows = this.ctx.db.query(`SELECT DISTINCT json_extract(j.value, '$.fromChat') AS src, json_extract(j.value, '$.id') AS id FROM messages m, json_each(m.attachments) j
-      WHERE m.chat_id = ? AND m.fork_copy = 1 AND json_valid(m.attachments) AND json_extract(j.value, '$.source') = 'chat' AND json_extract(j.value, '$.fromChat') IS NOT NULL`).all(chatId) as { src: string | null; id: string | null }[]
+      WHERE m.chat_id = ? AND m.fork_copy = 1 AND json_valid(m.attachments) AND json_extract(j.value, '$.source') = 'chat' AND json_extract(j.value, '$.fromChat') IS NOT NULL
+      UNION SELECT DISTINCT json_extract(j.value, '$.fromChat') AS src, json_extract(j.value, '$.id') AS id FROM chat_people_messages p, json_each(p.attachments) j
+      WHERE p.chat_id = ? AND p.fork_copy = 1 AND p.deleted_at IS NULL AND json_valid(p.attachments) AND json_extract(j.value, '$.source') = 'chat' AND json_extract(j.value, '$.fromChat') IS NOT NULL`).all(chatId, chatId) as { src: string | null; id: string | null }[]
     for (const r of rows) if (r.src && r.id && r.src !== chatId) out.set(r.src, [...(out.get(r.src) ?? []), r.id])
     return out
   }
@@ -433,7 +458,9 @@ export class ChatFiles {
     if (!ids.length) return new Map()
     // roots only: a message carries a chain by its root's id, never a version's
     const rows = this.ctx.db.query(`SELECT * FROM chat_files WHERE chat_id = ? AND user_id = ? AND root_id IS NULL AND id IN (${ids.map(() => '?').join(',')})`).all(chatId, userId, ...ids) as ChatFileRow[]
-    return new Map(rows.map((r) => [r.id, chatFileAttachment(r)]))
+    // a file an answer kept from people who may join carries (a connection's, kCarried): never sent again by its person
+    // to everyone in the chat, to Trina or to the people (security review of #1344 F2); unknown to the send
+    return new Map(rows.filter((r) => !this.kCarried(r)).map((r) => [r.id, chatFileAttachment(r)]))
   }
 
   /**
@@ -485,7 +512,7 @@ export class ChatFiles {
    * false (someone else's, a sent one, none). */
   discard(userId: string, id: string): boolean {
     const f = this.row(id)
-    if (!f || f.root_id || f.user_id !== userId || this.sent(f)) return false
+    if (!f || f.root_id || f.user_id !== userId || this.sent(f) || this.held(f)) return false
     this.removeChain(f)
     return true
   }
@@ -822,10 +849,11 @@ export class ChatFiles {
   sweep(now = Date.now()): number {
     const cutoff = new Date(now - UNSENT_CHAT_FILE_MS).toISOString()
     // roots only: a version is sent when its root is, and goes only with its root (or the chat)
-    const old = this.ctx.db.query('SELECT id, chat_id, root_id FROM chat_files WHERE created_at < ? AND root_id IS NULL').all(cutoff) as Pick<ChatFileRow, 'id' | 'chat_id' | 'root_id'>[]
+    const old = this.ctx.db.query('SELECT id, chat_id, root_id, user_id FROM chat_files WHERE created_at < ? AND root_id IS NULL').all(cutoff) as Pick<ChatFileRow, 'id' | 'chat_id' | 'root_id' | 'user_id'>[]
     let n = 0
     for (const f of old) {
-      if (this.sent(f)) continue
+      // (unsent, and held by nobody else: another person's version, another chat's reference)
+      if (this.sent(f) || this.held(f)) continue
       n += this.removeChain(f)
     }
     let batch: string | null = null

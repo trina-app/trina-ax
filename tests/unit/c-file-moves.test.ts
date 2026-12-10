@@ -157,7 +157,7 @@ describe('move_files', () => {
     expect(r.text).toContain('Why: nobody could be asked: this is a scheduled run with nobody watching')
     expect(r.text).toContain('The user did not refuse anything')
     expect(r.text).not.toContain('did not allow')
-    expect(r.text).toContain('Next step: the user can do it in a chat, where they answer the card, or on the Files screen ("파일")')
+    expect(r.text).toContain('Next step: the user can do it in a chat, where they answer the card, or in Drive ("드라이브")')
     expect(has('users/alice/weekly.md')).toBe(true)
   })
 
@@ -322,7 +322,7 @@ describe('move_files', () => {
     expect(has('groups/marketing/skills/kept.md')).toBe(true)
   })
 
-  test('an admin\'s AI cannot move a group folder holding skills out (its skills would leave); a person on the Files screen can', async () => {
+  test('an admin\'s AI cannot move a group folder holding skills out (its skills would leave); a person in Drive can', async () => {
     put('groups/gs-sales/skills/offer.md', '---\nname: Offer\ndescription: x\n---\nsteps\n')
     put('groups/gs-sales/notes.md', 'notes\n')
     fs.mkdirSync(path.join(A.team, 'shared/archive'), { recursive: true })
@@ -347,8 +347,8 @@ describe('move_files', () => {
     expect(r.text).toContain('Never leave a README or an empty skills folder as a stand-in')
     // a copy the person asked for is no longer forbidden
     expect(r.text).not.toContain('a README or a copy')
-    // the old pointer at the Files screen is gone
-    expect(r.text).not.toContain('or the Files screen')
+    // the old pointer at Drive is gone
+    expect(r.text).not.toContain('or in Drive')
   })
 
   test('a project\'s skills folder (projects/<name>/skills) cannot be made, emptied or taken along by the AI', async () => {
@@ -442,11 +442,11 @@ describe('move_files', () => {
     expect(has('skills/copied-glossary.md')).toBe(true)
   })
 
-  test('a group folder moves only for admins and owners, as on the Files screen; the text says where, naming no admin (B14)', async () => {
+  test('a group folder moves only for admins and owners, as in Drive; the text says where, naming no admin (B14)', async () => {
     fs.mkdirSync(path.join(A.team, 'shared/elsewhere'), { recursive: true })
     const r = await call('alice', 'move_files', { paths: ['groups/marketing'], to_folder: 'shared/elsewhere' }, { person: ask(true) })
     expect(r.isError).toBe(true)
-    expect(r.text).toContain('can only be moved, renamed or deleted by an admin. The user is not an admin; an admin can do it on the Files screen ("파일").')
+    expect(r.text).toContain('can only be moved, renamed or deleted by an admin. The user is not an admin; an admin can do it in Drive ("드라이브").')
     // roles stay hidden (the people directory shows none): no admin by name
     expect(r.text).not.toMatch(/Dana Choi|Carol Park/)
     expect(has('groups/marketing/campaign-brief.md')).toBe(true)

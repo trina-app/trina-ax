@@ -14,7 +14,7 @@ canal.
 | **Archivos del equipo** | Las carpetas que puede abrir | Solo los archivos de su proyecto (ninguno en un canal privado o chat de grupo) |
 | **IA** | Los ajustes de IA del equipo | Sin IA, salvo que se elija una IA para él |
 | **Plaza** | Ocupa una | No ocupa ninguna |
-| **Archivo más grande que pueden subir** | 1 GB en un chat, 20 GB en Archivos | 100 MB, salvo que un propietario o administrador lo suba a 1 GB en **Administración › Miembros e invitaciones**, encima de la lista **Invitados** |
+| **Archivo más grande que pueden subir** | 1 GB en un chat, 20 GB en Drive | 100 MB, salvo que un propietario o administrador lo suba a 1 GB en **Administración › Miembros e invitaciones**, encima de la lista **Invitados** |
 
 Junto al nombre de un invitado verá una etiqueta **Invitado**, y un chat o proyecto con invitados lo indica arriba
 ("Incluye 1 invitado").
@@ -110,7 +110,7 @@ usó, se desactivó, la persona que lo creó ya no puede invitarle, o el canal p
 ![La página de invitación: Olga le invitó a Acme, solo se unirá a el chat de grupo 'Quote prep', y después Nombre, Nombre de usuario y Contraseña](../../images/guests/invite-page.webp "La página que abre el invitado")
 
 Cuando inicia sesión, Trina abre su canal privado, chat de grupo o proyecto. La barra de la izquierda solo tiene lo que puede usar: no hay
-**Archivos**, ni proyectos o canales del equipo, ni **Trina** cuando su IA está desactivada. Su **Configuración** solo
+**Drive**, ni proyectos o canales del equipo, ni **Trina** cuando su IA está desactivada. Su **Configuración** solo
 tiene sus propias cosas, como su perfil y sus notificaciones.
 
 ![La vista de un invitado: la lista de Chats solo muestra el chat de grupo Quote prep, y la barra de la izquierda solo tiene Chats y Actividad](../../images/guests/guest-room.webp "Lo que ve un invitado")

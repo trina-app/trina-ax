@@ -340,6 +340,9 @@ function panel(p: FolderPanelView): HTMLElement {
   if (!p.all || p.project !== null) {
     if (p.chosen && p.folder) out.push(h('div', { class: 'rc-path', 'data-testid': 'term-folder' }, p.folder))
     else if (p.missing) out.push(h('div', { class: 'rc-risk', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
+    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"); a
+    // project chat's folder syncs with the project's team folder, a chat of its own with the chat's own folder
+    if (p.project !== null && !p.chosen && !p.missing) out.push(h('div', { class: 'rc-sub', 'data-testid': 'term-folder-what' }, tr(p.chatFolder ? 'panel.whatChat' : 'panel.whatProject')))
     if (p.project !== null) {
       out.push(h('div', { class: 'rc-actions rc-actions-start' },
         h('button', { type: 'button', class: 'rc-btn', 'data-testid': 'term-folder-change', onclick: () => ui.term.chooseFolder() }, p.chosen ? tr('panel.change') : tr('panel.choose')),
@@ -349,9 +352,10 @@ function panel(p: FolderPanelView): HTMLElement {
   if (p.linkAsk) out.push(linkQuestion(p.linkAsk))
   if (p.sync) out.push(syncBlock(p))
   if (p.github) out.push(githubBlock(p))
-  if (p.claude) out.push(claudeBlock(p.claude))
-  out.push(h('div', { class: 'rc-section' }, tr('panel.running')))
-  if (!p.running.length) out.push(h('div', { class: 'rc-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
+  // Running shows only when the AI left programs running (the owner, 12-09: an empty "Nothing is running" in a chat with
+  // no folder read as noise); the app menu's view, which is only about them, keeps its empty line
+  if (p.running.length || p.all) out.push(h('div', { class: 'rc-section' }, tr('panel.running')))
+  if (!p.running.length && p.all) out.push(h('div', { class: 'rc-empty', 'data-testid': 'term-running-none' }, tr('panel.noneRunning')))
   for (const r of p.running) {
     out.push(h('div', { class: 'rc-run', 'data-testid': 'term-running', 'data-run': r.id },
       h('span', { class: `rc-dot${r.waiting ? ' rc-dot-wait' : ''}`, 'aria-hidden': 'true' }),
@@ -364,37 +368,22 @@ function panel(p: FolderPanelView): HTMLElement {
   return h('section', { class: 'rc-card rc-panel', role: 'dialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-panel' }, ...out)
 }
 
-/** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md): a click asks the team page
- * to open that session's review; none: how to get one */
-function claudeBlock(list: NonNullable<FolderPanelView['claude']>): HTMLElement {
-  const rows = list.length
-    ? list.map((x) => h('button', { type: 'button', class: 'rc-run rc-claude', 'data-testid': 'term-claude-session', 'data-session': x.id, title: x.title ?? '', onclick: () => ui.term.claudeOpen(x.id) },
-      h('span', { class: 'rc-run-words' }, serverText(x.title ?? tr('panel.claudeUntitled'), 60)),
-      h('span', { class: 'rc-sub' }, ago(x.updatedAt))))
-    : [h('div', { class: 'rc-empty', 'data-testid': 'term-claude-none' }, tr('panel.claudeNone'))]
-  return h('div', { 'data-testid': 'term-claude-sessions' }, h('div', { class: 'rc-section' }, tr('panel.claude')), ...rows)
-}
-
-/** "5 min ago", "3 h ago", "2 d ago" */
-function ago(iso: string): string {
-  const min = Math.floor((Date.now() - Date.parse(iso)) / 60_000)
-  if (!Number.isFinite(min) || min < 1) return tr('panel.agoNow')
-  if (min < 60) return tr('panel.agoMin', { n: String(min) })
-  if (min < 48 * 60) return tr('panel.agoHours', { n: String(Math.floor(min / 60)) })
-  return tr('panel.agoDays', { n: String(Math.floor(min / 1440)) })
-}
-
 /** the first link's question (send the folder's files; both sides hold files), in plain words, GitHub mode first for a
  * git folder */
 function linkQuestion(q: NonNullable<FolderPanelView['linkAsk']>): HTMLElement {
   const title = q.kind === 'sync-first' ? tr('sync.firstAsk', { count: String(q.count ?? 0), size: sizeText(q.bytes ?? 0), folder: teamPlace(q.folder) }) : tr('sync.bothAsk', { folder: teamPlace(q.folder) })
-  const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn${primary ? ' rc-primary' : ''}`, 'data-testid': testid, onclick: () => ui.term.linkAnswer(choice) }, label)
+  // answered, its sync runs (the team server may make it wait): Send says so and every button is off until it is done
+  const b = (label: string, testid: string, choice: string, primary = false) => h('button', { type: 'button', class: `rc-btn${primary ? ' rc-primary' : ''}`, 'data-testid': testid, disabled: !!q.sending, 'data-hold': q.sending ? 'sending' : undefined, onclick: () => ui.term.linkAnswer(choice) }, label)
+  // the pressed button says what goes on: sending (Send, Combine) or working (Use the team's files)
+  const label = (key: UiKey, choice: 'yes' | 'team') => tr(q.sending === choice ? (choice === 'yes' ? 'sync.sending' : 'sync.working') : key)
   const choices = q.kind === 'sync-first'
-    ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr(q.git ? 'link.useTrina' : 'sync.send'), 'term-link-yes', 'yes', !q.git)]
-    : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(tr('sync.useTeam'), 'term-link-team', 'team'), b(tr('sync.combine'), 'term-link-yes', 'yes', !q.git)]
+    ? [b(tr('sync.notNow'), 'term-link-no', 'no'), b(label(q.git ? 'link.useTrina' : 'sync.send', 'yes'), 'term-link-yes', 'yes', !q.git)]
+    : [b(tr('sync.notNow'), 'term-link-no', 'no'), b(label('sync.useTeam', 'team'), 'term-link-team', 'team'), b(label('sync.combine', 'yes'), 'term-link-yes', 'yes', !q.git)]
   if (q.git) choices.push(b(tr('link.useGitHub'), 'term-link-github', 'github', true))
-  return h('div', { class: 'rc-block', 'data-testid': 'term-link-ask', 'data-kind': q.kind },
+  return h('div', { class: 'rc-block', 'data-testid': 'term-link-ask', 'data-kind': q.kind, 'data-sending': q.sending, 'aria-busy': q.sending ? 'true' : undefined },
     h('div', { class: 'rc-block-title' }, title),
+    // who sees the files once they are sent, in one plain line (the owner, 12-09: shared project chats)
+    h('div', { class: 'rc-sub', 'data-testid': 'term-link-who' }, tr('sync.whoSees')),
     q.git ? h('div', { class: 'rc-sub' }, tr('link.git')) : null,
     q.kind === 'sync-both' ? h('div', { class: 'rc-sub' }, tr('link.combineNote')) : null,
     q.kind === 'sync-both' ? h('div', { class: 'rc-sub' }, tr('link.teamNote', { moved: tr('sync.beforeLinking', { name: q.name ?? '' }) })) : null,
@@ -562,7 +551,8 @@ ui.term.onMoment((id) => {
 let panelLocked = false
 let panelLock: ReturnType<typeof setTimeout> | undefined
 function panelButtons(on: boolean) {
-  for (const b of root.querySelectorAll<HTMLButtonElement>('[data-testid="term-panel"] button:not([data-testid="term-panel-close"])')) b.disabled = !on
+  // (a button the state holds off stays off: the first-link question while its answer is sent)
+  for (const b of root.querySelectorAll<HTMLButtonElement>('[data-testid="term-panel"] button:not([data-testid="term-panel-close"]):not([data-hold])')) b.disabled = !on
 }
 function lockPanel() {
   clearTimeout(panelLock)

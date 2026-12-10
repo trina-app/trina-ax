@@ -27,8 +27,7 @@
 //   {type:'slack', id, userId, kind, name}  Slack messages the AI read as the person `userId` with their own Slack
 //                        token (integrations/slack/read.ts): the conversation's id (C…, G…, D…; 'search' for a search
 //                        result Slack named no conversation of), its kind and a channel's name. Only that person is
-//                        known to see it here (who is in a Slack conversation is not mapped to accounts); "Post to
-//                        channel" lets the conversation the answer goes back to through (post-check.ts)
+//                        known to see it here (who is in a Slack conversation is not mapped to accounts)
 //   {type:'chat', id}   a file kept with a chat shared with people and groups that the AI read (chat_file,
 //                        chat/chat-files.ts): its viewers are the people who see that chat now (its creator alone once
 //                        it is private again)
@@ -45,8 +44,8 @@
 //                        one question, and a folder renamed meanwhile is judged by the rules at its
 //                        old path
 // null (no sources yet) = no limit. read and grep results count; list / glob (names only), skills, memories and the
-// person's own messages do not (in a Slack chat what list and glob
-// showed, integrations/slack/post-check.ts).
+// person's own messages do not (in a Slack chat, what list and glob
+// showed does: chat/turn.ts slackChat).
 // Stored as {sources, v: 2, unlisted}: a scope started by this build (v 2) also keeps the keys of the file-type sources
 // (folder, root, own folder) that came at least once from something other than a read the answer's source list records
 // (message_sources, files/sources.ts): an attachment, project instructions, a skill, make_file's inputs, more than the

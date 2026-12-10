@@ -28,7 +28,7 @@ for (const width of [1440, 390] as const) {
         await picker.click()
         const row = page.getByTestId('effort-row')
         await expect(row).toBeVisible()
-        await expect(row.getByTestId('effort-normal')).toHaveAttribute(width === 390 ? 'aria-checked' : 'aria-selected', 'true')
+        await expect(row.getByTestId('effort-normal')).toHaveAttribute('aria-selected', 'true')
         // the three words fit in the row, inside the window
         for (const e of ['quick', 'normal', 'thorough']) {
           const b = (await row.getByTestId(`effort-${e}`).boundingBox())!
@@ -37,24 +37,25 @@ for (const width of [1440, 390] as const) {
         }
         await shot(page, `effort-${width}-${scheme}.png`)
         await row.getByTestId('effort-thorough').click()
-        await expect(row.getByTestId('effort-thorough')).toHaveAttribute(width === 390 ? 'aria-checked' : 'aria-selected', 'true')
+        await expect(row.getByTestId('effort-thorough')).toHaveAttribute('aria-selected', 'true')
         await page.keyboard.press('Escape')
         await expect(row).toHaveCount(0)
-        await expect(picker).toContainText('꼼꼼하게')
+        // (the picker's level words: docs/decisions/20261208-engine-picker-t3-style.md, 꼼꼼하게 is 높음 there)
+        await expect(picker).toContainText('높음')
         // a model pick keeps the depth
         await picker.click()
-        await (width === 390 ? page.getByRole('menuitemradio', { name: /Opus/ }) : page.getByRole('option', { name: /Opus/ })).click()
+        await page.getByTestId('model-option').filter({ hasText: /Opus/ }).first().click()
         await expect(picker).toContainText('Opus')
-        await expect(picker).toContainText('꼼꼼하게')
+        await expect(picker).toContainText('높음')
         // sent with the new chat
         await page.getByTestId('composer-input').fill('hello')
         await page.getByTestId('send').click()
         await expect(page).toHaveURL(/\/c\//)
         await expect.poll(async () => (await engineRequests(page)).filter((r) => r.name === 'createChat').map((r) => r.effort ?? null)).toContain('thorough')
         // the chat keeps it
-        await expect(page.getByTestId('engine-picker')).toContainText('꼼꼼하게')
+        await expect(page.getByTestId('engine-picker')).toContainText('높음')
         await page.getByTestId('engine-picker').click()
-        await expect(page.getByTestId('effort-thorough')).toHaveAttribute(width === 390 ? 'aria-checked' : 'aria-selected', 'true')
+        await expect(page.getByTestId('effort-thorough')).toHaveAttribute('aria-selected', 'true')
       })
     })
   }

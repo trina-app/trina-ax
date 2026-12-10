@@ -1,6 +1,6 @@
 // Where the composer's AI list and "retry with another model" open (lib/popoverFit.ts): on their side when they fit,
 // else on the other side, else on the side with more room capped to it; never under the desktop app's title bar
-// (Local Claude Code QA 12-08: the list's first model was cut off by the window's top).
+// (QA 12-08: the list's first model was cut off by the window's top).
 import { expect, test } from 'bun:test'
 import { POPOVER_EDGE, POPOVER_GAP, popoverFit } from '../../src/lib/popoverFit'
 

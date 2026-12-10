@@ -229,7 +229,7 @@ test('from Files: the list is hidden; Esc goes side by side before it clears a s
   await page.keyboard.press('Escape')
   await expect(panel(page)).toHaveCount(0)
 
-  // "파일 화면에서 열기" from a big panel: the folder shows beside it
+  // "드라이브에서 열기" from a big panel: the folder shows beside it
   await row('handbook.pdf').getByRole('button').first().click()
   await expandButton(page).click()
   await expect(page.getByTestId('file-row').first()).toBeHidden()

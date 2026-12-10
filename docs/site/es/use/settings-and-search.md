@@ -9,11 +9,10 @@ Todo lo relacionado con su propia cuenta está a un clic: su foto abajo de la ba
 
 Haga clic en su foto abajo de la barra de la izquierda. En un teléfono, abra la pestaña **Yo**.
 
-![El menú de la cuenta: su nombre, nombre de usuario y rol, luego Mostrarme como ausente, Establecer su estado, Configuración y Cerrar sesión](../../images/settings/account-menu.webp "El menú de la cuenta")
+![El menú de la cuenta: su nombre, nombre de usuario y rol, luego Establecer su estado, Configuración y Cerrar sesión](../../images/settings/account-menu.webp "El menú de la cuenta")
 
 | Elemento | Qué hace |
 |---|---|
-| **Mostrarme como ausente** | Los demás le ven como ausente hasta que lo vuelva a cambiar |
 | **Establecer su estado** | Un estado corto con un emoji, que aparece junto a su nombre |
 | **Configuración** | Abre la ventana Configuración, en su perfil |
 | **Cerrar sesión** | Termina esta sesión |

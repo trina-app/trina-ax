@@ -56,7 +56,9 @@ export function historyExpansion(command: string): string | null {
       const p = command[i - 1]
       if (p === '$' || p === '[' || (p === '{' && command[i - 2] === '$')) continue
       const n = command[i + 1]
-      if (n === undefined || /[\s=(]/.test(n) || (quote === '"' && n === '"')) continue
+      // (inside double quotes also before `.` or `/`: an rg exclude such as -g "!.env*"; no shell reads a designator
+      // there with history off, which every AI tab sets before a line: common/terminal-ai-shell.ts, historyOffLine)
+      if (n === undefined || /[\s=(]/.test(n) || (quote === '"' && /["./]/.test(n))) continue
       return command.slice(i, i + 2)
     }
   }

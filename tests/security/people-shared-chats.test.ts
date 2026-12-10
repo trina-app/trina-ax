@@ -9,6 +9,7 @@ import { API, CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { roomsOf } from '../../server/src/rooms/service'
 import { waitFor } from '../lib/wait'
+import { seedReply } from '../lib/thread-seed'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -56,6 +57,10 @@ async function hit(who: Who, p: string, init?: RequestInit): Promise<{ status: n
 }
 const idle = () => waitFor(() => !h.rt().activeTurn(chatId), { timeoutMs: 30_000 })
 
+/** an old reply of alice's under the answer (a send is threads_closed now; tests/lib/thread-seed.ts) */
+const oldReply = (text: string) => seedReply(h.ctx.db, { chatId, rootId: answerId, authorId: 'alice', content: text })
+/** a 409 other than threads_closed is no answer this table expects */
+const closedOr = async (p: Promise<{ status: number; text: string }>) => { const r = await p; return r.status === 409 && !r.text.includes('"threads_closed"') ? { status: -409, text: r.text } : r }
 type Row = { route: string; run: (who: Who) => Promise<{ status: number; text: string }>; allow: Who[]; deny: Partial<Record<Who, number>> }
 const out404 = { carol: 404, dana: 404 }
 const reads = (): Row[] => [
@@ -73,7 +78,9 @@ const reads = (): Row[] => [
   { route: 'POST /api/chats/:id/seen', run: (w) => hit(w, `/api/chats/${chatId}/seen`, J({})), allow: IN, deny: out404 },
   // threads on AI answers (chat/threads.ts threadAccess): everyone in it, the one 404 for everyone else
   { route: 'GET /api/chats/:id/messages/:messageId/thread', run: (w) => hit(w, `/api/chats/${chatId}/messages/${answerId}/thread`), allow: IN, deny: out404 },
-  { route: 'POST /api/chats/:id/messages/:messageId/thread', run: (w) => hit(w, `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: `reply by ${w}`, clientId: cm() })), allow: IN, deny: out404 },
+  // threads are read-only (docs/decisions/20261210-shared-chat-group-chat.md "Rule, replies"): everyone in it passes the
+  // gate and gets 409 threads_closed (another 409 reason counts as a failure here), everyone else the one 404
+  { route: 'POST /api/chats/:id/messages/:messageId/thread', run: (w) => closedOr(hit(w, `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: `reply by ${w}`, clientId: cm() }))), allow: [], deny: { alice: 409, bob: 409, erin: 409, ...out404 } },
   { route: 'GET /api/chats (list)', run: async (w) => { const r = await hit(w, '/api/chats'); return r.text.includes(chatId) ? r : { status: 404, text: r.text } }, allow: IN, deny: out404 },
   { route: 'GET /api/chats/groups', run: async (w) => { const r = await hit(w, '/api/chats/groups'); return r.text.includes(chatId) ? r : { status: 404, text: r.text } }, allow: IN, deny: out404 },
   { route: 'GET /api/chats?q=', run: async (w) => { const r = await hit(w, `/api/chats?q=${CANARY}`); return r.text.includes(chatId) ? r : { status: 404, text: r.text } }, allow: IN, deny: out404 },
@@ -95,8 +102,8 @@ const writes = (): Row[] => [
   { route: 'POST /api/chats/:id/branch', run: (w) => hit(w, `/api/chats/${chatId}/branch`, J({ messageId: answerId })), allow: IN, deny: out404 },
   // a read mark on a reply alice just wrote: everyone in it; deleting it: its author (alice, also the creator: the only
   // moderator of a chat shared with people), 403 for the others in it, the one 404 for everyone else
-  { route: 'POST /api/chats/:id/messages/:messageId/thread/read', run: async (w) => { const r = JSON.parse((await hit('alice', `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: 'to read', clientId: cm() }))).text); return hit(w, `/api/chats/${chatId}/messages/${answerId}/thread/read`, J({ upTo: r.id })) }, allow: IN, deny: out404 },
-  { route: 'DELETE /api/chats/:id/thread-replies/:replyId', run: async (w) => { const r = JSON.parse((await hit('alice', `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: 'to delete', clientId: cm() }))).text); return hit(w, `/api/chats/${chatId}/thread-replies/${r.id}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } }) }, allow: ['alice'], deny: { bob: 403, erin: 403, ...out404 } },
+  { route: 'POST /api/chats/:id/messages/:messageId/thread/read', run: async (w) => { const r = oldReply('to read'); return hit(w, `/api/chats/${chatId}/messages/${answerId}/thread/read`, J({ upTo: r.id })) }, allow: IN, deny: out404 },
+  { route: 'DELETE /api/chats/:id/thread-replies/:replyId', run: async (w) => { const r = oldReply('to delete'); return hit(w, `/api/chats/${chatId}/thread-replies/${r.id}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } }) }, allow: ['alice'], deny: { bob: 403, erin: 403, ...out404 } },
   { route: 'POST /api/chats/:id/stop (idle)', run: (w) => hit(w, `/api/chats/${chatId}/stop`, J({})), allow: IN, deny: out404 },
   { route: 'POST /api/sharing/widening-answers (chat)', run: (w) => hit(w, '/api/sharing/widening-answers', J({ target: { kind: 'chat', chatId }, add: [{ subjectType: 'user', subjectId: 'carol' }] })), allow: ['alice'], deny: { bob: 403, erin: 403, ...out404 } },
   { route: 'DELETE /api/chats/:id', run: async (w) => { const r = await hit(w, `/api/chats/${chatId}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } }); if (r.status < 300) await hit('alice', `/api/chats/${chatId}/restore`, J({})); return r }, allow: ['alice'], deny: { bob: 403, erin: 403, ...out404 } },
@@ -148,9 +155,11 @@ describe('someone taken out', () => {
       expect({ route: row.route, status: res.status }).toEqual({ route: row.route, status: 404 })
       expect(res.text.includes(CANARY)).toBe(false)
     }
-    // adding him back asks nothing about others' names
+    // adding him back saves on the press (docs/decisions/20261210-answer-share-just-sends.md); its answer, the creator's
+    // own view of who is in it, names nobody outside the chat
     const back = await h.api('alice').call(API.putChatAudience, { params: { id: chatId }, body: { subjects: SUBJECTS } })
-    expect(JSON.stringify(back)).not.toMatch(/Bob Lee|Erin Yoo|Carol|Dana/)
+    expect(back.status).toBe('saved')
+    expect(JSON.stringify(back)).not.toMatch(/Carol|Dana/)
   })
 })
 

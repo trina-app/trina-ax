@@ -9,7 +9,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { phoneTabs, reset, signIn } from './helpers'
-import { openChatFilter, openSearch, phoneTrinaHome, showChats } from './nav'
+import { openSearch } from './nav'
 import { DICTS } from '../../src/i18n'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
@@ -118,12 +118,12 @@ for (const lang of ['ko', 'en'] as const) {
       await expect(page).toHaveURL(/\/files\?path=skills%2Fweekly-report/)
     })
 
-    test('Activity: four tabs share the width, 44px, words only; Unreads a filled pill; the search in the top bar', async ({ page }) => {
+    test('알림: two tabs share the width, 44px, words only; no Unreads switch; the search in the top bar', async ({ page }) => {
       await start(page, lang)
       await page.goto('/activity')
       const tabs = page.getByTestId('activity-tabs')
-      const names = [t['feed.tab.all'], t['feed.tab.dmsShort'], t['feed.tab.mentions'], t['feed.tab.threads']]
-      await expect(tabs.getByRole('tab')).toHaveCount(4)
+      const names = [t['feed.tab.all'], t['feed.tab.calls']]
+      await expect(tabs.getByRole('tab')).toHaveCount(2)
       for (const [i, name] of names.entries()) await expect(tabs.getByRole('tab').nth(i)).toHaveAccessibleName(name)
       expect(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       const widths: number[] = []
@@ -136,10 +136,9 @@ for (const lang of ['ko', 'en'] as const) {
         expect(await tab.locator('span.truncate').first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       }
       expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1)
-      // the tools: a filled pill (no outline) and the gear, 44px; the search is the bar's one action
-      const unreads = page.getByTestId('activity-unreads')
-      expect((await unreads.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-      expect(await unreads.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)')
+      // the tools: the gear, 44px (no 안 읽음 switch: docs/decisions/20261209-simple-member-ui-2.md); the search is the
+      // bar's one action
+      await expect(page.getByTestId('activity-unreads')).toHaveCount(0)
       await big(page.getByTestId('activity-settings-phone'))
       const search = page.getByTestId('phone-page-bar').getByTestId('activity-search-open')
       await big(search)
@@ -177,7 +176,9 @@ for (const lang of ['ko', 'en'] as const) {
       const sheet = page.getByRole('menu', { name: t['search.types'] })
       await isSheet(sheet)
       // a phone's 대화 type (rooms, people, messages: TC-256) right after 전체
-      await expect(sheet.getByRole('menuitemradio')).toHaveText(['all', 'rooms', 'chats', 'projects', 'files', 'skills', 'scheduled', 'mcp'].map((x) => t[`search.tab.${x}` as keyof typeof t]))
+      // (no 예약 작업 or MCP type: scheduled tasks are in 트리나's drawer, AI apps in Settings, docs/decisions/20261210-remove-more-menu.md;
+      // 전체 still finds them)
+      await expect(sheet.getByRole('menuitemradio')).toHaveText(['all', 'rooms', 'chats', 'projects', 'files', 'skills'].map((x) => t[`search.tab.${x}` as keyof typeof t]))
       await expect(sheet.getByRole('menuitemradio', { checked: true })).toHaveText(t['search.tab.all'])
       await shot(page, `${lang}-search-types`)
       await sheet.getByTestId('search-type-chats').click()
@@ -284,57 +285,7 @@ for (const lang of ['ko', 'en'] as const) {
       await expect(page.getByRole('dialog')).toBeVisible()
     })
 
-    test('the 트리나 tab\'s filter: four rows with their values as a sheet, a row\'s choices as a second sheet', async ({ page }) => {
-      await start(page, lang)
-      await page.getByTestId('composer-input').fill('first chat')
-      await page.getByTestId('send').click()
-      await expect(page.locator('[data-testid="assistant-message"][data-status="done"]')).toHaveCount(1)
-      await page.getByTestId('chat-back').click()
-      await showChats(page)
-      const drawer = phoneTrinaHome(page)
-      const filter = drawer.getByTestId('recents-filter')
-      // in the 트리나 tab's bar: 44 px to tap
-      const box = (await filter.boundingBox())!
-      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
-      await filter.click()
-      const sheet = page.getByRole('menu', { name: t['sidebar.filter'] })
-      await isSheet(sheet)
-      await expect(sheet.getByRole('menuitem')).toHaveText([
-        `${t['sidebar.view.status']}· ${t['sidebar.status.all']}`,
-        `${t['sidebar.view.activity']}· ${t['sidebar.activity.all']}`,
-        // the drawer: by date by default, as before the redesign (docs/DECISIONS.md "Phones: the 트리나 tab as before")
-        `${t['sidebar.view.group']}· ${t['sidebar.group.date']}`,
-        `${t['sidebar.view.sort']}· ${t['sidebar.sort.updated']}`,
-      ])
-      await shot(page, `${lang}-drawer-filter`)
-      await sheet.getByTestId('recents-view-sort').click()
-      const choices = page.getByRole('menu', { name: t['sidebar.view.sort'] })
-      await isSheet(choices)
-      // Escape closes the open sheet and never the drawer under it, also when a finger opened it and no focus is in it
-      // (QA TC-8343): the choices first, then the menu
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      await page.keyboard.press('Escape')
-      await expect(choices).toHaveCount(0)
-      await expect(drawer).toBeVisible()
-      await filter.click()
-      await expect(page.getByRole('menu', { name: t['sidebar.filter'] })).toBeVisible()
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('menu', { name: t['sidebar.filter'] })).toHaveCount(0)
-      await expect(drawer).toBeVisible()
-      await filter.click()
-      await page.getByRole('menu', { name: t['sidebar.filter'] }).getByTestId('recents-view-sort').click()
-      await isSheet(choices)
-      await expect(choices.getByRole('menuitemradio', { checked: true })).toHaveText(t['sidebar.sort.updated'])
-      await shot(page, `${lang}-drawer-filter-sort`)
-      await choices.getByTestId('recents-sort-title').click()
-      await expect(choices).toHaveCount(0)
-      await expect(drawer.getByTestId('recents-filter-dot')).toBeVisible()
-      await filter.click()
-      await expect(page.getByRole('menu', { name: t['sidebar.filter'] }).getByTestId('recents-view-sort')).toContainText(t['sidebar.sort.title'])
-    })
-
-    test('Folder permissions: its two tabs fit the width as one segmented row', async ({ page }) => {
+        test('Folder permissions: its two tabs fit the width as one segmented row', async ({ page }) => {
       await start(page, lang)
       await page.goto('/admin/folders')
       const views = await phoneTabs(page, t['admin.folders'])
@@ -407,10 +358,6 @@ test('the phone\'s tabs, pickers and sheets have no serious accessibility proble
   await expect(page.getByTestId('schedule-delete-row')).toBeAttached()
   await audit(page, 'scheduled task')
   await page.goto('/')
-  // the 트리나 tab's filter
-  await openChatFilter(page)
-  await audit(page, 'filter sheet', '[role="menu"]')
-  await page.keyboard.press('Escape')
   await openSearch(page)
   await expect(page.getByTestId('search-palette')).toBeVisible()
   await audit(page, 'search', '[data-testid="search-palette"]')

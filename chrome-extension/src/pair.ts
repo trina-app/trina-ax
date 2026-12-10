@@ -12,6 +12,7 @@ import { FAILURE_TEXT, nativeFailure, type PairFailure } from './pair-errors'
 import { profileEmail, redeem, teamOrigin } from './pairing'
 import { loadLink, rememberedLocale } from './state'
 import type { PopupStatus } from './worker'
+import { TITLE_MARK } from './title-mark'
 
 const app = document.getElementById('app')!
 
@@ -122,6 +123,8 @@ async function wakePage() {
   history.replaceState(null, '', location.pathname)
   show(t('wakeTitle'), t('wakeBody'))
   void chrome.runtime.sendMessage({ type: 'status' }).catch(() => {})
+  // the wake window as Chrome's Window menu lists it: "[Trina] Kept open for the AI" (title-mark.ts)
+  document.title = `${TITLE_MARK}${t('wakeTab')}`
   const tab = await chrome.tabs.getCurrent().catch(() => undefined)
   const me = await chrome.windows.getCurrent().catch(() => null)
   if (tab?.id === undefined || me?.id === undefined) return

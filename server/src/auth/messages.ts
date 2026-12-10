@@ -1,4 +1,4 @@
-// User-facing messages of component A that are more specific than the default per-code messages (ko / en / id).
+// User-facing messages of component A that are more specific than the default per-code messages (ko / en / id / ja / es / zh).
 import type { Locale } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 
@@ -52,6 +52,9 @@ export const AUTH_MESSAGES = {
   // a code sent to an app that is signed in as someone else (auth/app-signin.ts): refused, the code left unspent
   appSignInOtherPerson: { ko: '이 앱은 이 팀의 다른 사람으로 로그인되어 있어요. 먼저 로그아웃한 뒤 브라우저에서 버튼을 다시 눌러 주세요.', en: 'This app is signed in as someone else on this team. Sign out first, then press the button in your browser again.', id: 'Aplikasi ini masuk sebagai orang lain di tim ini. Keluar dulu, lalu tekan lagi tombolnya di browser.', ja: "このアプリはこのチームの別の人でログインしています。先にログアウトしてから、ブラウザーでもう一度ボタンを押してください。", es: "Esta aplicación tiene la sesión iniciada como otra persona de este equipo. Cierre la sesión primero y vuelva a pulsar el botón en su navegador.", zh: "此应用已用这个团队的另一个人登录。请先退出登录，再在浏览器中按一次按钮。" },
   inviteUsed: { ko: '이미 사용한 초대예요.', en: 'This invite was already used.', id: 'Undangan ini sudah dipakai.', ja: "この招待は使用済みです。", es: "Esta invitación ya se usó.", zh: "此邀请已被使用。" },
+  // POST /api/guest-invites by a member (docs/decisions/20261209-simple-member-ui.md, Phase 1b): guests come in
+  // through the owner and admins (Admin › Guests); a member's link made before stays good (inviteMakerOk at accept)
+  guestInviteStaffOnly: { ko: '게스트 초대는 팀장과 관리자만 할 수 있어요. 관리자에게 부탁해 주세요.', en: 'Only the owner and admins can invite guests. Ask an admin.', id: 'Hanya owner dan admin yang dapat mengundang tamu. Mintalah kepada admin.', ja: "ゲストを招待できるのはオーナーと管理者だけです。管理者に依頼してください。", es: "Solo el propietario y los administradores pueden invitar a invitados. Pídaselo a un administrador.", zh: "只有所有者和管理员可以邀请访客。请联系管理员。" },
   ownerOnlyAdmins: { ko: '관리자 계정은 팀장만 바꿀 수 있어요.', en: 'Only the owner can change admin accounts.', id: 'Hanya owner yang dapat mengubah akun admin.', ja: "管理者アカウントを変更できるのはオーナーのみです。", es: "Solo el propietario puede modificar cuentas de administrador.", zh: "只有所有者可以更改管理员账号。" },
   notOnOwner: { ko: '팀장 계정에는 할 수 없어요. 팀장 넘김을 이용해 주세요.', en: 'Not possible for the owner account. Use "transfer ownership".', id: 'Tidak bisa untuk akun owner. Gunakan "alihkan owner".', ja: "オーナーアカウントには実行できません。「オーナー権限を譲渡」を使用してください。", es: "No es posible para la cuenta del propietario. Use \"Transferir la propiedad\".", zh: "所有者账号不能这样做。请使用“转让所有权”。" },
   notOnSelf: { ko: '자기 계정에는 할 수 없어요.', en: 'You cannot do this to your own account.', id: 'Anda tidak dapat melakukan ini pada akun sendiri.', ja: "自分のアカウントにはこの操作を実行できません。", es: "No puede realizar esta acción sobre su propia cuenta.", zh: "不能对你自己的账号这样做。" },

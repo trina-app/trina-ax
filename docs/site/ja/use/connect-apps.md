@@ -34,7 +34,7 @@ Trina AX がつなぐものは 2 種類あります。
 - **管理**（チームの接続。オーナーと管理者用）：左のバーの上にあるチームのロゴを選び、**管理** を選びます。
   [管理](admin.md) を参照してください。
 
-![自分の写真の下のメニュー：名前と役割、離席中として表示、ステータスを設定、設定、ログアウト](../../images/settings/account-menu.webp "自分の写真の下のメニュー")
+![自分の写真の下のメニュー：名前と役割、ステータスを設定、設定、ログアウト](../../images/settings/account-menu.webp "自分の写真の下のメニュー")
 
 ![Acme のメンバーの設定 › コネクター（Settings › Connectors）：見つける（Discover）に Google Drive、Notion、Linear などのアプリが + ボタン付きで並び、一覧の下に「Not listed? Ask an admin to add it.」とある画面](../../images/connect/member-connectors.webp "設定 › コネクター")
 

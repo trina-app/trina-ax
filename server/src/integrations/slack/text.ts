@@ -47,20 +47,22 @@ export const TEXT = {
   emailChangedNotice: t('관리자가 내 계정의 이메일을 바꿨어요. 7일 동안은 이 이메일로 Slack 연결을 확인할 수 없어요.', 'An admin changed the e-mail of your account. For 7 days it cannot be used to confirm a Slack link.', 'Admin mengubah e-mail akun Anda. Selama 7 hari e-mail itu tidak bisa dipakai untuk memastikan tautan Slack.', "管理者があなたのアカウントのメールアドレスを変更しました。7日間はこのメールアドレスでSlack連携を確認できません。", "Un administrador cambió el correo de su cuenta. Durante 7 días no sirve para confirmar un vínculo de Slack.", "管理员更改了你账号的邮箱。7天内不能用它来确认 Slack 关联。"),
   teammate: t('팀원', 'a teammate', 'rekan tim', "チームメンバー", "un compañero", "一位团队成员"),
   notLinked: t('Slack 계정이 더 이상 연결되어 있지 않아요.', 'Your Slack account is no longer connected.', 'Akun Slack Anda tidak lagi terhubung.', "Slackアカウントの連携は解除されています。", "Su cuenta de Slack ya no está conectada.", "你的 Slack 账号已不再连接。"),
-  // "Post to channel" for an answer that used places not everyone on the team can see (post-check.ts)
-  postCheck: t('이 답에는 팀 사람 모두가 볼 수는 없는 곳의 내용이 들어 있어요: {places}. 그래도 채널에 올릴까요?', 'This answer used places not everyone on the team can see: {places}. Post it to the channel anyway?', 'Jawaban ini memakai isi dari tempat yang tidak bisa dilihat semua orang di tim: {places}. Tetap kirim ke kanal?', "この回答には、チームの全員は見られない場所の内容が含まれています：{places}。それでもチャンネルに投稿しますか？", "Esta respuesta usó lugares que no todo el equipo puede ver: {places}. ¿Publicarla en el canal de todos modos?", "这个回答用到了团队中不是所有人都能看到的地方：{places}。仍要发布到频道吗？"),
   postConfidential: t('보안 작업을 한 대화라 답을 채널에 올릴 수 없어요.', 'This is a confidential conversation, so its answers cannot be posted to the channel.', 'Ini percakapan rahasia, jadi jawabannya tidak bisa dikirim ke kanal.', "機密扱いの会話なので、回答をチャンネルに投稿できません。", "Esta es una conversación confidencial, así que sus respuestas no se pueden publicar en el canal.", "这是机密对话，所以它的回答不能发布到频道。"),
-  postHidden: t('이 답이 읽은 대화방에 팀 사람 일부가 볼 수 없는 예전 답이 있어서 채널에 올리지 않았어요. 답은 나에게만 보여요. 그 방 내용 없이 다시 물어보거나, 직접 써서 올려 주세요.', 'Not posted: this answer read a conversation where some people on the team cannot see some earlier answers. Only you see the answer. Ask again without that conversation, or write the post yourself.', 'Tidak dikirim: jawaban ini membaca percakapan yang sebagian jawaban lamanya tidak bisa dilihat sebagian orang di tim. Hanya Anda yang melihat jawabannya. Tanyakan lagi tanpa percakapan itu, atau tulis sendiri postingannya.', 'チャンネルには投稿していません。この回答が読んだトークに、チームの一部の人が見られない以前の回答があります。回答はあなたにだけ表示されます。そのトークの内容なしでもう一度聞くか、自分で書いて投稿してください。', 'No se publicó: esta respuesta leyó una conversación en la que algunas personas del equipo no pueden ver algunas respuestas anteriores. Solo usted ve la respuesta. Pregunte de nuevo sin esa conversación, o escriba usted la publicación.', '未发布：这个回答读过的聊天里有团队部分成员看不到的早先回答。这个回答只有你能看到。请不涉及那个聊天重新提问，或自己写好再发布。'),
-  postAnyway: t('그래도 올리기', 'Post anyway', 'Tetap kirim', "それでも投稿", "Publicar de todos modos", "仍然发布"),
-  postCancel: t('올리지 않기', 'Cancel', 'Batal', "投稿しない", "Cancelar", "取消"),
-  placeTop: t('팀 폴더', 'the team folder', 'folder tim', "チームフォルダー", "la carpeta del equipo", "团队文件夹"),
-  placeMine: t('내 폴더', 'your folder', 'folder Anda', "あなたのフォルダー", "su carpeta", "你的文件夹"),
-  placeBrowser: t('앱 안 브라우저', 'the in-app browser', 'browser di dalam aplikasi', "アプリ内ブラウザー", "el navegador de la aplicación", "应用内浏览器"),
-  placeConnection: t('내 개인 연결', 'your personal connections', 'koneksi pribadi Anda', "あなたの個人用の連携", "sus conexiones personales", "你的个人连接"),
-  placeRoom: t('{name} 대화', 'the {name} conversation', 'percakapan {name}', "トーク「{name}」", "la conversación {name}", "聊天“{name}”"),
-  placeEveryone: t('전체 채널', 'the Everyone channel', 'saluran Semua', "「全員」チャンネル", "el canal Todos", "“所有人”频道"),
-  placeConversation: t('1:1 대화·그룹 대화', 'direct messages and group chats', 'pesan langsung dan obrolan grup', "1:1トーク・グループトーク", "mensajes directos y chats de grupo", "私信和群聊"),
-  placeOther: t('그 밖의 자료', 'other material', 'materi lain', "その他の資料", "otro material", "其他资料"),
+  // notices in a Slack DM (notices.ts): who and where (plain text), a reply's answers
+  noticeMention: t('{who}님이 ‘{place}’에서 나를 불렀어요', '{who} mentioned you in “{place}”', '{who} menyebut Anda di “{place}”', '{who}さんが「{place}」であなたをメンションしました', '{who} le mencionó en «{place}»', '{who}在“{place}”中提到了你'),
+  noticeMessage: t('{who}님이 ‘{place}’에 글을 남겼어요', '{who} wrote in “{place}”', '{who} menulis di “{place}”', '{who}さんが「{place}」に書き込みました', '{who} escribió en «{place}»', '{who}在“{place}”中发了消息'),
+  noticeRoomMention: t('{label} · 나를 불렀어요', '{label} · mentioned you', '{label} · menyebut Anda', '{label} · あなたをメンションしました', '{label} · le mencionó', '{label} · 提到了你'),
+  noticeRoomMessage: t('{label} · 새 메시지', '{label} · new message', '{label} · pesan baru', '{label} · 新しいメッセージ', '{label} · mensaje nuevo', '{label} · 新消息'),
+  noticeGeneric: t('{product}에 알림이 있어요', 'You have a notice in {product}', 'Ada pemberitahuan untuk Anda di {product}', '{product}に通知があります', 'Tiene un aviso en {product}', '你在{product}中有一条通知'),
+  noticeReplyHint: t('이 스레드에 답하면 그 채팅에 내 이름으로 올라가요.', 'Reply in this thread to post in that chat as you.', 'Balas di utas ini untuk mengirim ke obrolan itu atas nama Anda.', 'このスレッドに返信すると、そのチャットにあなたの名前で投稿されます。', 'Responda en este hilo para publicarlo en ese chat con su nombre.', '在这个话题中回复，会以你的名义发到那个对话。'),
+  noticeReplyInApp: t('이 알림에는 {product}에서 답해 주세요.', 'Reply to this one in {product}.', 'Balas pemberitahuan ini di {product}.', 'この通知には{product}で返信してください。', 'Responda a este aviso en {product}.', '请在{product}中回复这条通知。'),
+  noticeReplied: t('‘{place}’에 올렸어요.', 'Posted in “{place}”.', 'Dikirim ke “{place}”.', '「{place}」に投稿しました。', 'Publicado en «{place}».', '已发到“{place}”。'),
+  noticeReplyRefused: t('그 채팅에는 더 이상 글을 쓸 수 없어서 올리지 않았어요.', 'Not posted: you can no longer write in that chat.', 'Tidak dikirim: Anda tidak bisa lagi menulis di obrolan itu.', 'そのチャットにはもう書き込めないため、投稿しませんでした。', 'No se publicó: ya no puede escribir en ese chat.', '未发布：你已无法在那个对话中发言。'),
+  noticeReplyNotYours: t('이 알림을 받은 사람만, 연결된 계정으로 여기에 답할 수 있어요.', 'Only the person this notice is for can reply here, with their linked account.', 'Hanya penerima pemberitahuan ini, dengan akun tertautnya, yang bisa membalas di sini.', 'この通知を受け取った本人だけが、連携したアカウントでここに返信できます。', 'Solo la persona a la que va este aviso puede responder aquí, con su cuenta vinculada.', '只有收到这条通知的人才能用已关联的账号在这里回复。'),
+  noticeReplyTooLong: t('답이 너무 길어요. {product}에서 써 주세요.', 'That reply is too long. Write it in {product}.', 'Balasan itu terlalu panjang. Tulis di {product}.', 'その返信は長すぎます。{product}で書いてください。', 'Esa respuesta es demasiado larga. Escríbala en {product}.', '这条回复太长了。请在{product}中写。'),
+  // "Send to Slack" (send.ts): the card's lines
+  cardSentBy: t('{name}님이 보냈어요', 'Shared by {name}', 'Dibagikan oleh {name}', '{name}さんが共有しました', 'Compartido por {name}', '{name}分享了'),
+  cardAnswer: t('{product}의 답', 'Answer from {product}', 'Jawaban dari {product}', '{product}の回答', 'Respuesta de {product}', '{product}的回答'),
 }
 export type TextKey = keyof typeof TEXT
 

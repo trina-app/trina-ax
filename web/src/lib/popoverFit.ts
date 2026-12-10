@@ -1,7 +1,7 @@
 // A small list that opens from a button (the composer's AI list, "retry with another model"): where it fits in the
 // window. It opens on its preferred side when its whole height fits there, else on the other side when it fits there,
 // else on the side with more room, capped to that room with its own scroll. Never past the window's edges (the composer
-// high on a tall Home cut the list's top off under the desktop app's title bar: Local Claude Code QA 12-08).
+// high on a tall Home cut the list's top off under the desktop app's title bar: QA 12-08).
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 /** the gap between the button and the list, and the room kept free at the window's edges, in CSS pixels */
@@ -60,4 +60,22 @@ export function usePopoverFit(open: boolean, anchor: RefObject<HTMLElement | nul
     ? { bottom: '100%', top: 'auto', marginBottom: POPOVER_GAP, maxHeight: fit.maxHeight }
     : { top: '100%', bottom: 'auto', marginTop: POPOVER_GAP, maxHeight: fit.maxHeight }
   return { style, side: fit.side }
+}
+
+/**
+ * A popup's box as it will stand once its opening scale (index.css animate-pop-in: 98 % to 100 %, from its centre) is
+ * done: getBoundingClientRect measures the scaled box, which would place a menu a few px off. Without a scale (a test's
+ * DOM, reduced motion, the animation over) it is the measured box.
+ */
+export function unscaledRect(el: Element): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  const r = el.getBoundingClientRect()
+  let s = 1
+  try {
+    const v = parseFloat(getComputedStyle(el).scale)
+    if (Number.isFinite(v) && v > 0) s = v
+  } catch { /* no computed style: as measured */ }
+  if (s === 1) return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+  const width = r.width / s, height = r.height / s
+  const left = r.left + r.width / 2 - width / 2, top = r.top + r.height / 2 - height / 2
+  return { left, top, right: left + width, bottom: top + height, width, height }
 }

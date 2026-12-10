@@ -2,13 +2,11 @@
 // same screen, so the dialog that listed it is gone. When the screen that opened it is back (the chat page's "‹ Back to
 // sharing", or the system Back), the dialog opens again here on the list with the picks it had. A draft older than 30
 // minutes is dropped. One host for every place that opens the Members dialog (the project page, a list card's ⋯, the
-// line under a shared chat's box) and for a chat's Share dialog (components/chat/ChatShareDialog.tsx).
+// line under a shared chat's box). (A chat's Share dialog has no list since docs/decisions/
+// 20261210-answer-share-just-sends.md.)
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import type { Chat, Project } from '@mycel/shared/api'
-import { api, API } from '../lib/api'
-import { useChats } from '../store/chats'
-import { ChatShareDialog } from './chat/ChatShareDialog'
+import type { Project } from '@mycel/shared/api'
 import { useProjects } from '../store/projects'
 import { freshDraft, useWideningDraft, type WideningDraft } from '../store/wideningDraft'
 import { ProjectMembersDialog, projectNow } from './ProjectMembersDialog'
@@ -16,7 +14,7 @@ import { ProjectMembersDialog, projectNow } from './ProjectMembersDialog'
 export function WideningDraftHost() {
   const location = useLocation()
   const draft = useWideningDraft((s) => s.draft)
-  const [open, setOpen] = useState<{ draft: WideningDraft; project: Project } | { draft: WideningDraft; chat: Chat } | null>(null)
+  const [open, setOpen] = useState<{ draft: WideningDraft; project: Project } | null>(null)
   const here = location.pathname + location.search
   // only on coming back to that screen (not while it is still the one the answer is opened from)
   const was = useRef<string | null>(null)
@@ -28,14 +26,8 @@ export function WideningDraftHost() {
     if (!draft?.left || here !== draft.from || before === here) return
     if (!freshDraft(draft)) { useWideningDraft.getState().drop(); return }
     useWideningDraft.getState().reopened()
-    // a chat's Share dialog (components/chat/ChatShareDialog.tsx): the chat as this window has it
-    if (draft.chatId) {
-      const s = useChats.getState()
-      const chat = s.chats.find((c) => c.id === draft.chatId) ?? s.others[draft.chatId]
-      if (chat) setOpen({ draft, chat })
-      else api.call(API.getChat, { params: { id: draft.chatId } }).then((c) => setOpen({ draft, chat: c }), () => useWideningDraft.getState().drop())
-      return
-    }
+    // (a draft of a chat's Share dialog, kept by an older build: nothing to reopen)
+    if (draft.chatId) { useWideningDraft.getState().drop(); return }
     const kept = useProjects.getState().byId[draft.projectId]
     // (not cancelled when the draft changes: reopened() itself changes it)
     const show = (project: Project) => setOpen({ draft, project })
@@ -43,7 +35,6 @@ export function WideningDraftHost() {
     else projectNow(draft.projectId).then(show, () => useWideningDraft.getState().drop())
   }, [draft, here])
   if (!open) return null
-  if ('chat' in open) return <ChatShareDialog chat={open.chat} initial={open.draft} onClose={() => setOpen(null)} />
   return (
     <ProjectMembersDialog
       project={open.project}

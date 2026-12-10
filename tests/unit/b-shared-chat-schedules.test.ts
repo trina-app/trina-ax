@@ -17,6 +17,7 @@ import { RUNS_AT_ONCE, scheduledRunBlock } from '../../server/src/chat/schedules
 import { steerableRun } from '../../server/src/chat/shared-run'
 import fs from 'node:fs'
 import path from 'node:path'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(60_000)
 // the fake engine's directives as JSON escapes: the person's own words are only what the test writes (a schedule asked
@@ -37,6 +38,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-chat-schedules', askUserTimeoutMs: 5000, stallTimeoutMs: 60_000, timeZone: 'Asia/Seoul' })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   const p = await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })
   projectId = p.id

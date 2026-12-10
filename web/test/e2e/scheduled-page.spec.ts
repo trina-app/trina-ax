@@ -22,7 +22,9 @@ test('the sidebar opens Scheduled tasks; the cards, search, and a task page with
   await signIn(page)
   await openTrinaRow(page, 'scheduled')
   await expect(page).toHaveURL(/\/scheduled$/)
+  // 예약 작업 is the 트리나 panel's row (back since docs/decisions/20261210-remove-more-menu.md): lit there, and 트리나 on the rail
   await expect(page.getByTestId('nav-scheduled')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('rail-ai')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('예약 작업')
   const cards = page.getByTestId('schedule-item')
   await expect(cards).toHaveCount(2)

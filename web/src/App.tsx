@@ -4,6 +4,7 @@ import { GuestLanding, NotForGuests, NotForRoomGuests, useGuestPlacePath } from 
 import { ShareChatHost } from './components/chat/ShareChat'
 import { ChatShareHost } from './components/chat/ChatShareDialog'
 import { FileShareHost } from './components/FileShareDialog'
+import { SendToSlackHost } from './components/SendToSlack'
 import { WideningDraftHost } from './components/WideningDraftHost'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, unstable_HistoryRouter as HistoryRouter, useLocation, useNavigate, useNavigationType, useParams, type Location } from 'react-router-dom'
@@ -14,6 +15,7 @@ import { useWakeWait } from './lib/wakeWait'
 import { useLocale, useT } from './i18n'
 import { useChats } from './store/chats'
 import { useChatThreads } from './store/chatThreads'
+import { usePeopleMessages } from './store/peopleMessages'
 import { useDeckBuilds } from './store/deckBuilds'
 import { uploadStoredQueues, useSendQueue } from './store/sendQueue'
 import { useProjects } from './store/projects'
@@ -81,6 +83,8 @@ const ChatPage = lazy(() => import('./pages/Chat'))
 const Files = lazy(() => import('./pages/Files'))
 const FileView = lazy(() => import('./pages/FileView'))
 const FileLink = lazy(() => import('./pages/FileLink'))
+// an artifact made from a template, full screen, outside the side bar (docs/decisions/20261209-artifacts-viewer.md)
+const ArtifactView = lazy(() => import('./pages/ArtifactView'))
 const FileBatch = lazy(() => import('./pages/FileBatch'))
 const ProjectList = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectList })))
 const ProjectHome = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectHome })))
@@ -166,6 +170,7 @@ function dropPersonStores() {
   resetOptimistic()
   useChats.getState().reset()
   useChatThreads.getState().reset()
+  usePeopleMessages.getState().reset()
   useDeckBuilds.getState().reset()
   useSendQueue.getState().reset()
   useProjects.getState().reset()
@@ -431,6 +436,7 @@ function Gate() {
       <div key={status.me.user.id} className="h-full" inert={settings.open} aria-hidden={settings.open || undefined}>
       {/* a guest (lib/guests.ts): the pages that are not theirs go to Home (components/GuestView.tsx NotForGuests) */}
       <Routes location={settings.under}>
+        <Route path="a/:id" element={<NotForGuests><ArtifactView /></NotForGuests>} />
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           {/* the new chat on its own page: a phone, where / is 트리나's list (lib/newChat.ts); a
@@ -439,6 +445,8 @@ function Gate() {
           <Route path="c/:chatId" element={<ChatPage />} />
           {/* a notification's tap on a message of a chat shared with people (chat/message-notices.ts) */}
           <Route path="c/:chatId/m/:target" element={<ChatPage />} />
+          {/* the same for a people message of a group chat (a mention's notice, its push): its own id space */}
+          <Route path="c/:chatId/p/:people" element={<ChatPage />} />
           {/* a thread under a shared chat's answer, beside the chat (docs/decisions/20261116-chat-answer-threads.md) */}
           <Route path="c/:chatId/t/:messageId" element={<ChatPage />} />
           {/* the team chat rooms: the list (the 대화 tab on phones) and one room (the mobile app links here) */}
@@ -449,6 +457,8 @@ function Gate() {
           {/* a phone notification's tap at one message (a path names no ?m=): the same as ?m=, in place of it */}
           <Route path="rooms/:roomId/m/:target" element={<RoomPage />} />
           <Route path="rooms/:roomId/t/:messageId/m/:target" element={<RoomPage />} />
+          {/* 더보기 is gone (docs/decisions/20261210-remove-more-menu.md): an old link opens Home */}
+          <Route path="more" element={<Navigate to="/" replace />} />
           <Route path="activity" element={<Activity key={`${status.me.user.id}:${status.me.session.id}`} />} />
           {/* one notice by its id alone: a phone notification's tap names a path, never a query (an access request to a file:
               docs/decisions/20261116-file-share-push-gaps.md) */}
@@ -558,6 +568,7 @@ export default function App() {
         <ShareChatHost />
         <ChatShareHost />
         <FileShareHost />
+        <SendToSlackHost />
         <WideningDraftHost />
         <StatusDialogHost />
         <StepUpDialogHost />
