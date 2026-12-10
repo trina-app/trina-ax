@@ -896,7 +896,8 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, project_id, people_shared_at, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; project_id: string | null; people_shared_at: string | null; deleted_at: string | null; room_id: string | null } | null : null
       const sees = !!c && !c.deleted_at && !c.room_id && isPeopleRow(c) && inPeopleAudience(this.ctx.db, c, row.user_id)
-      const title = sees ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or safe operations): no title, as chat.shared's row
+      const title = sees && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       const until = n?.reason === 'account' && c ? chatGoneAt(this.ctx, c.user_id) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: sees ? c!.id : null, link: sees ? 'chat' : null, outcome: null,
         ...(n ? { chatLost: { reason: n.reason, name: u?.name ?? null, title: title || null, ...(until ? { until } : {}) } } : {}) }
@@ -907,7 +908,8 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; deleted_at: string | null; room_id: string | null } | null : null
       const mine = !!c && !c.deleted_at && !c.room_id && c.user_id === row.user_id
-      const title = mine ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or safe operations): no title, as chat.shared's row
+      const title = mine && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: mine ? c!.id : null, link: mine ? 'chat' : null, outcome: null,
         ...(n ? { chatLeft: { name: u?.name ?? null, title: title || null } } : {}) }
     }

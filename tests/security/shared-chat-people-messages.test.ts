@@ -11,6 +11,7 @@ import { API, type ApiError } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { typedRowOf, typedText } from '../../server/src/chat/typed-text'
 import { roomsOf } from '../../server/src/rooms/service'
+import { notificationsOf } from '../../server/src/notifications/service'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -199,9 +200,10 @@ describe('provenance of what a turn writes after reading a teammate\'s people me
   })
 })
 
-// "X shared a chat with you" (chat.shared) says no more than a mention's row: once the chat is confidential, or the
-// server is in safe operations, no title (in the list or alone); its sharer and link stay
-describe('a shared chat\'s notice and its title', () => {
+// "X shared a chat with you" (chat.shared), "you lost a shared chat" (chat.lost) and "X left a chat you shared"
+// (chat.left) say no more than a mention's row: once the chat is confidential, or the server is in safe operations, no
+// title (in the list or alone); who and the link stay
+describe('a shared chat\'s notices and its title', () => {
   const sharedRow = async () => {
     const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
     const row = all.items.find((i) => i.code === 'chat.shared' && i.chatId === chatId)!
@@ -230,5 +232,34 @@ describe('a shared chat\'s notice and its title', () => {
       for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
     } finally { delete process.env.MYCEL_SAFE_OPS_1A }
     expect((await sharedRow()).row.chatShared?.title).toBe(TITLE)
+  })
+
+  // chat.lost (bob: the row keeps its title while he sees the chat again) and chat.left (alice: the chat is hers)
+  const rowOf = async (user: string, code: string) => {
+    const all = await h.api(user).call(API.listNotifications, { query: { limit: 100 } })
+    const row = all.items.find((i) => i.code === code && i.chatId === chatId)!
+    return { all, row, alone: await h.api(user).call(API.getNotification, { params: { id: row.id } }) }
+  }
+  test('chat.lost and chat.left: the title while the chat is open; none once it is confidential or under safe operations', async () => {
+    db().query('UPDATE chats SET title = ? WHERE id = ?').run(TITLE, chatId)
+    const n = notificationsOf(h.ctx)
+    n.chatLost('bob', chatId, 'alice', 'stopped')
+    n.chatLeft('alice', chatId, 'bob')
+    const lost = () => rowOf('bob', 'chat.lost'), left = () => rowOf('alice', 'chat.left')
+    expect((await lost()).row.chatLost?.title).toBe(TITLE)
+    expect((await left()).row.chatLeft?.title).toBe(TITLE)
+    const hidden = async () => {
+      const l = await lost(), f = await left()
+      expect(l.row.chatLost).toMatchObject({ title: null })
+      expect(f.row.chatLeft).toMatchObject({ title: null })
+      expect(l.row.chatLost?.name).toBeTruthy()
+      expect(f.row.chatLeft?.name).toBeTruthy()
+      for (const x of [l.all, l.alone, f.all, f.alone]) expect(JSON.stringify(x)).not.toContain(TITLE)
+    }
+    db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material = 1').run(chatId)
+    try { await hidden() } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chatId) }
+    process.env.MYCEL_SAFE_OPS_1A = '1'
+    try { await hidden() } finally { delete process.env.MYCEL_SAFE_OPS_1A }
+    expect((await lost()).row.chatLost?.title).toBe(TITLE)
   })
 })
