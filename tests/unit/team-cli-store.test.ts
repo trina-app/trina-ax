@@ -107,6 +107,11 @@ describe('the HTTP decision (srt-tool.mjs)', () => {
     for (const [m, p] of [['GET', '/repos/o/r/actions/runs/1/attempts/2/logs'], ['GET', '/repos/o/r/environments/prod/secrets'], ['PUT', '/repos/o/r/environments/prod/secrets/K'], ['GET', '/repos/o/r/actions/organization-secrets']] as const) expect(at('gh', m, p), `${m} ${p}`).toBe('deny')
     // review of #1373: encodings, letter case and matrix parameters that an upstream may read as a denied path
     for (const [id, p] of [['vercel', '/v9/projects/p/%65nv'], ['vercel', '/v9/projects/p/ENV'], ['vercel', '/v9/projects/p/env;x'], ['gh', '/repos/o/r/actions/%73ecrets'], ['gh', '/repos/o/r/Actions/secrets'], ['wrangler', '/client/v4/accounts/a/workers/scripts/s/%73ecrets'], ['wrangler', '/client/v4/accounts/a/workers/scripts/s/SECRETS']] as const) expect(at(id, 'GET', p), `${id} ${p}`).toBe('deny')
+    // re-review of #1373: a '#' and format suffixes on a denied path
+    for (const [id, p] of [['vercel', '/v9/projects/p/env#x'], ['gh', '/repos/o/r/actions/secrets#'], ['gh', '/repos/o/r/actions/runs/1/logs#'], ['wrangler', '/client/v4/accounts/a/workers/scripts/s/secrets#a'],
+      ['gh', '/repos/o/r/actions/secrets.json'], ['gh', '/repos/o/r/hooks.json'], ['gh', '/repos/o/r/actions/runs/1/logs.zip'], ['vercel', '/v9/projects/p/env.json'], ['wrangler', '/client/v4/accounts/a/workers/scripts/s/secrets.json']] as const) expect(at(id, 'GET', p), `${id} ${p}`).toBe('deny')
+    // an allowed path with a suffix is still allowed (allow rules are not widened, the deny rules are)
+    expect(at('gh', 'GET', '/repos/o/r/pulls.json')).toBe('inject')
   })
 
   test('allowed paths get the header; unlisted, plain HTTP and ambiguous paths do not', () => {
