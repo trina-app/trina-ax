@@ -239,7 +239,7 @@ export function fileEvent(db: Database, e: FileEventInput) {
   for (const fn of hooks.get(db) ?? []) fn(e)
 }
 
-/** Words of the conflict copy name per language (the web's file list recognises all five: web/src/lib/paths.ts). */
+/** Words of the conflict copy name per language (the web's file list recognises all six: web/src/lib/paths.ts). */
 // plain words (QA TC-r2u-30: "conflict copy" is a developer's word); copies made before keep their names, and the web
 // app still knows the old words (web/src/lib/paths.ts CONFLICT_RE)
 /** What the AI is told to say after a save that kept the existing file and put the new one next to it (a name taken, or
