@@ -1,13 +1,8 @@
 // "대화에 보내기" from a project channel's ✦ side chat (chat/answer-share.ts; docs/decisions/
 // 20261120-send-to-room-who-can-see.md). The owner's case, 2026-11-20: in a 3-person private channel linked to a project,
 // the side chat answered from the channel's messages and the project folder, and pressing "대화에 보내기" asked first.
-// The test of the ask is "can every room member open what the AI read", never "someone else wrote it":
-//   - this room's own messages and the project folder every member reads: sent at once, also when another person
-//     wrote the file;
-//   - a search that read the asker's own folder and a department folder some members cannot read: asked, and the card
-//     names each place with how many files there ("내 파일 2개");
-//   - the person's own "Always allow" for room posts: sent at once (Rule A), links only; with "Always allow" for posts
-//     with their files, the files they may share go as copies;
+// Since 2026-12-10 the press is the person's yes (docs/decisions/20261210-answer-share-just-sends.md): it goes at once
+// whatever the answer read, links stay links, and the audit counts the people who cannot open or see some of it.
 // The guest case (a guest who cannot open the project folder makes it count) is in a-guests-answer-share.test.ts.
 // Real turns through the scripted engine (room_read, grep, read), real routes.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -70,7 +65,7 @@ const setAlways = (kind: string | null) => {
   if (kind) h.ctx.db.query("INSERT INTO card_always_allow (user_id, kind, created_at) VALUES ('alice', ?, ?)").run(kind, new Date().toISOString())
 }
 
-test("this room's messages and the project folder every member opens (a file bob wrote): sent at once, no ask", async () => {
+test("this room's messages and the project folder every member opens (a file bob wrote): sent at once", async () => {
   setAlways(null)
   const a = await sideAnswer([
     { tool: 'room_read', args: { room: room.id } },
@@ -81,10 +76,10 @@ test("this room's messages and the project folder every member opens (a file bob
   const r = await share(a)
   expect(r.status).toBe(200)
   expect(r.json.status).toBe('sent')
-  expect(lastAudit()).toMatchObject({ people: 0, confirmed: false })
+  expect(lastAudit()).toMatchObject({ people: 0, confirmed: true })
 })
 
-test('a search over the whole team folder read my own files and a department folder bob cannot open: asked, each place named with its count', async () => {
+test('a search over the whole team folder read my own files and a department folder bob cannot open: sent at once all the same, the audit counts 2 people', async () => {
   setAlways(null)
   const a = await sideAnswer([
     { tool: 'room_read', args: { room: room.id } },
@@ -93,21 +88,13 @@ test('a search over the whole team folder read my own files and a department fol
   ])
   const r = await share(a)
   expect(r.status).toBe(200)
-  expect(r.json.status).toBe('confirm')
+  expect(r.json.status).toBe('sent')
   // bob misses the marketing folder; bob and erin miss alice's own folder: 2 people, never who
-  expect(r.json.provenance.people).toBe(2)
-  const places = r.json.provenance.places as { kind: string; path?: string; files?: number }[]
-  expect(places).toContainEqual({ kind: 'mine', files: 2 })
-  expect(places).toContainEqual({ kind: 'folder', path: 'groups/marketing', files: 1 })
-  // the project folder and this room are not among them
-  expect(places.some((p) => p.kind === 'conversation' || p.path === projectFolder)).toBe(false)
-  // the yes sends it
-  const yes = await share(a, { confirmKey: r.json.confirmKey, attach: [] })
-  expect(yes.json.status).toBe('sent')
+  expect(lastAudit()).toMatchObject({ people: 2, confirmed: true, files: 0 })
 })
 
-test('"Always allow" for room posts is final (Rule A): the same answer goes at once, links only, audited as such', async () => {
-  setAlways('post_to_room')
+test('"Always allow" for posts with their files changes nothing for the button: links stay links', async () => {
+  setAlways('post_files')
   try {
     const a = await sideAnswer([
       { tool: 'grep', args: { pattern: '보증', output_mode: 'content' } },
@@ -116,22 +103,13 @@ test('"Always allow" for room posts is final (Rule A): the same answer goes at o
     const r = await share(a)
     expect(r.json.status).toBe('sent')
     expect(r.json.message.files).toEqual([])
-    expect(lastAudit()).toMatchObject({ always: true, confirmed: true, files: 0 })
-    // "Always allow" for posts with their files: my own linked file goes as a copy
-    setAlways('post_files')
-    const b = await sideAnswer([
-      { tool: 'grep', args: { pattern: '보증', output_mode: 'content' } },
-      { say: '정리: [notes.md](/files/view?path=users/alice/notes.md)' },
-    ])
-    const s = await share(b)
-    expect(s.json.status).toBe('sent')
-    expect(s.json.message.files.length).toBe(1)
-    expect(lastAudit()).toMatchObject({ always: true, files: 1 })
+    expect(lastAudit()).toMatchObject({ confirmed: true, files: 0 })
+    expect(lastAudit().always).toBeUndefined()
   } finally { setAlways(null) }
 })
 
 test("a project channel's side chat is told to look in the project folder first", () => {
   const line = sideRoomSection({ id: 'r1', kind: 'group', name: '루마네시스템', saveIn: 'projects/Lumanesis', project: { name: 'Lumanesis', folderPath: 'projects/Lumanesis' } }, 'ko')
   expect(line).toContain("For a question about this channel's work, look in that folder first")
-  expect(line).toContain('"대화에 보내기" ask the person first')
+  expect(line).not.toContain('ask the person first')
 })

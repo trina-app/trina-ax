@@ -590,6 +590,9 @@ export const ClientFrame = z.discriminatedUnion('type', [
     filePath: z.string().min(1).max(LOOKING_PATH_MAX).optional(),
     /** a file link's page (/f/<id>) */
     linkId: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
+    /** the window is not visible now (another tab in front, minimized): it is not "viewing" the chat for the work
+     * card's who-is-here (server chat/people-messages.ts chatWatchers). Absent: visible (an older app). */
+    hidden: z.literal(true).optional(),
   }),
 ])
 export type ClientFrame = z.infer<typeof ClientFrame>

@@ -48,17 +48,11 @@ export const ShareAnswerToRoomBody = z.object({
   roomId: Uuid7,
   /** one line before the answer ("한마디 덧붙이기"); newlines become spaces */
   note: z.string().max(ANSWER_NOTE_MAX).optional(),
-  /** older clients: send even though some members cannot open what the answer used, as the number of people the person
-   * said yes to (the last "confirm"'s `people`). More people than that now: "confirm" again. Nothing is attached */
+  /** `confirm`, `confirmKey`, `preview`, `attach`: sent by apps from before 2026-12-10, when the button asked first.
+   * Accepted and ignored: the press sends at once and attaches nothing (docs/decisions/20261210-answer-share-just-sends.md) */
   confirm: z.number().int().positive().optional(),
-  /** the last "confirm"'s `confirmKey`: the person saw that state and said yes. Anything changed since (a member swapped
-   * for another, someone lost access, a file moved): "confirm" again with a new key */
   confirmKey: z.string().min(1).max(200).optional(),
-  /** the first press of an app that shows one confirm before anything goes (QA TC-v2f-A3, TC-f2-c04): answer "confirm"
-   * (the files, who cannot open or see what, the key) even when nothing is at stake, and post nothing yet */
   preview: z.boolean().optional(),
-  /** linked files to send with the message as copies (room files): only paths of the last "confirm"'s `files` whose
-   * `attach` is 'yes'; my read access is checked again when they are copied */
   attach: z.array(RelPath).max(ROOM_FILES_MAX).optional(),
   /** a reply in this message's thread instead of a message of the room (a side chat's answer to a question about that
    * message: rooms.ts threadRefOf). It must be a message of the room I see that can have a thread and is not deleted;
@@ -70,6 +64,7 @@ export const ShareAnswerToRoomBody = z.object({
 export const ShareAnswerToRoomResult = z.discriminatedUnion('status', [
   /** `videoAsPage`: a promo video went as its page, its MP4 was not ready (the apps say so) */
   z.object({ status: z.literal('sent'), message: RoomMessage, cut: z.boolean(), videoAsPage: z.literal(true).optional() }),
+  /** never answered by the button since 2026-12-10 (it sends on the press); post_to_room's card is built from it */
   AnswerShareConfirm,
 ])
 export type ShareAnswerToRoomResult = z.infer<typeof ShareAnswerToRoomResult>
@@ -140,6 +135,10 @@ export const SetChatNotifyLevelBody = z.object({ level: ChatNotifyLevel.nullable
 /** GET /api/chats/:id/mention-people: who "@" may mention here (the people who see the chat now, never me) */
 export const ChatMentionPeople = z.object({ people: z.array(UserRef) })
 export type ChatMentionPeople = z.infer<typeof ChatMentionPeople>
+/** GET /api/chats/:id/viewers: who else has this shared chat open now (the work card; server chat/people-messages.ts
+ * chatWatchers). Polled while the card is shown. */
+export const ChatWatchers = z.object({ people: z.array(UserRef) })
+export type ChatWatchers = z.infer<typeof ChatWatchers>
 
 /** POST /api/chats/:id/messages/:messageId/undone: the steps of my own answer I took back with Undo (Step.undone). */
 export const MarkStepsUndoneBody = z.object({ stepIds: z.array(z.string().max(100)).min(1).max(200) }).strict()
@@ -899,7 +898,7 @@ export const CHATS = {
   queueEditing: endpoint({ method: 'PUT', path: '/api/chats/:id/queued/editing', auth: 'user', owner: 'B', body: QueueEditingBody, response: empty, status: 204, summary: 'I am editing one of my waiting messages (none of mine is sent meanwhile; forgotten after 90 s) or stopped (null).' }),
   queueStopSends: endpoint({ method: 'POST', path: '/api/chats/:id/queued/stop-sends', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Before my Stop: when the answer I stop has ended, my waiting messages go at once instead of pausing (like Claude Code\'s Esc).' }),
   stop: endpoint({ method: 'POST', path: '/api/chats/:id/stop', auth: 'user', owner: 'B', response: StopResponse, summary: 'Stop the running or queued turn of this chat (a shared chat: only the person whose turn it is).' }),
-  shareAnswerToRoom: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/share-to-room', auth: 'user', owner: 'B', body: ShareAnswerToRoomBody, response: ShareAnswerToRoomResult, summary: 'Post a finished answer of my own AI chat to a room I am in, as my message (my note, then the answer as a quote), or as a reply in a message\'s thread there (threadRootId: a room\'s side chat). When some member cannot open a file it links to, or it carries content from material some cannot see, it first answers "confirm": a row per linked file and one provenance line, as counts and places I may look myself (never who), with a confirmKey; sent again with that key it posts, attaching the linked files asked for (attach). Older clients: confirm = the number of people. Rate-limited and notified like any message; audited. The AI\'s post_to_room tool (the person\'s own chat, after their yes on one server card) goes through the same checks and is audited with via ai.' }),
+  shareAnswerToRoom: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/share-to-room', auth: 'user', owner: 'B', body: ShareAnswerToRoomBody, response: ShareAnswerToRoomResult, summary: 'Post a finished answer of my own AI chat to a room I am in, as my message (my note, then the answer as a quote), or as a reply in a message\'s thread there (threadRootId: a room\'s side chat). The press is the person\'s yes: it posts at once, links stay links, and nothing it read holds it back (confirm, confirmKey, preview and attach from older apps are ignored). What the answer made beside the chat (a video, a page) goes with it as files. Rate-limited and notified like any message; audited. The AI\'s post_to_room tool (the person\'s own chat, after their yes on one server card that may offer copies of linked files) goes through the same path and is audited with via ai.' }),
   forkChat: endpoint({ method: 'POST', path: '/api/chats/:id/fork', auth: 'user', owner: 'B', status: 201, body: ForkChatBody, response: Chat, summary: 'Continue a chat in a new chat only I see, named "<title> (continued)": my own chat ("Continue in a new chat": everything on the branch, in its project while I see it) or a shared one ("Continue in a new chat only you see": in its project, a chat shared with people outside projects, as I see it now: other people\'s names kept, an answer hidden from me one line, a chat file by reference while I may still open it there). Its finished messages up to the end of the branch; the AI goes on from my own session of it (Claude Code) or from the copied history. The new chat sits under the chat in my history (Chat.forkParents). The original is not changed and nobody is told. Later edits there do not follow. Another person\'s chat that is not shared: 404. 409 with reason safe_ops, fork_not_here (a side chat or a scheduled run) or fork_nothing (no finished answer yet); 403 fork_guest (a guest outside their project or without AI). Audited (chat.fork).' }),
   shareChat: endpoint({ method: 'POST', path: '/api/chats/:id/share', auth: 'user', owner: 'B', body: ShareChatBody, response: ShareChatResult, summary: 'Share my private chat with its project\'s members (a team project that shares its chats). First a check of every branch: when its answers carry content from material some of them cannot see, or may have used my personal memories (or with ask), it answers "confirm" (how many, the places I may look myself, never who) with a confirmKey; sent again with that key it shares. Never undone. 409 with reason project_not_sharing, project_personal, project_in_trash, safe_ops, already_shared, scheduled_run, chat_busy or share_hidden. Rate-limited like a room message; audited.' }),
   getChatAudience: endpoint({ method: 'GET', path: '/api/chats/:id/audience', auth: 'user', owner: 'B', response: ChatAudience, summary: 'Who a chat I can see is shared with: for a chat outside projects shared with people and groups, the people and groups by name (a group\'s size and the count only for its creator and admins when a group is in it); a shared project chat or my private chat lists nobody. Anyone who cannot see the chat gets the 404 of a missing chat.' }),
@@ -925,6 +924,7 @@ export const CHATS = {
   editPeopleMessage: endpoint({ method: 'PATCH', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', body: EditPeopleMessageBody, response: PeopleMessage, summary: 'Its author changes a people message, any time ("(edited)"); what Trina was given before is not changed. Anyone else: 403 people_message_not_yours. A deleted one: 409.' }),
   deletePeopleMessage: endpoint({ method: 'DELETE', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', response: PeopleMessage, summary: 'Delete a people message for everyone (a "deleted message" stub stays; its notices go): its author, or whoever moderates the chat (its creator; a project chat\'s project editors). A moderator\'s delete is audited with ids only.' }),
   chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none.' }),
+  chatWatchers: endpoint({ method: 'GET', path: '/api/chats/:id/viewers', auth: 'user', owner: 'B', response: ChatWatchers, summary: 'The work card\'s "who has it open now" of a shared chat I see: the people other than me whose app shows this chat now (the window report the apps send for the AI\'s looking_at, in memory only), each one in the chat\'s audience now and passing its gate. A chat of one person: none. A chat I do not see: the 404 of a missing chat.' }),
   setChatNotifyLevel: endpoint({ method: 'PUT', path: '/api/chats/:id/notify-level', auth: 'user', owner: 'B', body: SetChatNotifyLevelBody, response: Chat, summary: 'My notice level for a shared chat I see (as chat rooms have): all, mentions or off (quiet: no number in totals, no push); null: my room default, else the chat\'s kind (a chat shared with people: all; a project\'s chat: mentions). Mine only. A chat of one person: 400 chat_mute_people_only.' }),
   markStepsUndone: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/undone', auth: 'user', owner: 'B', body: MarkStepsUndoneBody, response: empty, status: 204, summary: 'After the app took back steps of my own answer with Undo (a memory, a skill, items put in the trash; through their own routes), record them as undone (Step.undone) so the step and the answer say "Undone" after a reload, and the answer\'s file line no longer says those files are in the trash. Only the answer\'s asker; a step with nothing to undo is skipped; the steps go to the chat\'s open windows.' }),
   messageSources: endpoint({ method: 'GET', path: '/api/chats/:id/messages/:messageId/sources', auth: 'user', owner: 'B', response: MessageSources, summary: 'The files the AI read or saw passages of for this answer, each checked against the viewer\'s access now (no name or path for the others).' }),
