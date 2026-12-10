@@ -1633,7 +1633,7 @@ export class ChatRuntime {
         // it, a guest's AI on, their budget not used up, the chat's engine or the team default when it is switched off
         const chat = chatFor(this, t.user_id, t.chat_id, 'continue').row
         const locale = this.userLocale(t.user_id)
-        const role = (this.db.query('SELECT role FROM users WHERE id = ?').get(t.user_id) as { role: string } | null)?.role ?? 'member'
+        const role = (this.db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?").get(t.user_id) as { role: string } | null)?.role ?? 'member'
         const { engine, model, effort, substitutedFrom } = sendGates(this.ctx, (e) => this.defaultModelFor(e), { id: t.user_id, role }, chat, locale)
         const r = this.createTurn({ chat, userId: t.user_id, locale, windowId: t.window_id, clientKind: t.client_kind, sessionId: t.session_id,
           engine, model, effort, ...(substitutedFrom ? { substitutedFrom } : {}),

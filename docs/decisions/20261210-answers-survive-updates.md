@@ -50,4 +50,4 @@
   not long after, not in the trash, not after a chain), `tests/unit/update-interrupts-answers.test.ts` (the update and
   launcher stops, now with the continue after them).
 - **Version impact:** minor (new behaviour: cut-off answers continue by itself; new optional `Message.cutOff` and
-  `Message.resumed`; additive migration 709).
+  `Message.resumed`; additive migration 486).
