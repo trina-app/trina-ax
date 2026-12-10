@@ -194,7 +194,8 @@ test('1440: the mention list offers Trina and the people who see the chat; "@som
   await page.keyboard.type('봐 주세요 @하나 도')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/people-messages'))
   await page.keyboard.press('Enter')
-  expect((await sent).postDataJSON()).toMatchObject({ mentions: ['bob'] })
+  // "@someone text" with Enter goes out as typed (QA 12-10: Enter in the "@" list picks; with the list closed it sends)
+  expect((await sent).postDataJSON()).toMatchObject({ content: '@Bob 봐 주세요 @하나 도', mentions: ['bob'] })
   // and in orange in the sent message, as in a room
   await expect(lastPeople(page).getByTestId('room-mention-person')).toHaveText('@Bob')
   await expect(page.getByTestId('mention-outside-hint')).toContainText('하나님은 이 채팅을 볼 수 없어서')
@@ -714,7 +715,11 @@ test('1440: a people message mentioning me: 나를 부른 것 with who and its w
   expect(await target.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   await expect(target).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
   // a cold load of the notice's link (a push tap, a link opened in a new tab: QA 12-10 on a real server saw no light):
-  // the chat arrives after its messages, and the message is still found and lit
+  // the chat arrives after its messages (the mock holds its read back, as a real server's order), and the message is
+  // still found and lit
+  expect((await page.request.post('/__test/chat-late', { data: { chatId, ms: 1500 } })).ok()).toBeTruthy()
+  // and the mention older than the first page of people messages (a busy chat: read back to it)
+  expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '나중 메시지', count: 60 } })).ok()).toBeTruthy()
   await page.goto(`/c/${chatId}/p/${mentionId}`)
   const cold = page.locator(`[data-testid="people-message"][data-message-id="${mentionId}"]`)
   await expect(cold).toHaveAttribute('data-flash', '')

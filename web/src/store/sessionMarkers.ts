@@ -61,6 +61,7 @@ export const useSessionMarkers = create<SessionMarkersState>((set, get) => ({
     if (get().onScreen === chatId) return
     set({ onScreen: chatId })
     asked.clear()
+    onScreenSince.clear()
     recheck()
   },
   reset() {
@@ -115,6 +116,22 @@ function seen(chatId: string, state: string) {
     recheck()
   })
 }
+/** the chat's newest answer that is finished in this window's copy (its id), if it ended after the chat came on screen */
+const onScreenSince = new Map<string, string | null>()
+function lastFinished(chatId: string): string | null {
+  const thread = useChats.getState().threads[chatId]
+  // (not read yet: nothing to compare with)
+  if (!thread) return null
+  const ms = thread.messages
+  let last: string | null = null
+  for (let k = ms.length - 1; k >= 0; k--) {
+    const m = ms[k]!
+    if (m.role === 'assistant') { last = m.status === 'streaming' ? null : m.id; break }
+  }
+  // what was already there when the chat came on screen was read by that (unlisted or unseen); only a newer one counts
+  if (!onScreenSince.has(chatId)) { onScreenSince.set(chatId, last); return null }
+  return last && last !== onScreenSince.get(chatId) ? last : null
+}
 /** The chats on screen in a visible window (the full chat, the side chats in a room's panel), when the list says one
  * has an answer not seen yet: /seen, once per state. A chat that is not in the list (an old one opened by its address)
  * is asked for once when it comes on screen. */
@@ -123,6 +140,10 @@ function recheck() {
   if (!visible) return
   for (const id of new Set([...(onScreen ? [onScreen] : []), ...sidePanels.keys()])) {
     const c = useChats.getState().chats.find((x) => x.id === id)
+    // an answer that finished while the chat is on screen: read again, through the same guards (each answer once;
+    // QA 12-10: the open chat's row kept its dot after Trina answered, its list line not yet saying so)
+    const landed = lastFinished(id)
+    if (landed) seen(id, `answer|${landed}`)
     if (!c) seen(id, 'unlisted')
     else if (c.unseen) seen(id, stateOf(c))
     // a card waiting on me, on screen now: seen (Chat.askSeen), so 트리나's mark stops counting it (QA 12-04 #76)
@@ -365,7 +386,7 @@ export function startSessionMarkers() {
   setVisible(computeVisible())
   // the list changed (a chat.updated, a reload, a resync after a server restart): the chat on screen may have an unseen
   // answer now
-  offs.push(useChats.subscribe((now, before) => { if (now.chats !== before.chats || now.requests !== before.requests) recheck() }))
+  offs.push(useChats.subscribe((now, before) => { if (now.chats !== before.chats || now.requests !== before.requests || now.threads !== before.threads) recheck() }))
   recheck()
   const onOpen = app?.onOpen?.((path) => {
     const chat = /^\/c\/([0-9a-f-]{36})$/.exec(String(path))

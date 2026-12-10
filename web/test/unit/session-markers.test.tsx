@@ -328,6 +328,26 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(seenCalls).toEqual([c.id, old])
   })
 
+  test('an answer that finishes while the chat is on screen is read again, once per answer, through the same guards (QA 12-10)', async () => {
+    const c = chat()
+    useChats.setState({ chats: [c], threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }], nextCursor: null } } as never })
+    useSessionMarkers.getState().setOnScreen(c.id)
+    await wait(5)
+    // what was there on opening: nothing to read again
+    expect(seenCalls).toEqual([])
+    // a new answer runs: not yet; it ends: read once
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'streaming' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([])
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'done' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([c.id])
+    // the same answer again (another update of the thread): no second /seen
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'done', content: 'x' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([c.id])
+  })
+
   test("a room's side chat its panel shows is seen as the full chat is, with nothing told; not once the panel shows it no more", async () => {
     const side = chat({ unseen: true })
     const full = chat()

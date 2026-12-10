@@ -241,16 +241,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   // a shared project chat: what this person may do in it, whose question is being answered (not mine), and read-only
   // while safe operations are on
   const shared = chat?.shared
-  // an answer that lands while this chat is on screen in a visible window: read at once, by the page's own copy of the
-  // chat (QA 12-10: the row kept its dot after Trina answered; the list's check asks only once for a chat it does not
-  // hold). Once per state of the chat.
-  const visibleHere = useSessionMarkers((s) => s.visible && s.onScreen === chatId)
-  const seenAt = useRef<string | null>(null)
-  useEffect(() => {
-    if (!chat?.unseen || !visibleHere || seenAt.current === chat.updatedAt) return
-    seenAt.current = chat.updatedAt
-    void api.call(API.markChatSeen, { params: { id: chatId } }).catch(() => {})
-  }, [chat?.unseen, chat?.updatedAt, visibleHere, chatId])
   // Fork / "Continue in a chat only you see" (POST /api/chats/:id/fork; components/chat/chatActions.ts fork): from the
   // end of the branch on screen (my own unsent messages left out)
   const forkHere = (c: Chat, at?: string) => void actions.fork(c, at ?? (useChats.getState().threads[c.id]?.messages ?? []).filter((m) => !m.local).at(-1)?.id)
@@ -528,9 +518,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   // Deleted, or the chat no longer mine to see as a group chat: said so
   const focusedPeople = useRef(false)
   useEffect(() => {
-    // (a cold load of the notice's link, QA 12-10 on a real server: the chat itself arrives after its messages, and until
-    // then it is no group chat and draws no people message: wait for it, never give up on a chat not read yet)
-    if (!focusPeople || focusedPeople.current || loading || (!loadError && !chat) || (!loadError && groupView && !peopleView.loaded)) return
+    if (!focusPeople || focusedPeople.current || loading || (!loadError && groupView && !peopleView.loaded)) return
     focusedPeople.current = true
     const find = () => scroller.current?.querySelector<HTMLElement>(`[data-testid="people-message"][data-message-id="${CSS.escape(focusPeople)}"]`) ?? null
     const item = () => usePeopleMessages.getState().byChat[chatId]?.items.find((x) => x.id === focusPeople)
@@ -552,23 +540,27 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
       const el = it && !it.deleted ? find() : null
       if (!el) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
       stick.current = false
-      // the row as it is drawn when it is lit (a re-render after the older pages may have put a new one in its place)
-      const light = () => {
-        const row = find() ?? el
-        row.scrollIntoView({ block: 'center' })
-        row.setAttribute('data-focused', '')
-        setTimeout(() => row.removeAttribute('data-focused'), 2400)
-        // a mention opened from 알림 is lit for about 2 s, as a tapped quote's original (QA 12-10: nothing showed)
-        flash(row)
-        return row
-      }
       await nextFrame()
-      const lit = light()
-      // drawn again meanwhile (a late page, the chat's own read): the row now there is lit too
-      setTimeout(() => { const now = find(); if (now && now !== lit && !now.hasAttribute('data-flash')) light() }, 400)
+      const row = find() ?? el
+      row.scrollIntoView({ block: 'center' })
+      row.setAttribute('data-focused', '')
+      setTimeout(() => row.removeAttribute('data-focused'), 2400)
+      // a mention opened from 알림 is lit for about 2 s, as a tapped quote's original (QA 12-10: nothing showed on a real
+      // server): kept on whichever row of it is drawn during those 2 s (the effect below), so a row drawn again (a
+      // reload of the people lines when opening it marks it read, a late page) stays lit
+      litPeople.current = { id: focusPeople, until: Date.now() + 2000 }
+      flash(row)
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusPeople, loading, loadError, groupView, peopleView.loaded, !!chat])
+  }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
+  const litPeople = useRef<{ id: string; until: number } | null>(null)
+  useLayoutEffect(() => {
+    const lit = litPeople.current
+    if (!lit) return
+    if (Date.now() >= lit.until) { litPeople.current = null; return }
+    const row = scroller.current?.querySelector<HTMLElement>(`[data-testid="people-message"][data-message-id="${CSS.escape(lit.id)}"]`)
+    if (row && !row.hasAttribute('data-flash')) flash(row)
+  })
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
   // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group

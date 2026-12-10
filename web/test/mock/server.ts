@@ -808,6 +808,8 @@ export class MockServer {
     this.widening = null
     this.forkUnnamed = new Set()
     this.chatWatcherIds = new Map()
+    this.chatLate = new Map()
+    this.listLateUntil = 0
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
     this.chromeCodes = []
@@ -1095,6 +1097,10 @@ export class MockServer {
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
    * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
   chatWatcherIds = new Map<string, string[]>()
+  /** chat -> ms its next GET /api/chats/:id waits (POST /__test/chat-late) */
+  chatLate = new Map<string, number>()
+  /** until when the chat list reads wait (POST /__test/chat-late too: the page would take the chat from them otherwise) */
+  listLateUntil = 0
   /** a message's quote as the viewer sees it now (shared ReplyQuote) */
   quoteOf(chatId: string, ref: { kind: 'message' | 'people'; id: string }): ReplyQuote | null {
     const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t)
@@ -7426,6 +7432,15 @@ export class MockServer {
       const h = this.handlers[route.name]
       if (!h) return fail('not_found', 404, `mock: ${route.name} not implemented`)
       this.coverage.set(route.name, (this.coverage.get(route.name) ?? 0) + 1)
+      // POST /__test/chat-late {chatId, ms}: the chat's own read comes after its messages once (a real server's order on a
+      // cold load: QA 12-10, a mention's link opened fresh)
+      if (route.name === 'getChat') {
+        const id = p.split('/')[3] ?? ''
+        const late = this.chatLate.get(id)
+        if (late) { this.chatLate.delete(id); await sleep(late) }
+      }
+      // (and the chat lists once: the page would take the chat from them otherwise)
+      if ((route.name === 'listChats' || route.name === 'listChatGroups') && this.listLateUntil > Date.now()) await sleep(this.listLateUntil - Date.now())
       if (req.method !== 'GET' && !req.headers.get(CSRF_HEADER)) fail('csrf', 403)
       const ep = route.ep as Endpoint
       const user = this.userOf(req)
@@ -7695,6 +7710,10 @@ export class MockServer {
     }
     else if (p === '/__test/chat-viewers') {
       this.chatWatcherIds.set(String(body.chatId), Array.isArray(body.ids) ? body.ids.map(String) : [])
+    }
+    else if (p === '/__test/chat-late') {
+      this.chatLate.set(String(body.chatId), Number(body.ms ?? 1500))
+      this.listLateUntil = Date.now() + Number(body.ms ?? 1500) + 1000
     }
     else if (p === '/__test/chat-at') {
       const chat = this.chats.find((x) => x.id === String(body.chatId))
