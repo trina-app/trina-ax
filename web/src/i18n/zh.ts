@@ -8313,6 +8313,7 @@ export const zh: Record<MessageKey, string> = {
   "notifications.event.chat.thread_replyLine": "在话题中回复了。",
   "notifications.event.chat.thread_mentionLine": "在话题中提到了你。",
   "audit.act.chat.thread_reply_deleted": "删除了对话话题中的回复",
+  "audit.act.chat.people_message_deleted": "在共享对话中删除了他人的消息",
   "fileShare.holdsFiles": "{n, plural, one {# 个文件} other {# 个文件}}",
   "fileShare.holdsFolders": "{n, plural, one {# 个文件夹} other {# 个文件夹}}",
   "fileShare.holdsEmpty": "空文件夹",
