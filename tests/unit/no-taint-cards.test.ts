@@ -14,6 +14,7 @@ import path from 'node:path'
 import { API, uuidv7, type TurnRequest } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -25,6 +26,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId = '', projectFolder = ''
 beforeAll(async () => {
   h = await startHarness({ name: 'no-taint-cards', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   const p = await h.api('alice').call(API.createProject, { body: { name: 'Heron', participants: [{ subjectType: 'user', subjectId: 'alice' }, { subjectType: 'user', subjectId: 'bob' }], instructions: '' } })
   projectId = p.id
   projectFolder = p.folderPath

@@ -23,6 +23,7 @@ import { addSources } from '../../server/src/chat/read-scope'
 import { peopleAudience, peopleChatsLost } from '../../server/src/chat/chat-audience'
 import { buildTurnPrompt, sharedSection } from '../../server/src/chat/prompt'
 import { runAccountCleanups } from '../../server/src/auth/account-removal'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -33,6 +34,8 @@ const ws: Record<string, TestSocket> = {}
 let clock = Date.now()
 beforeAll(async () => {
   h = await startHarness({ name: 'b-share-chat-people', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob', 'carol', 'erin']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   // the room-send budget refills between requests
   roomsOf(h.ctx).clock = () => (clock += 10_000)
@@ -363,8 +366,11 @@ describe('QA scenario findings (TC-7041, TC-7042, TC-7047)', () => {
     const done = (await ws.alice!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)).data.message
     expect(done.content).not.toContain('Not searched')
     expect(done.content).toContain('newsletter-oct.md')
-    // no: nothing of it
-    const again = await send('alice', id, fake({ tool: 'glob', args: { pattern: 'users/alice/*.md' }, sayResult: true }))
+    // no: nothing of it (in another chat: this one's yes holds for the place here,
+    // docs/decisions/20261210-solo-project-chat-private-rules.md)
+    const id2 = await newChat()
+    await share('alice', id2, [bob])
+    const again = await send('alice', id2, fake({ tool: 'glob', args: { pattern: 'users/alice/*.md' }, sayResult: true }))
     const card2 = await cardOf('alice', again.turnId)
     await answer('alice', again.turnId, card2.data.request.requestId, 'skip')
     const no = (await ws.alice!.next('message.done', (f) => f.data.messageId === again.assistantMessage.id, 30_000)).data.message
