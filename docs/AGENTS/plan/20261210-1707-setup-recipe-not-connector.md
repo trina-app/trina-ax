@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 17:07
 - Branch: `fix/setup-recipe-not-connector`
-- Status: in progress
+- Status: done
 - Where: server/src/chat, server/src/integrations/connections, server/src/devenv, shared/src. Why: the AI's connector
   and command paths (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: fixes how the AI handles a pasted setup recipe and what the paste card saves; no new feature,
@@ -47,7 +47,7 @@ logins on the server (localhost callbacks), a skill-import tool.
 
 ## Decisions
 
-`docs/decisions/YYYYMMDD-setup-recipe-not-connector.md`: a setup recipe is not a connector; a pasted program is kept
+[docs/decisions/20261210-setup-recipe-not-connector.md](../../decisions/20261210-setup-recipe-not-connector.md): a setup recipe is not a connector; a pasted program is kept
 only when it speaks MCP. Changes [Paste connect](../../decisions/20261206-paste-connect.md) D8's wording only.
 
 ## Risks
@@ -63,4 +63,8 @@ connector-srt, the full tests/unit once.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The not-a-connector check reads whether any run of the program answered `initialize`
+(stdio-srt.ts spokeMcp), so a program that answered and failed later still stays. The card closes as skipped when a
+program was not kept and nothing else was added; the AI's result names it with what to do instead. Install-line causes:
+confidential, shared, out of scope, off for the team, no working dev environment, a chat kind with no commands. A
+stuck program is refused the same way, but only after the registry's initialize wait (no unit test waits for it).

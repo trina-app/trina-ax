@@ -32,7 +32,7 @@ import { programComputerOnly, programFields, programLine, programSpec } from '@m
 import { uuidv7 } from '@mycel/shared'
 import type { AppContext } from '../context'
 import type { McpContent } from '../turns'
-import { fail } from '../http/errors'
+import { fail, HttpError } from '../http/errors'
 import { getTeamSettings } from '../admin/settings'
 import { unsealOrFail } from '../credentials/service'
 import { credentialsOf } from '../credentials/store'
@@ -40,6 +40,7 @@ import { hiddenText, integrationsOf, oneLine } from '../integrations/connections
 import { getRow, isAdmin, mayUse, selectRows, savedTools, disabledTools, type Row, type Viewer } from '../integrations/connections/store'
 import { localOn, localSpecOf, onServer } from '../integrations/connections/local'
 import { codeOnly } from '../integrations/connections/refusal'
+import { say } from '../integrations/connections/text'
 import { refusal, SCREEN } from '../policy/refusal'
 import { mayManageNow } from '../auth/manage-context'
 import { STEP_UP_REASON, STEP_UP_TOOL_TEXT } from './step-up'
@@ -47,6 +48,9 @@ import { ownRecentMessages } from './typed-secrets'
 import { tr } from './i18n'
 import type { TurnExec } from './turn'
 import { boxShellTool } from '../devenv/tool'
+import { devEnvFlag, documentsOnlyServer, mayUseDevEnv, teamInForce, teamSetting } from '../devenv/setting'
+import { confidentialChat } from '../safe-ops/confidential'
+import { appLabel } from './app-map'
 
 type ToolOut = { content: McpContent[]; isError?: boolean; summary: string }
 type Card = Extract<TurnRequest, { kind: 'connect_service' }>
@@ -72,6 +76,8 @@ interface Kept {
   everyone: boolean
   /** connections this card made, in item order */
   made: string[]
+  /** programs Connect started that never answered MCP (service.ts createProgram removed them): not connectors */
+  notConnectors: string[]
   /** set once Connect ran (a second Connect is refused) */
   done: boolean
 }
@@ -191,7 +197,10 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
   if (scope === 'team' && !isAdmin(viewer.role)) return early(`Only an admin can add a program for the whole team, and this person is not one. ${refusal({ done: 'No card was shown.', why: { kind: 'permission', what: 'team programs are added by admins', grant: ['an admin'], how: SCREEN.adminMcp(L) }, next: 'offer to add it for this person only (scope personal), or tell them an admin can add it for the team' })}`, 'team needs an admin')
   if (scope === 'team' && !mayManageNow(rt.ctx, viewer.id, viewer.role)) return early(STEP_UP_TOOL_TEXT, STEP_UP_REASON)
   // install lines (D8): the person's own, into their dev environment on the team server
-  const installs = installsHere(exec, cli, scope, refused)
+  // what the person should read on the card about the paste's parts that are not on it (an install line that does not
+  // run here, and why)
+  const cardNotes: string[] = []
+  const installs = installsHere(exec, cli, scope, refused, cardNotes)
   const why = () => [...refused, ...notes].join(' ')
   if (!stdio.length && !installs.length) return early(refused.length || cli.length ? `Nothing in the paste can be added here. ${why()}` : 'Nothing in the paste reads as a program, a config or an address. Ask the person to paste the command or the config exactly as the service\'s page shows it.', 'nothing to add')
   if (spec.clientKind === 'schedule') return { content: [{ type: 'text', text: JSON.stringify({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to add it in a chat.' }) }], summary: `${TOOL} -> skipped (scheduled run)` }
@@ -283,11 +292,12 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
         ...installs.map((i, n) => ({ name: oneLine(i.packages.join(' ')).slice(0, 120), line: lines[n]!, fields: [], caution: !own.some((o) => samePasted(o, i)), install: true as const })),
       ],
       places, everyone,
+      ...(cardNotes.length ? { notes: cardNotes.slice(0, 4) } : {}),
     },
     ...(input.why?.trim() ? { why: oneLine(input.why) } : {}),
     expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),
   }
-  const k: Kept = { items: shown, installs, installing: [], found: foundShown, places: card.program!.places, everyone, made: [], done: false }
+  const k: Kept = { items: shown, installs, installing: [], found: foundShown, places: card.program!.places, everyone, made: [], notConnectors: [], done: false }
   keptOf(exec).set(card.requestId, k)
   exec.connectCards.set(card.requestId, { integrationId: null, running: null, changed: false, version: null, created: false, lastProblem: null, replaceKey: false })
   const c = exec.connectCards.get(card.requestId)!
@@ -309,11 +319,29 @@ export function brewRefusal(appOs: string | null, L: Locale): string {
   return `brew install is not run: commands run on the team server, which has no Homebrew (its system programs come from the server's package list). Tell the person this, in their language, and add nothing about their computer or browser: "${tr(appOs === 'mac' ? 'pasteBrewMac' : 'pasteBrewServer', L)}"`
 }
 
+type OffKey = 'installOffConfidential' | 'installOffShared' | 'installOffScope' | 'installOffTeam' | 'installOffServer' | 'installOffHere'
+
+/** Why this person's commands do not run in this turn, by its real cause (the person's words: `key`; the AI's: `ai`), or
+ * null when box_shell is offered here and runs in a home of the person's own. */
+export function commandsOff(exec: TurnExec): { key: OffKey; ai: string; vars: Record<string, string> } | null {
+  const d = exec.devEnv
+  const L = exec.spec.locale
+  const where = { where: `${appLabel('admin.settings', L)} › ${appLabel('devEnv.title', L)}` }
+  if (d && !d.documents && !d.shared && exec.boxShellHost) return null
+  if (d?.shared) return { key: 'installOffShared', ai: 'this chat is shared with other people, and each command there starts with a fresh home; the person can paste it in their own chat.', vars: {} }
+  // box_shell is left out of a confidential chat (tools.ts: local tools only there)
+  if (d || confidentialChat(exec.rt.db, exec.spec.chatId)) return { key: 'installOffConfidential', ai: 'this is a confidential chat, where commands do not run; in an ordinary chat they do.', vars: {} }
+  if (!devEnvFlag() || documentsOnlyServer() || exec.devEnvDown) return { key: 'installOffServer', ai: 'this server has no working dev environment now (not installed, or not working); whoever runs the server can set it up.', vars: {} }
+  if (!teamInForce(teamSetting(exec.rt.db))) return { key: 'installOffTeam', ai: 'the team has the dev environment turned off; an admin can turn it on.', vars: where }
+  if (!mayUseDevEnv(exec.rt.db, exec.rt.files, exec.spec.userId)) return { key: 'installOffScope', ai: 'this person is not among the people the team lets run commands; an admin can add them.', vars: where }
+  return { key: 'installOffHere', ai: 'commands do not run in this kind of chat; in an ordinary chat they do.', vars: {} }
+}
+
 /** The install lines of a paste this card may offer: none for the team (each person installs their own), brew never
  * (system programs come from the server's list), and only where this person's commands run in a dev environment of
  * their own (box_shell offered here, not documents mode, not a shared chat, whose runs get a fresh home each). Each
  * line left out is said in `refused`. */
-function installsHere(exec: TurnExec, cli: Cli[], scope: 'personal' | 'team', refused: string[]): Cli[] {
+function installsHere(exec: TurnExec, cli: Cli[], scope: 'personal' | 'team', refused: string[], notes: string[]): Cli[] {
   if (!cli.length) return []
   const say = (text: string) => { if (!refused.includes(text)) refused.push(text) }
   const out: Cli[] = []
@@ -327,9 +355,14 @@ function installsHere(exec: TurnExec, cli: Cli[], scope: 'personal' | 'team', re
     }
     if (scope === 'team') { say('An install line is never added for the whole team: each person installs a command-line program for themselves (scope personal), and it works in their own commands.'); continue }
     const d = exec.devEnv
-    if (!exec.boxShellHost || !d) { say('An install line installs into the person\'s own dev environment, and commands do not run for this person here (the dev environment is off for them, or not in this chat).'); continue }
-    if (d.documents) { say('An install line is not run in documents mode (no network and no own programs there).'); continue }
-    if (d.shared) { say('An install line is not run in a chat shared with other people (each command there starts with a fresh home): the person can paste it in their own chat.'); continue }
+    if (d?.documents) { say('An install line is not run in documents mode (no network and no own programs there).'); continue }
+    const off = commandsOff(exec)
+    if (off) {
+      const shown = tr(off.key, exec.spec.locale, off.vars)
+      say(`The install line was not run: ${off.ai} The team server itself works; say exactly this cause to the person, never that the server is broken or not accepting commands. In the person's words: "${shown}"`)
+      if (!notes.includes(shown)) notes.push(shown)
+      continue
+    }
     if (!out.some((o) => o.manager === i.manager && o.packages.join('\0') === i.packages.join('\0'))) out.push(i)
   }
   return out.slice(0, 20)
@@ -371,6 +404,11 @@ async function runInstalls(exec: TurnExec, picked: Cli[]): Promise<Installed[]> 
 function programsResult(exec: TurnExec, k: Kept, answer: unknown, installs: Installed[], note: string): ToolOut {
   const db = exec.rt.db, L = exec.spec.locale
   const rows = k.made.map((id) => getRow(db, id)).filter((r): r is Row => !!r)
+  const notConnectors = k.notConnectors.map((name) => ({ name, connected: false, status: 'not_a_connector', happened: NOT_CONNECTOR_NOTE }))
+  if (!rows.length && !installs.length && notConnectors.length) {
+    exec.patchToolStep(TOOL, () => ({ detail: tr('connectNotConnected', L) }))
+    return { content: [{ type: 'text', text: JSON.stringify({ card: { kind: 'program', reconnect: false }, programs: notConnectors, ...(note ? { note } : {}) }) }], isError: true, summary: `${TOOL} -> not a connector` }
+  }
   if (!rows.length && !installs.length) {
     exec.patchToolStep(TOOL, () => ({ detail: tr('connectNotConnected', L) }))
     const dismissed = !!answer && typeof answer === 'object' && (answer as { outcome?: unknown }).outcome === 'skipped'
@@ -394,8 +432,14 @@ function programsResult(exec: TurnExec, k: Kept, answer: unknown, installs: Inst
   exec.patchToolStep(TOOL, () => ({ detail: tr(any || anyInstalled ? 'connectConnected' : 'connectNotConnected', L) }))
   const after = any ? (next === 'step' ? 'Their tools are offered to you as soon as you end this step. End your reply here, with no more words or tool calls: this same answer then goes on at once with the new tools. Never ask the person to send the question again.' : next === 'round' ? 'Their tools are yours from your next step in this answer: go on with the person\'s request with them now.' : 'Their tools are offered from the person\'s next message, not in this answer: say so.') : undefined
   const what = [rows.length ? (any ? 'added' : 'added, not running') : '', installs.length ? (anyInstalled ? 'installed' : 'not installed') : ''].filter(Boolean).join(', ')
-  return { content: [{ type: 'text', text: JSON.stringify({ card: { kind: 'program', reconnect: false }, programs, ...(installs.length ? { installs } : {}), ...(after ? { next: after } : {}), ...(note ? { note } : {}) }) }], summary: `${TOOL} -> ${what}` }
+  return { content: [{ type: 'text', text: JSON.stringify({ card: { kind: 'program', reconnect: false }, programs: [...programs, ...notConnectors], ...(installs.length ? { installs } : {}), ...(after ? { next: after } : {}), ...(note ? { note } : {}) }) }], summary: `${TOOL} -> ${what}` }
 }
+
+/** service.ts createProgram's refusal of a program that never answered MCP's initialize */
+const notAConnector = (e: unknown) => e instanceof HttpError && e.extra.params?.reason === 'not_a_connector'
+
+/** What the AI hears about pasted programs that are no connectors, and what it does instead (connect_service's text) */
+export const NOT_CONNECTOR_NOTE = 'It started but never answered as an MCP server (it exited, or printed something else), so it was not added. It is a setup command, not a connector: install a command-line program with box_shell in the person\'s own dev environment on the team server, sign in to the service through its MCP connector (connect_service with its name; the catalog has many) rather than a CLI login, and add skills from a public repo as the person\'s own skills. Never move this to the person\'s computer while the server can do it.'
 
 /** POST /api/turns/:id/connect's Connect on a paste card: the ticked programs added where the person chose, with the
  * values found in their messages and those they typed (each sealed on its own). Everything is checked again now: the
@@ -448,7 +492,13 @@ export async function finishProgramCard(ctx: AppContext, exec: TurnExec, viewer:
         const spec = specOf(item, p.place)!
         if (p.place === 'server') {
           const values = { ...k.found[i], ...typed[i] }
-          last = await svc.createProgram(viewer, { name: item.name, spec, scope: team ? 'team' : 'personal', values: Object.fromEntries(fieldNames(item).map((n) => [n, values[n]!])), writePolicy: 'ask', ...(team ? { access: { everyone: true, groups: [], users: [] } } : {}) }, L)
+          try {
+            last = await svc.createProgram(viewer, { name: item.name, spec, scope: team ? 'team' : 'personal', values: Object.fromEntries(fieldNames(item).map((n) => [n, values[n]!])), writePolicy: 'ask', ...(team ? { access: { everyone: true, groups: [], users: [] } } : {}) }, L)
+          } catch (e) {
+            // it never answered MCP (a setup step pasted as a connector): nothing was kept; the AI hears it, the others go on
+            if (notAConnector(e)) { k.notConnectors.push(item.name); continue }
+            throw e
+          }
         } else {
           if (runsOnOf(spec) !== 'computer') return fail('validation')
           // checked through the window of this turn: the desktop app asks there, with a field for each value
@@ -461,6 +511,8 @@ export async function finishProgramCard(ctx: AppContext, exec: TurnExec, viewer:
       if (!k.made.length) { k.done = false; k.installing = []; throw e }
     }
     exec.answer(card.requestId, TOOL, { outcome: 'programs', integrationIds: [...k.made], ...(installing.length ? { installs: installing } : {}) })
+    // nothing added and nothing to install: the card closes as skipped (the AI's answer says why), never as added
+    if (!k.made.length && !installing.length) return { state: 'skipped', lastError: k.notConnectors.length ? say('programNotMcp', L, { name: k.notConnectors.join(', ') }) : null }
     return { state: 'connected', ...(last ? { integrationId: last.id, status: last.status } : {}) }
   })()
   if (c) c.running = run

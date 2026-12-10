@@ -469,6 +469,29 @@ describe('a member\'s own program on the team server', () => {
     } finally { await small.programs.close() }
   })
 
+  test('a program that never answers MCP\'s initialize is no connector: removed again, refused in words (not_a_connector)', async () => {
+    // `npx skills add …` pasted as a connector: it runs its setup and exits (owner 2026-12-10). One that answers
+    // initialize stays, even when it fails later (spokeMcp)
+    const quits = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      const before = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+      const e = await quits.createProgram(viewer('alice'), { name: 'skills', spec: { ...SPEC, args: ['skills', 'add', 'acme/skills'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+      expect(e?.status).toBe(400)
+      expect(e.extra.params).toEqual({ reason: 'not_a_connector' })
+      expect(String(e.message)).toContain("skills isn't a connector")
+      expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(before)
+      expect(quits.programs.running()).toEqual([])
+      // the delete is in the activity log with why
+      const last = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'integration.delete' ORDER BY rowid DESC LIMIT 1").get() as { detail: string } | null
+      expect(last?.detail ?? '').toContain('not_a_connector')
+    } finally { await quits.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+    // one that answers: kept
+    const ok = await svc.createProgram(viewer('alice'), { name: 'Answers', spec: { ...SPEC, args: ['-y', 'answers'], env: [] }, scope: 'personal', values: {} }, 'en')
+    expect(ok.status).toBe('connected')
+    await svc.remove(viewer('alice'), ok.id)
+  })
+
   test('a server that cannot run programs refuses the program in words, with no row', async () => {
     const other = integrationsOf(A.ctx, { programs: { start: async () => fakeRun(), cap: () => 6, problem: async () => 'bwrap is missing' } })
     const before = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n

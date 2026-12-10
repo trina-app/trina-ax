@@ -379,7 +379,7 @@ The default list lives in code (`shared/src/dev-env-domains.ts`) and changes onl
 
 - npm: `registry.npmjs.org`, `registry.yarnpkg.com`
 - Python: `pypi.org`, `files.pythonhosted.org`
-- GitHub: `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`
+- GitHub: `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `raw.githubusercontent.com`
 - Others to decide (Q4): `deb.nodesource.com`, `cdn.jsdelivr.net`, `unpkg.com`, the Playwright and Remotion download
   hosts, `crates.io`, `proxy.golang.org`.
 

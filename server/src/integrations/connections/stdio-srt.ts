@@ -90,6 +90,9 @@ class Program {
   /** this run's own answer to initialize; a later client's initialize gets it */
   initResult: unknown = undefined
   initializedSent = false
+  /** some run of it answered MCP's initialize (a pasted program that never did is no connector: service.ts
+   * createProgram) */
+  spoke = false
   crashes: number[] = []
   needsLook: string | null = null
   /** runs this registry stopped (their end is no crash) */
@@ -151,7 +154,7 @@ export class Programs {
       const run = await this.ensure(p, start)
       if (message.method === 'initialize' && p.initResult !== undefined) return { jsonrpc: '2.0', id: message.id, result: p.initResult }
       const reply = await this.exchange(p, run, message, o)
-      if (message.method === 'initialize' && reply.result !== undefined && p.run === run) p.initResult = reply.result
+      if (message.method === 'initialize' && reply.result !== undefined && p.run === run) { p.initResult = reply.result; p.spoke = true }
       p.lastUsed = this.now()
       return { ...reply, id: message.id }
     } finally { this.release(p) }
@@ -243,6 +246,7 @@ export class Programs {
         const r = await this.exchange(p, run, { jsonrpc: '2.0', id: 0, method: 'initialize', params: p.initParams }, { deadline: this.now() + Math.max(START_MS, INIT_MS) })
         if (r.error || r.result === undefined) throw new Error('it refused to start a session')
         p.initResult = r.result
+        p.spoke = true
         p.initializedSent = true
         await this.write(p, run, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), { deadline: this.now() + TIMEOUT_MS })
       } catch (e) {
@@ -393,6 +397,8 @@ export class Programs {
     const p = this.progs.get(id)
     return { running: !!p?.run, inFlight: p?.active ?? 0, waiting: p?.waiting.length ?? 0, needsLook: p?.needsLook ?? null, crashes: p?.crashes.length ?? 0 }
   }
+  /** Did any run of this connection's program answer MCP's initialize (since this server started)? */
+  spokeMcp(id: string): boolean { return !!this.progs.get(id)?.spoke }
   running(): string[] { return [...this.progs.values()].filter((p) => p.run).map((p) => p.id) }
 
   /** Stop everything (the server stops; tests). */

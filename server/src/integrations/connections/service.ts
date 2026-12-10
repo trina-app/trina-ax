@@ -996,7 +996,19 @@ export class Integrations {
     })()
     // the command and its values are not in the activity log (only that it is a program on the team server)
     audit(this.db, { actor: viewer.id, action: 'integration.create', target: id, detail: auditDetail(row, { slug, writePolicy: row.write_policy, adapter: 'mcp', runsOn: 'server', ...(input.scope === 'team' ? { access: accessOf(this.db, id) } : {}) }) })
-    return view(this.db, await this.check(getRow(this.db, id)!), viewer, L)
+    const checked = await this.check(getRow(this.db, id)!)
+    // a program that never answered MCP's initialize (it exited at once, printed something else, or stayed silent) is
+    // no connector: removed again, never left as a broken one (a setup step pasted as a connector, `npx skills add …`,
+    // was saved as "skills" and exited, owner 2026-12-10). One that answered and failed later (a key, a tool list) stays
+    if (checked.status !== 'connected' && !this.programs.spokeMcp(id)) {
+      const now = getRow(this.db, id)
+      if (now) this.drop(now, viewer.id, { reason: 'not_a_connector' })
+      this.forget(id)
+      await this.removeProgram(id)
+      this.ctx.log.warn('a pasted program was not kept: it never answered MCP', { id, reason: checked.last_error })
+      fail('validation', say('programNotMcp', L, { name: oneLine(input.name) }), { params: { reason: 'not_a_connector' } })
+    }
+    return view(this.db, checked, viewer, L)
   }
 
   /** Why this server cannot run programs now (srtProblem), or '' when it can: a paste card offers "On the team server"
