@@ -1,6 +1,7 @@
 // A shared chat as a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md; plan 3b), against
 // the mock (test/mock/server.ts "people messages"): two people and Trina in one chat, a message to people while Trina
-// works, a reply to Trina's answer, a guest whose AI is off, the notice level, and a phone's long press.
+// works, a reply to Trina's answer, a guest whose AI is off, the notice level, and a phone's long press. "@트리나" in a
+// message is the one way to ask her (docs/decisions/20261210-group-chat-at-only.md).
 // SHOTS_DIR=<folder>: screenshots of each step.
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
@@ -54,21 +55,21 @@ test.beforeEach(async ({ page }) => {
   await reset(page)
 })
 
-test('1440: two people and Trina: the switch (Tab), messages to people on each side, 답장 with its quote, Ask Trina, "@트리나"', async ({ page, browser }) => {
+test('1440: two people and Trina: a message goes to people unless it calls "@트리나" (no switch, no Ask chip), 답장 with its quote, the ✦ button', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)
   const { chatId } = await sharedChat(page)
   await page.goto(`/c/${chatId}`)
   const bob = await second(browser, BOB, { width: 1440, height: 900 })
   await bob.page.goto(`/c/${chatId}`)
-  // the switch starts on Trina; Tab in the box turns it to people, and the box says so
-  const sw = page.getByTestId('address-switch')
-  await expect(sw).toContainText('트리나에게')
+  // no switch: the box says how to call her, and a plain message goes to people
+  await expect(page.getByTestId('address-switch')).toHaveCount(0)
+  await expect(box(page)).toHaveAttribute('placeholder', '메시지 보내기 · @트리나로 트리나 부르기')
+  await expect(page.getByTestId('ai-call')).toBeVisible()
   await box(page).click()
   await page.keyboard.press('Tab')
-  await expect(sw).toContainText('사람들에게')
-  await expect(box(page)).toBeFocused()
-  await expect(box(page)).toHaveAttribute('placeholder', /트리나에게 묻지 않아요/)
+  await expect(box(page)).not.toBeFocused()
+  await box(page).click()
   await page.keyboard.type('점심 먹고 같이 봐요')
   await page.keyboard.press('Enter')
   // mine: on the right, no name; Bob's window: on the left under my name, without a reload
@@ -82,9 +83,8 @@ test('1440: two people and Trina: the switch (Tab), messages to people on each s
   await expect(atBob.getByTestId('people-text')).toHaveText('점심 먹고 같이 봐요')
   await expect(atBob.getByTestId('message-author')).toHaveText('Olga')
   await expect(atBob).not.toHaveAttribute('data-mine', '')
-  // "Ask Trina" under my fresh message, not under Bob's copy
-  await expect(page.getByTestId('ask-ai-chip')).toBeVisible()
-  await expect(bob.page.getByTestId('ask-ai-chip')).toHaveCount(0)
+  // no "Ask Trina" chip under it: "@트리나" (or a reply to my own message with it) asks her
+  await expect(page.getByTestId('ask-ai-chip')).toHaveCount(0)
   // the title menu, kept short (docs/decisions/20261210-group-chat-polish.md): mine has no 링크 복사 (it is in Share's
   // dialog); Bob's has 숨기기 and no 나가기 (that is in the who-sees dialog) and no 앱에서 열기
   await page.getByTestId('chat-menu').click()
@@ -96,23 +96,19 @@ test('1440: two people and Trina: the switch (Tab), messages to people on each s
   await expect(bob.page.getByTestId('chat-leave')).toHaveCount(0)
   await expect(bob.page.getByTestId('chat-open-in-app')).toHaveCount(0)
   await bob.page.keyboard.press('Escape')
-  // the switch stays as I left it in this chat (a reload)
-  await page.reload()
-  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
   await shot(page, 'group-1440-people')
   // Bob answers with 답장: the quote above his box, then on his message; my window shows it with the quote
   await atBob.hover()
   await atBob.getByTestId('people-reply').click()
   await expect(bob.page.getByTestId('composer-reply')).toContainText('Olga에게 답장')
-  await expect(bob.page.getByTestId('address-switch')).toContainText('사람들에게')
+  // a reply to a person: no "@트리나" put in the box
+  await expect(box(bob.page)).toHaveValue('')
   await write(bob.page, '좋아요, 1시에요')
   await bob.page.keyboard.press('Enter')
   await expect(bob.page.getByTestId('composer-reply')).toHaveCount(0)
   const reply = lastPeople(page)
   await expect(reply.getByTestId('people-text')).toContainText('좋아요, 1시에요')
   await expect(reply.getByTestId('message-quote')).toContainText('점심 먹고 같이 봐요')
-  // someone else wrote: the Ask chip goes
-  await expect(page.getByTestId('ask-ai-chip')).toHaveCount(0)
   // a tap on the quote: the original, lit
   await reply.getByTestId('message-quote').click()
   await expect(mine).toHaveAttribute('data-flash', '')
@@ -120,11 +116,15 @@ test('1440: two people and Trina: the switch (Tab), messages to people on each s
   expect(await mine.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   await expect(mine).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
   await shot(page, 'group-1440-reply')
-  // "@트리나" at the start asks her whatever the switch says; the question carries the ✦ tag, on the right
-  await write(page, '@트리나 1시 회의 안건 정리해 줘')
+  // "@트리나" anywhere asks her (the ✦ puts it at the caret); the question carries the ✦ tag, on the right
+  await write(page, '1시 회의 안건 ')
+  await page.getByTestId('ai-call').click()
+  await expect(box(page)).toHaveValue('1시 회의 안건 @트리나 ')
+  await expect(box(page)).toBeFocused()
+  await page.keyboard.type('정리해 줘')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
   await page.keyboard.press('Enter')
-  expect((await sent).postDataJSON()).toMatchObject({ content: '1시 회의 안건 정리해 줘' })
+  expect((await sent).postDataJSON()).toMatchObject({ content: '1시 회의 안건 @트리나 정리해 줘' })
   const q = page.getByTestId('user-message').last()
   await expect(q.getByTestId('to-ai-tag')).toBeVisible()
   await expect(q).toHaveAttribute('data-mine', '')
@@ -144,14 +144,14 @@ test('1440: the mention list offers Trina and the people who see the chat; "@som
   expect((await page.request.post('/__test/guest', { data: { id: 'outsider', name: '하나', place: { kind: 'room', id: 'r-none' } } })).ok()).toBeTruthy()
   const { chatId } = await sharedChat(page)
   await page.goto(`/c/${chatId}`)
-  await page.getByTestId('address-switch').click()
-  await page.getByTestId('address-people').click()
   await box(page).click()
   await page.keyboard.type('@')
   const menu = page.getByTestId('mention-menu')
   await expect(menu).toBeVisible()
   const opts = menu.getByTestId('mention-option')
+  // Trina first, then the people
   await expect(opts.first()).toHaveAttribute('data-ai', '')
+  await expect(opts.first()).toContainText('트리나')
   await expect(opts.filter({ hasText: 'Bob' })).toHaveCount(1)
   await expect(opts.filter({ hasText: '하나' })).toHaveCount(0)
   await page.keyboard.type('Bo')
@@ -171,23 +171,20 @@ test('1440: while Trina works a message to people goes at once; one to Trina wai
   const { chatId } = await sharedChat(page)
   await page.goto(`/c/${chatId}`)
   // ("hold": the mock's answer waits half written until /__test/shared-release)
-  await write(page, 'hold 이번 주 일정 정리해 줘')
+  await write(page, '@트리나 hold 이번 주 일정 정리해 줘')
   await page.keyboard.press('Enter')
   const running = page.getByTestId('assistant-message').last()
   await expect(page.getByTestId('stop')).toBeVisible()
   await expect(box(page)).toHaveValue('')
-  // to people: Send (not "later"), saved at once while she works
-  await page.keyboard.press('Tab')
-  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+  // to people (no "@트리나"): Send (not "later"), saved at once while she works
   await page.keyboard.type('저는 목요일 오후 안 돼요')
   await expect(page.getByTestId('send')).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(lastPeople(page).getByTestId('people-text')).toHaveText('저는 목요일 오후 안 돼요')
   await expect(page.getByTestId('outbox')).toHaveCount(0)
   // to Trina while she works: it waits in my line with its place, and can be taken back
-  await page.keyboard.press('Tab')
-  await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
-  await page.keyboard.type('금요일도 같이 봐 줘')
+  await page.keyboard.type('@트리나 금요일도 같이 봐 줘')
+  await expect(page.getByTestId('send-later')).toBeVisible()
   await page.keyboard.press('Enter')
   const tag = page.getByTestId('outbox-group-tag')
   await expect(tag).toContainText('대기 중 · 1')
@@ -200,6 +197,7 @@ test('1440: while Trina works a message to people goes at once; one to Trina wai
   await first.hover()
   await first.getByTestId('answer-reply').click()
   await expect(page.getByTestId('composer-reply')).toBeVisible()
+  await expect(box(page)).toHaveValue('@트리나 ')
   await page.keyboard.type('@Bo')
   await page.getByTestId('mention-option').filter({ hasText: 'Bob' }).click()
   await page.keyboard.type('님 것도 같이 봐 줘')
@@ -227,7 +225,7 @@ test('1440: while Trina works a message to people goes at once; one to Trina wai
   }
 })
 
-test('1440: 답장 on Trina\'s answer asks her ("트리나에게 · 답장"), the question shows the quote; ⋯ has 싫어요 and 새 채팅으로', async ({ page }) => {
+test('1440: 답장 on Trina\'s answer puts "@트리나" in the box and asks her, the question shows the quote; ⋯ has 싫어요 and 새 채팅으로', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   // a server that takes problem reports (싫어요 is the 👎 report: docs/decisions/20261126-problem-reports.md)
   await page.route('**/api/me', async (route) => {
@@ -239,10 +237,6 @@ test('1440: 답장 on Trina\'s answer asks her ("트리나에게 · 답장"), th
   await signIn(page)
   const { chatId, answerId } = await sharedChat(page)
   await page.goto(`/c/${chatId}`)
-  // the switch on people: a reply to her answer still asks her
-  await box(page).click()
-  await page.keyboard.press('Tab')
-  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
   const answer = page.locator(`[data-message-id="${answerId}"]`)
   await answer.hover()
   await expect(answer.getByTestId('reply-in-thread')).toHaveCount(0)
@@ -253,21 +247,21 @@ test('1440: 답장 on Trina\'s answer asks her ("트리나에게 · 답장"), th
   await answer.hover()
   await answer.getByTestId('answer-reply').click()
   await expect(page.getByTestId('composer-reply')).toContainText('트리나에게 답장')
-  await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
-  await expect(page.getByTestId('address-switch')).toContainText('답장')
+  // the one rule: a visible "@트리나" at the start of the box, the caret after it
+  await expect(box(page)).toHaveValue('@트리나 ')
+  await expect(box(page)).toBeFocused()
   await shot(page, 'group-1440-reply-to-trina')
   await page.keyboard.type('법인 인감이면 사본도 필요해요?')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
   await page.keyboard.press('Enter')
-  expect((await sent).postDataJSON()).toMatchObject({ replyTo: { kind: 'message', id: answerId } })
+  expect((await sent).postDataJSON()).toMatchObject({ content: '법인 인감이면 사본도 필요해요?', replyTo: { kind: 'message', id: answerId } })
   const q = page.getByTestId('user-message').last()
   await expect(q.getByTestId('message-quote')).toBeVisible()
   await expect(q.getByTestId('to-ai-tag')).toBeVisible()
-  // the switch is back as it was
-  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+  await expect(box(page)).toHaveValue('')
 })
 
-test('1440: Tab while replying to Trina\'s answer sends the reply to people (the switch shows it); a "#" room goes as its name', async ({ page }) => {
+test('1440: "@트리나" taken out of a reply to Trina\'s answer sends it to people; a "#" room goes as its name', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)
   const { chatId, answerId } = await sharedChat(page)
@@ -276,13 +270,12 @@ test('1440: Tab while replying to Trina\'s answer sends the reply to people (the
   const answer = page.locator(`[data-message-id="${answerId}"]`)
   await answer.hover()
   await answer.getByTestId('answer-reply').click()
-  await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
+  await expect(box(page)).toHaveValue('@트리나 ')
   await expect(box(page)).toBeFocused()
-  await page.keyboard.press('Tab')
-  // the switch says where the reply goes now; no + for files (people get words only)
-  await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+  // taken out: the reply is people-only now (the placeholder is back, the quote stays)
+  await box(page).fill('')
+  await expect(box(page)).toHaveAttribute('placeholder', '메시지 보내기 · @트리나로 트리나 부르기')
   await expect(page.getByTestId('composer-reply')).toBeVisible()
-  await expect(page.getByTestId('attach-button')).toHaveCount(0)
   await page.keyboard.type('이건 우리끼리 정해요 ')
   // a room picked from "#": people read its name, never the AI's token
   await page.keyboard.type('#디자인')
@@ -300,10 +293,8 @@ test('1440: Tab while replying to Trina\'s answer sends the reply to people (the
   expect(body.content).toMatch(/^이건 우리끼리 정해요 #디자인팀 +방에서요$/)
   expect(body.content).not.toContain('](room:')
   await expect(lastPeople(page).getByTestId('message-quote')).toBeVisible()
-  // the switch stays on people (my pick), the reply's quote is gone; back to Trina, the + is back
+  // the reply's quote is gone; the + stays (files go to Trina with "@트리나")
   await expect(page.getByTestId('composer-reply')).toHaveCount(0)
-  await page.keyboard.press('Tab')
-  await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
   await expect(page.getByTestId('attach-button')).toBeVisible()
 })
 
@@ -334,8 +325,6 @@ test('1440: edit shows (수정됨), delete leaves 삭제된 메시지, and a quo
   await signIn(page)
   const { chatId } = await sharedChat(page)
   await page.goto(`/c/${chatId}`)
-  await page.getByTestId('address-switch').click()
-  await page.getByTestId('address-people').click()
   await write(page, '견적 금액 120만 원')
   await page.keyboard.press('Enter')
   const m = await sentPeople(page)
@@ -410,7 +399,7 @@ test('1440: the title menu\'s 알림: three levels, the default\'s marked 기본
   await expect(page.getByTestId('chat-notify-mark')).toHaveCount(0)
 })
 
-test('a guest whose AI is off writes to people in their own project chat: no switch, no Ask Trina; the team sees their name', async ({ page, browser }) => {
+test('a guest whose AI is off writes to people in their own project chat: no ✦, no "@트리나" in the list; the team sees their name', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)
   const project = (await (await page.request.post('/api/projects', { headers: H, data: { name: '한빛 프로젝트', scope: 'team' } })).json()) as { id: string }
@@ -428,13 +417,17 @@ test('a guest whose AI is off writes to people in their own project chat: no swi
   const chat = (await (await guest.page.request.post('/api/chats', { headers: H, data: { projectId: project.id, title: 'Gina 자료' } })).json()) as { id: string }
   await guest.page.goto(`/c/${chat.id}`)
   await expect(box(guest.page)).toBeVisible()
-  await expect(guest.page.getByTestId('address-switch')).toHaveCount(0)
+  await expect(guest.page.getByTestId('ai-call')).toHaveCount(0)
+  await expect(box(guest.page)).toHaveAttribute('placeholder', '메시지 보내기')
   // people get words only: no + for files
   await expect(guest.page.getByTestId('attach-button')).toHaveCount(0)
+  // "@" lists no Trina for her (the team's people only)
+  await write(guest.page, '@')
+  await expect(guest.page.getByTestId('mention-option').and(guest.page.locator('[data-ai]'))).toHaveCount(0)
+  await box(guest.page).fill('')
   await write(guest.page, '자료는 내일 보내 드릴게요')
   await guest.page.keyboard.press('Enter')
   await expect(lastPeople(guest.page).getByTestId('people-text')).toHaveText('자료는 내일 보내 드릴게요')
-  await expect(guest.page.getByTestId('ask-ai-chip')).toHaveCount(0)
   await shot(guest.page, 'group-390-guest')
   await page.goto(`/c/${chat.id}`)
   const atOlga = lastPeople(page)
@@ -455,28 +448,23 @@ test.describe('390, touch', () => {
     await page.waitForTimeout(450)
   }
 
-  test('390: the switch in the box, a long press on a people message: 답장 · 복사 · 수정 · 삭제; on an answer: 답장 first', async ({ page }) => {
+  test('390: the ✦ in the box, a long press on a people message: 답장 · 복사 · 수정 · 삭제; on an answer: 답장 first', async ({ page }) => {
     await signIn(page)
     const { chatId, answerId } = await sharedChat(page)
     await page.goto(`/c/${chatId}`)
-    const sw = page.getByTestId('address-switch')
+    const sw = page.getByTestId('ai-call')
     await expect(sw).toBeVisible()
     expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-    // a short word beside the mark says the side
-    await expect(sw.getByTestId('address-switch-short')).toHaveText('트리나')
-    // the engine picker beside it shows only its mark (the name keeps the words), and the two never overlap
+    await expect(page.getByTestId('address-switch')).toHaveCount(0)
+    // the engine picker keeps its words beside it, and the two never overlap
     const picker = page.getByTestId('engine-picker')
-    await expect(picker).toHaveText('')
-    await expect(picker).toHaveAccessibleName(/Claude/)
+    await expect(picker).toContainText('Claude')
     const [a, b] = [(await sw.boundingBox())!, (await picker.boundingBox())!]
     expect(a.x + a.width).toBeLessThanOrEqual(b.x)
     // one people icon in the header: the Share icon at the right, no people mark beside the title
     await expect(page.getByTestId('chat-share')).toBeVisible()
     await expect(page.getByTestId('chat-shared')).toHaveCount(0)
     await shot(page, 'group-390-header')
-    await sw.click()
-    await page.getByTestId('address-people').click()
-    await expect(sw.getByTestId('address-switch-short')).toHaveText('사람들')
     await write(page, '도장 사진 올려 둘게요')
     await page.getByTestId('send').click()
     const m = await sentPeople(page)

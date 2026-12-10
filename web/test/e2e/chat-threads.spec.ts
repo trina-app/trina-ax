@@ -140,8 +140,8 @@ test('a private chat\'s answer has no 답장 and no thread, and its thread addre
   await expect(answer.getByTestId('copy-button').or(answer.getByTestId('answer-actions')).first()).toBeVisible()
   await expect(answer.getByTestId('reply-in-thread')).toHaveCount(0)
   await expect(answer.getByTestId('answer-reply')).toHaveCount(0)
-  // a private chat has no switch either
-  await expect(page.getByTestId('address-switch')).toHaveCount(0)
+  // a private chat needs no "@": no ✦ button either
+  await expect(page.getByTestId('ai-call')).toHaveCount(0)
   expect((await page.request.get(`/api/chats/${chatId}/messages/${answerId}/thread`)).status()).toBe(404)
 })
 
