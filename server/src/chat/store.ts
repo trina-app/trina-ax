@@ -6,6 +6,7 @@ import type { ApiErrorBody, Attachment, Chat, ChatRunState, EngineId, FileChange
 import { internalStepTool, knownStepTool, STEP_TEXT, stepWords } from '@mycel/shared'
 import { newId } from '../db'
 import { cardAnswerOf, stepRepeatsCard } from './open-questions'
+import { cutOffReason, resumeCause, resumedOf } from './restart-resume'
 import { typedRowOf, typedText } from './typed-text'
 import { storedRunOutcome } from './schedule-outcome'
 import { isConfidentialChat } from '../safe-ops/confidential'
@@ -480,6 +481,10 @@ export class ChatStore {
       branch: { index: Math.max(0, siblings.indexOf(r.id)), count: Math.max(1, siblings.length), siblingIds: siblings },
       // only when it paused at a limit: every other message keeps its earlier shape
       ...(r.role === 'assistant' && stopReasonOf(r.stop_reason) ? { stopReason: stopReasonOf(r.stop_reason) } : {}),
+      // an answer a server stop cut off, and the continue the server sent for it (chat/restart-resume.ts): everyone who
+      // sees the answer reads why it stopped (only the server restarted; the error itself stays the runner's)
+      ...(() => { const c = r.role === 'assistant' && r.status === 'error' ? cutOffReason(r.error) : null; return c ? { cutOff: resumeCause(c) } : {} })(),
+      ...(() => { const c = r.role === 'user' ? this.resumedMessage(r) : null; return c ? { resumed: c } : {} })(),
       // stopped because its requester's account went (QA TC-7431): who, so the others read why
       ...(r.role === 'assistant' && r.status === 'stopped' && (r.stopped_for === 'requester_removed' || r.stopped_for === 'requester_disabled') ? (() => {
         const t = r.turn_id ? this.db.query('SELECT user_id FROM turns WHERE id = ?').get(r.turn_id) as { user_id: string } | null : null
@@ -511,6 +516,14 @@ export class ChatStore {
       })(),
       ...(() => { const m = r.role === 'user' ? parseIds(r.mentions) : []; return m.length ? { mentions: m } : {} })(),
     }
+  }
+  /** The continue the server sent after a restart (Message.resumed): its client id says so, and only the server sets
+   * auto_sent (a client-chosen id alone never turns a person's message into the quiet line). */
+  private resumedMessage(r: MessageRow): 'update' | 'restart' | null {
+    const c = resumedOf(r.client_message_id)
+    if (!c) return null
+    const row = this.db.query('SELECT auto_sent FROM messages WHERE id = ?').get(r.id) as { auto_sent: number | null } | null
+    return row?.auto_sent ? c : null
   }
   /** a person's app language (an older card answer's words, chat/open-questions.ts cardAnswerOf) */
   private localeOf(userId: string | null): Locale {

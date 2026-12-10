@@ -347,8 +347,16 @@ export function closeChatQuestions(db: Database, chatId: string, under: string |
 
 /** The engine message's block when this message closed the person's own waiting cards (closeChatQuestions movedOnBy):
  * each call's result is a no, as a permission prompt answered by typing is in Claude Code. '' when there are none. */
-export function movedOnNote(calls: readonly { tool: string; args: unknown }[]): string {
+export function movedOnNote(calls: readonly { tool: string; args: unknown }[], why: 'typed' | 'restart' = 'typed'): string {
   if (!calls.length) return ''
+  // the server's continue after a restart closed them (chat/restart-resume.ts): nobody answered or declined; the AI asks
+  // again once if the work still needs it, so no press can run an action twice
+  if (why === 'restart') {
+    const lines = calls.slice(0, 20).map((c) => `- ${c.tool} ${JSON.stringify(c.args ?? {}).slice(0, 600)}: not done. Its card was still waiting for the user when the server stopped, and it closed when this answer went on.`)
+    const more = calls.length > 20 ? `\n- and ${calls.length - 20} more, the same` : ''
+    const body = `${lines.join('\n')}${more}`.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+    return `<cards_closed>\nThe card${calls.length > 1 ? 's' : ''} your earlier call${calls.length > 1 ? 's' : ''} raised in this answer closed when the server restarted and this answer went on. Nothing of ${calls.length > 1 ? 'them' : 'it'} was done:\n${body}\nIf the work still needs one of those actions, call the tool again once (it asks the user again on a new card). Never ask the user to press the old cards: they are gone.\n</cards_closed>`
+  }
   const lines = calls.slice(0, 20).map((c) => `- ${c.tool} ${JSON.stringify(c.args ?? {}).slice(0, 600)}: declined. The user did not answer its card and sent this message instead, so the card closed by itself and nothing of it was done.`)
   const more = calls.length > 20 ? `\n- and ${calls.length - 20} more, the same` : ''
   // (the arguments are the AI's own words from its earlier call: inside the block, never a tag of their own)

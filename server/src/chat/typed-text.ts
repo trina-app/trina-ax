@@ -22,12 +22,13 @@ import type { Database } from 'bun:sqlite'
 import { siteOfHost } from '@mycel/shared/web-site'
 import { extractUrls, typedHosts } from '../tools/url-extract'
 
-/** client ids of user messages whose text the server put together from the AI's or other people's words: not typed */
-const NOT_TYPED_CID = /^(answer|skd-rewrite|ssm)-/
+/** client ids of user messages whose text the server put together from the AI's or other people's words, or wrote itself
+ * (the continue after a restart, "rsm-": chat/restart-resume.ts): not typed */
+const NOT_TYPED_CID = /^(answer|skd-rewrite|ssm|rsm)-/
 /** client ids the server gives the user messages it writes itself (an answer to cards, a scheduled run "s-"/"n-",
  * onboarding and skill drafts, skill shares, a files ranking): as the SOURCE of a new message (an Edit, a fork's copy:
  * sourceTyped) none of it is the words the person writes there. A client-chosen id can only lower what counts. */
-export const SERVER_CID = /^(answer|skd|skd-rewrite|skf|ssj|ssm|tfr|onb|s|n)-/
+export const SERVER_CID = /^(answer|skd|skd-rewrite|skf|ssj|ssm|tfr|onb|s|n|rsm)-/
 
 /** The columns typedText reads, for a messages row aliased `m` (content, its client id, its card answers). */
 export const TYPED_COLS = (m: string) =>
