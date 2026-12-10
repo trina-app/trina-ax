@@ -38,6 +38,8 @@
     later never continues an answer an earlier pass left to the person.
   - Cards still waiting under the cut answer close when the continue starts (a press meanwhile would run the action a
     second time); the AI is told which calls were not done and asks again once if the work still needs them.
+  - An answer cut off while a question the AI asked (ask_user) still waits does not continue by itself: the person's
+    answer starts the next turn, as before the restart.
   - The update still waits for running answers first (`mycel-ctl update --max-wait`, 1800 s; 600 s hosted): the stop
     is the last resort. The wait is not made longer: continuing is the fix, and a longer wait only delays every
     update on a busy server.
@@ -50,4 +52,4 @@
   not long after, not in the trash, not after a chain), `tests/unit/update-interrupts-answers.test.ts` (the update and
   launcher stops, now with the continue after them).
 - **Version impact:** minor (new behaviour: cut-off answers continue by itself; new optional `Message.cutOff` and
-  `Message.resumed`; additive migration 486).
+  `Message.resumed`; additive migration 487).

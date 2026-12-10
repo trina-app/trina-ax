@@ -222,6 +222,15 @@ describe('the checks a send passes, and what is left waiting', () => {
     expect(done.data.message.content).toContain('gmail_send')
   })
 
+  test('a question the AI asked there still waits: no continue, the person\'s answer goes on from it', async () => {
+    const x = await justCut()
+    h.ctx.db.query("INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, created_at) VALUES ('rq-resume-q', ?, ?, ?, 'alice', ?, ?)")
+      .run(x.chatId, x.a, x.t, JSON.stringify({ kind: 'ask_user', requestId: 'rq-resume-q', question: 'Which quarter?' }), new Date().toISOString())
+    expect(h.rt().resumeCutOff()).toEqual([])
+    expect(h.ctx.db.query("SELECT COUNT(*) n FROM open_questions WHERE request_id = 'rq-resume-q'").get()).toEqual({ n: 1 })
+    h.ctx.db.query("DELETE FROM open_questions WHERE request_id = 'rq-resume-q'").run()
+  })
+
   test('a later pass (the launcher back again) never looks at an answer an earlier pass left to the person', async () => {
     const x = await justCut()
     h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'alice'").run()

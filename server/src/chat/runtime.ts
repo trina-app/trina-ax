@@ -1626,6 +1626,9 @@ export class ChatRuntime {
       tried.run(new Date(now).toISOString(), t.id)
       if (t.client_kind === 'slack' || t.client_kind === 'schedule') continue
       if (this.activeTurn(t.chat_id) || this.endingUnconfirmed(t.chat_id)) continue
+      // the AI asked the person something there that still waits (ask_user, kept over the restart: open-questions.ts):
+      // their answer starts the next turn, which goes on from it; a continue now would drop the question
+      if (this.db.query('SELECT 1 FROM open_questions WHERE message_id = ? AND call_tool IS NULL AND answer IS NULL').get(t.message_id)) { this.log.info('answer cut off while it asked a question: its answer goes on', { turn: t.id }); continue }
       if (this.resumeChain(t.user_message_id) >= RESUME_CHAIN_MAX) { this.log.info('answer cut off again: left for the person to continue', { turn: t.id }); continue }
       const cause = resumeCause(reason)
       try {
