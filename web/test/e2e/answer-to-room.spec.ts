@@ -202,6 +202,9 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       await thread.getByTestId('room-composer').getByRole('textbox').fill('B안으로 가요')
       await thread.getByTestId('room-send').click()
       await expect(thread).toContainText('B안으로 가요')
+      // the pointer off the card (a table's copy button fades in under it; axe measured it mid-fade), its fade ended
+      await page.mouse.move(1, size.height - 1)
+      await expect(thread.locator('[class*="group-hover:opacity-100"]').first()).toHaveCSS('opacity', /^(0|1)$/)
       await shot('thread')
       await audit(page, `thread (${label})`)
       // back to the answer from the card
