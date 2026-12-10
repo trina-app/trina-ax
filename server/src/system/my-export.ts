@@ -101,6 +101,8 @@ export function myChatJson(chat: ChatRow, msgs: MsgRow[], base: string, withheld
     engine: chat.engine,
     messages: msgs.map((m) => withheld(m.id)
       ? { id: m.id, role: m.role, at: m.created_at, withheld: true }
+      // a people message (to the people of a shared chat, not to the AI): who wrote it
+      : m.people ? { id: m.id, role: 'people', author: m.people.author, at: m.created_at, text: m.content }
       : { id: m.id, role: m.role, at: m.created_at, model: m.model, status: m.status, text: m.content, files: files(m) }),
   }, null, 2) + '\n'
 }
@@ -116,7 +118,7 @@ export async function* myExportEntries(db: Database, req: MyExportRequest, progr
   for (const { chat, msgs, withheld } of ownChats(db, req)) {
     // the title is hidden already (ownChats): the file name, heading and JSON all come from it
     const stem = names.take('chats', `${chat.created_at.slice(0, 10)} ${safeSegment(chat.title || w.untitled, 80)}`)
-    const files = (m: MsgRow) => m.role === 'user' ? messageFiles(m, chat.id, req.base, req.readable) : []
+    const files = (m: MsgRow) => m.role === 'user' && !m.people ? messageFiles(m, chat.id, req.base, req.readable) : []
     const mtime = new Date(chat.updated_at)
     yield { name: `chats/${stem}.md`, mtime, data: textBytes(myChatMarkdown(chat, msgs, req.base, locale, withheld, files)) }
     yield { name: `chats/${stem}.json`, mtime, data: textBytes(myChatJson(chat, msgs, req.base, withheld, files)) }

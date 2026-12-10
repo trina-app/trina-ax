@@ -1,7 +1,7 @@
 # An AI chat's main box mentions nobody; people are mentioned in threads on AI answers
 
 - Date: 2026-11-22
-- Status: accepted
+- Status: superseded by [20261210-main-box-mentions.md](20261210-main-box-mentions.md)
 - Supersedes: [20261122-main-box-mentions-listed.md](20261122-main-box-mentions-listed.md), and the main-box mention part
   ("Mentions", the mute line "A message that mentions them still reaches them") of
   [20261122-shared-chat-new-message-notices.md](20261122-shared-chat-new-message-notices.md)

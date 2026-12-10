@@ -158,6 +158,14 @@ export const GUEST_ENDPOINTS: ReadonlySet<Endpoint> = new Set<Endpoint>([
   API.sendChatThreadReply,
   API.deleteChatThreadReply,
   API.markChatThreadRead,
+  // people messages of a shared chat a guest sees (chat/people-messages.ts: chatFor is the real check; to Trina only while
+  // their AI is on, routes/chats.ts sendAs), their level there, who "@" offers
+  API.listPeopleMessages,
+  API.sendPeopleMessage,
+  API.editPeopleMessage,
+  API.deletePeopleMessage,
+  API.chatMentionPeople,
+  API.setChatNotifyLevel,
   API.regenerate,
   API.editMessage,
   API.selectBranch,

@@ -1158,7 +1158,9 @@ export class ChatRuntime {
     origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
-    user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
+    user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string
+      /** the message it quotes (checked by the send: routes/chats.ts sendAs) and the people it mentions (kept by it) */
+      reply?: { kind: string; id: string } | null; mentions?: readonly string[] }
     answerTo?: MessageRow
     scheduled?: { id: string; dueAt: string; commit(chatId: string): void }
     /** the user message answers the AI's open questions (chat/open-questions.ts): the engine message names them */
@@ -1211,7 +1213,7 @@ export class ChatRuntime {
       this.sharedWaiting.turnStarted(chat.id)
       if (o.user) {
         userMessageId = this.store.insertMessage({ chatId: chat.id, parentId: typeof o.user.parentId === 'function' ? o.user.parentId(chat) : o.user.parentId, role: 'user', authorId: o.userId, content: o.user.content,
-          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled })
+          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled, reply: o.user.reply ?? null, mentions: o.user.mentions ?? [] })
         if (o.answered?.length) saveAnswered(this.db, userMessageId, o.answered)
         else if (typeof o.typed === 'string') saveTypedOnly(this.db, userMessageId, o.typed)
       }

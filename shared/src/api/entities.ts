@@ -317,6 +317,9 @@ export const ChatRunState = z.enum(['idle', 'queued', 'running'])
 export type ChatRunState = z.infer<typeof ChatRunState>
 /** At most this many of a shared chat's other writers come with it (Chat.shared.people): the faces its list rows show. */
 export const CHAT_PEOPLE_SHOWN = 3
+/** A person's level for one shared chat (the chat rooms' rules): every message, mentions only, or nothing (quiet). */
+export const ChatNotifyLevel = z.enum(['all', 'mentions', 'off'])
+export type ChatNotifyLevel = z.infer<typeof ChatNotifyLevel>
 export const Chat = z.object({
   id: Uuid7,
   projectId: Uuid7.nullable(),
@@ -377,6 +380,15 @@ export const Chat = z.object({
   unreadCount: z.number().int().positive().optional(),
   /** a chat shared with people that I muted ("Mute this chat"): nothing there tells me. Absent = not muted. */
   muted: z.literal(true).optional(),
+  /** a shared chat: my notice level here (ChatNotifyLevel; mine, else my room default, else the chat's kind: a chat
+   * shared with people 'all', a project's chat 'mentions'). 'off' is quiet (`muted`). Absent: a chat of one person, or an
+   * older server. */
+  notifyLevel: ChatNotifyLevel.optional(),
+  /** where notifyLevel comes from: my own choice for this chat, my room default (Settings), or the chat's kind. Absent
+   * with notifyLevel absent, or from an older server. */
+  notifyLevelSource: z.enum(['own', 'room_default', 'kind_default']).optional(),
+  /** a shared chat: one of my unread messages there mentions me (the row's "@"). Absent = no. */
+  mentioned: z.literal(true).optional(),
   /** how the newest finished answer ended when it did not end well (docs/DECISIONS.md "Session markers"): 'error' (it
    * failed, a server stop included) or 'paused' (it stopped at the per-answer limit of tool rounds or working time,
    * Message.stopReason). Absent = it finished normally (or the person stopped it), or no answer finished yet. With
@@ -540,6 +552,10 @@ export const QueuedMessage = z.object({
   /** what goes on top of the text when it is sent (a room's side chat: the thread line or the quoted message) */
   lead: z.string().optional(),
   provenance: QueuedProvenance.optional(),
+  /** the message it quotes (답장, as AddQueuedBody.replyTo; sent with it) */
+  replyTo: z.object({ kind: z.enum(['message', 'people']), id: Uuid7 }).optional(),
+  /** the people it mentions (kept for people who see the chat; sent with it) */
+  mentions: z.array(UserId).optional(),
 })
 export type QueuedMessage = z.infer<typeof QueuedMessage>
 /** stopped: my answer was stopped; error: my answer or the send failed (`error` says why when the send did); away: the
@@ -840,6 +856,45 @@ export const ChatThreadSummary = z.object({
 export type ChatThreadSummary = z.infer<typeof ChatThreadSummary>
 /** One reply under an answer of a shared chat: people's words only (the AI never writes or reads these). `author` null:
  * an account that is gone and has no tombstone name. */
+/** The message a quote-reply (답장) quotes, as the viewer sees it now (docs/decisions/20261210-shared-chat-group-chat.md):
+ * rendered at read time from the quoted row with this viewer's hidden-answer check, never copied. `kind` 'message': a
+ * message of the conversation with Trina (a question, or one of her answers: `ai`); 'people': a people message. An
+ * answer hidden from the viewer has `withheld` and no text; a deleted message (or one gone with its branch) `deleted`
+ * and no text. `static`: a fork's copy, made as its person saw it then (no jump). `text`: at most REPLY_QUOTE_MAX
+ * characters, plain. */
+export const REPLY_QUOTE_MAX = 300
+export const ReplyQuote = z.object({
+  kind: z.enum(['message', 'people']),
+  id: z.string().max(40),
+  author: UserRef.nullable(),
+  ai: z.literal(true).optional(),
+  text: z.string().max(REPLY_QUOTE_MAX + 1),
+  withheld: z.literal(true).optional(),
+  deleted: z.literal(true).optional(),
+  static: z.literal(true).optional(),
+})
+export type ReplyQuote = z.infer<typeof ReplyQuote>
+/** A message people write to each other in a shared chat (server/src/chat/people-messages.ts): it never starts Trina
+ * and is never a message of the conversation tree. Trina reads it only as other people's words since her last answer
+ * for the person she answers. `deleted`: a stub ("deleted message"), with no text, mentions or quote. `readBy`: how
+ * many others opened the chat since, on my own latest people message only, in chats seen by READ_RECEIPTS_MAX people or
+ * fewer (absent otherwise). */
+export const READ_RECEIPTS_MAX = 20
+export const PeopleMessage = z.object({
+  id: Uuid7,
+  chatId: Uuid7,
+  author: UserRef.nullable(),
+  content: z.string(),
+  mentions: z.array(UserId),
+  replyTo: ReplyQuote.optional(),
+  createdAt: IsoTime,
+  editedAt: IsoTime.nullable(),
+  deleted: z.literal(true).optional(),
+  canEdit: z.boolean(),
+  canDelete: z.boolean(),
+  readBy: z.number().int().nonnegative().optional(),
+})
+export type PeopleMessage = z.infer<typeof PeopleMessage>
 export const ChatThreadReply = z.object({
   id: Uuid7,
   chatId: Uuid7,
@@ -913,6 +968,11 @@ export const Message = z.object({
    * into them, an Edit of one: server/src/chat/typed-text.ts): only the words they typed ('' for none). Copy takes these,
    * never the AI's questions and labels. Absent: all of `content` is theirs */
   ownText: z.string().optional(),
+  /** questions only: the message this one quotes (답장), as I see it now (ReplyQuote). Absent: no quote */
+  replyTo: ReplyQuote.optional(),
+  /** questions only: the people it mentions (ids), kept only for people who saw the chat when it was sent. A mention
+   * never starts Trina. Absent: none, or an older server */
+  mentions: z.array(UserId).optional(),
 })
 export type Message = z.infer<typeof Message>
 

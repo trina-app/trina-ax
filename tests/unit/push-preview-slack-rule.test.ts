@@ -14,6 +14,7 @@ import { nativeCode, type NativeSend } from '../../server/src/notifications/push
 import { noteSharedMessage } from '../../server/src/chat/message-notices'
 import { newId } from '../../server/src/db'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
+import { seedThreadReply } from '../lib/thread-seed'
 
 setDefaultTimeout(90_000)
 const GATEWAY = 'https://push.example.test'
@@ -206,12 +207,14 @@ test('a chat message: the same {} for another key, another person\'s notice, a m
 test('a reply in a chat thread: sent as a room code; who, the chat › Thread and the reply; preview off: no text', async () => {
   const w = await world()
   const c = await sharedChat(w, 'Launch plan')
-  // a finished answer of Trina's in the chat, and a thread under it that nora follows (she replied first)
+  // a finished answer of <app>'s in the chat, and an old thread under it that nora follows (she replied first). Threads
+  // are read-only since 2026-12-10 (docs/decisions/20261210-shared-chat-group-chat.md "Rule, replies"): the replies and
+  // nora's notice are seeded as an older build kept them, and a notice still open is still pushed with these words
   const answer = newId()
   h.ctx.db.query("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, 'assistant', 'Draft A or B?', 'done')").run(answer, c.chat.id)
-  const reply = (cl: Client, text: string) => cl.call('POST', `/api/chats/${c.chat.id}/messages/${answer}/thread`, { text, clientId: cm() })
-  await reply(w.nora.client, 'B 같아요')
-  await reply(w.mia.client, '좋아요, B로 갈게요\n오늘 안에 정리할게요')
+  const reply = (authorId: string, text: string) => seedThreadReply(h.ctx, { chatId: c.chat.id, rootId: answer, authorId, content: text })
+  reply(w.nora.id, 'B 같아요')
+  reply(w.mia.id, '좋아요, B로 갈게요\n오늘 안에 정리할게요')
   const n = h.ctx.db.query('SELECT id FROM chat_thread_notices WHERE source_id = ? AND user_id = ?').get(answer, w.nora.id) as { id: string } | null
   expect(n).toBeTruthy()
   // the reply waits a little before its push (someone with the thread open reads it first)

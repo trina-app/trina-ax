@@ -104,7 +104,7 @@ const union = (tables: readonly string[]) => `(${tables.map((t) => `SELECT id,us
  * project's shared chat has none, docs/decisions/20261126-project-chat-mention-only.md): read by id (what a push opens) like every notice, never listed, counted or marked read in
  * Activity: the chat row's number shows it and reading the chat reads it. The main box of an AI chat mentions nobody
  * (docs/decisions/20261122-ai-session-no-main-mention.md): a person is mentioned in a thread under an AI answer. */
-export const PUSH_ONLY_TABLES = ['chat_message_notices'] as const
+export const PUSH_ONLY_TABLES = ['chat_message_notices', 'chat_people_notices'] as const
 const INBOX = union([...NOTICE_TABLES, ...PUSH_ONLY_TABLES])
 /** What the Inbox lists and counts besides the rooms' notices, newest first: every other notice. The rooms' notices
  * make rows of their own (rooms/inbox.ts roomRows: mentions and replies in threads I follow, one row per place; from
@@ -115,10 +115,15 @@ const INBOX = union([...NOTICE_TABLES, ...PUSH_ONLY_TABLES])
  * as the rooms' mentions and thread replies are. Activity lists them all together (docs/decisions/20261126-one-activity.md);
  * `only` still splits them for older windows. */
 const CHAT_THREAD_ROW = "event_type='chat.thread_reply'"
+/** A shared chat's message that mentions me (main-box mentions, docs/decisions/20261210-main-box-mentions.md: a mention
+ * rings like a room mention, with its Activity row): listed from both chat notice tables (chat_notices_all); every other
+ * chat.message notice stays push-only (the chat row's number shows it). */
+const CHAT_MENTIONS = "SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM chat_notices_all WHERE mention=1 AND kind='message'"
 /** The tables 알림 lists (tests/unit/b-notice-sources.test.ts pins them: dropping one fails): every notice table but
- * the AI chat answers' (pushed only); room_notices make their own rows (rooms/inbox.ts roomRows). */
+ * the AI chat answers' (pushed only); room_notices make their own rows (rooms/inbox.ts roomRows). The shared chats'
+ * mentions come on top (CHAT_MENTIONS). */
 export const LISTED_TABLES: readonly string[] = NOTICE_TABLES.filter((t) => t !== 'chat_answer_notices')
-const LISTED = `(${LISTED_TABLES.filter((t) => t !== 'room_notices').map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM ${t}`).join(' UNION ALL ')})`
+const LISTED = `(${[...LISTED_TABLES.filter((t) => t !== 'room_notices').map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM ${t}`), CHAT_MENTIONS].join(' UNION ALL ')})`
 /** A notice (alias `n`) whose phone push was cancelled (notifications/away.ts: the person was at Trina; or it was read
  * or no longer wanted) does not hold the next one of its run back: the next message makes a new notice, decided afresh,
  * so one cancelled push never silences the phone for the rest of an unread run (docs/DECISIONS.md "Phone notifications
@@ -1212,6 +1217,8 @@ export class Notifications {
     const update = (table: string) => db.query(`UPDATE ${table} SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=? AND suppressed=0 AND created_at>=? RETURNING *`).get(...args) as Row | null
     let r: Row | null = null
     for (const table of NOTICE_TABLES) if ((r = update(table))) break
+    // a shared chat's mention (CHAT_MENTIONS): its own row, read alone
+    if (!r) for (const table of PUSH_ONLY_TABLES) if ((r = db.query(`UPDATE ${table} SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=? AND suppressed=0 AND created_at>=? AND mention=1 RETURNING *`).get(...args) as Row | null)) break
     if (!r) throw new HttpError('not_found')
     if (row && !row.read_at && row.group.ids.length > 1) db.query(`UPDATE room_notices SET read_at=? WHERE user_id=? AND read_at IS NULL AND id IN (${row.group.ids.map(() => '?').join(',')})`).run(args[0] as string, userId, ...row.group.ids)
     this.signal(userId)
@@ -1238,6 +1245,8 @@ export class Notifications {
           if (table === 'room_notices' || table === 'chat_thread_notices') continue
           n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=?`).run(now, userId, cutoff).changes
         }
+        // the shared chats' mentions listed there (CHAT_MENTIONS)
+        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1`).run(now, userId, cutoff).changes
       }
       // 나를 부른 것 (calls): Trina's answers to my asks too (activityTabHas), wherever they are kept
       if (o.tab === 'calls' && o.only !== 'rooms') {
