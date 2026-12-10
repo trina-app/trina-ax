@@ -10,8 +10,13 @@
 //   a folder the person named         that folder, after the wider-audience card (ToolCtx.confirmWidening)
 // Version n's bytes: the newest is the file itself; an older one is the file_versions row of this path with the hash
 // that version recorded (file_versions.path follows moves, as artifact_docs.path does: team-files/service.ts).
-// Reads and writes run with the caller's own rights (§6.4): a person reaches an artifact only through the folder
-// rules of where its file is (grants come with sharing, PR 7).
+// Reads and writes run with the caller's own rights (§6.4): a person reaches an artifact through the folder rules of
+// where its file is, and, on the viewer's routes only ({ grants: true }), through its file's share (PR 7, decision
+// docs/decisions/20261209-artifacts-share.md): the file's live file_shares row must open for them by a grant
+// (FileShares.open: never a guest, the row pinned to the same file, its owner still editing it). The file is then read
+// as its keeper (its person for a personal file, else the server), never with more than that one file; an edit grant
+// (file_share_grants.edit, migration 372) writes it as the keeper too, while what the change may bring in (pictures) is
+// still checked with the person's own rights (tool.ts restoreChecked).
 import crypto from 'node:crypto'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
@@ -19,9 +24,12 @@ import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
 import { readRegular } from '../files/store'
 import { authorize } from '../policy/authorize'
+import { loadPrincipal, SYSTEM_PRINCIPAL, type Principal } from '../policy/access'
+import { fileSharesOf, REACHES } from '../files/shares'
 import { Denied, ToolError } from '../policy/errors'
 import { confidentialChat } from '../safe-ops/confidential'
 import { ARTIFACT_FORMAT, ARTIFACT_MAX_BYTES, ARTIFACT_REQUEST_MAX, ArtifactFileShape, KIND_EXT, type ArtifactContent, type ArtifactFile, type ArtifactTemplate } from './model'
+import { PAGE_ROW_KIND, rowKind } from './page'
 
 export interface DocRow {
   id: string; path: string; ino: number | null; dev: number | null; birth_ms: number | null
@@ -29,6 +37,8 @@ export interface DocRow {
   created_by: string; source_chat_id: string | null; confidential: number
   share_id: string | null; thumb_version: number | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null
   created_at: string; updated_at: string
+  /** migration 374: the chat page (`<chat id>/<key>`) a free-form artifact was saved from (Drive에 저장) */
+  source_artifact?: string | null
 }
 export type RequestScope = 'asker' | 'creator' | 'all'
 export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null }
@@ -40,15 +50,28 @@ const now = () => new Date().toISOString()
 /** a link id like file_shares.id: 16 random bytes, base64url */
 const newDocId = () => crypto.randomBytes(16).toString('base64url')
 
-export const docRow = (db: Database, id: string) => db.query('SELECT * FROM artifact_docs WHERE id = ?').get(id) as DocRow | null
+/** A row as the code reads it: a free-form page's row is stored as kind 'document' with template 'page' (page.ts). */
+export const asDocRow = (r: DocRow | null): DocRow | null => (r ? { ...r, kind: rowKind(r) } : null)
+export const docRow = (db: Database, id: string) => asDocRow(db.query('SELECT * FROM artifact_docs WHERE id = ?').get(id) as DocRow | null)
 export const versionsOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version').all(id) as VersionRow[]
 export const latestOf = (db: Database, id: string) => db.query('SELECT * FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(id) as VersionRow | null
 
-/** A file name from the title: no path or reserved characters, no control or direction characters (an RLO would show
- * "report\u202Eexe.tslides" as another extension), at most 80 characters. */
+/** Characters that never belong in a name: control characters, the direction marks and overrides (an RLO would show
+ * "report\u202Eexe.tslides" as another extension, U+061C is Arabic's), the zero-width ones, the line and paragraph
+ * separators and the byte-order mark. */
+const NAME_JUNK = /[\u0000-\u001f\u007f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g
+/** The first `n` characters by code point: never half of an emoji (a lone surrogate makes encodeURIComponent throw). */
+export const codePoints = (s: string, n: number) => Array.from(s.toWellFormed()).slice(0, n).join('')
+/** Windows' reserved device names: "CON.pptx" cannot be saved there under any extension */
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
+/** A file name from the title: no path or reserved characters, no control, direction or zero-width characters, at most 80
+ * characters (code points), no leading dots, no trailing dot or space, and never a Windows device name. */
 export function fileTitle(title: string): string {
-  const t = title.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^[.\s]+/, '').trim()
-  return t || 'Artifact'
+  const cut = codePoints(title.toWellFormed().replace(NAME_JUNK, ' ').replace(/[/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim(), 80)
+  const t = cut.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '').trim()
+  if (!t) return 'Artifact'
+  return RESERVED.test(t.split('.')[0]!.trim()) ? `_${t}` : t
 }
 
 /** The folder a new artifact goes to (see the header). Throws when the person may not write there. */
@@ -101,6 +124,12 @@ function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expec
   if (data.length > ARTIFACT_MAX_BYTES) throw new ToolError(`the artifact is ${data.length} bytes, at most ${ARTIFACT_MAX_BYTES}`)
   const seen = new Map<string, string>()
   if (expect) seen.set(rel, expect)
+  // a file changed since it was read: refused here, before writeBytes would keep both files as a conflict copy (in a
+  // shared artifact's case, a stray file in its owner's folder; review of #1323). Synchronous up to the write.
+  if (expect) {
+    const now = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'read')
+    if (!now.exists || sha(readRegular(now.abs, ARTIFACT_MAX_BYTES + 1, now.st).bytes) !== expect) throw new ToolError('the file changed while it was being saved: read it again and repeat the change', 'stale')
+  }
   const out = ctx.files.writeBytes(c, rel, data, seen, 'artifact_doc')
   if (out.isError) throw new ToolError(out.text)
   const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'read')
@@ -109,19 +138,24 @@ function writeFile(ctx: AppContext, c: ToolCtx, rel: string, data: Buffer, expec
   return { rel: r.rel, ino: r.st!.ino, dev: r.st!.dev, birth: birthOf(r.st!) }
 }
 
-export interface CreateInput { template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string }
+export interface CreateInput {
+  template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string
+  /** a copy keeps its source's (http.ts copyArtifactDoc) */ confidential?: boolean
+  /** a chat page saved to Drive (artifacts/chat-page.ts): `<chat id>/<key>` */ sourceArtifact?: string
+}
 /** A new artifact: its file (version 1) and its rows. */
 export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Promise<{ doc: DocRow; version: VersionRow }> {
   const folder = await placeFolder(ctx, c, o.chatId, o.place)
   const rel = freeName(ctx, c, folder, o.title, KIND_EXT[o.template.kind])
-  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: o.title.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || fileTitle(o.title), content: o.content }
+  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: codePoints(o.title.toWellFormed().replace(NAME_JUNK, ' ').replace(/\s+/g, ' ').trim(), 120).trim() || fileTitle(o.title), content: o.content }
   const data = fileBytes(file)
   const w = writeFile(ctx, c, rel, data, null)
   const id = newDocId(), at = now()
-  const confidential = o.chatId ? confidentialChat(ctx.db, o.chatId) : false
+  const confidential = o.confidential || (o.chatId ? confidentialChat(ctx.db, o.chatId) : false)
   ctx.db.transaction(() => {
-    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, birth_ms, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(id, w.rel, w.ino, w.dev, w.birth, file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at)
+    // a page's row keeps the stored kind 'document' (the kind CHECK, migration 370; page.ts)
+    ctx.db.query('INSERT INTO artifact_docs (id, path, ino, dev, birth_ms, kind, template_id, template_version, created_by, source_chat_id, confidential, created_at, updated_at, source_artifact) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, w.rel, w.ino, w.dev, w.birth, file.kind === 'page' ? PAGE_ROW_KIND : file.kind, file.template.id, file.template.version, c.user.id, o.chatId, confidential ? 1 : 0, at, at, o.sourceArtifact ?? null)
     addVersion(ctx.db, id, 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, o.chatId), turnId: c.turnId, at })
   })()
   return { doc: docRow(ctx.db, id)!, version: latestOf(ctx.db, id)! }
@@ -143,19 +177,66 @@ export function requestScopeAt(db: Database, turnId: string | null, sourceChatId
   return 'all'
 }
 
-export interface Opened { doc: DocRow; file: ArtifactFile; version: number; latest: number; /** the file was changed outside artifact_doc since its newest version */ outside: boolean; raw: Buffer }
+export interface Opened {
+  doc: DocRow; file: ArtifactFile; version: number; latest: number; /** the file was changed outside artifact_doc since its newest version */ outside: boolean; raw: Buffer
+  /** how the caller reaches it: the folder rules, or a grant on its file's share (only with { grants: true }) */
+  via: 'rules' | 'grant'
+  /** an edit grant (migration 372) reaching the caller where the folder rules give no write: who writes the file for
+   * them (its person, or a team file's share owner); null otherwise (a view grant, or they write by the rules) */
+  writer: Principal | null
+}
+/** Through a grant: the caller reaches the artifact's file by its share, and whether the grant reaching them carries
+ * edit. null: no grant opens it for them (no share row, a guest, the row dead or trashed or another file now, the owner
+ * no longer edits it, no grant reaches them). */
+export function grantOf(ctx: AppContext, user: Principal, doc: DocRow, o: { rulesRead?: boolean } = {}): { keeper: Principal; writer: Principal | null } | null {
+  if (user.role === 'guest') return null
+  const s = ctx.db.query("SELECT id, owner_id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(doc.path) as { id: string; owner_id: string | null } | null
+  if (!s) return null
+  const shares = fileSharesOf(ctx)
+  // read: the folder rules already let them (`rulesRead`, then only an edit grant matters), or a grant opens it
+  if (!o.rulesRead) {
+    const op = shares.open(user.id, s.id)
+    if (op.kind !== 'open' || op.by !== 'grant') return null
+  }
+  const segs = doc.path.split('/')
+  const personal = segs[0] === 'users'
+  const keeper = personal ? (segs[1] ? loadPrincipal(ctx.db, segs[1]) : null) : SYSTEM_PRINCIPAL
+  if (!keeper) return null
+  // an edit grant (live, the same file, its owner still editing it) writes as the file's person, or for a team file as
+  // the share's owner; a team file with no owner known takes no edit (never written as the server)
+  const writeAs = personal ? keeper : s.owner_id ? loadPrincipal(ctx.db, s.owner_id) : null
+  const writer = writeAs && shares.editGrantFor(user.id, s.id) ? writeAs : null
+  return { keeper, writer }
+}
 const NO_DOC = (id: string) => new Denied(`no artifact ${id} you can open (it may have been moved to a folder you cannot read, or deleted)`)
 /** the refusal of a change to a file someone changed outside the tool (edit, restore) */
 export const OUTSIDE = (rel: string, latest: number) => new ToolError(`the file ${rel} was changed outside artifact_doc since version ${latest}: nothing was saved. Read it again (action "read") and tell the user`, 'outside')
 
 /** The artifact `id` as the caller may see it: its file read with their rights (op 'read'), version `version` or the
  * newest. Someone the folder rules do not let read the file learns nothing about it. */
-export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: number, o: { change?: boolean } = {}): Opened {
+export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: number, o: { change?: boolean; grants?: boolean } = {}): Opened {
   const doc = docRow(ctx.db, id)
   // a trashed or dead row never opens: its file waits in the trash, or another file took its path
   if (!doc || doc.state !== 'live') throw NO_DOC(id)
   let r
-  try { r = authorize(ctx.files.fx, ctx.files.rules(), c.user, doc.path, 'read') } catch (e) { if (e instanceof Denied || e instanceof ToolError) throw NO_DOC(id); throw e }
+  let via: Opened['via'] = 'rules'
+  let writer: Principal | null = null
+  try { r = authorize(ctx.files.fx, ctx.files.rules(), c.user, doc.path, 'read') } catch (e) {
+    if (!(e instanceof Denied || e instanceof ToolError)) throw e
+    // the viewer's routes: the file's share, read as its keeper (see the header)
+    const g = o.grants ? grantOf(ctx, c.user, doc) : null
+    if (!g) throw NO_DOC(id)
+    try { r = authorize(ctx.files.fx, ctx.files.rules(), g.keeper, doc.path, 'read') } catch { throw NO_DOC(id) }
+    via = 'grant'
+    writer = g.writer
+  }
+  // a folder-rule reader without write there: an edit grant on the file's share still lets them change it (review of
+  // #1323: a team artifact in a read-only folder shared as Can edit)
+  if (via === 'rules' && o.grants && c.user.role !== 'guest') {
+    let writes = false
+    try { writes = !!authorize(ctx.files.fx, ctx.files.rules(), c.user, doc.path, 'write').exists } catch {}
+    if (!writes) writer = grantOf(ctx, c.user, doc, { rulesRead: true })?.writer ?? null
+  }
   if (!r.exists || !r.st!.isFile()) throw NO_DOC(id)
   const latest = latestOf(ctx.db, id)!
   const cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes
@@ -186,7 +267,7 @@ export function openDoc(ctx: AppContext, c: ToolCtx, id: string, version?: numbe
   }
   const parsed = parseFile(raw)
   if (!parsed) throw new ToolError(`the file ${doc.path} is not a readable artifact any more (changed outside artifact_doc)`, 'bad_file')
-  return { doc, file: parsed, version: want, latest: latest.version, outside, raw }
+  return { doc, file: parsed, version: want, latest: latest.version, outside, raw, via, writer }
 }
 
 export function parseFile(raw: Buffer): ArtifactFile | null {
@@ -198,16 +279,18 @@ export function parseFile(raw: Buffer): ArtifactFile | null {
 
 /** A new version: `content` written over the newest, which must be `base` (else 'stale'). The write checks the
  * caller's write access to the file's folder. */
-export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number }): VersionRow {
-  const cur = openDoc(ctx, c, id, undefined, { change: true })
+export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number; grants?: boolean; /** who may read `request`, when the caller decides it (an edit session: tool.ts runInSession); else requestScopeAt */ scope?: RequestScope }): VersionRow {
+  const cur = openDoc(ctx, c, id, undefined, { change: true, grants: o.grants })
+  // a view grant never writes; an edit grant writes as the file's keeper (the version names the person: asked_by)
+  if (cur.via === 'grant' && !cur.writer) throw new Denied(`read-only: you can view this artifact but not change it`)
   if (o.base !== cur.latest) throw new ToolError(`stale: you edited version ${o.base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
   const file: ArtifactFile = { ...cur.file, content: o.content }
   const data = fileBytes(file)
-  const w = writeFile(ctx, c, cur.doc.path, data, sha(cur.raw))
+  const w = writeFile(ctx, cur.writer ? { ...c, user: cur.writer } : c, cur.doc.path, data, sha(cur.raw))
   const at = now()
   ctx.db.transaction(() => {
     ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, birth_ms = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, w.birth, at, id)
-    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
+    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: o.scope ?? requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
   })()
   return latestOf(ctx.db, id)!
 }

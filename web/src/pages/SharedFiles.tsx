@@ -17,7 +17,7 @@
 import clsx from 'clsx'
 import { Folder, Search, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fileLinkUrl } from '@mycel/shared/api'
+import { artifactDocUrl, fileLinkUrl } from '@mycel/shared/api'
 import { useLocale, useT } from '../i18n'
 import { errorText } from '../lib/api'
 import { formatShortDate } from '../lib/format'
@@ -164,7 +164,7 @@ export default function SharedFiles() {
                   <LinkCard
                     key={f.linkId}
                     kind={sec.kind}
-                    to={fileLinkUrl(f.linkId)}
+                    to={f.artifact ? artifactDocUrl(f.artifact) : fileLinkUrl(f.linkId)}
                     state={{ from: SHARED_WITH_ME }}
                     name={f.name}
                     meta={t('filesPanel.sharedMeta', { name: f.sharedBy ?? t('filesPanel.formerMember'), date: formatShortDate(f.sharedAt, locale) })}
@@ -180,7 +180,7 @@ export default function SharedFiles() {
             {items.map((f) => (
               <ListRow
                 key={f.linkId}
-                to={fileLinkUrl(f.linkId)}
+                to={f.artifact ? artifactDocUrl(f.artifact) : fileLinkUrl(f.linkId)}
                 state={{ from: SHARED_WITH_ME }}
                 icon={f.kind === 'folder' ? <Folder size={18} className="text-accent-text" aria-hidden /> : <FileKindIcon name={f.name} />}
                 name={f.name}
