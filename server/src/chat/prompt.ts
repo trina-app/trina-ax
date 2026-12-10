@@ -775,7 +775,7 @@ export const TERMINAL_HEAVY_JOBS_RULE = '- For heavy work (rendering video, buil
  * it, and the chat's folder is the place to work */
 export const TERMINAL_RUN_RULES = [
   '- Each terminal_run shows in the chat as a step with your `description`: give one, a few plain words a non-developer understands, in the user\'s language.',
-  '- Work in this chat\'s folder on the computer (terminal_run starts there). Never search or list the whole home folder (find ~, du ~, grep -r ~, ls -R ~) to look for something; go outside the chat\'s folder only when the user named that place. If the folder is not the one you need, ask the user which folder to use.',
+  '- Reading needs no folder and no approval: a command that only reads (ls, cat, head, tail, grep, rg, find, wc, git log, git status, git -C <dir> …, also joined with &&, ;, pipes or a for loop) runs anywhere in the user\'s home folder at once, as Claude Code reads. Reading secret places (SSH and cloud keys, password stores, browser profiles, .env and key files) still asks. Never search or list the whole home folder (find ~, du ~, grep -r ~, ls -R ~): look where the user\'s words point. Commands that write, delete, install or use the network work in this chat\'s folder (terminal_run starts there) and are approved as before; if the folder is not the one you need, ask the user which folder to use.',
   '- Nobody can type into a command after it starts: use non-interactive flags (--yes, -y, --no-input), never sudo without -n, and never a command that asks for a password. If a command needs one, tell the user to run it themselves.',
 ].join('\n')
 /** An attempt in Auto mode (chat/terminal-auto.ts; chat/turn.ts autoAttempt): the review checks each command and it runs

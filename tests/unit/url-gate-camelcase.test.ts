@@ -141,7 +141,7 @@ describe('the gate with the owner\'s two addresses', () => {
     const chat = await chatOf()
     const asked: Asked[] = []
     expect(await gate(chat, HN_LONG, person('site', asked))).toBe('confirmed')
-    expect(values(asked[0])).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
+    expect(values(asked[0])).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     // nothing highlighted: no address detail, only the buttons and their line
     expect(asked[0]!.extra?.details).toBeUndefined()
     expect(asked[0]!.question).not.toContain('알아보기 어려운 긴 글자가 있어요')
@@ -155,7 +155,7 @@ describe('the gate with the owner\'s two addresses', () => {
     const asked: Asked[] = []
     expect(await gate(chat, HN_LONGER, person('site', asked))).toBe('confirmed')
     expect(asked[0]!.question).toContain('긴 내용이 붙어 있어요')
-    expect(values(asked[0])).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
+    expect(values(asked[0])).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     // a long query is never remembered as allowed: the next one opens by the site allowance, not as a seen address
     expect(await gate(chat, HN_LONGER, person(null, asked))).toBe('site')
     expect(asked).toHaveLength(1)
@@ -172,12 +172,13 @@ describe('the gate with the owner\'s two addresses', () => {
     expect(await gate(chat, leak, person(null, none))).toBe('all')
     expect(await gate(chat, withUser, person(null, none))).toBe('all')
     expect(none).toHaveLength(0)
-    // nothing allowed: the card, highlighted, no allowance offered
+    // nothing allowed: the card, highlighted; its site offered first, never Allow all websites (docs/decisions/
+    // 20261210-asks-person-already-asked.md)
     setWebAllowAll(db(), 'alice', false, { via: 'settings' })
     const asked: Asked[] = []
     await expect(gate(chat, leak, person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked[0]!.extra!.details![0]!.marks).toEqual(['QmFzZTY0IGVuY29kZWQgdGV4dA'])
-    expect(asked[0]!.options).toBeUndefined()
+    expect(values(asked[0])).toEqual(['site', 'allow', 'deny'])
     await expect(gate(chat, withUser, person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
     expect(setWebAllowAll(db(), 'alice', true, { via: 'settings' })).toBe(true)
@@ -213,17 +214,16 @@ describe('the gate with the owner\'s two addresses', () => {
     expect(values(asked[0]) ?? []).not.toContain(ALL_SITES_ANSWER)
   })
 
-  test('a long name before the site with a long plain query: covered by Allow all websites; with it off it asks, without those answers', async () => {
+  test('a long name before the site with a long plain query: covered by Allow all websites; with it off it asks, with the site but not Allow all websites', async () => {
     expect(setWebAllowAll(db(), 'alice', true, { via: 'settings' })).toBe(true)
     const chat = await chatOf()
     const url = `https://abcdefghijklmnopqrstu.x.example/?q=${'a'.repeat(201)}`
     expect(await gate(chat, url, person(null))).toBe('all')
     setWebAllowAll(db(), 'alice', false, { via: 'settings' })
     const asked: Asked[] = []
-    await expect(gate(chat, url, person('site', asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, url, person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(1)
     expect(asked[0]!.extra!.details![0]!.marks).toContain('abcdefghijklmnopqrstu')
-    expect(values(asked[0]) ?? []).not.toContain('site')
-    expect(values(asked[0]) ?? []).not.toContain(ALL_SITES_ANSWER)
+    expect(values(asked[0])).toEqual(['site', 'allow', 'deny'])
   })
 })

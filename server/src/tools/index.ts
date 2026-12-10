@@ -424,7 +424,7 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
         // a turn with a narrower scope (a company profile draft) keeps every redirect hop inside it too
         const scope = t.person?.scope
         // a connection's own address opened while the exit address is unknown: a hop off its site asks like any address
-        const connHops = connectionHops(ctx.db, chatId, a.url, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id })
+        const connHops = connectionHops(ctx.db, chatId, a.url, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id, egressKnown })
         const onRedirect = async (next: string) => {
           if (scope) {
             const no = scope(next)

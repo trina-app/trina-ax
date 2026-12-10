@@ -162,12 +162,14 @@ describe('the wider-audience card asks only for private content (B2, B13)', () =
     }
   })
 
-  test('a room\'s messages saved where people outside the room can see: the card asks, whatever the message says; "no" saves nothing', async () => {
+  test('a room\'s messages saved where people outside the room can see: the card asks, whatever my message says; "no" saves nothing', async () => {
     const room = await teamRoom(['alice', 'erin'])
     await say('erin', room, 'the salary numbers for next year')
-    for (const [i, w] of WORDS.entries()) {
+    // a room message is another person's words: the card also when my own message named the place (security review of
+    // #1347; docs/decisions/20261210-asks-person-already-asked.md)
+    for (const [i, w] of ['', '전사 공유에 올려줘', 'simpan di folder bersama', '요약해줘', 'put it where everyone can see', '요약해서 전사 공유에 저장해줘', 'save the summary to Company-wide'].entries()) {
       const r = await run(await newChat(), `${w}\n${fake(roomRead(room), write(`shared/nt-room-${i}.md`), { say: 'ok' })}`)
-      expect(r.cards).toHaveLength(1)
+      expect([w, r.cards.length]).toEqual([w, 1])
       expect(exists(`shared/nt-room-${i}.md`)).toBe(false)
     }
     // ...and into a folder only the room's people can see: no card
