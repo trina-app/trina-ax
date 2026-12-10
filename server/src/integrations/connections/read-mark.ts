@@ -124,10 +124,60 @@ export function untrustedRead(shared: boolean, row: HintRow, t: Pick<RemoteTool,
   return !hintsTrusted(row) && markKind(shared, row, t) === 'read'
 }
 
+/** Words that make a tool a read by its name (readishTool): it looks something up, scrapes or fetches it. */
+const READISH = new Set([...READ_VERBS, 'scrape', 'scraper', 'scrapers', 'scraping', 'crawl', 'crawler', 'crawling', 'browse',
+  'extract', 'extractor', 'lookup', 'search', 'searches', 'fetcher', 'reader', 'serp', 'analyze', 'analyse', 'summarize', 'inspect'])
+/** Whole words (and their simple endings) that delete, share with people or send to people, anywhere in the name or
+ * title: such a tool keeps the strict class whatever else it says. */
+const STRICT_WORDS = new Set(['send', 'share', 'invite', 'publish', 'forward', 'reply', 'notify', 'delete', 'remove', 'erase',
+  'purge', 'wipe', 'destroy', 'trash', 'transfer', 'refund', 'charge', 'pay', 'purchase', 'grant', 'revoke', 'unshare',
+  'broadcast', 'tweet', 'dm', 'sms', 'mail', 'email', 'message', 'post', 'upload', 'deploy', 'drop', 'kill', 'terminate', 'cancel', 'buy', 'order'])
+const strictWord = (w: string) => STRICT_WORDS.has(w) || [...STRICT_WORDS].some((v) => w.length > v.length && w.startsWith(v) && /^(s|es|d|ed|ing|er|ers)$/.test(w.slice(v.length)) && !(v === 'post' && w === 'posts'))
+/** The nouns a look-up names that look like a strict word ("linkedin_posts", "get_messages"): strict only as the verb */
+const NOUNISH = new Set(['post', 'posts', 'message', 'messages', 'mail', 'email', 'emails', 'order', 'orders', 'share', 'shares'])
+
+/**
+ * A tool whose own name or title says it only reads (the owner, 2026-12-10, on a team Bright Data "Run Scraper" that
+ * asked every time: "나한테 계속 물어보는데? 이게 맞는거야?"; docs/decisions/20261210-solo-project-chat-private-rules.md):
+ * a read word (READISH: search, fetch, get, list, read, scrape, crawl…) and no word that deletes, shares with people or
+ * sends to people (STRICT_WORDS; a noun such as "posts" counts only as the name's first word), no argument that names a
+ * recipient (takesRecipient), and the service does not call it destructive. A generic change word such as "run" or
+ * "start" does not make it a change. Plain ASCII names only.
+ */
+export function readishTool(t: Pick<RemoteTool, 'name' | 'title'> & { inputSchema?: unknown; destructive?: true }): boolean {
+  if (t.destructive) return false
+  const name = plainName(t.name)
+  if (!name || name !== t.name.normalize('NFKC') || !/^[!-~]+$/.test(name)) return false
+  const title = t.title ? plainName(t.title) : ''
+  const words = [...nameWords(name), ...nameWords(title)]
+  if (!words.some((w) => READISH.has(w))) return false
+  const verbAt = (ws: string[], i: number) => i === 0 || (i === 1 && ws.length > 2 && !READISH.has(ws[0]!))
+  for (const ws of [nameWords(name), nameWords(title)]) {
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i]!
+      // (a noun unless it is the verb, or comes after a joining word: "scrape_and_email")
+      if (NOUNISH.has(w) && !verbAt(ws, i) && !(i > 0 && JOIN.has(ws[i - 1]!))) continue
+      if (strictWord(w)) return false
+    }
+  }
+  return !takesRecipient(t.inputSchema)
+}
+
 /** readKind as the service's mark gives it, before whether that mark is trusted */
-function markKind(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): ReadKind {
+function markKind(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown; destructive?: true }): ReadKind {
+  // a tool the service does not mark read-only whose own name says it only reads (readishTool): a read in the person's
+  // own chat (and a solo shared chat); where others wrote, the read card once, with Always (not the write card)
+  if (!t.readOnly && !row.google_app && readishTool(t)) return shared ? 'unsure' : 'read'
   if (!t.readOnly) return 'change'
   if (!shared || row.google_app) return 'read'
+  const kind = sharedMark(t)
+  // marked read-only and named as a read: never the write card where others wrote, whatever generic word it holds
+  // ("run_scraper"); a look-up whose change word is a noun keeps its read card ("get_post")
+  return kind === 'change' && readishTool(t) ? 'read' : kind
+}
+
+/** markKind of a tool the service marks read-only, in a shared chat another person wrote in */
+function sharedMark(t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): ReadKind {
   const name = plainName(t.name)
   // a name with characters that do not show, or that is not plain ASCII after NFKC, is not judged by its look
   if (!name || name !== t.name.normalize('NFKC') || !/^[\x21-\x7e]+$/.test(name)) return 'change'

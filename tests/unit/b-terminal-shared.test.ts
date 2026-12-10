@@ -17,6 +17,7 @@ import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
 import { answerRecord, lateHides, type ParsedGroup } from '../../server/src/chat/shared-answers'
 import { TERMINAL_AUDIT_ACTION } from '../../server/src/chat/terminal-tools'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -79,6 +80,8 @@ function serve(sock: TestSocket, user: string, window: string) {
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-terminal-shared', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   aliceWeb = await h.ws('alice'); await aliceWeb.next('hello')
   bobWeb = await h.ws('bob'); await bobWeb.next('hello')
   aliceDesk = await h.ws('alice', { windowId: ALICE_DESK, client: 'desktop', pane: TERMINAL_BRIDGE_VERSION_SHARED }); await aliceDesk.next('hello'); serve(aliceDesk, 'alice', ALICE_DESK)

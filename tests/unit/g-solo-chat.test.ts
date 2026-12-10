@@ -12,6 +12,7 @@ import { waitFor } from '../lib/wait'
 import { FakeServices, MCP_KEY } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { autoConnectorChange, strictShared } from '../../server/src/integrations/connections/tools'
+import { readishTool } from '../../server/src/integrations/connections/read-mark'
 import { markNotSolo, soloChat } from '../../server/src/chat/solo-chat'
 import { browserWarnSeen, keepBrowserWarnSeen, listBrowserWarned } from '../../server/src/chat/browser-notice'
 import { updateTeamSettings } from '../../server/src/admin/settings'
@@ -39,10 +40,16 @@ beforeAll(async () => {
   svc.tools = [...svc.tools,
     { name: 'send_note', title: 'Send a note', description: 'Sends a note to someone', inputSchema: { type: 'object', properties: { to: { type: 'string' }, text: { type: 'string' } }, required: ['to', 'text'] } },
     { name: 'rename_task', title: 'Rename a task', description: 'Renames one of your tasks', inputSchema: { type: 'object', properties: { task_id: { type: 'string' }, title: { type: 'string' } }, required: ['task_id', 'title'] } },
-    { name: 'delete_task', title: 'Delete a task', description: 'Deletes one of your tasks', inputSchema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] } }]
+    { name: 'delete_task', title: 'Delete a task', description: 'Deletes one of your tasks', inputSchema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] } },
+    // as Bright Data's "Run Scraper" (the owner's 2026-12-10 screenshot): a team connection's scraper, once with no
+    // annotations, once marked read-only
+    { name: 'run_scraper', title: 'Run Scraper', description: 'Collects public pages', inputSchema: { type: 'object', properties: { urls: { type: 'array', items: { type: 'string' } } }, required: ['urls'] } },
+    { name: 'run_scraper_ro', title: 'Run Scraper', description: 'Collects public pages', inputSchema: { type: 'object', properties: { urls: { type: 'array', items: { type: 'string' } } }, required: ['urls'] }, annotations: { readOnlyHint: true } }]
   integrationsOf(h.ctx, { net: svc.net() })
   const mine = await h.api('alice').call(API.createIntegration, { body: { kind: 'mcp', name: 'Alice Mail', url: `${svc.base}/mcp-key`, auth: 'bearer', secret: MCP_KEY, writePolicy: 'ask' } as never })
   expect(mine.status).toBe('connected')
+  const team = await h.api('carol').call(API.createTeamIntegration, { body: { kind: 'mcp', name: 'Bright Data', url: `${svc.base}/mcp-open`, auth: 'none', writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } } as never })
+  expect(team.status).toBe('connected')
 })
 afterAll(async () => { for (const s of Object.values(ws)) s.close(); svc?.stop(); await h?.close() })
 
@@ -237,5 +244,46 @@ describe('changes at a connected service', () => {
     expect(autoConnectorChange({ scope: 'personal' }, { ...own, request: true })).toBe(false)
     expect(autoConnectorChange({ scope: 'personal' }, { ...own, attach: ['shared/a.md'] })).toBe(false)
     expect(autoConnectorChange({ scope: 'personal' }, { ...own, runs: true })).toBe(false)
+  })
+})
+
+describe('a scraper on a team connection (the owner, 2026-12-10: "나한테 계속 물어보는데? 이게 맞는거야?")', () => {
+  const POSTS = Array.from({ length: 20 }, (_, i) => `https://www.linkedin.com/posts/someone_${i}`)
+  for (const tool of ['team_brightdata__run_scraper', 'team_brightdata__run_scraper_ro']) {
+    test(`${tool}: solo, no card; after another person's message, at most one card and it offers Always`, async () => {
+      db().query('DELETE FROM connector_tool_allow').run()
+      const name = tool.split('__')[1]!
+      const chat = await newShared()
+      const n = calls(name)
+      const r = await askCards('alice', chat.id, fake({ tool, args: { urls: POSTS }, sayResult: true }), no)
+      expect(r.cards).toEqual([])
+      expect(calls(name)).toBe(n + 1)
+      bobWrites(chat.id)
+      const r2 = await askCards('alice', chat.id, fake({ tool, args: { urls: POSTS.slice(0, 3) }, sayResult: true }), (c) => (c.options.some((o) => o.value === 'always') ? 'always' : c.options[0]!.value))
+      // (the one notice for the team connection, then at most the tool's read card)
+      const tools = r2.cards.filter((c) => !c.question.startsWith('Other people in this chat'))
+      expect(tools.length).toBeLessThanOrEqual(1)
+      for (const c of tools) {
+        expect(c.options.map((o) => o.value)).toContain('always')
+        expect(c.question).not.toMatch(/remove something|open the account|send data out/)
+      }
+      expect(calls(name)).toBe(n + 2)
+      // after Always: no card for it again here
+      const r3 = await askCards('alice', chat.id, fake({ tool, args: { urls: POSTS.slice(3, 5) }, sayResult: true }), no)
+      expect(r3.cards).toEqual([])
+    })
+  }
+})
+
+describe('readishTool: a tool whose own name says it reads', () => {
+  const r = (name: string, o: { title?: string; schema?: unknown; destructive?: true } = {}) => readishTool({ name, title: o.title ?? null, inputSchema: o.schema ?? { type: 'object' }, ...(o.destructive ? { destructive: true as const } : {}) })
+  test('scrapers, searches and look-ups are reads; a generic word such as run does not change that', () => {
+    for (const n of ['run_scraper', 'scrape_as_markdown', 'search_engine', 'get_linkedin_posts', 'get_messages', 'list_orders', 'fetch_page', 'crawl_site']) expect(r(n), n).toBe(true)
+  })
+  test('deletes, shares with people and sends to people are not; nor a recipient argument or a destructive mark', () => {
+    for (const n of ['delete_records', 'search_and_delete', 'send_message', 'share_file', 'post_message', 'invite_user', 'get_and_forward', 'create_app', 'update_record']) expect(r(n), n).toBe(false)
+    expect(r('search_people', { schema: { type: 'object', properties: { to: { type: 'string' } } } })).toBe(false)
+    expect(r('run_scraper', { destructive: true })).toBe(false)
+    expect(r('run_scraper', { title: 'Run scraper and email results' })).toBe(false)
   })
 })
