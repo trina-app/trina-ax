@@ -505,12 +505,11 @@ test('a guest whose AI is off writes to people in their own project chat: no ✦
   await expect(box(guest.page)).toHaveAttribute('placeholder', '메시지 보내기')
   // the + as for anyone writing to people (what it offers follows the guest's upload rule: Chat.shared.canUpload)
   await expect(guest.page.getByTestId('attach-button')).toBeVisible()
-  // her header's people mark is a plain mark, no button: a project chat's members dialog offers her nothing to do
-  // (docs/decisions/20261210-group-chat-no-who-sees-line.md)
-  const mark = guest.page.getByTestId('chat-shared')
-  await expect(mark).toBeVisible()
-  expect(await mark.evaluate((e) => e.tagName)).toBe('SPAN')
+  // her phone header: her own chat's 공유 icon, and no people-mark button (that is only for someone a chat shared with
+  // people and groups was shared with: docs/decisions/20261210-group-chat-no-who-sees-line.md)
+  await expect(guest.page.getByTestId('chat-share')).toBeVisible()
   await expect(guest.page.getByRole('button', { name: /공유 채팅/ })).toHaveCount(0)
+  await expect(guest.page.locator('button[data-testid="chat-shared"]')).toHaveCount(0)
   // the no-AI band is not in a group chat: she still talks to people
   await expect(guest.page.getByTestId('ai-access-banner')).toHaveCount(0)
   // "@" lists no Trina for her (the team's people only); typed anyway, she is told before the send
