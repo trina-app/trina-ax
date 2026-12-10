@@ -48,8 +48,15 @@ describe('the app\'s own words for a line', () => {
     expect(lineFolder('cd ~/x/envdir && cat .env', home, home)).toBe(`${home}/x/envdir`)
     expect(lineFolder('cd x/envdir && grep -r SECRET .', home, home)).toBe(`${home}/x/envdir`)
     expect(lineFolder('cat .env', home, home)).toBe(home)
-    expect(lineFolder('cd $X && cat .env', home, home)).toBe(home)
     expect(lineFolder('ls && cd x', home, home)).toBe(home)
+    expect(lineFolder('cd x; cat .env', home, home)).toBe(`${home}/x`)
+    // a cd it cannot follow: not known (the card says so; re-review of #1363)
+    for (const c of ['cd $X && cat .env', 'cd "$X" && cat .env', 'cd - && cat .env', 'cd x* && ls'])
+      expect([c, lineFolder(c, home, home)]).toEqual([c, null])
+    // what runs only if the cd failed, or in a pipe of its own: the start folder
+    expect(lineFolder('cd x || cat .env', home, home)).toBe(home)
+    expect(lineFolder('cd x | cat', home, home)).toBe(home)
+    expect(lineFolder('cd x && cd y || ls', home, home)).toBe(home)
   })
   test('risk, by what the line does', () => {
     expect(runRisk('find ~ -name x', at())).toBe('home')

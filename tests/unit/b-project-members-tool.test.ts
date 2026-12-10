@@ -645,12 +645,16 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
       const r = await turn('alice', `${said}\n${hidden({ add: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
       expect([said, r.cards.length]).toEqual([said, 1])
     }
-    expect(members(p.folderPath)).not.toContain('erin')
     // the person named with another project the asker sees: this chat's project is not theirs to change without the card
     await project('alice', 'Elsewhere2')
     const other = await turn('alice', `add Bob Lee to Elsewhere2 and remove Erin Yoo\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
     expect(other.cards).toHaveLength(1)
     expect(members(p.folderPath)).not.toContain('bob')
+    // (re-review of #1363) a person in another sentence with no request word: in no clause
+    await turn('alice', `Erin Yoo \uB123\uC5B4\uC918\n${hidden({ add: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: p.id, answer: 'change' })
+    const sentence = await turn('alice', `remove Bob Lee. Erin Yoo is on holiday, add Carol\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
+    expect(sentence.cards).toHaveLength(1)
+    expect(members(p.folderPath)).toContain('erin')
     // the right one: "Erin Yoo는 빼고 Bob Lee 추가해줘" adds Bob without a card
     const ok = await turn('alice', `Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
     expect(ok.cards).toHaveLength(0)

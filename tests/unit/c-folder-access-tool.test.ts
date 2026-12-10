@@ -446,9 +446,8 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     const probe = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access to "Plans"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no' })
     expect(probe.cards).toHaveLength(1)
     expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
-    // the right way round: no card
-    // (the directive line first: as the last line it would join Bob's clause, and its quotes read as a place there)
-    const right = await turn('carol', `${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}\nremove the finance group from "Archive" and give Bob Lee view access`, { answer: 'no' })
+    // the right way round: no card (the folder named elsewhere in the message: explicit-change askedInClause's unit tests)
+    const right = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no' })
     expect(right.cards).toHaveLength(0)
     expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
     // Bob now has access: a call that takes him off on those words gets the card
@@ -465,6 +464,10 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(leftOut.cards).toHaveLength(1)
     const instead = await turn('carol', `give the finance group edit access to "Archive" instead of Bob Lee\n${hidden({ folder: 'Archive', action: 'change', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
     expect(instead.cards).toHaveLength(1)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+    // (re-review of #1363) a person in a sentence of their own with no request word belongs to no clause
+    const sentence = await turn('carol', `remove the finance group from "Archive". Bob Lee is new here, add Erin Yoo\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+    expect(sentence.cards).toHaveLength(1)
     expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
     // (back as it was for the next tests)
     await turn('carol', `take Bob Lee off "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })

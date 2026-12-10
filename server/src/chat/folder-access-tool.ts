@@ -71,7 +71,7 @@ import { neutralizeTags } from './prompt'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { LIVE_CLIENTS, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesFolder, namesGroup, othersWordsIn } from './shared-actions'
-import { PLACE_IN_CLAUSE, allClauses, clausesFor, explicitChangeWords, leftOutPart, saysChange } from './explicit-change'
+import { askedInClause, explicitChangeWords } from './explicit-change'
 import { placeFacts } from './explicit-place'
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
@@ -574,16 +574,11 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
       const place = placeWords(db, path, L, spec.userId)
       const attached = attachedPaths(db, askerMessageId(exec))
       const namesThis = (text: string) => namesFolder(text, path, { place, attached }) || namedInFull(text, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
-      // someone the message leaves out ("Erin Yoo는 빼고", "instead of Erin", "not Erin") never skips the card
-      if (namesWho(leftOutPart(all))) return false
-      // the message names exactly this one folder: it is named, and every clause that names a place names it
-      const anywhere = namesThis(all) && allClauses(all).every((c) => !PLACE_IN_CLAUSE.test(c) || namesThis(c))
-      // the words ask for this very action and level ("view access" never lets an edit through: security review of #1347)
-      // in one clause with this person (chat/explicit-change.ts clausesFor: "remove Mina and add Joon" never adds Mina),
-      // and the folder in that clause too; a clause that names no place takes the folder when the message names exactly
-      // that one ("remove the finance group from "Archive" and give Bob view access"), never when it names a place of
-      // its own ("… and give Bob view access to "Plans"": independent review of #1363)
-      return clausesFor(all, action).some((c) => saysChange(c, action, access) && namesWho(c) && (namesThis(c) || (anywhere && !PLACE_IN_CLAUSE.test(c))))
+      // someone the message leaves out ("Erin Yoo는 빼고", "instead of Erin") never skips; the words ask for this very
+      // action and level ("view access" never lets an edit through: security review of #1347) in one clause with this
+      // person and this folder (chat/explicit-change.ts askedInClause: "remove Mina and add Joon" never adds Mina; a
+      // folder named for someone else never counts: independent review of #1363)
+      return askedInClause(all, action, access, namesWho, namesThis)
     } catch { return false }
   }
 

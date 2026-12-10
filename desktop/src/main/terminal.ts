@@ -341,8 +341,10 @@ export class TerminalHost {
    * received-code warning, as the run card's (security review of #1179, item 7) */
   /** "In the … folder" for a line that starts with `cd`: the folder it works in after them ("In the envdir folder" for
    * `cd ~/x/envdir && cat .env`, not "In your home folder": desktop walk 12-10); none when it moves nowhere */
-  private whereOf(command: string, folder: string, home: string): { where?: { name: string; home: boolean } } {
+  private whereOf(command: string, folder: string, home: string): { where?: { name: string; home: boolean } | { unknown: true } } {
     const at = lineFolder(command, folder, home)
+    // (a cd the app cannot follow, `cd "$X"` or `cd -`: the card says it does not know where it runs)
+    if (at === null) return { where: { unknown: true } }
     return at === folder ? {} : { where: { name: folderName(at, home), home: homeOrAboveOf(at, home) } }
   }
 

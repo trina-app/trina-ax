@@ -10,7 +10,7 @@ import path from 'node:path'
 import { API, CARD_ALWAYS_KINDS, LOCALE_ORDER, uuidv7, type Locale } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '../../server/src/chat/explicit-place'
-import { PLACE_IN_CLAUSE, actionPart, allClauses, clausesFor, leftOutPart, saysChange } from '../../server/src/chat/explicit-change'
+import { PLACE_IN_CLAUSE, actionPart, askedInClause, clausesFor, leftOutPart, saysChange } from '../../server/src/chat/explicit-change'
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -423,9 +423,15 @@ describe('actionPart: each person counts for the action next to them (chat/expli
     const mixed = 'add Mina, Joon; remove Bob'
     expect(actionPart(mixed, 'add', ['add', 'remove'])).toBe('add Mina, Joon')
     expect(actionPart(mixed, 'remove', ['add', 'remove'])).toBe('remove Bob')
-    expect(clausesFor('Mina, Joon \uCD94\uAC00\uD574\uC918', 'add')).toEqual(['Mina, Joon \uCD94\uAC00\uD574\uC918'])
+    // never forward: a piece before any request word is in no clause ("Mina, Joon 추가해줘": Mina gets the card)
+    expect(clausesFor('Mina, Joon \uCD94\uAC00\uD574\uC918', 'add')).toEqual(['Joon \uCD94\uAC00\uD574\uC918'])
     expect(clausesFor('add Mina and Joon to "Archive"', 'add')).toEqual(['add Mina and Joon to "Archive"'])
-    expect(allClauses('remove the finance group from "Archive" and give Bob Lee view access to "Plans"')).toEqual(['remove the finance group from "Archive"', 'give Bob Lee view access to "Plans"'])
+    // never across a sentence end (re-review of #1363)
+    expect(clausesFor('remove the finance group from "Archive". Bob Lee is new here, add Erin Yoo', 'remove')).toEqual(['remove the finance group from "Archive"'])
+    expect(clausesFor('remove Bob Lee. Erin Yoo is on holiday, add Carol', 'remove')).toEqual(['remove Bob Lee'])
+    expect(clausesFor('remove Bob Lee! Erin Yoo too', 'remove')).toEqual(['remove Bob Lee'])
+    expect(clausesFor('remove Bob Lee\nErin Yoo', 'remove')).toEqual(['remove Bob Lee'])
+    expect(clausesFor('Bob Lee \uBE7C\uC918. Erin Yoo\uB294 \uD734\uAC00\uC608\uC694. Carol \uCD94\uAC00\uD574\uC918', 'remove')).toEqual(['Bob Lee \uBE7C\uC918'])
   })
   test('someone left out (빼고, 말고, 대신, instead of, except, rather than, not) is in no clause and in leftOutPart', () => {
     const ko = 'Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918'
@@ -439,6 +445,17 @@ describe('actionPart: each person counts for the action next to them (chat/expli
       expect([said, leftOutPart(said).includes('Erin Yoo'), clausesFor(said, 'add').join('|').includes('Erin')]).toEqual([said, true, false])
     }
     expect(leftOutPart('add Bob Lee and Erin Yoo')).toBe('')
+  })
+  test('askedInClause: the person and the place in one clause; the place named elsewhere only when it is the only one', () => {
+    const who = (n: string) => (t: string) => t.includes(n)
+    const place = (n: string) => (t: string) => t.includes(`"${n}"`)
+    expect(askedInClause('give Bob view access to "Archive"', 'add', 'view', who('Bob'), place('Archive'))).toBe(true)
+    expect(askedInClause('remove the finance group from "Archive" and give Bob view access', 'add', 'view', who('Bob'), place('Archive'))).toBe(true)
+    expect(askedInClause('remove the finance group from "Archive" and give Bob view access to "Plans"', 'add', 'view', who('Bob'), place('Archive'))).toBe(false)
+    // another place anywhere in the message, a sentence with no request word too
+    expect(askedInClause('remove the finance group from "Archive". "Plans" is his, give Bob view access', 'add', 'view', who('Bob'), place('Archive'))).toBe(false)
+    expect(askedInClause('remove the finance group from "Archive". Bob is new here, add Erin', 'remove', undefined, who('Bob'), place('Archive'))).toBe(false)
+    expect(askedInClause('add Erin to "Archive" instead of Bob', 'add', 'view', who('Bob'), place('Archive'))).toBe(false)
   })
   test('a place in a clause', () => {
     for (const c of ['give Bob view access to "Plans"', 'give Bob access to Plans', 'Bob\uC744 Plans\uC5D0 \uCD94\uAC00\uD574\uC918', 'add Bob to Sales/Reports', 'Plans \uD3F4\uB354\uC5D0 Bob \uCD94\uAC00'])

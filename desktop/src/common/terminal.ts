@@ -135,7 +135,7 @@ export interface RunQuestion {
   /** a run whose line starts with `cd`: the folder it works in after them, for "In the … folder" (lineFolder; desktop
    * walk 12-10: `cd ~/x/envdir && cat .env` said "In your home folder"). `folder`, `name` and `home` stay the start
    * folder (what an Always rule holds for) */
-  where?: { name: string; home: boolean }
+  where?: { name: string; home: boolean } | { unknown: true }
   /** the question is for a chat that is not the one shown: its title, for "Asked in the chat '…'" with a link */
   otherChat: boolean
   otherChatTitle?: string
@@ -506,17 +506,27 @@ function cdOnce(args: string[], here: Here, o: { home: string }): Here {
 }
 
 /** The folder a line's work happens in, for the run card's "In the … folder": after the `cd`s it starts with
- * (`cd ~/x/envdir && cat .env` reads in envdir, desktop walk 12-10); `folder` when it moves nowhere or a `cd` cannot be
- * followed. */
-export function lineFolder(command: string, folder: string, home: string): string {
+ * (`cd ~/x/envdir && cat .env` reads in envdir, desktop walk 12-10), each followed by `&&`, `;` or a new line. `folder`
+ * when it moves nowhere, or when what comes after a `cd` runs only if it failed or in a pipe of its own (`cd x || ls`,
+ * `cd x | ls`); null when a `cd` cannot be followed (`cd "$X"`, `cd -`, a glob): the card says it does not know. */
+export function lineFolder(command: string, folder: string, home: string): string | null {
   let here: Here = { path: folder, atHome: false }
-  for (const part of command.split(/&&|\|\||[;|\n]/)) {
+  const re = /&&|\|\||\||;|\n/g
+  let from = 0
+  for (;;) {
+    const m = re.exec(command)
+    const part = command.slice(from, m ? m.index : command.length)
     const w = lineWords(part.trim())
     const prog = (w[0] ?? '').replace(/^.*[\\/]/, '').toLowerCase()
-    if (!prog) continue
-    if (!CD.test(prog)) break
-    here = cdOnce(w.slice(1), here, { home })
-    if (here.path === null) return folder
+    if (prog) {
+      if (!CD.test(prog)) break
+      // what runs after it does not run where the cd went: the start folder
+      if (m && (m[0] === '||' || m[0] === '|')) return folder
+      here = cdOnce(w.slice(1), here, { home })
+      if (here.path === null) return null
+    }
+    if (!m) break
+    from = m.index + m[0].length
   }
   return here.path ?? folder
 }
