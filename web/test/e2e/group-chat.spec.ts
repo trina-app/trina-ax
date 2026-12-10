@@ -46,6 +46,9 @@ async function write(page: Page, text: string) {
   await page.keyboard.type(text)
 }
 const lastPeople = (page: Page) => page.getByTestId('people-message').last()
+/** the run a message is in (the rooms' runs: components/rooms/MessageRun.tsx MessageRuns), and the name at its top */
+const runOf = (m: Locator) => m.locator('xpath=ancestor::*[@data-testid="room-run"][1]')
+const runHead = (m: Locator) => runOf(m).getByTestId('room-run-head')
 /** my newest people message once the server has it (its own id, no longer the stand-in), by that id */
 async function sentPeople(page: Page) {
   await expect(lastPeople(page)).not.toHaveAttribute('data-message-id', /^local:/)
@@ -75,16 +78,23 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   await box(page).click()
   await page.keyboard.type('점심 먹고 같이 봐요')
   await page.keyboard.press('Enter')
-  // mine: on the right, no name; Bob's window: on the left under my name, without a reload
+  // the rooms' look (docs/decisions/20261210-group-chat-rooms-look.md): mine in my run under my face and name, no
+  // bubble and no side; Bob's window: the same under my name, without a reload
   await expect(lastPeople(page)).toHaveAttribute('data-mine', '')
   await expect(lastPeople(page)).not.toHaveAttribute('data-message-id', /^local:/)
   const mine = page.locator(`[data-message-id="${await lastPeople(page).getAttribute('data-message-id')}"]`)
   await expect(mine).toHaveAttribute('data-mine', '')
   await expect(mine.getByTestId('people-text')).toHaveText('점심 먹고 같이 봐요')
-  await expect(mine.getByTestId('message-author')).toHaveCount(0)
+  await expect(runHead(mine)).toContainText('Olga')
+  expect(await mine.getByTestId('people-text').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+  // left-aligned like everyone's: the words start where the run's name starts
+  const [nameBox, textBox] = [(await runHead(mine).boundingBox())!, (await mine.getByTestId('people-text').boundingBox())!]
+  expect(Math.abs(nameBox.x - textBox.x)).toBeLessThan(2)
+  // a date line on top of the day, as a room's
+  await expect(page.getByTestId('room-day').first()).toBeVisible()
   const atBob = lastPeople(bob.page)
   await expect(atBob.getByTestId('people-text')).toHaveText('점심 먹고 같이 봐요')
-  await expect(atBob.getByTestId('message-author')).toHaveText('Olga')
+  await expect(runHead(atBob)).toContainText('Olga')
   await expect(atBob).not.toHaveAttribute('data-mine', '')
   // no "Ask Trina" chip under it: "@트리나" (or a reply to my own message with it) asks her
   await expect(page.getByTestId('ask-ai-chip')).toHaveCount(0)
@@ -106,8 +116,14 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   await expect(bob.page.getByTestId('chat-share-leave')).toBeVisible()
   await bob.page.keyboard.press('Escape')
   await shot(page, 'group-1440-people')
-  // Bob answers with 답장: the quote above his box, then on his message; my window shows it with the quote
+  // the hover bar: 답장 · ⋯ only (no reactions, deferred)
   await atBob.hover()
+  const bar = atBob.getByTestId('message-hover-bar')
+  await expect(bar).toBeVisible()
+  await expect(bar.locator('button')).toHaveCount(2)
+  await expect(bar.getByTestId('hover-react')).toHaveCount(0)
+  await shot(bob.page, 'group-1440-hover')
+  // Bob answers with 답장: the quote above his box, then on his message; my window shows it with the quote
   await atBob.getByTestId('people-reply').click()
   await expect(bob.page.getByTestId('composer-reply')).toContainText('답장 · Olga')
   // a reply to a person: no "@트리나" put in the box
@@ -118,14 +134,20 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   const reply = lastPeople(page)
   await expect(reply.getByTestId('people-text')).toContainText('좋아요, 1시에요')
   await expect(reply.getByTestId('message-quote')).toContainText('점심 먹고 같이 봐요')
+  // the quote: a thin bar, the name above its words, above the reply's words
+  expect((await reply.getByTestId('message-quote').boundingBox())!.y).toBeLessThan((await reply.getByTestId('people-text').boundingBox())!.y)
   // a tap on the quote: the original, lit
   await reply.getByTestId('message-quote').click()
   await expect(mine).toHaveAttribute('data-flash', '')
+  // the light is the row's own box: it starts under the run's name and time line
+  const [head, row] = [(await runHead(mine).boundingBox())!, (await mine.boundingBox())!]
+  expect(row.y).toBeGreaterThanOrEqual(head.y + head.height - 1)
+  expect(await mine.evaluate((e) => getComputedStyle(e).boxShadow)).toBe('none')
   // lit: a soft background for a moment (index.css), then plain again
   expect(await mine.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   await expect(mine).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
   await shot(page, 'group-1440-reply')
-  // "@트리나" anywhere asks her (the ✦ puts it at the caret); the question carries the ✦ tag, on the right
+  // "@트리나" anywhere asks her (the ✦ puts it at the caret); the question is a row like any (no ✦ tag)
   await write(page, '1시 회의 안건 ')
   await expect(page.getByTestId('composer').locator('[data-token-layer="front"] [data-token="ai"]')).toHaveCount(0)
   await page.getByTestId('ai-call').click()
@@ -148,13 +170,20 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   await page.keyboard.press('Enter')
   expect((await sent).postDataJSON()).toMatchObject({ content: '1시 회의 안건 @트리나 정리해 줘' })
   const q = page.getByTestId('user-message').last()
-  await expect(q.getByTestId('to-ai-tag')).toBeVisible()
+  await expect(q.getByTestId('message-mention')).toHaveText('@트리나')
+  await expect(q.getByTestId('to-ai-tag')).toHaveCount(0)
   await expect(q).toHaveAttribute('data-mine', '')
-  // Bob sees it on the left under my name, with the tag; the answer says whom it answers
+  // no run of its own: it joins my run with my people messages
+  await expect(runHead(q)).toContainText('Olga')
+  // Bob sees it in my run; her answer is a run under her face and name, with no "· Olga에게"
   const qAtBob = bob.page.getByTestId('user-message').last()
-  await expect(qAtBob.getByTestId('message-author')).toHaveText('Olga')
-  await expect(qAtBob.getByTestId('to-ai-tag')).toBeVisible()
-  await expect(bob.page.getByTestId('answer-for').last()).toContainText('Olga에게')
+  await expect(runHead(qAtBob)).toContainText('Olga')
+  await expect(qAtBob.getByTestId('to-ai-tag')).toHaveCount(0)
+  const answerAtBob = bob.page.getByTestId('assistant-message').last()
+  await expect(runHead(answerAtBob)).toContainText('트리나')
+  await expect(runHead(answerAtBob)).not.toContainText('Olga')
+  await expect(bob.page.getByTestId('answer-for')).toHaveCount(0)
+  await shot(bob.page, 'group-1440-answer')
   await audit(page, 'group chat 1440')
   await bob.ctx.close()
 })
@@ -223,7 +252,7 @@ test('1440: while Trina works a message to people goes at once; one to Trina wai
   await page.keyboard.press('Enter')
   const tag = page.getByTestId('outbox-group-tag')
   await expect(tag).toContainText('대기 중 · 1')
-  await expect(tag.getByTestId('to-ai-tag')).toBeVisible()
+  await expect(tag.getByTestId('to-ai-tag')).toHaveCount(0)
   await shot(page, 'group-1440-waiting')
   await page.getByTestId('outbox-remove').click()
   await expect(page.getByTestId('outbox')).toHaveCount(0)
@@ -276,7 +305,10 @@ test('1440: 답장 on Trina\'s answer leaves the box empty; with "@트리나" it
   const answer = page.locator(`[data-message-id="${answerId}"]`)
   await answer.hover()
   await expect(answer.getByTestId('reply-in-thread')).toHaveCount(0)
+  // no ⓘ in a group chat's answer row: its ⋯ names the model that answered
+  await expect(answer.getByTestId('answer-model')).toHaveCount(0)
   await answer.getByTestId('answer-more').click()
+  await expect(page.getByTestId('answer-model-line')).toBeVisible()
   await expect(page.getByTestId('side-answer-report')).toContainText('싫어요')
   await expect(page.getByTestId('answer-sheet-new-chat')).toContainText('새 채팅으로')
   await page.keyboard.press('Escape')
@@ -306,7 +338,24 @@ test('1440: 답장 on Trina\'s answer leaves the box empty; with "@트리나" it
   // and shows in orange in the sent message (item 9)
   await expect(q.getByTestId('message-mention')).toHaveText('@트리나')
   await expect(q.getByTestId('message-quote')).toBeVisible()
-  await expect(q.getByTestId('to-ai-tag')).toBeVisible()
+  await expect(q.getByTestId('to-ai-tag')).toHaveCount(0)
+  // the quote: one line with "…", narrower than the column
+  const quoteText = q.getByTestId('quote-text')
+  expect((await quoteText.boundingBox())!.height).toBeLessThanOrEqual(24)
+  expect(await quoteText.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis')
+  expect((await q.getByTestId('message-quote').boundingBox())!.width).toBeLessThanOrEqual(28 * 16 + 1)
+  // every message's words select with a mouse: the question's and the answer's (the row turns selection off)
+  expect(await q.getByTestId('user-text').evaluate((e) => getComputedStyle(e).userSelect)).toBe('text')
+  expect(await answer.locator('.answer').first().evaluate((e) => getComputedStyle(e).userSelect)).toBe('text')
+  // a real drag with the mouse across the answer's first line selects its words
+  await answer.locator('.answer p').first().scrollIntoViewIfNeeded()
+  const line = (await answer.locator('.answer p').first().boundingBox())!
+  await page.mouse.move(line.x + 2, line.y + line.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(line.x + Math.min(line.width - 2, 120), line.y + line.height / 2, { steps: 5 })
+  await page.mouse.up()
+  expect(await page.evaluate(() => getSelection()?.toString().length ?? 0)).toBeGreaterThan(0)
+  await page.evaluate(() => getSelection()?.removeAllRanges())
   await expect(box(page)).toHaveValue('')
 })
 
@@ -526,7 +575,7 @@ test('a guest whose AI is off writes to people in their own project chat: no ✦
   await shot(guest.page, 'group-390-guest')
   await page.goto(`/c/${chat.id}`)
   const atOlga = lastPeople(page)
-  await expect(atOlga.getByTestId('message-author')).toHaveText('Gina')
+  await expect(runHead(atOlga)).toContainText('Gina')
   await expect(atOlga.getByTestId('people-text')).toHaveText('자료는 내일 보내 드릴게요')
   await guest.ctx.close()
 })
@@ -601,7 +650,11 @@ test.describe('390, touch', () => {
     await page.getByTestId('send').click()
     const m = await sentPeople(page)
     await expect(m.getByTestId('people-text')).toHaveText('도장 사진 올려 둘게요')
-    // no hover row on a phone: the long press has them
+    // the rooms' runs at phone width too: my face and name above my message, no bubble
+    await expect(runHead(m)).toContainText('Olga')
+    expect(await m.getByTestId('people-text').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    // no hover bar on a phone: the long press has them
+    await expect(m.getByTestId('message-hover-bar')).toBeHidden()
     await longPress(page, m.getByTestId('people-text'))
     await expect(page.getByTestId('people-sheet-reply')).toBeVisible()
     await expect(page.getByTestId('people-sheet-copy')).toBeVisible()
@@ -610,6 +663,9 @@ test.describe('390, touch', () => {
     await shot(page, 'group-390-sheet')
     await page.getByTestId('people-sheet-reply').click()
     await expect(page.getByTestId('composer-reply')).toBeVisible()
+    // the newest message stays in sight while the reply's quote is open above the box
+    await expect(m.getByTestId('people-text')).toBeInViewport()
+    await shot(page, 'group-390-reply')
     await page.getByTestId('composer-reply-cancel').click()
     const answer = page.locator(`[data-message-id="${answerId}"]`)
     await longPress(page, answer.locator('p').first())
@@ -665,7 +721,7 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
     const atBob = bob.page.getByTestId('people-message')
     const photoAtBob = atBob.filter({ has: bob.page.getByTestId('attachment-image') }).last()
     await expect(photoAtBob).not.toHaveAttribute('data-mine', '')
-    await expect(photoAtBob.getByTestId('message-author')).toHaveText('Olga')
+    await expect(runHead(photoAtBob)).toContainText('Olga')
     await expect.poll(() => photoAtBob.getByTestId('attachment-image').locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
     const memoAtBob = atBob.filter({ hasText: '견적 메모예요' }).last()
     const row = memoAtBob.locator('[data-source="chat"]')

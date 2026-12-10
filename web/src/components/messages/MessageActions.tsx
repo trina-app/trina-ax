@@ -160,13 +160,14 @@ export function MessageActionSheet({ signal, actions, title, header, testId = 'm
 const BAR_BTN = 'inline-flex size-7 items-center justify-center rounded-md text-faint transition hover:bg-hover hover:text-ink'
 /** The quick reactions on the hover bar, in its order. */
 export const QUICK_REACTIONS: readonly string[] = ['✅', '👀', '👍']
-/** on the hover bar as icons of their own (they open something); the rest go under ⋮ */
-const BAR_ICONS: ReadonlySet<ActionId> = new Set(['thread', 'askTrina'])
+/** on the hover bar as icons of their own (they open something; a group chat's 답장 opens its quote above the box:
+ * docs/decisions/20261210-group-chat-rooms-look.md); the rest go under ⋮ */
+const BAR_ICONS: ReadonlySet<ActionId> = new Set(['thread', 'askTrina', 'reply'])
 
 /** A computer's actions of a message. `float`: the hover bar (`react`: the room message that takes reactions here;
  * `below`: the first message of a list, whose bar hangs under its bottom edge). `row`: icon buttons in a line, in the
  * given order (`className` on the line; `testId` for it). */
-export function MessageActions(props: { layout: 'float'; actions: readonly MessageAction[]; react?: { roomId: string; m: RoomMessage } | null; below?: boolean } | { layout: 'row'; actions: readonly MessageAction[]; className?: string; testId?: string; children?: ReactNode }) {
+export function MessageActions(props: { layout: 'float'; actions: readonly MessageAction[]; react?: { roomId: string; m: RoomMessage } | null; below?: boolean; testId?: string; moreTestId?: string; moreFooter?: ReactNode } | { layout: 'row'; actions: readonly MessageAction[]; className?: string; testId?: string; children?: ReactNode }) {
   if (props.layout === 'row') return <ActionRow {...props} />
   return <ActionBar {...props} />
 }
@@ -196,7 +197,7 @@ function ActionRow({ actions, className, testId, children }: { actions: readonly
  * it shows; it sits over the message's top edge, never over its words (a link at a line's end stays clickable), and
  * under the first message of a list so the header above does not cut it. Never on phones or touch screens (they have
  * the long-press sheet). */
-function ActionBar({ actions, react = null, below = false }: { actions: readonly MessageAction[]; react?: { roomId: string; m: RoomMessage } | null; below?: boolean }) {
+function ActionBar({ actions, react = null, below = false, testId = 'message-hover-bar', moreTestId = 'message-more', moreFooter }: { actions: readonly MessageAction[]; react?: { roomId: string; m: RoomMessage } | null; below?: boolean; testId?: string; moreTestId?: string; moreFooter?: ReactNode }) {
   const t = useT()
   const icons = actions.filter((a) => BAR_ICONS.has(a.id) && a.run)
   const more = useActionItems(actions.filter((a) => !icons.includes(a)))
@@ -218,7 +219,8 @@ function ActionBar({ actions, react = null, below = false }: { actions: readonly
         // above that one, so while it shows (the keyboard's focus, a menu open) nothing of the next message takes it
         below ? 'top-[calc(100%-2px)] z-30' : 'bottom-[calc(100%-2px)] z-20',
       )}
-      data-testid="message-hover-bar"
+      data-testid={testId}
+      data-hover-bar=""
       data-below={below ? '' : undefined}
     >
       {react &&
@@ -242,7 +244,7 @@ function ActionBar({ actions, react = null, below = false }: { actions: readonly
         </Tooltip>
       ))}
       {/* flex: no line box around the button (with a taller system font, Linux's, one would make the bar 1 px taller) */}
-      {more.length > 0 && <MenuButton label={t('common.more')} icon={<EllipsisVertical size={16} aria-hidden />} className="flex" buttonClassName={clsx(BAR_BTN, 'max-sm:p-0')} testId="message-more" items={more} />}
+      {more.length > 0 && <MenuButton label={t('common.more')} icon={<EllipsisVertical size={16} aria-hidden />} className="flex" buttonClassName={clsx(BAR_BTN, 'max-sm:p-0')} testId={moreTestId} items={more} footer={moreFooter} />}
     </div>
   )
 }

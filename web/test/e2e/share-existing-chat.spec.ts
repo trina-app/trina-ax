@@ -7,10 +7,13 @@
 // At 1440 and 390 px wide, with axe on each dialog. The mock (test/mock/server.ts, "프로젝트 멤버와 공유"): "mine-source"
 // in a question reads a note in my own folder, "memory" brings the memory note.
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
 import { chatList } from './nav'
+
+/** the run a message is in (a group chat draws the rooms' runs: docs/decisions/20261210-group-chat-rooms-look.md) and its head */
+const runHead = (m: Locator) => m.locator('xpath=ancestor::*[@data-testid="room-run"][1]').getByTestId('room-run-head')
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })
@@ -107,7 +110,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(row.getByTestId('shared-icon')).toBeVisible()
       await row.click()
       await expect(b.getByTestId('user-message')).toHaveCount(1)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       await expect(b.getByTestId('composer-input')).toBeEditable()
       await b.context().close()
     })
@@ -229,7 +232,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await audit(page, 'shared chat after sharing')
       const b = await bob(browser)
       await b.goto(`/c/${before}`)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       await expect(b.getByTestId('chat-shared')).toBeVisible()
       await b.context().close()
     })
