@@ -45,15 +45,17 @@ export function useWorkCardFolded(): [boolean, (v: boolean) => void] {
   return [folded, set]
 }
 
-/** Who else has the chat open now, while `on`; [] until known and after a failure. */
-export function useChatWatchers(chatId: string, on: boolean): UserRef[] {
-  const [people, setPeople] = useState<UserRef[]>([])
+/** Who else has the chat open now, while `on`; null until known and after a failure (the card then says nothing about
+ * who is here, never "only you"). */
+export function useChatWatchers(chatId: string, on: boolean): UserRef[] | null {
+  const [people, setPeople] = useState<UserRef[] | null>(null)
   useEffect(() => {
     if (!on) return
     let live = true
+    setPeople(null)
     const read = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      api.call(API.chatWatchers, { params: { id: chatId } }).then((r) => live && setPeople(r.people), () => live && setPeople([]))
+      api.call(API.chatWatchers, { params: { id: chatId } }).then((r) => live && setPeople(r.people), () => live && setPeople(null))
     }
     read()
     const timer = setInterval(read, VIEWERS_EVERY_MS)
@@ -61,11 +63,11 @@ export function useChatWatchers(chatId: string, on: boolean): UserRef[] {
     document.addEventListener('visibilitychange', back)
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', back) }
   }, [chatId, on])
-  return on ? people : []
+  return on ? people : null
 }
 
 /** The card's sections. `look`: 'card' (floating or a popover) or 'sheet' (a phone, larger rows). */
-function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; viewers: UserRef[]; look: 'card' | 'sheet'; onLeave?: () => void }) {
+function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; viewers: UserRef[] | null; look: 'card' | 'sheet'; onLeave?: () => void }) {
   const t = useT()
   const folderName = useFolderName()
   const open = (f: WorkFile) => {
@@ -74,7 +76,7 @@ function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; vi
     onLeave?.()
   }
   const byWords = (f: WorkFile) => (f.by.kind === 'ai' ? aiName(t) : f.by.user?.id === data.meId ? t('chat.workCard.byMe') : t('chat.workCard.byPerson', { name: f.by.user?.name ?? t('chat.workCard.someone') }))
-  const names = viewers.slice(0, VIEWERS_SHOWN).map((p) => p.name).join(' · ')
+  const names = (viewers ?? []).slice(0, VIEWERS_SHOWN).map((p) => p.name).join(' · ')
   const row = look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-8 text-label'
   return (
     <>
@@ -103,7 +105,7 @@ function WorkCardBody({ data, viewers, look, onLeave }: { data: WorkCardData; vi
           </Link>
         )}
       </section>
-      {data.shared && (
+      {data.shared && viewers && (
         <section className="border-t border-line py-2.5" data-testid="work-card-viewers">
           <h3 className="mb-1.5 text-meta text-faint">{t('chat.workCard.viewers')}</h3>
           {viewers.length ? (

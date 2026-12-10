@@ -35,6 +35,7 @@ import { mayQuote, quoteFor, quotePromptLine, staticFor, type ReplyCols } from '
 import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
+import { confidentialChat } from '../safe-ops/confidential'
 
 export interface PeopleRow extends ReplyCols {
   id: string; chat_id: string; author_id: string | null; content: string; mentions: string; client_id: string | null
@@ -164,9 +165,11 @@ export function mentionPeople(rt: ChatRuntime, row: ChatRow, viewer: string): Us
 /** The work card's "지금 보고 있는 사람" (GET /api/chats/:id/viewers): the people other than the viewer with a window
  * on this chat now (realtime/looking.ts, the window report each app sends; in memory only). A shared chat only; each
  * person must be in its audience now and pass its gate for themselves (chatFor 'view'), so nobody is named to a chat
- * they no longer see, and nothing is said about a chat of one person. The caller's own gate is the route's (chatOf). */
+ * they no longer see, and nothing is said about a chat of one person or a confidential one. Only windows in sight
+ * count (the frame's `hidden`), heard from within the last minute. The caller's own gate is the route's (chatOf). */
 export function chatWatchers(rt: ChatRuntime, row: ChatRow, viewer: string): UserRef[] {
-  if (!isSharedRow(row) || row.deleted_at) return []
+  // a confidential chat says nothing about who is in it (its windows report nothing anyway: lib/lookingAt.ts)
+  if (!isSharedRow(row) || row.deleted_at || confidentialChat(rt.db, row.id)) return []
   const here = rt.looking.onChat(row.id).filter((id) => id !== viewer)
   if (!here.length) return []
   const people = new Set(new Audiences(rt.db, rt.files).ofChat(row))

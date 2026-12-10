@@ -538,6 +538,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
   const workShift = workFloating ? workRoom.shift : 0
+  // the bottom chips sit on the message column's middle, which the floating card moves left by half its shift
+  const chipsAt = workShift ? { left: `calc(50% - ${workShift / 2}px)` } : undefined
   const draft = useWideningDraft((s) => s.draft)
   const backToSharing = !!focusAnswer && phone && !!draft?.left && freshDraft(draft)
   // the AI's open question in this chat (the message box answers it), and cards only their own buttons answer
@@ -1206,12 +1208,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       </div>
       {/* a group chat: "Trina answered ↑" (her answer ended out of sight), "Back to latest" (after a tap on a quote) */}
       {groupView && (answeredChip || (jumped && away)) ? (
-        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2">
+        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2" style={chipsAt}>
           {answeredChip && <FloatChip onClick={toAnswered} testId="ai-answered-chip"><AiMark place="menu" />{t('chat.group.answered', { ai: aiName(t) })} <span aria-hidden>↑</span></FloatChip>}
           {jumped && away && !answeredChip && <FloatChip onClick={() => { list.toBottom(); setAway(false); setJumped(false) }} testId="to-latest-chip"><ArrowDown size={14} aria-hidden />{t('chat.group.toLatest')}</FloatChip>}
         </div>
       ) : away && (
-        <IconButton label={t('chat.toBottom')} onClick={() => { list.toBottom(); setAway(false) }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-surface shadow-md" data-testid="chat-to-bottom">
+        <IconButton label={t('chat.toBottom')} onClick={() => { list.toBottom(); setAway(false) }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-surface shadow-md" style={chipsAt} data-testid="chat-to-bottom">
           <ArrowDown size={16} aria-hidden />
         </IconButton>
       )}

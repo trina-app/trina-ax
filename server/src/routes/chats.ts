@@ -311,10 +311,18 @@ function nextCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string, f
 const WAITING_PER_MINUTE = 30
 const waitingCallsOf = new WeakMap<AppContext, Map<string, number[]>>()
 function waitingLimit(ctx: AppContext, key: string, now = Date.now()): void {
-  const calls = waitingCallsOf.get(ctx) ?? new Map<string, number[]>()
-  waitingCallsOf.set(ctx, calls)
+  minuteLimit(waitingCallsOf, WAITING_PER_MINUTE, ctx, key, now)
+}
+/** GET /api/chats/:id/viewers: at most this many a minute per person, whatever the chat (the work card asks every 15 s
+ * and when its window comes back; a few windows stay far below it) */
+export const WATCHERS_PER_MINUTE = 60
+const watcherCallsOf = new WeakMap<AppContext, Map<string, number[]>>()
+/** One call of `key` (in memory, per server), or 429 past `max` in the last minute. */
+function minuteLimit(store: WeakMap<AppContext, Map<string, number[]>>, max: number, ctx: AppContext, key: string, now = Date.now()): void {
+  const calls = store.get(ctx) ?? new Map<string, number[]>()
+  store.set(ctx, calls)
   const recent = (calls.get(key) ?? []).filter((t) => now - t < 60_000)
-  if (recent.length >= WAITING_PER_MINUTE) {
+  if (recent.length >= max) {
     calls.set(key, recent)
     fail('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (now - recent[0]!)) / 1000)) })
   }
@@ -891,8 +899,13 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
     kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
     kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))
-    // the work card's "who has it open now": the caller's gate first (the 404 of a missing chat), then each person's own
-    kit.handle(API.chatWatchers, ({ c, params, auth }) => ({ people: chatWatchers(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))
+    // the work card's "who has it open now": a limit per person (counted before the gate: asking about chats one
+    // cannot see is no free probe), the caller's gate (the 404 of a missing chat), then each person's own
+    kit.handle(API.chatWatchers, ({ c, params, auth }) => {
+      minuteLimit(watcherCallsOf, WATCHERS_PER_MINUTE, ctx, auth.user.id)
+      const row = chatOf(rt, c, auth, params.id, 'view').row
+      return { people: chatWatchers(rt, row, auth.user.id) }
+    })
     // a file kept with a chat shared with people (chat/chat-files.ts): whoever sees the chat now (its creator in the trash
     // too), else the 404 of a missing chat; a file not sent yet only for its sender. Sent as a room file is (streamFile:
     // nosniff, a sandbox CSP, a page or script type inline as text/plain); one on the download-only list only as a

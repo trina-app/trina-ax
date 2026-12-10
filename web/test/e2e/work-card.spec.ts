@@ -70,6 +70,12 @@ for (const scheme of ['light', 'dark'] as const) {
     await viewing(page, chatId, [])
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await expect(card.getByTestId('work-card-only-me')).toHaveText('지금은 나만 보고 있어요')
+    // the list cannot be read: the section is left out, never "only you"
+    await page.route('**/api/chats/*/viewers', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
+    await expect(card.getByTestId('work-card-folder')).toBeVisible()
+    await page.unroute('**/api/chats/*/viewers')
     // fold: the header button brings it back (remembered on this device)
     await card.getByTestId('work-card-fold').click()
     await expect(card).toHaveCount(0)

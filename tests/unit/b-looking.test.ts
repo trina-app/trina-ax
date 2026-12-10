@@ -3,7 +3,7 @@
 // tool reads it (tests/unit/b-looking-at-tool.test.ts).
 import { describe, expect, test } from 'bun:test'
 import { ClientFrame, LOOKING_SCREENS, type LookingFrame } from '@mycel/shared/api'
-import { Looking, LOOKING_FRAMES_PER_MIN, LOOKING_PAST_MS, LOOKING_PER_WINDOW, LOOKING_SNAPSHOT_MS, LOOKING_SNAPSHOTS_MAX, LOOKING_TTL_MS } from '../../server/src/realtime/looking'
+import { Looking, LOOKING_FRAMES_PER_MIN, LOOKING_PAST_MS, LOOKING_PER_WINDOW, LOOKING_SNAPSHOT_MS, LOOKING_SNAPSHOTS_MAX, LOOKING_TTL_MS, WATCHING_HEARD_MS } from '../../server/src/realtime/looking'
 
 const id = (n: number) => `01890000-0000-7000-8000-${String(n).padStart(12, '0')}`
 const room = (n: number, thread?: number): LookingFrame => ({ type: 'looking', screen: 'room', roomId: id(n), ...(thread ? { threadRootId: id(thread) } : {}) })
@@ -187,5 +187,20 @@ describe('Looking.onChat', () => {
     now += 6 * 60_000
     l.heard('u4', 'a')
     expect(l.onChat('c1')).toEqual(['u4'])
+  })
+
+  test('a window out of sight does not count; nor one silent for a minute (still in the AI\'s looking_at)', () => {
+    let now = 1_000_000
+    const l = new Looking(() => now)
+    l.frame('u1', 'w1', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u2', 'w2', { type: 'looking', screen: 'chat', chatId: 'c1', hidden: true })
+    expect(l.onChat('c1')).toEqual(['u1'])
+    // u2 comes back to the tab: counts again
+    l.frame('u2', 'w2', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    expect(l.onChat('c1').sort()).toEqual(['u1', 'u2'])
+    now += WATCHING_HEARD_MS
+    l.heard('u2', 'w2')
+    expect(l.onChat('c1')).toEqual(['u2'])
+    expect(l.window('u1', 'w1')).not.toBeNull()
   })
 })
