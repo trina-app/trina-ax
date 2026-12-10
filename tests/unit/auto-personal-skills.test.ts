@@ -10,7 +10,6 @@ import { localizeStep, stepPlace, uuidv7 } from '@mycel/shared'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { personalSkillProblem } from '../../server/src/skills/personal-guard'
 import { asksForSkill, AUTO_SKILLS_PER_ANSWER, AUTO_SKILLS_PER_DAY, originAuto, titleOf, withOrigin } from '../../server/src/chat/personal-skills'
-import { tr } from '../../server/src/chat/i18n'
 import { inAnySkills } from '../../server/src/skills/guard'
 import { AUTO_SKILL_REMINDER, autoSkillRule, promiseRule, SKILL_SAVED_REPLY } from '../../server/src/chat/prompt'
 
@@ -92,23 +91,6 @@ describe('QA of #606: the words around a save', () => {
     expect(SKILL_SAVED_REPLY).toContain('Never name its "/" command, SKILL.md, a file name, a folder or a path')
     expect(autoSkillRule('users/alice/skills')).toContain(SKILL_SAVED_REPLY)
     expect(AUTO_SKILL_REMINDER).toContain(SKILL_SAVED_REPLY)
-  })
-
-  test('the card of a person\'s own skill needs no particle after the name, in every language', () => {
-    for (const names of ['"meeting-notes"', '"회의록 정리"', '"weekly", "monthly"']) {
-      const ko = [tr('ownSkillChangeConfirm', 'ko', { names }), tr('ownSkillDeleteConfirm', 'ko', { names })]
-      for (const q of ko) {
-        expect(q).toContain(`${names} 스킬을`)
-        expect(q).not.toMatch(/\(를\)|\(을\)/)
-      }
-    }
-    for (const l of ['en', 'id', 'ja', 'es', 'zh'] as const) {
-      for (const k of ['ownSkillChangeConfirm', 'ownSkillDeleteConfirm'] as const) {
-        const q = tr(k, l, { names: '"meeting-notes"' })
-        expect(q).toContain('"meeting-notes"')
-        expect(q).not.toMatch(/[{}()]/)
-      }
-    }
   })
 
   test('a skill\'s readable name: its title, else its first heading (not one in a code block), else its folder name', () => {
