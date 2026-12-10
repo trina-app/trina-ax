@@ -65,6 +65,13 @@ describe('@mentions', () => {
     expect(matchMembers(members, 'zz', ME.id)).toEqual([])
   })
 
+  test('a handle (the sign-in name, the id) matches too: "@qa-member2" (QA 12-10)', () => {
+    const qa = [ME, { id: 'qa-member2', name: 'QA Member Two' }, { id: 'qa-admin', name: 'QA Admin' }]
+    expect(matchMembers(qa, 'qa-member2', ME.id).map((m) => m.name)).toEqual(['QA Member Two'])
+    expect(matchMembers(qa, 'qa-', ME.id).map((m) => m.id)).toEqual(['qa-admin', 'qa-member2'])
+    expect(matchMembers(qa, 'member2', ME.id).map((m) => m.id)).toEqual(['qa-member2'])
+  })
+
   test('picking writes "@name "', () => {
     expect(insertMention('hi @c', 3, 5, 'Cy Park')).toEqual({ text: 'hi @Cy Park ', caret: 12 })
   })

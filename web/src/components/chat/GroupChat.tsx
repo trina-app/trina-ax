@@ -109,7 +109,7 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
 }
 
 /** The quote above the box while I write a reply: whose message and its start, ✕ takes it away. */
-/** `toAi`: the reply goes to Trina (the box calls "@Trina"); a reply to her answer without the call says only "Reply"
+/** `toAi`: the reply goes to Trina (the box calls "@Trina"); a reply to her answer without the call says "Reply · Trina"
  * (it goes to the people), so the box always shows where it goes */
 export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCancel: () => void; toAi?: boolean }) {
   const t = useT()
@@ -121,7 +121,7 @@ export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCance
       <span className="flex min-w-0 flex-1 flex-col border-l-2 border-accent pl-2">
         <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-ink">
           {q.ai && toAi && <AiMark place="menu" />}
-          <span className="truncate" data-testid="composer-reply-to">{q.ai && !toAi ? t('chat.group.reply') : t('chat.group.replyingTo', { name: who })}</span>
+          <span className="truncate" data-testid="composer-reply-to">{q.ai && !toAi ? t('chat.group.replyQuiet', { name: who }) : t('chat.group.replyingTo', { name: who })}</span>
         </span>
         <span className="truncate text-xs text-muted">{look.state === 'text' ? quoteWords(t, q, look.text) : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
       </span>

@@ -62,7 +62,8 @@ import { useSaysConnection } from '../LoadError'
 import { useSkillMenu } from './SkillMenu'
 import { useSecretHold } from './SecretWarning'
 import { SkillChip } from './SkillChip'
-import { TokenLayer, useRoomRefMenu } from './RoomRefMenu'
+import { ROOM_TOKEN_CLASS, useRoomRefMenu } from './RoomRefMenu'
+import { mentionTokenClass } from '../rooms/useMentionMenu'
 import { fromWire } from '../../lib/roomRefs'
 import { AttachMenu } from '../composer/AttachMenu'
 import { ComposerField } from '../composer/ComposerField'
@@ -81,8 +82,8 @@ import { useChatMentionMenu } from './ChatMentionMenu'
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
 /** `prepareDraft`: text the app puts in the box (lib/provenance.ts: `base`, the app's own words, by default all of
  * `request`; the person's own message taken back: '').
- * `callAi`: "@Trina " at the start of the box (a reply to her answer), unless the text calls her already. */
-export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void; callAi: () => void }
+ */
+export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void }
 /** A shared chat as a group chat (docs/decisions/20261210-group-chat-at-only.md): "@Trina" in the text sends it to her,
  * anything else goes to people. `ai`: Trina may be called here (a guest whose AI is off writes to people only: no
  * "@Trina" in the list, no ✦ button); the message a reply quotes (its chip above the text); who "@" may mention (the
@@ -224,32 +225,33 @@ export default function Composer({
   // nor while the box answers the AI's question (that answer is plain text, it carries no room)
   const roomMenu = useRoomRefMenu({ text, setText, input: taRef, initial: initial.picked, enabled: confidential === false && !answering })
   const wired = roomMenu.wire(text)
-  const tokens = roomMenu.ranges.length > 0
   // "@" in a group chat's box: Trina first, then the people who see the chat (ChatMentionMenu.tsx); not while the box
   // answers the AI's question
   const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: !!group?.ai })
+  // every token of the box, in order: the "#" rooms and the "@" mentions (never overlapping: a mention starts with "@")
+  const tokenList = [...roomMenu.ranges.map((r) => ({ start: r.start, end: r.end, kind: 'room' })), ...mention.tokens.filter((m) => !roomMenu.ranges.some((r) => m.start < r.end && m.end > r.start))].sort((a, b) => a.start - b.start)
   // where this send goes as the box shows it: to people unless the text calls Trina (shared/src/chat-send-route.ts)
   // (her name in every language counts: shared AI_CALL_NAMES; the UI's own too)
   const aiNames = [aiName(t), t('rooms.aiName')]
   const calling = !!group && callsAi(text, aiNames)
   const toPeople = !!group && (!group.ai || !calling)
-  /** "@Trina " in the box: at the start (a reply to her answer) or at the caret (the ✦ button), unless it calls her already */
-  const callAi = (where: 'start' | 'caret') => {
+  /** "@Trina " at the caret (the ✦ button), unless the text calls her already. A reply to her answer puts nothing in
+   * the box (the owner, QA 12-10): it goes to the people unless the person calls her. */
+  const callAi = () => {
     const el = taRef.current
     if (!callsAi(text, aiNames)) {
       const call = `@${aiName(t)} `
-      const at = where === 'start' ? 0 : el?.selectionStart ?? text.length
+      const at = el?.selectionStart ?? text.length
       const before = text.slice(0, at)
       const pad = before && !/\s$/.test(before) ? ' ' : ''
       const next = before + pad + call + text.slice(at).replace(/^ /, '')
       setText(next)
-      const caret = where === 'start' ? next.length : (before + pad + call).length
+      const caret = (before + pad + call).length
       requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(caret, caret) })
       return
     }
     requestAnimationFrame(() => focusAtEnd(taRef.current))
   }
-  const [scrollTop, setScrollTop] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // the error that is the AI limit used up: a known state, shown as a calm notice, never in red (owner rule; QA TC-2491)
   const [limitText, setLimitText] = useState<string | null>(null)
@@ -334,10 +336,7 @@ export default function Composer({
     focus() {
       taRef.current?.focus()
     },
-    callAi() {
-      callAi('start')
-    },
-  }), [running, sending, voice.busy, text])
+  }), [running, sending, voice.busy])
 
   useEffect(() => writeDraft(userId, draftId, wired), [userId, wired, draftId])
   useEffect(() => writeDraft(userId, baseKey, base), [userId, base, baseKey])
@@ -589,18 +588,23 @@ export default function Composer({
         <ComposerField
           ref={taRef}
           value={text}
-          onText={(v) => {
-            setText(v)
-            roomMenu.track()
-            mention.track()
+          // the room's mention field (components/TokenTextarea.tsx), one for every token (QA 12-10): "#" rooms and the
+          // "@" people and Trina stand out in colour, act as one piece and keep the native box's typing (IME, spell check)
+          tokens={{
+            tokens: tokenList,
+            tokenClass: (k) => (k.kind === 'room' ? ROOM_TOKEN_CLASS : mentionTokenClass()),
+            onTextChange: (v) => {
+              setText(v)
+              // an emptied box forgets its saved draft at once, not one render later (QA 12-10: a cleared "@트리나" came back)
+              if (!v.trim()) writeDraft(userId, draftId, '')
+              roomMenu.track()
+              mention.track()
+            },
           }}
           keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e) || mention.onKeyDown(e)}
           voice={voice}
           onSend={submit}
           pad={pad}
-          // the "#" tokens are drawn by a layer behind the box (its own text is transparent then): the native text box
-          // keeps Korean input, selection and spell check
-          overlay={tokens && <TokenLayer text={text} ranges={roomMenu.ranges} scrollTop={scrollTop} className={clsx('text-reading leading-reading', pad)} />}
           aria-label={t('composer.label')}
           aria-describedby={!answering && (hold || note) ? `${answeringId}-hold` : undefined}
           {...roomMenu.inputProps}
@@ -608,7 +612,6 @@ export default function Composer({
           onSelect={() => { roomMenu.inputProps.onSelect(); mention.track() }}
           onClick={() => { roomMenu.inputProps.onClick(); mention.track() }}
           onKeyUp={() => { roomMenu.inputProps.onKeyUp(); mention.track() }}
-          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onPaste={onPaste}
           placeholder={hint}
           // not disabled: the focus stays in the box while the words are on their way. A free-roam demo whose AI is used
@@ -616,11 +619,11 @@ export default function Composer({
           readOnly={voice.busy || demoOut}
           aria-disabled={demoOut || undefined}
           aria-busy={transcribing || undefined}
-          className={clsx(tokens && 'room-ref-field [scrollbar-gutter:stable]', demoOut && 'cursor-not-allowed text-muted')}
+          className={clsx(demoOut && 'cursor-not-allowed text-muted')}
           data-testid="composer-input"
         />
       }
-      start={<>{attachControls}{group?.ai && <AiCallButton onCall={() => callAi('caret')} />}{tools}{autoPill}</>}
+      start={<>{attachControls}{group?.ai && <AiCallButton onCall={callAi} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }

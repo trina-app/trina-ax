@@ -75,7 +75,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(card.getByTestId('work-card-file')).toContainText('report.md')
     await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
     // who is looking: Bob, then me
-    await expect(card.getByTestId('work-card-viewing')).toHaveText(/Bob · Olga \(나\) 보고 있어요/)
+    await expect(card.getByTestId('work-card-viewer')).toHaveText([/Bob/, /Olga \(나\)$/])
     // two people have it open: both faces in the header are ringed
     await headerRings(page)
     // clear of the messages and the box

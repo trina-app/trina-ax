@@ -21,6 +21,27 @@ import { scrollToShow } from './SkillMenu'
 /** Trina's row in the list (no person has this id) */
 export const AI_MENTION_ID = '@ai'
 
+/** The "@name"s in the box that stand out as tokens (QA 12-10, item 9: as a room's box draws them, components/
+ * TokenTextarea.tsx): each "@<name>" of `names` (Trina's and the people's who see the chat) where a mention may start
+ * (the text's start or after a space) and the name ends (no ASCII letter or digit right after: "@Bob" in "@Bobby" is
+ * none; a Korean particle after "@트리나" is outside the token), the longest name first, never overlapping. */
+export function chatMentionTokens(text: string, names: readonly { name: string; kind: 'ai' | 'person' }[]): { start: number; end: number; kind: string }[] {
+  const out: { start: number; end: number; kind: string }[] = []
+  const sorted = [...names].filter((n) => n.name).sort((a, b) => b.name.length - a.name.length)
+  const low = text.toLocaleLowerCase()
+  for (const n of sorted) {
+    const needle = `@${n.name.toLocaleLowerCase()}`
+    for (let at = low.indexOf(needle); at >= 0; at = low.indexOf(needle, at + 1)) {
+      const end = at + needle.length
+      if (at > 0 && !/\s/.test(text[at - 1]!)) continue
+      if (end < text.length && /[A-Za-z0-9_]/.test(text[end]!)) continue
+      if (out.some((r) => at < r.end && end > r.start)) continue
+      out.push({ start: at, end, kind: n.kind })
+    }
+  }
+  return out.sort((a, b) => a.start - b.start)
+}
+
 export function useChatMentionMenu({ text, setText, input, people, meId, enabled, ai: callable = true }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; people: readonly UserRef[]; meId: string; enabled: boolean; ai?: boolean }) {
   const t = useT()
   const id = useId()
@@ -121,11 +142,14 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
       </ul>
     </div>
   ) : null
+  // what stands out in the box: Trina (where she may be called) and the people who see the chat
+  const tokens = useMemo(() => (enabled ? chatMentionTokens(text, [...(callable ? [{ name: ai, kind: 'ai' as const }] : []), ...shown.map((p) => ({ name: p.name, kind: 'person' as const }))]) : []), [enabled, text, callable, ai, shown])
   return {
     list,
     open,
     onKeyDown,
     track,
+    tokens,
     inputProps: {
       'aria-controls': open ? `${id}-list` : undefined,
       'aria-activedescendant': open ? optionId(active) : undefined,

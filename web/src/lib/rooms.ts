@@ -235,12 +235,13 @@ export function mentionAt(text: string, caret: number, names: readonly string[] 
   return { start: at, query }
 }
 
-/** The members whose name holds the query (names that start with it first), never the person typing, at most `limit`. */
+/** The members whose name or handle (their id, the sign-in name: "@qa-member2", QA 12-10) holds the query (a start of
+ * either first), never the person typing, at most `limit`. */
 export function matchMembers<T extends { id: string; name: string }>(members: T[], query: string, meId: string | null, limit = 8): T[] {
   const q = query.toLocaleLowerCase()
-  const starts = (m: T) => m.name.toLocaleLowerCase().startsWith(q)
+  const starts = (m: T) => m.name.toLocaleLowerCase().startsWith(q) || m.id.toLocaleLowerCase().startsWith(q)
   return members
-    .filter((m) => m.id !== meId && m.name.toLocaleLowerCase().includes(q))
+    .filter((m) => m.id !== meId && (m.name.toLocaleLowerCase().includes(q) || m.id.toLocaleLowerCase().includes(q)))
     .sort((a, b) => Number(!starts(a)) - Number(!starts(b)) || a.name.localeCompare(b.name))
     .slice(0, limit)
 }

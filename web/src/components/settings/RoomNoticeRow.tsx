@@ -40,7 +40,8 @@ export function roomRowText(room: RoomNotice['room'], t: T, title?: string | nul
   // the message's files (QA TC-7049): the first one's name, "+2" for more; the line itself when there is no text
   const files = room.files ?? 0
   const fileNamed = room.fileName ? `${room.fileName}${files > 1 ? ` +${files - 1}` : ''}` : null
-  const line = text || fileNamed || (files ? t('rooms.lastFiles', { n: files }) : '')
+  // (no words and no name it may show: what was sent, "Sent 2 files", as a group chat says it; QA 12-10)
+  const line = text || fileNamed || (files ? (files > 1 ? t('chat.group.sentFiles', { n: files }) : t('chat.group.sentFile')) : '')
   const mark = room.reason === 'mention' ? t('notifications.room.mention') : room.reason === 'everyone' ? `@${t('rooms.mentionAll')}` : null
   return { who, where, line, mark, file: text ? fileNamed : null }
 }

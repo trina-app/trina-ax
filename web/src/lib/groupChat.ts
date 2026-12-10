@@ -4,7 +4,7 @@
 //     (GET /api/chats/:id/people-messages) merged by time; an answer stays where it started;
 //   - where a send goes: shared/src/chat-send-route.ts ("@Trina" in the text asks her; docs/decisions/20261210-group-chat-at-only.md);
 //   - an "@name" of a teammate who cannot see the chat: plain text, and a hint to the sender alone.
-import { mentionCanStart } from './rooms'
+import { mentionCanStart, plainLine } from './rooms'
 import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
 
 /** one row of the merged timeline: a message of the conversation (its index in `messages`) or a people message */
@@ -78,7 +78,8 @@ export type QuoteLook = { state: 'text'; text: string } | { state: 'deleted' } |
 export function quoteLook(q: Pick<ReplyQuote, 'text' | 'deleted' | 'withheld'>): QuoteLook {
   if (q.deleted) return { state: 'deleted' }
   if (q.withheld) return { state: 'withheld' }
-  return { state: 'text', text: q.text.replace(/\s+/g, ' ').trim() }
+  // one plain line: no Markdown marks ("- **응답 확인**: …" reads "응답 확인: …", QA 12-10)
+  return { state: 'text', text: plainLine(q.text).replace(/\s+/g, ' ').trim() }
 }
 
 /** A quote can be tapped to go to its original: not a fork's static copy, and not one with nothing to show */

@@ -7,7 +7,10 @@
 //     Korean a particle or an honorific may follow it ("@트리나야", "@트리나에게", "@트리나님"); a longer word does not
 //     ("@트리나봇"), nor an address ("@Trina.com", "x@trina.com"). A call inside inline code, a code block or a "> "
 //     quote is not a call (as Slack). A reply to one of her answers starts with "@<Trina>" in the box (the app puts it
-//     there; taking it out makes the reply people-only). An "@<Trina>" at the very start is taken off the text.
+//     there; taking it out makes the reply people-only).
+//   - One rule for the call's words, wherever it was typed (start, middle, end; QA 12-10): the message keeps it as
+//     typed (the chat shows it as a mention), and what Trina reads as the request has every call taken out, its Korean
+//     particle with it (`withoutCalls`, at the server: chat/turn.ts composeMessage).
 //   - An @person mention never decides anything: it is kept with the message wherever it goes.
 import { PRODUCT } from './product'
 import { AI_OWN_NAMES, PRODUCT_NAMED_AFTER_AI } from './api/rooms'
@@ -47,12 +50,27 @@ export function callsAi(text: string, aiNames: readonly string[] = []): boolean 
   return !!callOf([...AI_CALL_NAMES, ...aiNames])?.test(outsideCode(text.normalize('NFC')))
 }
 
-/** The send's way and its text (an "@<Trina>" at the very start taken off when it sends to her). */
+/** The send's way; the text as typed either way (the call stays in the message: Trina's request loses it at the
+ * server, withoutCalls) */
 export function sendRoute(i: SendRouteInput): { to: 'trina' | 'people'; text: string } {
   if (!i.shared) return { to: 'trina', text: i.text }
-  const names = [...AI_CALL_NAMES, ...(i.aiNames ?? [])]
-  if (!callsAi(i.text, names)) return { to: 'people', text: i.text }
-  const lead = i.text.match(/^\s*@([^\s,:;.!?]+)[\s,:;.!?]*/u)
-  const strip = lead && names.some((n) => n.length > 0 && lead[1]!.normalize('NFC').toLowerCase() === n.normalize('NFC').toLowerCase())
-  return { to: 'trina', text: strip ? i.text.slice(lead[0].length) : i.text }
+  return { to: callsAi(i.text, [...AI_CALL_NAMES, ...(i.aiNames ?? [])]) ? 'trina' : 'people', text: i.text }
+}
+
+/** The request as Trina reads it: every call ("@트리나", "@트리나야", "@Trina,") taken out wherever it stands, outside code
+ * and quotes (where it was never a call), the spaces and the comma after it tidied. Nothing but calls: the text as is. */
+export function withoutCalls(text: string, aiNames: readonly string[] = []): string {
+  const re = callOf([...AI_CALL_NAMES, ...aiNames])
+  if (!re) return text
+  const all = new RegExp(re.source, 'giu')
+  // code (fenced, inline) and quote lines stay as they are; calls go from the rest
+  const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|^[ \t]*>.*$)/m)
+  const tidy = (p: string) => p
+    .replace(all, (_m, before: string) => `${before}\u0000`)
+    // a call that began a line takes the space or the comma after it; elsewhere the space before it
+    .replace(/(^|\n)([ \t]*)\u0000[ \t]*[,，、:]?[ \t]*/gu, '$1$2')
+    .replace(/[ \t]*\u0000/g, '')
+    .replace(/[ \t]+([,.!?，。！？])/gu, '$1')
+  const out = parts.map((p, i) => (i % 2 ? p : tidy(p))).join('').trim()
+  return out || text
 }

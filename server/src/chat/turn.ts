@@ -5,7 +5,7 @@ import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
 import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalTurnReport, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
 import { auditTerminal } from './terminal-tools'
 import { TERMINAL_BLOCKED_CALL } from '@mycel/shared/api'
-import { TERMINAL_BRIDGE_VERSION_AUTO } from '@mycel/shared'
+import { TERMINAL_BRIDGE_VERSION_AUTO, withoutCalls } from '@mycel/shared'
 import type { CredentialKind } from '@mycel/shared/api'
 import { AUTO_REVIEWED_TOOLS, TERMINAL_CHECK_TOOL } from '../engine/claude'
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
@@ -2371,6 +2371,8 @@ export class TurnExec {
   }
 
   private switches = 0
+  /** the switch lines already shown in this answer: a second switch for the same reason adds no second line (QA 12-10) */
+  private switchSaid = new Set<string>()
   /** The attempt's connection was refused or hit a limit (proxy event): go on with the next one of the same family
    * (D15: at most twice per turn, a step and an audit entry say so). false = no other connection: the error stands. */
   private switchCredential(engine: CredEngine, exclude: Set<string>): boolean {
@@ -2386,8 +2388,11 @@ export class TurnExec {
     this.credentialFailure = null
     this.proxyError = null
     const label = tr(f.reason === 'limited' || f.reason === 'over_limit' || f.reason === 'no_credit' ? 'credentialSwitchLimit' : 'credentialSwitchInvalid', spec.locale)
-    this.addStep({ kind: 'tool', tool: 'engine', label, status: 'ok' })
-    rt.hub.publish(spec.userId, { type: 'notice', data: { level: 'info', code: 'engine_credential_switch', message: label } })
+    if (!this.switchSaid.has(label)) {
+      this.switchSaid.add(label)
+      this.addStep({ kind: 'tool', tool: 'engine', label, status: 'ok' })
+      rt.hub.publish(spec.userId, { type: 'notice', data: { level: 'info', code: 'engine_credential_switch', message: label } })
+    }
     audit(rt.db, { actor: spec.userId, action: 'engine.credential_switch', target: spec.turnId, detail: { from: f.id, to: next.credentialId, reason: f.reason } })
     rt.log.info('AI connection switch', { turn: this.id, reason: f.reason })
     if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
@@ -7456,7 +7461,10 @@ export class TurnExec {
  * them with its file tools, which check the person's access again). `atts`: the attachments as checked for this
  * person now (team references followed and re-checked); without it, team references are given as unavailable.
  */
-export function composeMessage(m: Pick<MessageRow, 'content' | 'attachments'>, atts?: Attachment[]): string {
+export function composeMessage(m0: Pick<MessageRow, 'content' | 'attachments'>, atts?: Attachment[]): string {
+  // the request as Trina reads it: "@트리나" taken out wherever it was typed (the message keeps it: shared
+  // chat-send-route.ts withoutCalls; QA 12-10)
+  const m = { ...m0, content: withoutCalls(m0.content) }
   if (!atts) {
     atts = []
     try { const v = JSON.parse(m.attachments); if (Array.isArray(v)) atts = v } catch {}

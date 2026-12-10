@@ -210,6 +210,10 @@ test('the right side: no pick hint while the list is empty; with notices, the hi
   await expect(rows(page)).toHaveCount(5)
   await expect(page.getByTestId('activity-pick-hint')).toHaveText(t['activity.pick'])
   await expect(page.getByTestId('activity-pick')).not.toContainText(t['notifications.empty'])
+  // no unread total beside the list (the rail's badge counts what calls me; QA 12-10)
+  items.push(...week(chatId).map((x) => ({ ...x, id: `${x.id}-new`, readAt: null })))
+  await page.reload()
+  await expect(page.getByTestId('activity-pick')).not.toContainText(/unread notification|읽지 않은 알림/)
 })
 
 test('"Mark all as read" under 나를 부른 것 reads those rows, under 전체 every one; old ?tab= links pick the nearest filter', async ({ page }) => {

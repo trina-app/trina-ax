@@ -2,7 +2,7 @@
 // a private chat always asks Trina; in a shared chat only "@<Trina>" (anywhere in the text, as a word of its own) asks
 // her, everything else goes to the people; an @person never decides anything.
 import { expect, test } from 'bun:test'
-import { AI_CALL_NAMES, callsAi, sendRoute } from '@mycel/shared'
+import { AI_CALL_NAMES, callsAi, sendRoute, withoutCalls } from '@mycel/shared'
 
 const NAMES = ['Trina', '트리나']
 const r = (text: string) => sendRoute({ shared: true, text, aiNames: NAMES })
@@ -14,8 +14,8 @@ test('a private chat: always Trina, the text as typed', () => {
 
 test('a shared chat: people, unless "@Trina" is in the text', () => {
   expect(r('hello')).toEqual({ to: 'people', text: 'hello' })
-  expect(r('@Trina what is new?')).toEqual({ to: 'trina', text: 'what is new?' })
-  expect(r('@trina, sum it up')).toEqual({ to: 'trina', text: 'sum it up' })
+  expect(r('@Trina what is new?')).toEqual({ to: 'trina', text: '@Trina what is new?' })
+  expect(r('@trina, sum it up')).toEqual({ to: 'trina', text: '@trina, sum it up' })
   expect(r('@트리나 요약해 줘').to).toBe('trina')
   // anywhere in the text: kept as typed
   expect(r('이거 @트리나 정리해 줄래?')).toEqual({ to: 'trina', text: '이거 @트리나 정리해 줄래?' })
@@ -41,7 +41,7 @@ test('her name in every language of the app counts, whatever the sender\'s langu
   expect(callsAi('@트리나 요약해 줘')).toBe(true)
   expect(callsAi('@Trina sum it up')).toBe(true)
   expect(callsAi('@トリナ まとめて')).toBe(true)
-  expect(sendRoute({ shared: true, text: '@トリナ まとめて', aiNames: ['Trina'] })).toEqual({ to: 'trina', text: 'まとめて' })
+  expect(sendRoute({ shared: true, text: '@トリナ まとめて', aiNames: ['Trina'] })).toEqual({ to: 'trina', text: '@トリナ まとめて' })
 })
 
 test('Korean: a particle or an honorific after the name still calls her; a longer word does not', () => {
@@ -65,4 +65,24 @@ test('not a call: inside inline code, a code block or a "> " quote; an address',
   expect(callsAi('ask @Trina.')).toBe(true)
   expect(callsAi('ask @Trina-bot')).toBe(false)
   expect(r('> @Trina said this\nok')).toEqual({ to: 'people', text: '> @Trina said this\nok' })
+})
+
+test('one rule for the call\'s words (QA 12-10): the message keeps it; Trina\'s request loses it wherever it stands', () => {
+  // start, middle, end: the same request
+  expect(withoutCalls('@트리나 견적 정리해 줘')).toBe('견적 정리해 줘')
+  expect(withoutCalls('견적 @트리나 정리해 줘')).toBe('견적 정리해 줘')
+  expect(withoutCalls('견적 정리해 줘 @트리나')).toBe('견적 정리해 줘')
+  // with a Korean particle or honorific, a comma
+  expect(withoutCalls('@트리나야 견적 정리해 줘')).toBe('견적 정리해 줘')
+  expect(withoutCalls('이거 @트리나에게 물어볼게')).toBe('이거 물어볼게')
+  expect(withoutCalls('@트리나님, 견적 정리해 주세요')).toBe('견적 정리해 주세요')
+  expect(withoutCalls('@Trina, sum it up')).toBe('sum it up')
+  expect(withoutCalls('sum it up @Trina.')).toBe('sum it up.')
+  // other mentions, code, quotes and addresses stay
+  expect(withoutCalls('@Bob @트리나 같이 봐 줘')).toBe('@Bob 같이 봐 줘')
+  expect(withoutCalls('`@트리나` 라고 쓰는 법 @트리나 알려 줘')).toBe('`@트리나` 라고 쓰는 법 알려 줘')
+  expect(withoutCalls('> @트리나 예전 질문\n@트리나 이건 새 질문')).toBe('> @트리나 예전 질문\n이건 새 질문')
+  expect(withoutCalls('see @Trina.com')).toBe('see @Trina.com')
+  // nothing but the call: the text as is
+  expect(withoutCalls('@트리나')).toBe('@트리나')
 })

@@ -212,7 +212,8 @@ function RoomListRow({ room, className }: { room: Room; className: string }) {
   const m = room.lastMessage
   // a message is Markdown (a person's too: the room shows **굵게** bold): one plain line of it, no marks
   const line = !m ? '' : plainLine(m.excerpt)
-  const what = !m ? '' : m.deleted ? t('rooms.deleted') : line || (m.fileCount ? t('rooms.lastFiles', { n: m.fileCount }) : '')
+  // a message with files and no words: what was sent ("Sent a file", "Sent 2 files"; QA 12-10), as a group chat says it
+  const what = !m ? '' : m.deleted ? t('rooms.deleted') : line || (m.fileCount ? (m.fileCount > 1 ? t('chat.group.sentFiles', { n: m.fileCount }) : t('chat.group.sentFile')) : '')
   const nameOf = useNameOf()
   // an app's message: the app's name (docs/DECISIONS.md "Apps posting in rooms")
   const who = !m ? null : m.app ? m.app.name : m.author?.id === me?.user.id ? t('rooms.you') : room.kind === 'dm' ? null : nameOf(m.author)

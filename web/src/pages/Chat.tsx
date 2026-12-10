@@ -23,7 +23,7 @@
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
 import { AI_CALL_NAMES, sendRoute } from '@mycel/shared'
-import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteOfMessage, quoteOfPeople } from '../lib/groupChat'
 import { usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
 import { ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView } from '../components/chat/GroupChat'
@@ -479,6 +479,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     }
     return read
   }
+  /** a message lit for about 2 s (index.css [data-flash]): a tapped quote's original, a mention opened from 알림 */
+  const flash = (el: HTMLElement) => {
+    el.removeAttribute('data-flash')
+    void el.offsetWidth
+    el.setAttribute('data-flash', '')
+    setTimeout(() => el.removeAttribute('data-flash'), 2100)
+  }
   const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 
   // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place, owner 2026-11-21) for a moment, once it is read; gone (or
@@ -537,6 +544,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         el.scrollIntoView({ block: 'center' })
         el.setAttribute('data-focused', '')
         setTimeout(() => el.removeAttribute('data-focused'), 2400)
+        // a mention opened from 알림 is lit for about 2 s, as a tapped quote's original (QA 12-10: nothing showed)
+        flash(el)
       })
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -844,12 +853,11 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
       throw e
     }
   }
-  /** 답장: the quote above the box; a reply to one of Trina's answers puts "@Trina" at the start of the box (taking it out
-   * makes the reply people-only), any other goes to people */
+  /** 답장: the quote above the box. Where it goes is the one "@" rule (no "@Trina" put in for a reply to her answer: the
+   * owner, QA 12-10): to people unless the text calls her */
   const replyTo = (quote: ReplyQuote) => {
     setReply({ quote, to: { kind: quote.kind, id: quote.id } })
-    if (replyAsksAi(quote) && !guestNoAi) composer.current?.callAi()
-    else composer.current?.focus()
+    composer.current?.focus()
   }
   /** a tap on a quote: the original, lit for a moment (older pages read as needed), and "Back to latest" */
   const jumpTo = async (q: ReplyQuote) => {
@@ -859,11 +867,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         el.scrollIntoView({ block: 'center' })
         stick.current = false
         list.reanchor()
-        // lit for about 1.5 s (index.css [data-flash]; a link's answer has no look, a quote's original does)
-        el.removeAttribute('data-flash')
-        void el.offsetWidth
-        el.setAttribute('data-flash', '')
-        setTimeout(() => el.removeAttribute('data-flash'), 1600)
+        // lit for about 2 s (index.css [data-flash]; a link's answer has no look, a quote's original does)
+        flash(el)
         setJumped(true)
         return
       }

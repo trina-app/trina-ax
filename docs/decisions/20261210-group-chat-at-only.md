@@ -10,15 +10,20 @@
 - **Ask:** the owner: in a shared group chat "@" is the only way to call Trina, as a bot in Slack, Teams or KakaoTalk.
 - **Rule:** in a shared chat every message goes to the people unless its text calls "@트리나" (anywhere in it, as a
   word of its own). Then it goes to Trina as the sender's request, and any other @person in it still gets a mention
-  notice. An "@트리나" at the very start is taken off the text she gets.
+  notice. The message keeps the call as typed, wherever it stands, shown in orange as a mention; what Trina reads as the
+  request has every call taken out, a Korean particle with it (shared `withoutCalls`, at the server in chat/turn.ts
+  composeMessage; QA 12-10, the owner: "@트리나 견적 정리해 줘" and "견적 정리해 줘 @트리나" are one request).
   - What counts as a call (shared/src/chat-send-route.ts `callsAi`): her name in any of the app's languages (트리나,
     Trina, トリナ: `AI_CALL_NAMES`, whatever the sender's language); in Korean a particle or an honorific may follow it
     ("@트리나야", "@트리나에게", "@트리나님께"). Not a call: a longer word ("@트리나봇"), an address ("@Trina.com",
     "x@trina.com", "@Trina-bot"), or a call inside inline code, a code block or a "> " quote (as Slack).
   - The box shows where it goes: while the text calls her, "✦ 트리나가 답해요" above the text; a reply to her answer
-    whose "@트리나" was taken out says only "답장" (not "트리나에게 답장").
-  - A reply to one of her answers puts a visible "@트리나 " at the start of the box (the same one rule); deleting it
-    makes the reply people-only.
+    says "답장 · 트리나" until the text calls her, then "트리나에게 답장".
+  - A reply to one of her answers follows the same one rule: nothing is put in the box (the owner, QA 12-10; it was a
+    visible "@트리나 " before, which could stay behind and send to her by mistake). The quote's preview has no Markdown
+    marks.
+  - In the box, "@" people, "@트리나" and "#" rooms stand out as a room's box draws them (components/TokenTextarea.tsx,
+    one token field for all three; QA 12-10).
   - Typing "@" lists 트리나 first, then the people who see the chat. One small ✦ button in the box puts "@트리나" at the
     caret, for people who do not know "@" ("✦ 트리나" on a computer; the ✦ alone on a phone, named "@트리나 부르기").
   - The box's placeholder: "메시지 보내기 · @트리나로 트리나 부르기". My messages to Trina keep their "✦ 트리나에게" tag.

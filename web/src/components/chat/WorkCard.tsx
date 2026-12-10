@@ -17,7 +17,7 @@ import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { aiName } from '../../lib/tabs'
 import { VIEWERS_SHOWN, withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useT } from '../../i18n'
-import type { AvatarUser } from '../Avatar'
+import { Avatar, type AvatarUser } from '../Avatar'
 import { FaceStack } from '../FaceStack'
 import { IconButton, Modal } from '../ui'
 import { Tooltip } from '../Tooltip'
@@ -104,9 +104,13 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
     onLeave?.()
   }
   const byWords = (f: WorkFile) => (f.by.kind === 'ai' ? aiName(t) : f.by.user?.id === data.meId ? t('chat.workCard.byMe') : t('chat.workCard.byPerson', { name: f.by.user?.name ?? t('chat.workCard.someone') }))
-  // me last, as "Olga (나)"
+  // me last, as "Olga (나)": one row each (face and name), so a long name of someone else never cuts mine (QA 12-10);
+  // the first others up to VIEWERS_SHOWN with me, then "+ N more"
   const nameOf = (p: AvatarUser) => (p.id === data.meId ? t('chat.workCard.me', { name: p.name }) : p.name)
-  const names = (viewers ?? []).slice(0, VIEWERS_SHOWN).map(nameOf).join(' · ')
+  const others = (viewers ?? []).filter((p) => p.id !== data.meId)
+  const mine = (viewers ?? []).filter((p) => p.id === data.meId)
+  const shownViewers = [...others.slice(0, Math.max(0, VIEWERS_SHOWN - mine.length)), ...mine]
+  const moreViewers = (viewers?.length ?? 0) - shownViewers.length
   const row = look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-8 text-label'
   return (
     <>
@@ -138,14 +142,19 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
       {data.shared && viewers && (
         <section className="border-t border-line py-2.5" data-testid="work-card-viewers">
           <h3 className="mb-1.5 text-meta text-faint">{t('chat.workCard.viewers')}</h3>
-          {/* me alone: my face and name (the heading says what it is); with others: theirs, then mine */}
-          <p className="flex min-w-0 items-center gap-2 text-label text-ink" data-testid={viewers.length > 1 ? 'work-card-viewing' : 'work-card-only-me'}>
-            <FaceStack people={viewers} count={viewers.length} on="surface" testId="work-card-viewers" />
-            <span className="h-2 w-2 shrink-0 rounded-full bg-ok" aria-hidden />
-            <span className="min-w-0 truncate">
-              {viewers.length < 2 ? names : viewers.length > VIEWERS_SHOWN ? t('chat.workCard.viewingMore', { names, n: viewers.length - VIEWERS_SHOWN }) : t('chat.workCard.viewing', { names })}
-            </span>
-          </p>
+          {/* one row each, the green mark on every face (the heading says what it is): others first, me last */}
+          <ul className="flex flex-col gap-1 text-label text-ink" data-testid={viewers.length > 1 ? 'work-card-viewing' : 'work-card-only-me'}>
+            {shownViewers.map((p) => (
+              <li key={p.id} className="flex min-w-0 items-center gap-2" data-testid="work-card-viewer" data-me={p.id === data.meId ? '' : undefined}>
+                <span className="relative shrink-0">
+                  <Avatar user={p} size={20} />
+                  <span className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full bg-ok ring-2 ring-surface" aria-hidden />
+                </span>
+                <span className="min-w-0 truncate">{nameOf(p)}</span>
+              </li>
+            ))}
+            {moreViewers > 0 && <li className="pl-7 text-meta text-muted" data-testid="work-card-viewers-more">{t('chat.workCard.viewersMore', { n: moreViewers })}</li>}
+          </ul>
         </section>
       )}
     </>
