@@ -428,6 +428,7 @@ export const SPECS: Record<string, Spec> = {
   deletePeopleMessage: { build: (c, w) => c.del(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`), scope: 'own-alice-chat',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} deleted a people message that is not there`) } },
   chatMentionPeople: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/mention-people`), scope: 'own-alice-chat' },
+  chatWatchers: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/viewers`), scope: 'own-alice-chat' },
   setChatNotifyLevel: { build: (c, w) => c.put(`/api/chats/${w.ids.chatA}/notify-level`, { level: 'off' }), scope: 'own-alice-chat',
     check: (r, _w, who) => {
       if (r.status < 300) throw new Error(`${who} set a level on alice's own chat`)

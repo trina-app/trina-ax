@@ -1,0 +1,171 @@
+// The work card beside a chat and the fork's way back (plan docs/AGENTS/plan/20261209-2334-shared-chat-3c.md;
+// components/chat/WorkCard.tsx, lib/workCard.ts), against the mock: Olga's chat shared with Bob, whose answer saved
+// marketing/report.md (the mock saves it for a question with "files"); who has it open: POST /__test/chat-viewers.
+// 1440: the card floats in the right margin, clear of the messages and the box, with the file, who is looking, and
+// "폴더에서 보기" opening Files at the folder; ⌄ folds it and the header button brings it back. 1280: no room, the header
+// button opens it as a popover. 390: never floating, the header icon opens a sheet. A chat only I see: no "who is
+// looking". "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
+// SHOTS_DIR=<folder>: screenshots of each state.
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
+import { reset, signIn } from './helpers'
+
+const H = { [CSRF_HEADER]: '1' }
+const shot = async (page: Page, name: string) => { if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/${name}.png` }) }
+
+async function audit(page: Page, where: string) {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze()
+  const serious = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+  expect(serious.map((v) => `${where}: ${v.id} — ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`)).toEqual([])
+}
+
+/** a chat of Olga's whose answer saved a file; shared by name with Bob unless `own` */
+async function chatWithFile(page: Page, o: { own?: boolean } = {}) {
+  const chat = (await (await page.request.post('/api/chats', { headers: H, data: {} })).json()) as { id: string }
+  expect((await page.request.post(`/api/chats/${chat.id}/messages`, { headers: H, data: { content: '이번 주 files 정리해 줘', clientMessageId: uuidv7() } })).status()).toBe(202)
+  await expect.poll(async () => ((await (await page.request.get(`/api/chats/${chat.id}`)).json()) as { runState: string }).runState).toBe('idle')
+  expect((await page.request.patch(`/api/chats/${chat.id}`, { headers: H, data: { title: '주간 보고' } })).ok()).toBeTruthy()
+  if (!o.own) {
+    const subjects = [{ subjectType: 'user', subjectId: 'bob' }]
+    const p = (await (await page.request.post(`/api/chats/${chat.id}/audience/preview`, { headers: H, data: { subjects } })).json()) as { previewKey?: string }
+    expect((await page.request.put(`/api/chats/${chat.id}/audience`, { headers: H, data: { subjects, ...(p.previewKey ? { confirmKey: p.previewKey } : {}) } })).ok()).toBeTruthy()
+  }
+  const msgs = (await (await page.request.get(`/api/chats/${chat.id}/messages`)).json()) as { items: { id: string; role: string }[] }
+  return { chatId: chat.id, answerId: msgs.items.find((m) => m.role === 'assistant')!.id }
+}
+const viewing = (page: Page, chatId: string, ids: string[]) => page.request.post('/__test/chat-viewers', { data: { chatId, ids } })
+
+test.beforeEach(async ({ page }) => {
+  await reset(page)
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`1440 ${scheme}: the card floats beside the chat, clear of it; 폴더에서 보기 opens Files at the folder; ⌄ folds it`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await signIn(page)
+    const { chatId } = await chatWithFile(page)
+    await viewing(page, chatId, ['bob', 'olga'])
+    await page.goto(`/c/${chatId}`)
+    const card = page.getByTestId('work-card')
+    await expect(card).toBeVisible()
+    await expect(page.getByTestId('work-card-button')).toHaveCount(0)
+    await expect(card.getByTestId('work-card-folder')).toContainText('폴더 · ')
+    await expect(card.getByTestId('work-card-file')).toHaveCount(1)
+    await expect(card.getByTestId('work-card-file')).toContainText('report.md')
+    await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
+    // who is looking: Bob, never me
+    await expect(card.getByTestId('work-card-viewing')).toHaveText(/Bob 보고 있어요/)
+    await expect(card.getByTestId('work-card-viewing')).not.toContainText('Olga')
+    // clear of the messages and the box
+    const c = (await card.boundingBox())!
+    for (const el of [page.getByTestId('assistant-message').first(), page.locator('[data-bottom-bar]')]) {
+      const b = (await el.boundingBox())!
+      expect(b.x + b.width).toBeLessThanOrEqual(c.x)
+    }
+    await audit(page, `work card 1440 ${scheme}`)
+    await shot(page, `work-card-1440-${scheme}`)
+    // nobody else now
+    await viewing(page, chatId, [])
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(card.getByTestId('work-card-only-me')).toHaveText('지금은 나만 보고 있어요')
+    // the list cannot be read: the section is left out, never "only you"
+    await page.route('**/api/chats/*/viewers', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
+    await expect(card.getByTestId('work-card-folder')).toBeVisible()
+    await page.unroute('**/api/chats/*/viewers')
+    // fold: the header button brings it back (remembered on this device)
+    await card.getByTestId('work-card-fold').click()
+    await expect(card).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByTestId('work-card-button')).toBeVisible()
+    await expect(page.getByTestId('work-card')).toHaveCount(0)
+    await page.getByTestId('work-card-button').click()
+    await expect(page.getByTestId('work-card')).toBeVisible()
+    // the folder in Files
+    await page.getByTestId('work-card-open-folder').click()
+    await expect(page).toHaveURL(/\/files\?path=marketing$/)
+  })
+}
+
+test('1440: a chat only I see has its folder but no "who is looking"; a file opens beside the chat', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await chatWithFile(page, { own: true })
+  await page.goto(`/c/${chatId}`)
+  const card = page.getByTestId('work-card')
+  await expect(card.getByTestId('work-card-file')).toContainText('report.md')
+  await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
+  await card.getByTestId('work-card-file').click()
+  await expect(page.getByTestId('file-panel').or(page.getByTestId('side-panel')).first()).toBeVisible()
+})
+
+test('1280: no room beside the chat: the header button opens the card as a popover', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 })
+  await signIn(page)
+  const { chatId } = await chatWithFile(page)
+  await viewing(page, chatId, ['bob'])
+  await page.goto(`/c/${chatId}`)
+  await expect(page.getByTestId('assistant-message').first()).toBeVisible()
+  await expect(page.getByTestId('work-card')).toHaveCount(0)
+  const button = page.getByTestId('work-card-button')
+  await expect(button).toBeVisible()
+  await expect(button).toHaveText('작업 카드')
+  await button.click()
+  const pop = page.getByTestId('work-card-popover')
+  await expect(pop).toBeVisible()
+  await expect(pop.getByTestId('work-card-file')).toContainText('report.md')
+  await expect(pop.getByTestId('work-card-viewing')).toContainText('Bob')
+  await shot(page, 'work-card-1280-popover')
+  await page.keyboard.press('Escape')
+  await expect(pop).toHaveCount(0)
+  await expect(button).toBeFocused()
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`390 ${scheme}: never floating; the header icon opens the card as a sheet`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signIn(page)
+    const { chatId } = await chatWithFile(page)
+    await viewing(page, chatId, ['bob'])
+    await page.goto(`/c/${chatId}`)
+    await expect(page.getByTestId('assistant-message').first()).toBeVisible()
+    await expect(page.getByTestId('work-card')).toHaveCount(0)
+    await page.getByTestId('work-card-button').click()
+    const sheet = page.getByTestId('work-card-sheet')
+    await expect(sheet).toBeVisible()
+    await expect(sheet.getByTestId('work-card-file')).toContainText('report.md')
+    await expect(sheet.getByTestId('work-card-viewing')).toContainText('Bob')
+    // its rows are big enough to tap
+    expect((await sheet.getByTestId('work-card-file').boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await audit(page, `work card 390 ${scheme}`)
+    await shot(page, `work-card-390-${scheme}`)
+    await sheet.getByTestId('work-card-open-folder').click()
+    await expect(page).toHaveURL(/\/files\?path=marketing$/)
+  })
+}
+
+test('1440: 새 채팅으로 under an answer makes a chat only I see, whose top row leads back with 원래 채팅 ›', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId, answerId } = await chatWithFile(page)
+  await page.goto(`/c/${chatId}`)
+  const answer = page.locator(`[data-message-id="${answerId}"]`)
+  await answer.hover()
+  await answer.getByTestId('answer-more').click()
+  await page.getByTestId('answer-sheet-new-chat').click()
+  await expect(page).not.toHaveURL(new RegExp(`/c/${chatId}$`))
+  await expect(page).toHaveURL(/\/c\/[0-9a-f-]+$/)
+  // only mine: no group chat, nobody else looking
+  await expect(page.getByTestId('who-sees').first()).toHaveAttribute('data-who', 'me')
+  const back = page.getByTestId('chat-forked-back')
+  await expect(back).toHaveText('원래 채팅›')
+  await expect(page.getByTestId('chat-forked-from')).toHaveText('‘주간 보고’에서 이어 왔어요')
+  await shot(page, 'fork-back-1440')
+  await back.click()
+  await expect(page).toHaveURL(new RegExp(`/c/${chatId}$`))
+  await expect(page.getByTestId('chat-shared')).toBeVisible()
+})

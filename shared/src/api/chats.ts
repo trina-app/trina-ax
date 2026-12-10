@@ -140,6 +140,10 @@ export const SetChatNotifyLevelBody = z.object({ level: ChatNotifyLevel.nullable
 /** GET /api/chats/:id/mention-people: who "@" may mention here (the people who see the chat now, never me) */
 export const ChatMentionPeople = z.object({ people: z.array(UserRef) })
 export type ChatMentionPeople = z.infer<typeof ChatMentionPeople>
+/** GET /api/chats/:id/viewers: who else has this shared chat open now (the work card; server chat/people-messages.ts
+ * chatWatchers). Polled while the card is shown. */
+export const ChatWatchers = z.object({ people: z.array(UserRef) })
+export type ChatWatchers = z.infer<typeof ChatWatchers>
 
 /** POST /api/chats/:id/messages/:messageId/undone: the steps of my own answer I took back with Undo (Step.undone). */
 export const MarkStepsUndoneBody = z.object({ stepIds: z.array(z.string().max(100)).min(1).max(200) }).strict()
@@ -925,6 +929,7 @@ export const CHATS = {
   editPeopleMessage: endpoint({ method: 'PATCH', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', body: EditPeopleMessageBody, response: PeopleMessage, summary: 'Its author changes a people message, any time ("(edited)"); what Trina was given before is not changed. Anyone else: 403 people_message_not_yours. A deleted one: 409.' }),
   deletePeopleMessage: endpoint({ method: 'DELETE', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', response: PeopleMessage, summary: 'Delete a people message for everyone (a "deleted message" stub stays; its notices go): its author, or whoever moderates the chat (its creator; a project chat\'s project editors). A moderator\'s delete is audited with ids only.' }),
   chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none.' }),
+  chatWatchers: endpoint({ method: 'GET', path: '/api/chats/:id/viewers', auth: 'user', owner: 'B', response: ChatWatchers, summary: 'The work card\'s "who has it open now" of a shared chat I see: the people other than me whose app shows this chat now (the window report the apps send for the AI\'s looking_at, in memory only), each one in the chat\'s audience now and passing its gate. A chat of one person: none. A chat I do not see: the 404 of a missing chat.' }),
   setChatNotifyLevel: endpoint({ method: 'PUT', path: '/api/chats/:id/notify-level', auth: 'user', owner: 'B', body: SetChatNotifyLevelBody, response: Chat, summary: 'My notice level for a shared chat I see (as chat rooms have): all, mentions or off (quiet: no number in totals, no push); null: my room default, else the chat\'s kind (a chat shared with people: all; a project\'s chat: mentions). Mine only. A chat of one person: 400 chat_mute_people_only.' }),
   markStepsUndone: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/undone', auth: 'user', owner: 'B', body: MarkStepsUndoneBody, response: empty, status: 204, summary: 'After the app took back steps of my own answer with Undo (a memory, a skill, items put in the trash; through their own routes), record them as undone (Step.undone) so the step and the answer say "Undone" after a reload, and the answer\'s file line no longer says those files are in the trash. Only the answer\'s asker; a step with nothing to undo is skipped; the steps go to the chat\'s open windows.' }),
   messageSources: endpoint({ method: 'GET', path: '/api/chats/:id/messages/:messageId/sources', auth: 'user', owner: 'B', response: MessageSources, summary: 'The files the AI read or saw passages of for this answer, each checked against the viewer\'s access now (no name or path for the others).' }),
