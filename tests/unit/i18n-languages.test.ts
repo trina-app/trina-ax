@@ -133,6 +133,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'relay/src/pages.ts': { why: 'relay page texts (ko next to en/id/ja/es)', also: /if \(lang === 'ko'\)/ },
   'shared/src/api/common.ts': { why: 'the name 한국어 in language pickers', also: /ko: '한국어'/ },
   'shared/src/api/errors.ts': { why: 'error messages (ko next to en/id/ja/es); the older wordings (합니다체, and every language before the plain-words pass) kept only to match stored errors', also: /^\s*\w+: '[^']*니다[^']*',$|^\s*\w+: \[.*\],$/ },
+  'shared/src/chat-send-route.ts': { why: 'the Korean particles and honorifics that may follow "@트리나" in a group chat ("@트리나야", "@트리나님께": a word list the call check matches, not screen text)', also: /^const KO_TAIL = / },
   'shared/src/step-labels.ts': { why: 'step words (ko next to en/id/ja/es); the older wordings (합니다체, and every language before the plain-words pass) kept only to match stored steps', also: /^\s*\w+: '[^']*니다[^']*',$|^\s*\w+: \[.*\],$/ },
   'shared/src/browser-step-words.ts': { why: 'the in-app browser step words (ko next to en/id/ja/es), split out of step-labels.ts for the desktop app', also: /^\s*\w+: t\('|^export const BROWSER_STEP_FALLBACK/ },
   'shared/src/key-labels.ts': { why: 'Korean words that name a key or token before a pasted value, for the message box hold (not screen text)', also: /토큰\|인증키/ },
