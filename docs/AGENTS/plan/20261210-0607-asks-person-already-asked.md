@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 06:07
 - Branch: `fix/asks-person-already-asked`
-- Status: in progress
+- Status: done
 - Where: server (chat cards, the web address gate). Why: the owner (2026-12-10) "왜 더 못한 길로 계속 가는걸까?": Trina
   asks far more than Claude Code (asks audit of 2026-12-10, items 3, 8 and 10)
 - Version impact: minor (fewer cards and new card wording the person sees)
@@ -63,4 +63,7 @@ folder access, project members, file moves), `tests/security`, touched e2e (exfi
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: the explicit skip never applies to a name another account or group also goes by (the
+AI picked one by id; security tests of project members), and the save card's skip never covers an instruction file
+(CLAUDE.md, AGENTS.md). The marked address card's line says "If you don't recognize it, don't open it." PR: see the
+pull request linked from this branch.
