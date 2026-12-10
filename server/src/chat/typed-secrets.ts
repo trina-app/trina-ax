@@ -91,11 +91,24 @@ const WORDS_AFTER = 4
 /** the words that name only a secret (a password, a PIN, a one-time code): a value after them in a message counts even
  * when the AI never types it. Bare "code", "key", "token" are left out here: in ordinary chats they name much else
  * ("error code 4F2", "the code is in src/app.ts"); a key-shaped value is found by its shape anyway. */
-const STRONG_WORD = /(?<![A-Za-z0-9])(?:passwords?|passwd|passcodes?|pwd|pins?|otp|2fa|mfa|one-time\s?code|verification\s?code|security\s?code)(?![A-Za-z0-9])|비밀번호|비번|암호|패스워드|인증\s?번호|인증\s?코드|パスワード|暗証番号|認証コード|密码|口令|验证码|contraseñas?|código\s+de\s+verificación|kata\s?sandi|kode\s+(?:otp|verifikasi)/giu
+// (a word inside a generated run counts as no word: '_' or '-' before it, '_' after it, as base64url ids have them:
+// "DYC9H_Pin-P2Mfu…" once took the rest for a PIN in the merge queue)
+const STRONG_WORD = /(?<![A-Za-z0-9_-])(?:passwords?|passwd|passcodes?|pwd|pins?|otp|2fa|mfa|one-time\s?code|verification\s?code|security\s?code)(?![A-Za-z0-9_])|비밀번호|비번|암호|패스워드|인증\s?번호|인증\s?코드|パスワード|暗証番号|認証コード|密码|口令|验证码|contraseñas?|código\s+de\s+verificación|kata\s?sandi|kode\s+(?:otp|verifikasi)/giu
 const SECRET_WORD_G = STRONG_WORD
 /** a token that is an address, a domain or an e-mail: never the secret itself */
 const ADDRESS = /^(?:https?:\/\/|www\.)|@|^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u
 const trimEnd = (t: string) => t.replace(/[.,;:。、)\]」』]+$/u, '')
+
+/** a word that starts a long run of letters, digits, '-' and '_' (a base64url id: "pin-bp-IOA4_ULzZsQbo8GkL") is part of
+ * the run, not a word naming a secret; a real "pin-1234" or "password:x" is shorter or has another character */
+const GENERATED_RUN = 16
+function insideGeneratedRun(m: string, at: number, len: number): boolean {
+  let a = at
+  while (a > 0 && /[A-Za-z0-9_-]/.test(m[a - 1]!)) a--
+  let b = at + len
+  while (b < m.length && /[A-Za-z0-9_-]/.test(m[b]!)) b++
+  return b - a >= GENERATED_RUN && b > at + len && /[-_]/.test(m[at + len]!)
+}
 
 /**
  * The secrets the person gave in their own messages (within a few words after a word naming a secret, the first token
@@ -107,6 +120,7 @@ export function givenSecrets(messages: readonly string[]): string[] {
   const out = new Set<string>()
   for (const m of messages) {
     for (const x of m.matchAll(SECRET_WORD_G)) {
+      if (insideGeneratedRun(m, x.index!, x[0].length)) continue
       const rest = m.slice(x.index! + x[0].length, x.index! + x[0].length + 200)
       const tokens = rest.split(/[\s"'“”‘’(<>\[]+/u).filter(Boolean).slice(0, WORDS_AFTER)
       for (const raw of tokens) {

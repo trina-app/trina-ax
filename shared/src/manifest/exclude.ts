@@ -9,6 +9,10 @@
 // Two results: 'exclude' (the path is left out with no message) and 'refuse' (the send stops with a line). The table
 // is checked first, so a name that is in the table (GIT~1, a ".env" with a zero-width mark) is left out, not refused.
 //
+// The table also checks the team's history (repo trees, the team folder's state, restore points), so it never gains a
+// rule that a name already in history may break. The rules for a name made now (< > " | ? *, a trailing dot or space,
+// a leading space, ...) are in names.ts and apply only where a name comes in.
+//
 // This file must load in Bun and in Node or Electron: no imports but ./*.ts, no Bun globals, no enums or namespaces.
 import { foldKey } from './fold.ts'
 

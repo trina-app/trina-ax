@@ -37,7 +37,7 @@ export interface Authorized {
 const hidden = (input: unknown) => `not found or no access: '${typeof input === 'string' ? input : ''}'`
 
 export function authorize(fx: FsCtx, rules: RuleSet, user: Principal, input: unknown, op: Op,
-  opts: { mustExist?: boolean; createDirs?: boolean; download?: boolean; dirs?: Map<string, string[]> } = {}): Authorized {
+  opts: { mustExist?: boolean; createDirs?: boolean; download?: boolean; dirs?: Map<string, string[]>; renaming?: readonly string[] } = {}): Authorized {
   const mustExist = opts.mustExist ?? op !== 'write'
   const segs = parseInput(input)
   // `dirs`: a read-only scan's memo of folder listings (resolve.ts walk); never for a write
@@ -93,7 +93,10 @@ export function authorize(fx: FsCtx, rules: RuleSet, user: Principal, input: unk
     // (history) that scanned the siblings answered "no access" for a hidden look-alike and "nothing here" for any other
     // name, which told a reader with only READ on the parent that the hidden entry exists (security r2).
     const k = foldKey(w.missing[0])
-    const clashes = op !== 'write' ? [] : readdirPinned(path.join(fx.root, ...w.actual)).filter((n) => n !== w.missing[0] && foldKey(n) === k)
+    // `renaming`: the entry a move renames (its path); its own old spelling is not a look-alike of its new one (a
+    // case-only rename on a case-sensitive disk: Readme.md -> README.md)
+    const self = opts.renaming && w.missing.length === 1 && opts.renaming.length === w.actual.length + 1 && opts.renaming.slice(0, -1).join('/') === w.actual.join('/') ? opts.renaming.at(-1) : undefined
+    const clashes = op !== 'write' ? [] : readdirPinned(path.join(fx.root, ...w.actual)).filter((n) => n !== w.missing[0] && n !== self && foldKey(n) === k)
     if (clashes.length) {
       const seen = clashes.find((n) => siblingVisible(fx, rules, user, w.actual, n))
       if (seen === undefined) throw new Denied(hidden(input))

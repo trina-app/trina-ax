@@ -31,7 +31,7 @@ import { ct } from './i18n'
 import { personalConnectionsAllowed, sharedSubscriptionsAllowed } from './policy'
 import { accessExpiry, accountRef, idClaims, maskEmail } from './openai-oauth'
 import { createCredential, duplicateOf, insertRow, replaceSecret } from './service'
-import { connectionsChanged, fingerprintOf, getRow, metaOf, noticeMember, noticeOwners, toCredential, writeSecret, type CredCtx, type Secrets } from './store'
+import { connectionsChanged, teamConnectionExists, fingerprintOf, getRow, metaOf, noticeMember, noticeOwners, toCredential, writeSecret, type CredCtx, type Secrets } from './store'
 import { recordSignIn } from '../auth/team-sign-ins'
 
 export const LOGIN_TIMEOUT_MS = 16 * 60_000
@@ -69,6 +69,9 @@ interface Login {
   seenAt: number
   /** the token is being checked and stored: a cancel now would not stop it */
   storing: boolean
+  /** started from the owner's Welcome window (no step-up): it may store only the team's FIRST connection, checked again
+   * in the write itself (two starts at once, the ChatGPT device code finishing later) */
+  firstTeamOnly: boolean
   cancel(): void
   /** Claude: type the pasted code into the program */
   sendCode(code: string): void
@@ -119,7 +122,7 @@ class Logins {
   }
   private api(l: Login): CredentialLogin {
     const row = l.credentialId ? getRow(this.cc.db, l.credentialId) : null
-    return { loginId: l.loginId, kind: l.kind, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, credential: row ? toCredential(this.cc, row, l.locale) : null, reason: l.reason }
+    return { loginId: l.loginId, kind: l.kind, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, credential: row ? toCredential(this.cc, row, l.locale) : null, reason: l.reason, ...(l.personal ? { personal: true as const } : {}) }
   }
   private send(l: Login) { this.cc.publish(l.userId, { type: 'credential.login', data: this.api(l) }) }
   /** a team sign-in stores a connection only if its starter is still an active owner or admin (demoted or disabled while
@@ -164,7 +167,7 @@ class Logins {
   }
 
   /** `showBusy`: the caller is the owner or an admin (the admin door): a busy answer says whose sign-in it is and how to stop it */
-  async start(i: { userId: string; locale: Locale; personal: boolean; showBusy?: boolean; label: string; assignments: CredentialAssignment[]; priority: number; reconnectId?: string; kind?: CredentialLoginKind }): Promise<CredentialLogin> {
+  async start(i: { userId: string; locale: Locale; personal: boolean; showBusy?: boolean; label: string; assignments: CredentialAssignment[]; priority: number; reconnectId?: string; kind?: CredentialLoginKind; firstTeamOnly?: boolean }): Promise<CredentialLogin> {
     const { cc } = this
     const kind = i.kind ?? 'chatgpt'
     this.prune()
@@ -197,7 +200,7 @@ class Logins {
     const l: Login = {
       loginId, kind, userId: i.userId, locale: i.locale, personal: i.personal, label: i.label, assignments: i.personal ? [] : i.assignments, priority: i.priority,
       reconnectId: i.reconnectId ?? null, state: 'starting', url: null, code: null, expiresAt: new Date(cc.now() + this.timeout()).toISOString(),
-      credentialId: null, reason: null, endedAt: null, seenAt: cc.now(), storing: false, cancel: () => {}, sendCode: () => {},
+      credentialId: null, reason: null, endedAt: null, seenAt: cc.now(), storing: false, firstTeamOnly: !!i.firstTeamOnly && !i.personal, cancel: () => {}, sendCode: () => {},
     }
     this.all.set(loginId, l)
     audit(cc.db, { actor: i.userId, action: 'credential.login', target: loginId, detail: { kind, state: 'starting', ...(i.reconnectId ? { reconnect: i.reconnectId } : {}) } })
@@ -332,7 +335,12 @@ class Logins {
       return { ok: true, id: r.id }
     }
     if (duplicateOf(cc, 'chatgpt', fp)) return { ok: false, reason: 'same_account' }
-    const id = insertRow(cc, { kind: 'chatgpt', label: l.label, secret, ownerUserId: l.personal ? l.userId : null, priority: l.priority, assignments: l.assignments, createdBy: l.userId, meta, checkedAt: now })
+    // the Welcome window's sign-in: still the team's first connection, looked at in the same write
+    const id = cc.db.transaction(() => {
+      if (l.firstTeamOnly && teamConnectionExists(cc.db)) return null
+      return insertRow(cc, { kind: 'chatgpt', label: l.label, secret, ownerUserId: l.personal ? l.userId : null, priority: l.priority, assignments: l.assignments, createdBy: l.userId, meta, checkedAt: now })
+    })()
+    if (!id) return { ok: false, reason: 'policy_changed' }
     audit(cc.db, { actor: l.userId, action: 'credential.create', target: id, detail: { kind: 'chatgpt', label: l.label, scope: l.personal ? 'personal' : 'team', assignments: l.assignments, priority: l.priority, planType: meta.planType, verified: true } })
     if (!l.personal) noticeOwners(cc, l.userId, 'added', l.label)
     return { ok: true, id }
@@ -348,7 +356,7 @@ class Logins {
     if (!cc.allowedKinds.has('anthropic-oauth') || (l.personal ? !personalConnectionsAllowed(cc.db, l.userId) : !sharedSubscriptionsAllowed(cc.db))) return { ok: false, reason: 'policy_changed' }
     try {
       // looked at again inside the write itself: the provider check below takes seconds, and the starter may have lost the right meanwhile
-      const ensure = () => { if (!this.starterOk(l)) fail('forbidden') }
+      const ensure = () => { if (!this.starterOk(l) || (l.firstTeamOnly && teamConnectionExists(cc.db))) fail('forbidden') }
       if (l.reconnectId) return { ok: true, id: (await replaceSecret(cc, l.reconnectId, token, l.userId, l.locale, ensure)).id }
       const c = await createCredential(cc, {
         kind: 'anthropic-oauth', label: l.label, secret: token, assignments: l.assignments, priority: l.priority,

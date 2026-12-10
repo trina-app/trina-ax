@@ -64,7 +64,7 @@ export function shareWithPersonOff(exec: Pick<TurnExec, 'restricted' | 'template
   // a scheduled run only under the person's own "Always allow" for shares (nobody answers a card there)
   const off = actionOff(exec, 'share_files')
   if (off === 'schedule') return { text: SCHEDULED_SHARE_NO, summary: 'share_with_person -> refused: scheduled run' }
-  if (off === 'confidential') return { text: 'Nothing was shared: this is a confidential conversation (safe operations), and nothing of it goes to other people. Tell the user they can use Share on the file in Files.', summary: 'share_with_person -> refused: confidential chat' }
+  if (off === 'confidential') return { text: 'Nothing was shared: this is a confidential conversation (safe operations), and nothing of it goes to other people. Tell the user they can use Share on the file in Drive.', summary: 'share_with_person -> refused: confidential chat' }
   if (off === 'slack') return { text: 'Nothing was shared: this question came from Slack. Tell the user to ask in the app, or to use Share on the file.', summary: 'share_with_person -> refused: Slack' }
   if (off === 'restricted') return { text: 'Nothing was shared: this run is limited to one task. Tell the user to ask in one of their own chats.', summary: 'share_with_person -> refused: not here' }
   return null

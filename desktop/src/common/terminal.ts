@@ -1,69 +1,231 @@
-// The terminal dock (docs/decisions/20261130-desktop-terminal.md): the pure parts, unit-tested in
-// tests/unit/e-terminal.test.ts. The main process side is main/terminal.ts, the dock's page ui/terminal.ts, the pty
-// helper desktop/native/term (mycel-term).
+// The AI's runs on the person's computer (docs/decisions/20261130-desktop-terminal-ai.md; no terminal pane since
+// docs/decisions/20261206-terminal-pane-removed.md): the pure parts, unit-tested in tests/unit/e-terminal.test.ts. The
+// main process side is main/terminal.ts, the app's own run card and folder panel ui/terminal.ts, the pty helper
+// desktop/native/term (mycel-term).
+import { shellKind, type ShellKind } from '@mycel/shared/shell-words'
 
-/** who opened a tab */
+/** who opened a tab: only the AI does since the pane is gone ('person' stays for tabs of an older start) */
 export type TermOwner = 'person' | 'ai'
 
-/** a tab as the dock shows it */
-export interface TermTabView {
-  id: string
-  title: string
-  by: TermOwner
-  /** the person typed in it (the AI may not stop it then) */
-  typed: boolean
-  /** the shell ended with this code; null while it runs */
-  exited: number | null
-  /** the AI's run went without a question: the person's rule that covered it, or 'read-only' (the tab's tag) */
-  rule?: string
+/** The pane's folder sync line (main/terminal.ts syncView). Never git words. */
+export interface TermSyncView {
+  /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
+  state: 'synced' | 'offline' | 'off' | 'waiting'
+  off?: 'busy' | 'bad_path' | 'read_only' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'cloud_check' | 'too_large' | 'other' | 'cloud' | 'overlap'
+  /** the team server's own plain sentence for an off state (a person removed: "You're no longer a member of …") */
+  message?: string
+  /** the team folder ("Projects/Promo") */
+  folder: string
+  /** when it last synced (epoch ms) */
+  at: number | null
+  /** local changes not sent yet */
+  unsent: number
+  /** team changes that wait until the process in the folder stops */
+  held: number
+  /** videos, pictures and large files only on the team (the pane's Get button) */
+  media: number
+  /** paths not written or not sent (at most 5 shown) */
+  problems: string[]
+  /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
+   * not shared (at most 5 shown) */
+  badNames: string[]
+  /** files that differ from another file here only in capital letters (a case-sensitive disk): one is shared, these are
+   * left out (at most 5 shown) */
+  caseClash?: string[]
+  /** read only on the team: changes here stay on this computer */
+  readOnly: boolean
+  /** subfolders with their own access, not synced */
+  leftOut: string[]
+  /** received deletes moved to the trash at the last sync */
+  trashed: number
+  /** files whose two versions wait to be combined by the AI (this computer's version is kept on the team meanwhile) */
+  combine: number
+  /** deletes the team did not take at the last sync (its file changed there): they come back */
+  notDeleted: number
+  /** files here the team no longer has after its history started again: kept here, not sent */
+  localOnly: number
+  /** online-only files of a cloud app (OneDrive, Dropbox on Windows): skipped, not downloaded (at most 5 shown) */
+  onlineOnly: string[]
+  /** subfolders that got their own access after this computer had their files: the copies here stay (at most 5) */
+  limitedHere: string[]
+  /** the team cannot record changes now (repo_full: the folder is over the cap; storage_full: the team's disk) */
+  full?: 'repo_full' | 'storage_full'
+  /** an editor may switch the project to a GitHub repository: the quiet line at the end (GitHub mode) */
+  canGitHub?: boolean
+  /** a reader, and nobody linked the project yet: an editor links its folder first */
+  editorFirst?: boolean
 }
 
-/** where the terminal pane is: under the team page, on its right, or in a window of its own */
-export type TermPlace = 'bottom' | 'right' | 'window'
-export const TERM_PLACES: readonly TermPlace[] = ['bottom', 'right', 'window']
-export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includes(v as TermPlace) ? (v as TermPlace) : null)
+/** The pane's GitHub line for a GitHub-mode folder (main/terminal.ts githubView; docs/decisions/20261205-folder-sync-github.md). */
+export interface TermGitHubView {
+  /** "owner/name", only for the person who set GitHub mode and for admins (others: null, they ask `linker`) */
+  repo: string | null
+  /** who set it, for others' "Ask {linker} for the repository" (null: an editor of the project) */
+  linker?: string | null
+  /** the line the person runs in an empty folder (null: the folder holds files) */
+  clone: string | null
+  /** the repository is no longer reachable (renamed, moved, deleted, access taken away): an admin switches back */
+  gone?: true
+  /** the linker's GitHub sign-in stopped working (the repository may be fine): they connect GitHub again */
+  signedOut?: true
+  /** the person set GitHub mode (for "your sign-in" words) */
+  mine?: true
+  /** the owner or an admin: the line offers "Switch back to normal sync" */
+  canReset?: true
+}
 
-/** what the dock draws */
-export interface TermState {
-  /** the dock is open */
-  open: boolean
-  place: TermPlace
-  /** the terminal can run here (a helper program, not a store build) */
-  available: boolean
-  /** the chat whose tabs are shown ('' before any chat was opened) */
-  chat: string
-  /** the folder new tabs of this chat open in (shown shortened) */
+/** How risky a run is, by the app's own reading of the line (never the AI's words): the card's seal-coloured line.
+ * null: nothing to warn about. Auto mode (docs/AGENTS/plan, PR #1159) reads the same value. */
+/** what a line can do, by the app's own reading (common/run-risk.ts): `network` sends something from this computer,
+ * `remote` runs on (or fetches from) another computer, `downloaded` runs a program straight from the internet */
+export type RunRisk = 'home' | 'downloaded' | 'sudo' | 'deletes' | 'outside' | 'network' | 'remote' | 'installs' | 'changes' | null
+
+/** the run card shows at most this many risk lines, and at most this many values after one (then "+N") */
+export const RISK_LINES_MAX = 3
+export const RISK_WHAT_MAX = 3
+
+/** one risk line of the run card: its category and what the app read for it (files, a host), cleaned for showing */
+export interface RiskLine {
+  kind: Exclude<RunRisk, null>
+  what?: string[]
+}
+
+/** A question on the run card (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): built by the main
+ * process for every question, answered run / always / deny (or a folder for `folder`). Auto mode reuses it. */
+export interface RunQuestion {
+  id: string
+  /** run a line; which folder first (`folder`); copy files into the folder (in: `command` lists the names) or out to the
+   * team (out: the paths); a large delete of the folder sync (sync-deletes); GitHub mode's steps (sync-github) */
+  kind: 'run' | 'folder' | 'in' | 'out' | 'sync-deletes' | 'sync-github' | 'write' | 'blocked' | 'auto-mode'
+  /** blocked (Auto mode: a run the review refused): the review's category ("[Destructive or Unwanted Actions]") */
+  blockReason?: string
+  /** write (terminal_write): the start of the new text, under Details; the path is a protected one (hooks, CI, settings) */
+  preview?: string
+  protectedPath?: boolean
+  /** auto-mode (the mode sheet): this computer's mode now; `autoFirst`: the one-time question, with the team value;
+   * `autoOff`: why the AI's connection cannot use Auto (no 자동 button then) */
+  autoNow?: 'ask' | 'auto'
+  autoFirst?: 'allowed' | 'default'
+  autoOff?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection'
+  /** run, in 매번 묻기: the quiet "자동 모드로 바꾸기" link that opens the mode sheet in front of the card (only where the AI's
+   * connection can use Auto, by the app's own facts; never on a received-code or critical-removal question) */
+  autoLink?: true
+  /** run: the person switched to 자동 from this card (or the one-time question just before it): "이번 명령은 확인이
+   * 필요해요. 다음 명령부터 자동이에요." */
+  autoSwitched?: true
+  /** run: the app's own words for the line (SHELL_KIND_WORDS key, or a walk through the whole home folder) */
+  words?: ShellKind | 'homeWalk'
+  /** set by the app only: the most serious of `risks` (null: none) */
+  risk: RunRisk
+  /** set by the app only (common/run-risk.ts runRisks): one seal-coloured line each, most serious first; the card shows
+   * the first RISK_LINES_MAX. Absent: an older main process, `risk` alone */
+  risks?: RiskLine[]
+  /** set by the app only: false when the app could not check every part of the line as a harmless kind (the card says
+   * so and opens Details; security review of #1210). Absent: an older main process */
+  checked?: boolean
+  /** the AI's own short description of the run (shellDescription): the card's headline, as Claude Code's prompt shows
+   * the Bash tool's `description`; none: the app's kind words (`words`) */
+  note?: string
+  /** the line exactly as it will be typed (the card shows it cut in the middle, whole under Details) */
+  command: string
+  /** the folder, shortened (~/work/Site), its last name (Site), and whether it is the home folder itself */
   folder: string
-  /** the chat's project (its name; null: a chat without a project, or not known yet): new tabs open in the folder linked
-   * to the project on this computer, else in the home folder */
-  project: string | null
-  /** a folder is linked to the chat's project on this computer */
+  name: string
+  home: boolean
+  /** the question is for a chat that is not the one shown: its title, for "Asked in the chat '…'" with a link */
+  otherChat: boolean
+  otherChatTitle?: string
+  /** that chat's id (the card's link opens it) */
+  otherChatId?: string
+  /** the rules "Always allow" adds, exactly as the card shows them (none: no Always button) */
+  offer: string[]
+  /** why there is no Always button (the card says it only where the person can act on it) */
+  why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled' | 'github'
+  /** the line keeps running after the answer (a dev server, a log tail, a trailing &): the card says so */
+  longRunning?: boolean
+  /** the call is for this shared chat (its name) */
+  shared?: string
+  /** a sync question's numbers and names */
+  sync?: { count?: number; bytes?: number; folder: string; name?: string }
+  /** received team code since the person's last run (decision 12 of the folder sync) and what the run would have been */
+  pulled?: string[]
+  pulledWas?: 'allow' | 'offer' | 'ask'
+  pulledGit?: boolean
+  /** sync-github */
+  github?: 'pick' | 'connect' | 'empty' | 'error' | 'reset'
+  said?: string
+  replace?: boolean
+  repos?: string[]
+  /** folder: the folders offered (recent links first, then folders named like the project or chat); `missing`: the
+   * name of the linked folder that is gone; `once`: the chat has nothing to link a folder to (the pick is for this run) */
+  choices?: { id: string; name: string; path: string }[]
+  missing?: string
+  once?: boolean
+  /** folder: the folder picked last overlaps a folder linked to another project (the same one, inside it or around it),
+   * so it could not be linked: the card says so and asks again (final QA 12-07) */
+  overlap?: boolean
+  /** folder: the name "New folder" gives the folder it makes in ~/Trina (main/terminal.ts newFolderName) */
+  newName?: string
+}
+
+/** A program the AI started that still runs (the folder panel's "Running" list, with Stop) */
+export interface RunningView {
+  id: string
+  /** the app's words for it and the line */
+  words: ShellKind | 'homeWalk'
+  command: string
+  /** the chat it belongs to is not the one shown (the app menu's panel lists every chat's) */
+  otherChat: boolean
+  /** it waits for keyboard input nobody can give (waitingForInput) */
+  waiting: boolean
+}
+
+/** The folder panel (the chip in the chat header, or the app menu's "Folder and running programs…") */
+export interface FolderPanelView {
+  /** the chat's folder: shortened, its last name; chosen: a folder is linked; missing: the linked folder is gone */
+  folder: string | null
+  name: string | null
   chosen: boolean
-  tabs: TermTabView[]
-  active: string | null
-  /** every live tab, of every chat (the dock keeps their screens) */
-  known: string[]
-  /** the AI asks to run this line in a new tab (the first question; one at a time). `otherChat`: for a chat that is not
-   * the one shown */
-  ask: {
-    id: string
-    /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths) */
-    kind: 'run' | 'in' | 'out'
-    /** the call is for this shared chat (its name): the bar says so */
-    shared?: string
-    command: string
-    /** the folder, shortened (~/work/Site), and its last name (Site) */
-    folder: string
-    name: string
-    otherChat: boolean
-    /** the rules "Always allow" adds, exactly as the bar shows them (none: no Always button) */
-    offer: string[]
-    /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
-     * the folder, too many parts, or the team's switch is off */
-    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person'
-  } | null
-  /** the signed-in person's rules on this computer (the pane's Allowed commands) */
-  rules: { id: string; pattern: string; folder: string; name: string }[]
+  missing: boolean
+  /** the chat's project name (or the chat's title for a chat with a folder of its own); null: nothing to link to */
+  project: string | null
+  chatFolder?: boolean
+  /** the folder sync's first-link questions wait here, not on the card (sync stays paused until answered); `git`: the
+   * folder is a git repository with a GitHub remote, so GitHub mode is offered first; `sending`: the answer given in the
+   * panel (Send / Combine, or Use the team's files) while its sync runs (the buttons are off until it took the answer or
+   * stopped) */
+  linkAsk?: { kind: 'sync-first' | 'sync-both'; count?: number; bytes?: number; folder: string; name?: string; git: boolean; sending?: 'yes' | 'team' }
+  sync?: TermSyncView
+  github?: TermGitHubView
+  running: RunningView[]
+  /** opened from the app menu: every chat's programs */
+  all: boolean
+}
+
+/** What the page's folder chip shows (bridge terminalChat.onChip): the folder's name only, never its path */
+export interface FolderChip {
+  /** null: no chip (nothing linked, nothing to link, nothing running) */
+  name: string | null
+  /** something needs the person: the folder is gone, sync is off with a reason, a first-link question waits */
+  dot: boolean
+  running: number
+  /** the chat can link a folder (the chip says "Choose a folder" when nothing is linked yet) */
+  canLink: boolean
+  /** this computer's Auto mode for the person signed in is 자동 (the composer's pill shows it) */
+  auto: boolean
+}
+
+/** what the run card and the folder panel draw */
+export interface TermState {
+  /** the AI can run commands here (a helper program, not a store build) */
+  available: boolean
+  /** the chat the page shows ('' before any chat was opened) */
+  chat: string
+  /** the question on the card (one at a time) and how many more wait */
+  ask: RunQuestion | null
+  queued: number
+  /** the folder panel, while it is open */
+  panel: FolderPanelView | null
 }
 
 /** The plain sentence under "Always allow" (docs/decisions/20261201-terminal-always-allow.md): what a rule's commands
@@ -79,20 +241,6 @@ export function ruleStart(pattern: string): { start: string; exact: boolean } {
 export const TERM_SCROLLBACK = 5000
 /** What the main process keeps of each tab's output (bytes of text): replay for a reloaded dock, reads for the AI. */
 export const TERM_KEEP_CHARS = 256 * 1024
-/** The pane's height under the page and its width on the right: limits and defaults (px); the team page keeps `keep` px. */
-export const TERM_HEIGHT = { min: 120, default: 280, keep: 160 }
-export const TERM_WIDTH = { min: 280, default: 520, keep: 360 }
-
-function within(saved: number | null | undefined, room: number, l: { min: number; default: number; keep: number }): number {
-  const max = Math.max(l.min, room - l.keep)
-  const v = typeof saved === 'number' && Number.isFinite(saved) ? saved : l.default
-  return Math.round(Math.min(max, Math.max(l.min, v)))
-}
-/** The pane's height under the page in a column of `contentHeight`: the saved one within its limits. */
-export const termHeight = (saved: number | null | undefined, contentHeight: number) => within(saved, contentHeight, TERM_HEIGHT)
-/** The pane's width on the right of the page, with `room` px for the page and the pane together. */
-export const termWidth = (saved: number | null | undefined, room: number) => within(saved, room, TERM_WIDTH)
-
 /** The AI chat a team page address shows (`/c/<id>`), else null. */
 export function chatOfUrl(url: string): string | null {
   let path: string
@@ -194,6 +342,8 @@ export class FrameReader {
 export class TailText {
   private parts: string[] = []
   private size = 0
+  /** characters dropped from the start so far: `end` and `since` count from the first character ever pushed */
+  private dropped = 0
   constructor(private max = TERM_KEEP_CHARS) {}
   push(s: string) {
     if (!s) return
@@ -205,14 +355,24 @@ export class TailText {
       if (first.length <= over) {
         this.parts.shift()
         this.size -= first.length
+        this.dropped += first.length
       } else {
         this.parts[0] = first.slice(over)
         this.size -= over
+        this.dropped += over
       }
     }
   }
   text(): string {
     return this.parts.join('')
+  }
+  /** where the text ends now, counted from the first character ever pushed */
+  end(): number {
+    return this.dropped + this.size
+  }
+  /** what was pushed after `at` (an `end()` from before), as far as it is still kept */
+  since(at: number): string {
+    return this.text().slice(Math.max(0, at - this.dropped))
   }
 }
 
@@ -255,4 +415,133 @@ export function echoedLine(output: string, command: string): boolean {
   const flat = (s: string) => s.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\u0000-\u001f\u007f\s]/g, '')
   const want = flat(command).slice(0, 40)
   return !!want && flat(output).includes(want)
+}
+
+/** A list of files for a line ("The team changed {files} since your last run."): each path whole and in the language's
+ * quotes (`quote`: the string 'sync.fileName' filled in), as the language lists things, "N more" past `max`. Joined
+ * with plain commas, "Chat attachments/clip.mov, hero.mov" read as two files in one folder (Linux app QA of 0.40.0,
+ * LOW 2). */
+export function fileListText(paths: string[], locale: string, quote: (name: string) => string, more: (n: number) => string, max = 5): string {
+  const items = paths.slice(0, max).map((p) => quote(p))
+  if (paths.length > max) items.push(more(paths.length - max))
+  try {
+    return new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(items)
+  } catch {
+    return items.join(', ')
+  }
+}
+
+// ------------------------------------------------------------------ the run card's own words (plan review B1, B7)
+
+/** The words of a line, quotes taken off. Rough on purpose: the rules (terminal-rules.ts) decide what runs; this only
+ * names what a line does. */
+function lineWords(command: string): string[] {
+  return command.split(/\s+|[;|&()]+/).map((w) => w.replace(/^['"]|['"]$/g, '')).filter(Boolean)
+}
+const homeWord = (w: string, home: string) => ['~', '~/', '$HOME', '${HOME}', '$HOME/', '%USERPROFILE%', '$env:USERPROFILE', home, `${home}/`, `${home}\\`].includes(w)
+/** programs that walk a folder and everything under it */
+const WALKERS = new Set(['find', 'du', 'tree', 'rg', 'fd', 'locate', 'mdfind', 'get-childitem', 'gci', 'dir'])
+/** programs that walk only with a recursive flag */
+const WALK_WITH_R = new Set(['grep', 'egrep', 'ls', 'cp', 'rsync', 'chmod', 'chown', 'select-string', 'sls'])
+const recursiveFlag = (x: string) => /^-[a-zA-Z]*[rR]/.test(x) || x === '--recursive' || /^-recurse$/i.test(x)
+
+/** Does the line look through the whole home folder (`find ~`, `du -sh ~`, `grep -r x ~`, `ls -R ~`, `tree ~`, or a walk
+ * with no folder named that starts in the home folder)? Never run with no click and always said on the card (B7). */
+export function homeWalk(command: string, o: { home: string; folderIsHome: boolean }): boolean {
+  for (const part of command.split(/&&|\|\||[;|\n]/)) {
+    const w = lineWords(part.trim())
+    const prog = (w[0] ?? '').replace(/^.*[\\/]/, '').toLowerCase()
+    if (!prog) continue
+    const flags = w.slice(1).filter((x) => x.startsWith('-'))
+    if (!WALKERS.has(prog) && !(WALK_WITH_R.has(prog) && flags.some(recursiveFlag))) continue
+    const args = w.slice(1).filter((x) => !x.startsWith('-'))
+    if (args.some((x) => homeWord(x, o.home))) return true
+    // a walk with no folder named (or `.`) that starts in the home folder
+    if (o.folderIsHome && (args.length === 0 || args.some((x) => x === '.' || x === './'))) return true
+  }
+  return false
+}
+
+/** The app's own words for a line: what kind of work it is (the step words' SHELL_KIND_WORDS), or a walk through the
+ * whole home folder. Never the AI's description (B1). */
+export function runWords(command: string, o: { home: string; folderIsHome: boolean }): ShellKind | 'homeWalk' {
+  return homeWalk(command, o) ? 'homeWalk' : shellKind(command)
+}
+
+/** Does the line keep running after the answer (a dev server, a watcher, a log tail, a trailing `&`)? Only then does the
+ * card say it keeps running. */
+export function longRunning(command: string): boolean {
+  const c = command.trim()
+  if (/(^|[^&])&\s*$/.test(c)) return true
+  return /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|watch|preview)\b|\b(?:tail|Get-Content)\b[^|;&]*\s(?:-f|-F|--follow|-Wait)\b|^\s*watch\s|\bnodemon\b|\bvite(?:\s|$)|\bnext\s+dev\b|\bhttp\.server\b|\bhttp-server\b|\bjupyter\s+(?:lab|notebook)\b|\brails\s+s(?:erver)?\b|\bmanage\.py\s+runserver\b|\bflask\s+run\b|\buvicorn\b|\bdocker[- ]compose\s+up\b(?![^|;&]*\s(?:-d|--detach)\b)/.test(c)
+}
+
+/** Does a run wait for keyboard input nobody can give (its last line ends in a prompt: a password, a yes/no, "press
+ * any key", a question), with no output for a moment? (plan review B5) */
+export function waitingForInput(lastLines: string[], idleMs: number): boolean {
+  if (idleMs < 1500) return false
+  const t = ([...lastLines].reverse().find((l) => l.trim()) ?? '').trim()
+  if (!t || t.length > 200) return false
+  return /(?:password|passphrase|passcode|\uC554\uD638|\uBE44\uBC00\uBC88\uD638|パスワード|密码|contraseña|kata sandi)[^:：]{0,40}[:：]\s*$/i.test(t)
+    || /[[(](?:y\/n|yes\/no)[\])]\s*[?:]?\s*$/i.test(t)
+    || /press (?:any key|enter|return)/i.test(t)
+    || /\?\s*(?:›|>|\(.*\))?\s*$/.test(t)
+    // a question tool's prompt ("? Project name ›")
+    || /^\?\s.+[›>]\s*$/.test(t)
+}
+
+/** The output of a run for its step (plan review B8): the text after the typed line, our own setup lines (history off,
+ * the seal) out, at most `max` characters from the end, plain text (terminal escapes out). */
+export function runOutputText(text: string, o: { max: number; drop?: readonly string[] }): string {
+  let s = text.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\u001b[@-Z\\-_]/g, '').replace(/\r\n?/g, '\n')
+  // a carriage return redraw (a progress bar) keeps its last state; other control characters go
+  s = s.split('\n').map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')).filter((l) => !(o.drop ?? []).some((d) => d && l.includes(d))).join('\n')
+  return s.length > o.max ? s.slice(s.length - o.max) : s
+}
+
+/** OSC 133;A, "a prompt starts here": the AI tab's wrapped zsh and bash put it at the start of their prompt
+ * (terminal-ai-shell.ts), so a run's output ends exactly there */
+const PROMPT_START = /\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/
+const SGR = '(?:\\u001b\\[[0-9;]*m)*'
+/** zsh's PROMPT_SP before each prompt: its end-of-line mark (by default `%` or `#` in standout; or none), then spaces up
+ * to the right edge, then `\r \r` (`\r\r` with no line editor) */
+const zshPromptSp = (cols: number) => new RegExp(`${SGR}(?:\\u001b\\[7m[%#]\\u001b\\[27m)?${SGR} {${Math.max(1, cols - 3)},}\\r ?\\r`)
+/** a line shaped like a shell prompt: zsh `… %`/`#`, bash `… $`/`#`, PowerShell `PS …>`, common themes' arrows */
+const PROMPT_SHAPE = /^(?:PS [^\n]*>|[^\n]{0,160}[%#$>❯➜»λ])\s*$/
+
+/** The prompt a tab showed last in `raw` (its output up to a typed line), as plain text: its last line. */
+export function promptBefore(raw: string): string {
+  const s = runOutputText(raw.slice(-4000), { max: 4000 })
+  return (s.split('\n').pop() ?? '').trimEnd()
+}
+
+/** The output of one run for its step (main/terminal.ts runOutput): `raw` is what the tab printed since the line was
+ * typed, cut where the run ended, so the shell's next prompt and zsh's end-of-line mark never show in the step or go on
+ * to the page (Mac QA of #1200: a `%` line and `potenlab@192 … %` after an `ls -la`). The end is the prompt-start mark of
+ * the AI tab's own shells; else zsh's PROMPT_SP; else a last line that is the prompt shown before the line (`prompt`),
+ * or, once the run is idle, a line shaped like one. Plain text, at most `max` characters from the end. */
+export function runStepText(raw: string, o: { max: number; cols: number; prompt?: string; idle: boolean; drop?: readonly string[] }): string {
+  let s = raw
+  let ended = false
+  const at = (m: RegExpExecArray | null) => { if (m) { s = s.slice(0, m.index); ended = true } }
+  at(PROMPT_START.exec(s))
+  at(zshPromptSp(o.cols).exec(s))
+  // (zsh ends the typed line with `\r\r\n`: one line end)
+  let text = runOutputText(s.replace(/\r+\n/g, '\n'), { max: Math.max(o.max * 2, o.max + 4000), ...(o.drop ? { drop: o.drop } : {}) })
+  if (!ended) {
+    const lines = text.split('\n')
+    while (lines.length > 1 && !lines[lines.length - 1]!.trim()) lines.pop()
+    const last = (lines[lines.length - 1] ?? '').trimEnd()
+    const prompt = (o.prompt ?? '').trim()
+    // (a prompt of one or two characters, `$ `, counts only once the run is idle: output can end with it)
+    if (prompt && (prompt.length > 2 || o.idle) && last.endsWith(prompt)) {
+      const rest = last.slice(0, last.length - prompt.length)
+      // bash and PowerShell print the prompt right after output with no last newline: that output stays
+      if (rest.trim()) lines[lines.length - 1] = rest
+      else lines.pop()
+    } else if (o.idle && last.length <= 200 && PROMPT_SHAPE.test(last)) lines.pop()
+    text = lines.join('\n')
+  }
+  text = text.replace(/[ \t]+$/gm, '').replace(/\n+$/, '')
+  return text.length > o.max ? text.slice(text.length - o.max) : text
 }

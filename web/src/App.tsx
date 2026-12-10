@@ -4,6 +4,7 @@ import { GuestLanding, NotForGuests, NotForRoomGuests, useGuestPlacePath } from 
 import { ShareChatHost } from './components/chat/ShareChat'
 import { ChatShareHost } from './components/chat/ChatShareDialog'
 import { FileShareHost } from './components/FileShareDialog'
+import { SendToSlackHost } from './components/SendToSlack'
 import { WideningDraftHost } from './components/WideningDraftHost'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, unstable_HistoryRouter as HistoryRouter, useLocation, useNavigate, useNavigationType, useParams, type Location } from 'react-router-dom'
@@ -14,8 +15,9 @@ import { useWakeWait } from './lib/wakeWait'
 import { useLocale, useT } from './i18n'
 import { useChats } from './store/chats'
 import { useChatThreads } from './store/chatThreads'
+import { usePeopleMessages } from './store/peopleMessages'
 import { useDeckBuilds } from './store/deckBuilds'
-import { useSendQueue } from './store/sendQueue'
+import { uploadStoredQueues, useSendQueue } from './store/sendQueue'
 import { useProjects } from './store/projects'
 import { useFileLists } from './store/fileLists'
 import { useListCache } from './store/listCache'
@@ -55,8 +57,8 @@ import { ChunkErrorBoundary } from './components/ChunkErrorBoundary'
 import { AnnounceProvider, Button, DialogHost, Spinner, Toaster } from './components/ui'
 import { useShownRecoveryCodes } from './components/RecoveryCodes'
 import { StatusDialogHost } from './components/StatusMessage'
-import { AcceptInvite, ForcedPassword, MfaGate, RecoveryCodesStep, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
-import type { Me } from '@mycel/shared/api'
+import { StepUpDialogHost } from './components/stepup/StepUpDialog'
+import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
 import Home from './pages/Home'
@@ -81,6 +83,8 @@ const ChatPage = lazy(() => import('./pages/Chat'))
 const Files = lazy(() => import('./pages/Files'))
 const FileView = lazy(() => import('./pages/FileView'))
 const FileLink = lazy(() => import('./pages/FileLink'))
+// an artifact made from a template, full screen, outside the side bar (docs/decisions/20261209-artifacts-viewer.md)
+const ArtifactView = lazy(() => import('./pages/ArtifactView'))
 const FileBatch = lazy(() => import('./pages/FileBatch'))
 const ProjectList = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectList })))
 const ProjectHome = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectHome })))
@@ -166,6 +170,7 @@ function dropPersonStores() {
   resetOptimistic()
   useChats.getState().reset()
   useChatThreads.getState().reset()
+  usePeopleMessages.getState().reset()
   useDeckBuilds.getState().reset()
   useSendQueue.getState().reset()
   useProjects.getState().reset()
@@ -225,7 +230,16 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 }
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
-// recovery codes on screen belong to the sign-in that made them: a sign-out takes them off (never shown to the next)
+// messages an older page of this app kept waiting in this browser go to the server once, for the person signed in
+// (store/sendQueue.ts uploadStoredQueues: kept paused there, removed here); not during a forced password change
+const uploadQueuesOf = (s: ReturnType<typeof useSession.getState>) => {
+  const user = s.status.kind === 'signed-in' ? s.status.me?.user : null
+  if (user?.id && !user.mustChangePassword) void uploadStoredQueues(user.id)
+}
+uploadQueuesOf(useSession.getState())
+useSession.subscribe(uploadQueuesOf)
+// recovery codes on screen (the admin step-up's setup, components/stepup/StepUp.tsx) belong to the sign-in that made
+// them: a sign-out takes them off (never shown to the next)
 // (and another person's sign-in over this one: they belong to the person who made them). A server that does not
 // answer (status error, a network blip on the re-read right after the codes were made) says nothing about who is
 // here: the codes stay, as the server already saved them and they are shown only once
@@ -234,10 +248,6 @@ useSession.subscribe((s) => {
   if (!shown.codes || s.status.kind === 'loading' || s.status.kind === 'error') return
   if (s.status.kind !== 'signed-in' || s.status.me.user.id !== shown.userId) shown.clear()
 })
-
-/** An owner's or admin's sign-in that has not entered its second factor yet (server/src/auth/mfa.ts): the app shows
- * only the code step until it has. */
-export const mfaPending = (me: Me): boolean => !!me.session.mfa && !me.session.mfa.verified
 
 /** The page load after another person signed in over the signed-in one (tests replace it). */
 export const personSwitch = { reload: () => location.reload() }
@@ -248,7 +258,7 @@ export const personSwitch = { reload: () => location.reload() }
  * person's data stays either. Returns whether signed in. */
 export function useSessionLifecycle(): boolean {
   const status = useSession((s) => s.status)
-  const signedIn = status.kind === 'signed-in' && !status.me.user.mustChangePassword && !mfaPending(status.me)
+  const signedIn = status.kind === 'signed-in' && !status.me.user.mustChangePassword
   const userId = status.kind === 'signed-in' ? status.me.user.id : null
   /** the person this window last had signed in (also while changing a forced password) */
   const lastUser = useRef<string | null>(null)
@@ -339,8 +349,6 @@ function Gate() {
   }, [load])
 
   useSessionLifecycle()
-  // recovery codes just made at the code step: shown above everything until saved (pages/Auth.tsx RecoveryCodesStep)
-  const shownCodes = useShownRecoveryCodes((s) => s.codes)
   // a demo server (components/demo/Demo.tsx): known before the app's screens, so a free-roam demo never shows a
   // screen it hides (the AI's accounts, the engine choice) for a moment first. Only a server that may be one is asked
   const demo = useDemoInfo()
@@ -354,7 +362,7 @@ function Gate() {
   // the desktop app restarted for Full Disk Access ("Restart <product>" on Find work files): it starts on Home, so the
   // page the person was on opens again, where that dialog opens by itself (lib/workFiles.ts saveResume)
   const navigate = useNavigate()
-  const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword && !mfaPending(status.me) ? status.me.user.id : null
+  const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword ? status.me.user.id : null
   // the desktop app links browser profiles of this computer through this page (lib/chromeAppLink.ts)
   useChromeAppLinking(signedInId)
   useEffect(() => {
@@ -417,18 +425,6 @@ function Gate() {
       </Routes>
     )
   }
-  if (shownCodes) return <RecoveryCodesStep />
-  if (mfaPending(status.me)) {
-    // an owner or admin before this sign-in's second factor (server/src/auth/mfa.ts): only the code step, then where
-    // the person was heading
-    const heading = location.pathname !== '/' && location.pathname !== '/mfa' && location.pathname !== '/login' ? location.pathname + location.search : null
-    return (
-      <Routes>
-        <Route path="/mfa" element={<MfaGate />} />
-        <Route path="*" element={<Navigate to={`/mfa${heading ? `?next=${encodeURIComponent(heading)}` : ''}`} replace />} />
-      </Routes>
-    )
-  }
   if (!demo.ready) return <Splash />
   return (
     // a lazy route that is gone after a server update: reload once instead of a blank page (lib/chunk-reload.ts)
@@ -440,6 +436,7 @@ function Gate() {
       <div key={status.me.user.id} className="h-full" inert={settings.open} aria-hidden={settings.open || undefined}>
       {/* a guest (lib/guests.ts): the pages that are not theirs go to Home (components/GuestView.tsx NotForGuests) */}
       <Routes location={settings.under}>
+        <Route path="a/:id" element={<NotForGuests><ArtifactView /></NotForGuests>} />
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           {/* the new chat on its own page: a phone, where / is 트리나's list (lib/newChat.ts); a
@@ -448,6 +445,8 @@ function Gate() {
           <Route path="c/:chatId" element={<ChatPage />} />
           {/* a notification's tap on a message of a chat shared with people (chat/message-notices.ts) */}
           <Route path="c/:chatId/m/:target" element={<ChatPage />} />
+          {/* the same for a people message of a group chat (a mention's notice, its push): its own id space */}
+          <Route path="c/:chatId/p/:people" element={<ChatPage />} />
           {/* a thread under a shared chat's answer, beside the chat (docs/decisions/20261116-chat-answer-threads.md) */}
           <Route path="c/:chatId/t/:messageId" element={<ChatPage />} />
           {/* the team chat rooms: the list (the 대화 tab on phones) and one room (the mobile app links here) */}
@@ -458,6 +457,8 @@ function Gate() {
           {/* a phone notification's tap at one message (a path names no ?m=): the same as ?m=, in place of it */}
           <Route path="rooms/:roomId/m/:target" element={<RoomPage />} />
           <Route path="rooms/:roomId/t/:messageId/m/:target" element={<RoomPage />} />
+          {/* 더보기 is gone (docs/decisions/20261210-remove-more-menu.md): an old link opens Home */}
+          <Route path="more" element={<Navigate to="/" replace />} />
           <Route path="activity" element={<Activity key={`${status.me.user.id}:${status.me.session.id}`} />} />
           {/* one notice by its id alone: a phone notification's tap names a path, never a query (an access request to a file:
               docs/decisions/20261116-file-share-push-gaps.md) */}
@@ -504,7 +505,7 @@ function Gate() {
         <Route path="/setup" element={<AfterSetup />} />
         {/* right after the forced password change: where a sign-in lands (a phone: the 대화 list) */}
         <Route path="/password" element={<AfterSignIn />} />
-        {/* the code step's address once the code is in (a reload, Back): where it was heading, never "Page not found" */}
+        {/* the old sign-in code step's address (a bookmark, an older page): where a sign-in lands, never "Page not found" */}
         <Route path="/mfa" element={<AfterSignIn />} />
         {/* an invite opened while someone is signed in: say who, offer to sign out and accept it (QA TC-134, TC-174) */}
         <Route path="/invite/:token" element={<InviteWhileSignedIn />} />
@@ -567,8 +568,10 @@ export default function App() {
         <ShareChatHost />
         <ChatShareHost />
         <FileShareHost />
+        <SendToSlackHost />
         <WideningDraftHost />
         <StatusDialogHost />
+        <StepUpDialogHost />
         <ImageViewerHost />
         <Toaster />
       </AnnounceProvider>

@@ -17,6 +17,15 @@ export const INTEGRATION_SPECS: Record<string, Spec> = {
   // window that is not the desktop app it is not checked (tests/unit/c-local-apps.test.ts has the rules)
   createLocalIntegration: { build: c => c.post('/api/integrations/local', { name: 'Matrix app', spec: { adapter: 'mcp', command: 'matrix-app', args: ['mcp'], env: [] } }), scope: 'self' },
   updateLocalIntegration: { build: c => c.patch(`/api/integrations/${NONE}/local`, { spec: { adapter: 'mcp', command: 'matrix-app', args: [], env: [] } }), scope: 'nobody' },
+  // a program on the team server (docs/decisions/20261206-paste-connect.md): whether this server runs them, for anyone
+  // signed in; the paste box's add for the caller, sent here with a sealed value that opens with no key, so it is
+  // refused after the permission check (the add and its rules are tests/unit/program-settings.test.ts); a program's
+  // state and Stop/Restart, for whoever manages it
+  programsReady: { build: c => c.get('/api/integrations/programs/ready'), scope: 'self' },
+  createProgramIntegration: { build: c => c.post('/api/integrations/programs', { name: 'Matrix program', spec: { adapter: 'mcp', command: 'npx', args: ['-y', '@acme/matrix-mcp'], env: ['API_KEY'], runsOn: 'server' }, scope: 'personal', values: [{ name: 'API_KEY', sealed: { kid: '0123456789abcdef', epk: 'A'.repeat(87), iv: 'B'.repeat(16), ct: 'C'.repeat(40) } }] }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a program was added with a value that cannot open`) } },
+  integrationProgram: { build: c => c.get(`/api/integrations/${NONE}/program`), scope: 'nobody' },
+  controlIntegrationProgram: { build: c => c.post(`/api/integrations/${NONE}/program`, { action: 'stop' }), scope: 'nobody' },
   // turning one tool off: the manager of the connection only (owner / admin rules are in tests/unit/c-integrations-tools.test.ts)
   setIntegrationTool: { build: c => c.post(`/api/integrations/${NONE}/tools`, { name: 'search', enabled: false }), scope: 'nobody' },
   // a connection's service icon (integrations/connections/icon.ts): read by whoever sees the connection, changed by whoever

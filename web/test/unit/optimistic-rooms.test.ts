@@ -46,7 +46,7 @@ afterEach(() => {
   waiting.length = 0
   resetOptimistic()
   useRooms.getState().reset()
-  useInbox.setState({ unread: 0 })
+  useInbox.setState({ unread: 0, calls: 0 })
   useUi.setState({ toasts: [] } as never)
 })
 afterAll(() => {
@@ -224,13 +224,13 @@ const notice = (o: Partial<InboxNotification> = {}) => InboxNotification.parse({
 })
 
 test('Activity: a notice read shows read at once with the counts one lower; a read of the rows meanwhile keeps its mark', async () => {
-  useInbox.setState({ unread: 3 })
+  useInbox.setState({ unread: 3, calls: 0 })
   const item = notice()
   const shown: (string | null)[] = []
   const done = markNoticeRead(item, (readAt) => shown.push(readAt))
   expect(shown).toHaveLength(1)
   expect(shown[0]).toBeTruthy()
-  expect(useInbox.getState()).toEqual({ unread: 2 })
+  expect(useInbox.getState().unread).toBe(2)
   // a list read from before the tap: the row keeps the read mark on screen
   expect(keepPendingReads([item], [{ ...item, readAt: shown[0]! }])[0]!.readAt).toBe(shown[0]!)
   await tick()
@@ -244,8 +244,22 @@ test('Activity: a notice read shows read at once with the counts one lower; a re
   expect(waiting.some((w) => w.key === 'GET /api/notifications')).toBe(true)
 })
 
+test('알림: a notice that calls me (a scheduled run of mine) read lowers both counts; any other notice only the unread one', async () => {
+  useInbox.setState({ unread: 3, calls: 1 })
+  const plain = notice()
+  const answer = notice({ id: '01900000-0000-7000-8000-0000000000d2', eventType: 'schedule.success', code: 'schedule.success' })
+  const a = markNoticeRead(plain, () => {})
+  expect(useInbox.getState()).toEqual({ unread: 2, calls: 1 })
+  const b = markNoticeRead(answer, () => {})
+  expect(useInbox.getState()).toEqual({ unread: 1, calls: 0 })
+  await tick()
+  take(`POST /api/notifications/${plain.id}/read`).answer(json({ ...plain, readAt: at(3) }))
+  take(`POST /api/notifications/${answer.id}/read`).answer(json({ ...answer, readAt: at(3) }))
+  await Promise.all([a, b])
+})
+
 test('Activity: a notice read that fails comes back unread, with the counts and one toast', async () => {
-  useInbox.setState({ unread: 3 })
+  useInbox.setState({ unread: 3, calls: 0 })
   const item = notice()
   const shown: (string | null)[] = []
   const done = markNoticeRead(item, (readAt) => shown.push(readAt))
@@ -254,12 +268,12 @@ test('Activity: a notice read that fails comes back unread, with the counts and 
   const r = await done
   expect(r.ok).toBe(false)
   expect(shown.at(-1)).toBeNull()
-  expect(useInbox.getState()).toEqual({ unread: 3 })
+  expect(useInbox.getState().unread).toBe(3)
   expect(toasts()).toHaveLength(1)
 })
 
 test('Activity: a count read that lands while a read is on its way writes nothing; the read after does', async () => {
-  useInbox.setState({ unread: 3 })
+  useInbox.setState({ unread: 3, calls: 0 })
   const item = notice()
   const done = markNoticeRead(item, () => {})
   // another place reads the count meanwhile; the server answers it from before the read
@@ -267,20 +281,20 @@ test('Activity: a count read that lands while a read is on its way writes nothin
   await tick()
   take('GET /api/notifications').answer(json({ items: [], nextCursor: null, unreadCount: 3, roomUnreadCount: 1, noticeUnreadCount: 2 }))
   await tick()
-  expect(useInbox.getState()).toEqual({ unread: 2 })
+  expect(useInbox.getState().unread).toBe(2)
   take(`POST /api/notifications/${item.id}/read`).answer(json({ ...item, readAt: at(3) }))
   await done
   take('GET /api/notifications').answer(json({ items: [], nextCursor: null, unreadCount: 2, roomUnreadCount: 1, noticeUnreadCount: 1 }))
   await tick()
-  expect(useInbox.getState()).toEqual({ unread: 2 })
+  expect(useInbox.getState().unread).toBe(2)
 })
 
 test('Activity: Mark all as read empties the count at once; a failure puts the rows back with one toast', async () => {
-  useInbox.setState({ unread: 5 })
+  useInbox.setState({ unread: 5, calls: 0 })
   const shown: (string | null)[] = []
   const done = markAllNoticesRead('all', (readAt) => shown.push(readAt))
   expect(shown[0]).toBeTruthy()
-  expect(useInbox.getState()).toEqual({ unread: 0 })
+  expect(useInbox.getState().unread).toBe(0)
   await tick()
   const sent = take('POST /api/notifications/read')
   expect(sent.body).toEqual({ tab: 'all' })

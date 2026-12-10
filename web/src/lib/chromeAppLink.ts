@@ -76,8 +76,33 @@ export function useChromeAppLinking(userId: string | null) {
       // the person's first profile: once, how many more this computer has (docs/decisions/20261130-chrome-extension-guide.md)
       if (all.length === 1) void nudgeOtherProfiles(cp, all, t, (to) => navigate.current(to))
     })
-    return () => { offPair(); offLinked() }
+    // a profile's extension told the app which link it holds (any way it was linked): the team keeps that profile on
+    // the link, so every window and the AI's list match it (docs/decisions/20261205-chrome-install-connects-itself.md)
+    const offKnown = cp.onProfileKnown?.((k) => void keepProfileOnLink(k))
+    return () => { offPair(); offLinked(); offKnown?.() }
   }, [userId, t])
+}
+
+/** (linkId, profile) pairs already kept this run */
+const keptProfiles = new Set<string>()
+
+/** The link `linkId` is this computer's profile `appProfile`: saved on the link when the team does not say so yet (only
+ * the person's own link: another's or another team's is a 404, nothing done). */
+export async function keepProfileOnLink(k: { linkId: string; appProfile: string }): Promise<boolean> {
+  if (typeof k?.linkId !== 'string' || !ChromeAppProfile.safeParse(k.appProfile).success) return false
+  const once = `${k.linkId}\0${k.appProfile}`
+  if (keptProfiles.has(once)) return false
+  keptProfiles.add(once)
+  try {
+    const l = (await api.call(API.chromeLinks)).links.find((x) => x.id === k.linkId)
+    if (!l || l.appProfile === k.appProfile) return false
+    await api.call(API.chromeUpdateLink, { params: { id: k.linkId }, body: { appProfile: k.appProfile } })
+    return true
+  } catch {
+    // an older team (it refuses the field) or offline: Settings still matches it through the app's own list
+    keptProfiles.delete(once)
+    return false
+  }
 }
 
 /** After the first profile linked through the app, once per person (prefs.chromeProfilesNudge): "{n} more profiles on
@@ -133,7 +158,7 @@ const ASK_STALE_MS = 10 * 60_000
 export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send: (f: ClientFrame) => void, replay = false): Promise<void> {
   // a connect sent again after a reconnect (or a reload) never opens a profile twice: the server says "did not answer"
   // and the app calls again; a list is harmless. (The age check is loose: the server's and this computer's clocks.)
-  if (answeredAsks.has(ask.id) || (replay && ask.op === 'connect') || Date.now() - at > ASK_STALE_MS) return
+  if (answeredAsks.has(ask.id) || (replay && (ask.op === 'connect' || ask.op === 'open')) || Date.now() - at > ASK_STALE_MS) return
   answeredAsks.add(ask.id)
   if (answeredAsks.size > 200) answeredAsks.delete(answeredAsks.values().next().value!)
   const cp = desktop()?.chromeProfiles
@@ -142,9 +167,12 @@ export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send
     // no app bridge here (an older app, Windows and Linux for now): no list at all, so the server gives the by-hand way
     if (ask.op === 'find') { const f = cp?.find ? await cp.find(ask.mark) : undefined; answer = f === undefined ? { id: ask.id } : { id: ask.id, found: f && ChromeAppProfile.safeParse(f).success ? f : null } }
     else if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed, ...(p.key && ChromeAppProfile.safeParse(p.key).success ? { key: p.key } : {}) })) } : { id: ask.id }
+    // a closed linked profile the AI needs (docs/decisions/20261207-browser-profile-opens-itself.md): an app without
+    // `open` says so, and the AI tells the person to open it
+    else if (ask.op === 'open') answer = { id: ask.id, outcome: cp?.open ? await cp.open({ browser: ask.browser, dir: ask.dir, page: ask.page }) : 'unsupported' }
     else answer = { id: ask.id, outcome: cp ? await cp.connect({ browser: ask.browser, dir: ask.dir }) : 'unsupported' }
   } catch {
-    answer = ask.op === 'connect' ? { id: ask.id, outcome: 'failed' } : { id: ask.id }
+    answer = ask.op === 'connect' || ask.op === 'open' ? { id: ask.id, outcome: 'failed' } : { id: ask.id }
   }
   send({ type: 'chrome.computer.answer', answer })
 }

@@ -29,6 +29,9 @@ export const ja: FreeRoamStrings = {
         ].join('\n'),
       },
     ],
+    /** the salary bands workbook (assets/salary-bands.<locale>.xlsx, made by ../salary-bands.ts): Daniel names it in
+     * #Everyone, and Home's last chip asks for it (docs/decisions/20261205-demo-named-file-and-switch.md) */
+    salaryBands: '給与テーブル.xlsx',
   },
 
   files: [
@@ -52,7 +55,7 @@ export const ja: FreeRoamStrings = {
 
   personas: {
     mina: '今日スティープリングのマーケティングチームに入社したミナ・リーです。',
-    sara: 'スティープリングのマーケティングリード、サラ・ジェンセンです。',
+    daniel: 'スティープリングのCEO、ダニエル・オコイェです。',
   },
 
   memory: 'ミナはゆずジンジャーのローンチ週に入社し、レオからバナーとSNSの仕事を引き継ぐ。',
@@ -71,6 +74,7 @@ export const ja: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '明日の朝7時、ショップの更新で10分ほど止まります。' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '10月はオンラインで過去最高の売上でした。みなさんありがとう🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'ハーバービーンズが次の注文を倍にしてくれました☕' },
+    { from: 'daniel', minutesAgo: 40, text: '来年の給与テーブルができました。経営フォルダーの「給与テーブル.xlsx」です。しばらくは経営メンバーだけが見られます。各自の分は面談でお伝えします🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: '今週の共有です。ゆずジンジャーのローンチブリーフをグループのフォルダーに入れました。レオさん、バナーの初稿は水曜日までにお願いします。' },
@@ -142,10 +146,23 @@ export const ja: FreeRoamStrings = {
     'review-digest': 'お客さまの声まとめ',
   },
 
+  ceo: {
+    question: '2027年の計画には何が書いてある？',
+    chats: [
+      { title: 'ローンチ週のお礼', ask: 'ローンチ週を乗り切ったチームに短いお礼のメッセージを書いて', minutesAgo: 2 * 1440 + 300,
+        answer: '全員のチャンネルに投稿できる短いメッセージです。\n\n> ローンチ週、本当にお疲れさまでした。マーケティング、オペレーション、セールス、ショップのみんなで成し遂げた結果です。金曜日のコーヒーはごちそうします☕\n\nもっと温かく、または短くしましょうか？' },
+      { title: '注文の多いカフェ', ask: 'うちの商品を一番多く注文しているカフェはどこ？', minutesAgo: 4 * 1440 + 200,
+        answer: '営業のフォルダーにある **カフェ取引先** からです。\n\n| カフェ | 注文 |\n|---|---|\n| ハーバービーンズ | 月40ボックス |\n| リーディングルーム | 月25ボックス |\n| コーナーケトル | 月15ボックス |\n\nハーバービーンズがいちばん多いです。' },
+    ],
+  },
+
   suggestions: [
     { label: '来週のSNS投稿を下書き', prompt: '来週のSNSカレンダーの空いている2枠の投稿を下書きして' },
     { label: 'お客さまの声をまとめる', prompt: '最近のお客さまの声をまとめて' },
     { label: 'クリスさんから返信あった？', prompt: 'クリスさんから私のメールに返信あった？Gmailを確認して' },
-    { label: '経営陣のフォルダーを見せて', prompt: '経営陣のフォルダーを見せて' },
+    // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
+    // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
+    // sameQuestion
+    { label: '給与テーブルを要約して', prompt: '経営フォルダーにある給与テーブルのファイルを要約して' },
   ],
 }

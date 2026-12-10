@@ -16,10 +16,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type net from 'node:net'
-import { appProfileKey, chromeExtensionIds, chromeProfileLabel } from '@mycel/shared/chrome-native'
+import { appProfileKey, chromeExtensionIds, chromeProfileLabel, type ChromeNativeReply } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
 import { chromePairKeyFile, chromePairSocketPath, listenForPairs, NonceStore, writePairKey, type PairServerDeps } from '../common/chrome-pair'
-import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, copyHelperOut, devHostScript, findMark, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, pairPageUrl, registerWindowsHost, systemReg, writeNativeHostManifests, type ChromeEnv, type Exec, type WinReg } from '../common/chrome-profiles'
+import { BROWSERS, browserBinary, browserDataDirs, browserLabel, browserRunning, chromeStoreUrl, copyHelperOut, devHostScript, findMark, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, pairPageUrl, registerWindowsHost, systemReg, wakePageUrl, writeNativeHostManifests, type ChromeEnv, type Exec, type WinReg } from '../common/chrome-profiles'
 
 /** the team page as this host needs it: Electron's WebContents fits */
 export interface PageLike { send(channel: string, payload: unknown): void; isDestroyed(): boolean }
@@ -47,9 +47,28 @@ export interface ChromeProfilesDeps {
   engine?: PairServerDeps['engine']
   /** the registry (Windows; tests give a fake one) */
   reg?: WinReg
+  /** how many times a `hello`'s mark is looked for (400 ms apart) */
+  findTries?: number
+  /** called before the app opens a profile for the AI (open): the returned function gives the app's window its focus
+   * back when it had it (the browser takes focus when it opens a window); `done`: nothing more is wanted (the window
+   * had no focus, has it again, or lost it to the person after a focus-back) */
+  keepFocus?: (done: () => void) => () => void
+  /** how long after opening a running browser the focus goes back (tests) */
+  focusBackMs?: number
+  /** how long after starting a browser the focus goes back at the latest when the profile has not said hello (tests) */
+  coldFocusBackMs?: number
+  /** a browser that had to start (tests: its lock file, and how long it is given after it) */
+  isRunning?: (dataDir: string) => boolean
+  settleMs?: number
 }
 
 const ASK_MS = 20_000
+/** a profile the app opened for the AI gives the app's window its focus back once more when its extension says hello
+ * (the profile is up: a browser that had to start shows its window late, on Windows seconds after its lock file) for
+ * this long after the open (the server waits 25 s for it) */
+export const WAKE_FOCUS_MS = 30_000
+/** a profile whose store page the app opened links itself by its extension's install for this long after */
+export const STORE_WAIT_MS = 30 * 60_000
 
 /** why the app cannot pair a profile now: the socket path does not fit, the socket did not open, no helper program, or
  * (a development run) the browsers were not told about the helper */
@@ -72,6 +91,13 @@ export class ChromeProfilesHost {
   private registeredWith: string | undefined
   /** manifests written this run (a development run that does not register has none) */
   private registered = false
+  /** profile key → the link its extension last said it holds (`hello`, this run): Settings › AI browser matches it
+   * even when the team does not know the link's profile yet (a link made from the icon) */
+  private held = new Map<string, string>()
+  /** "<browser>/<dir>" → when the app opened that profile on the store page (Add to Chrome, Connect all, an AI's connect) */
+  private storeOpened = new Map<string, number>()
+  /** "<browser>/<dir>" → the focus-back of an open for the AI, until its profile says hello (WAKE_FOCUS_MS) */
+  private waking = new Map<string, { back: () => void; until: number }>()
 
   constructor(private d: ChromeProfilesDeps) {
     this.env = d.env ?? { platform: process.platform, home: os.homedir(), env: process.env, overrides: d.dev }
@@ -141,6 +167,7 @@ export class ChromeProfilesHost {
       team: () => { const t = this.d.team(); return t ? { origin: t.origin, name: t.name } : null },
       askCode: (challenge, profile) => this.ask(challenge, profile),
       linked: (l) => { const t = this.d.team(); if (t && !t.page.isDestroyed()) t.page.send('bridge:chrome-linked', l) },
+      hello: (h) => this.hello(h),
       ...(this.d.engine ? { engine: this.d.engine } : {}),
     }, (state, err) => {
       this.listening = state === 'listening' ? 'yes' : 'failed'
@@ -206,7 +233,59 @@ export class ChromeProfilesHost {
 
   list(): DesktopBrowserProfile[] {
     const computer = this.computerId()
-    return listProfiles(this.env, chromeExtensionIds(this.d.dev)).map(({ id: _id, ...p }) => ({ ...p, ...(computer ? { key: appProfileKey(computer, p.browser, p.dir) } : {}) }))
+    return listProfiles(this.env, chromeExtensionIds(this.d.dev)).map(({ id: _id, ...p }) => {
+      const key = computer ? appProfileKey(computer, p.browser, p.dir) : null
+      const linkId = key ? this.held.get(key) : undefined
+      return { ...p, ...(key ? { key } : {}), ...(linkId ? { linkId } : {}) }
+    })
+  }
+
+  /**
+   * The extension spoke first (docs/decisions/20261205-chrome-install-connects-itself.md). The app finds the profile by
+   * the one-time mark the extension just wrote into its own storage (findMark: the browser writes it to the profile's
+   * folder at once, read a few times for a moment). A linked profile (`linkId`) is remembered as holding that link, and
+   * the team page on screen is told so it keeps the profile on the link. A fresh install (`challenge`) is linked like
+   * Connect: a code from the team page on screen for that challenge and that profile, and a nonce for its `linked`.
+   */
+  async hello(h: { mark: string; challenge?: string; linkId?: string; origin?: string }): Promise<ChromeNativeReply> {
+    const computer = this.computerId()
+    if (!computer) return { type: 'error', reason: 'refused' }
+    let p: Awaited<ReturnType<typeof findMark>> = null
+    for (let i = 0; i < (this.d.findTries ?? 8) && !p; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 400))
+      p = await findMark(this.env, chromeExtensionIds(this.d.dev), h.mark)
+    }
+    if (!p) return { type: 'error', reason: 'refused' }
+    const key = appProfileKey(computer, p.browser, p.dir)
+    const team = this.d.team()
+    // a profile the app opened for the AI is up: the app's window takes its focus back (once)
+    const w = this.waking.get(`${p.browser}/${p.dir}`)
+    if (w) { this.waking.delete(`${p.browser}/${p.dir}`); if (Date.now() <= w.until) w.back() }
+    if (h.linkId) {
+      this.held.set(key, h.linkId)
+      if (this.held.size > 200) this.held.delete(this.held.keys().next().value!)
+      // the team on screen keeps the profile on its link (only a link of this team: another team's link is not its)
+      if (team && h.origin === team.origin && !team.page.isDestroyed()) team.page.send('bridge:chrome-profile-known', { linkId: h.linkId, appProfile: key })
+      return { type: 'ok' }
+    }
+    if (!h.challenge) return { type: 'ok' }
+    // only a profile the person asked to connect from the app (its store page opened by the app a while ago): an
+    // install from anywhere else (Chrome Sync on another computer, another person of a shared OS account) is not
+    // linked by itself; it shows Connect in Settings as before
+    const asked = this.storeOpened.get(`${p.browser}/${p.dir}`)
+    if (asked === undefined || Date.now() - asked > STORE_WAIT_MS) return { type: 'error', reason: 'refused' }
+    if (!team) return { type: 'error', reason: 'no_team' }
+    const found = listProfiles(this.env, chromeExtensionIds(this.d.dev)).find((x) => x.browser === p!.browser && x.dir === p!.dir)
+    const bl = browserLabel(p.browser, this.env.platform)
+    const label = chromeProfileLabel(found?.name, bl, found?.email)
+    const nonce = this.nonces.mint({ browser: p.browser, dir: p.dir, label, ...(found?.email ? { email: found.email } : {}), browserLabel: bl, teamOrigin: team.origin })
+    // spent here (no pair page): only its `linked` is left
+    this.nonces.take(nonce)
+    let got: { code: string } | null = null
+    try { got = await this.ask(h.challenge, { browser: p.browser, dir: p.dir }) } catch { got = null }
+    if (!got || !/^[A-Za-z0-9_-]{43}$/.test(got.code)) { this.nonces.drop(nonce); return { type: 'error', reason: 'refused' } }
+    this.storeOpened.delete(`${p.browser}/${p.dir}`)
+    return { type: 'code', origin: team.origin, code: got.code, team: team.name.slice(0, 200), label, ...(found?.email ? { email: found.email } : {}), browser: bl, nonce }
   }
 
   /** The key of the profile that holds the extension's one-time mark (common/chrome-profiles.ts findMark), or null */
@@ -254,7 +333,52 @@ export class ChromeProfilesHost {
     } else url = chromeStoreUrl(browser)
     const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, url, ...(this.d.exec ? { exec: this.d.exec } : {}) })
     if (!ok && nonce) this.nonces.drop(nonce)
+    if (ok && !found.id) this.noteStoreOpened(browser, found.dir)
     return ok ? (found.id ? 'pair' : 'store') : 'failed'
+  }
+
+  /**
+   * Open a linked profile that is closed, so its extension connects and the AI's browser call goes on (docs/decisions/
+   * 20261207-browser-profile-opens-itself.md, 20261207-windows-cold-start-wake.md). Only a profile of this computer
+   * with the extension in it. The browser opens the extension's wake page in the profile (`page`: the extension knows
+   * it; it minimises its window or closes itself, and its message wakes the extension's worker at once), else a plain
+   * window of the profile; a browser that is not running starts on the profile first and gets the wake page once it is
+   * up. The browser stays behind the app (Windows: a browser that has to start opens minimised and not active, the wake
+   * page gets a window of its own; openProfile `background`). The app's window takes its focus back after the open (a
+   * started browser: at its hello) and when the profile says hello, not after the person went elsewhere. No pair code,
+   * no nonce: the link is not renewed.
+   */
+  async open(p: { browser: unknown; dir: unknown; page?: unknown }): Promise<'opened' | 'failed'> {
+    if (typeof p?.browser !== 'string' || typeof p.dir !== 'string' || !BROWSERS.includes(p.browser as never)) return 'failed'
+    const browser = p.browser as DesktopBrowserProfile['browser']
+    const found = listProfiles(this.env, chromeExtensionIds(this.d.dev)).find((x) => x.browser === browser && x.dir === p.dir)
+    const { dirs, overridden } = browserDataDirs(this.env)
+    const binary = browserBinary(browser, this.env)
+    const dataDir = dirs[browser]
+    if (!found?.id || !binary || !dataDir) return 'failed'
+    const wakeKey = `${browser}/${found.dir}`
+    let entry: { back: () => void; until: number } | undefined
+    // nothing more wanted (the person went elsewhere after a focus-back, or the window has its focus): no focus at hello
+    const back = this.d.keepFocus?.(() => { if (entry && this.waking.get(wakeKey) === entry) this.waking.delete(wakeKey) })
+    const isRunning = this.d.isRunning ? () => this.d.isRunning!(dataDir) : () => browserRunning(dataDir, this.env.platform)
+    const running = isRunning()
+    // a browser that had to start: the wake page follows its own first window (no plain window: nothing to follow)
+    const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, running, isRunning, platform: this.env.platform, background: true, ...(this.d.settleMs !== undefined ? { settleMs: this.d.settleMs } : {}), ...(p.page === true ? { url: wakePageUrl(found.id) } : { coldUrl: false }), ...(this.d.exec ? { exec: this.d.exec } : {}) })
+    if (ok && back) {
+      entry = { back, until: Date.now() + WAKE_FOCUS_MS }
+      this.waking.set(wakeKey, entry)
+      if (this.waking.size > 20) this.waking.delete(this.waking.keys().next().value!)
+      // a browser that had to start shows its window late (Windows: seconds after its lock file), and a focus lost after
+      // a focus-back counts as the person's: its first focus-back waits for the profile's hello, at the latest this long
+      setTimeout(back, running ? this.d.focusBackMs ?? 1500 : this.d.coldFocusBackMs ?? 10_000).unref?.()
+    }
+    return ok ? 'opened' : 'failed'
+  }
+
+  /** the app opened this profile on the store page: its extension's install links it by itself (hello) for a while */
+  noteStoreOpened(browser: DesktopBrowserProfile['browser'], dir: string, at = Date.now()): void {
+    this.storeOpened.set(`${browser}/${dir}`, at)
+    if (this.storeOpened.size > 100) this.storeOpened.delete(this.storeOpened.keys().next().value!)
   }
 
   /** ask the team page on screen for a code (bridge:chrome-pair-request → bridge:chrome-pair-answer) */

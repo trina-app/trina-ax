@@ -2,8 +2,9 @@
 // server/src/tools/web-allow-all.ts, url-gate.ts rule ①d). A person's own switch, behind the team's webAllowAll (on by
 // default, the owner's call) under browserAllowAll, lets ordinary public addresses open without the address card, with
 // no budget, in the turns of that person (also in rooms and shared chats: always the caller's own switch, never another
-// member's) that the person watches. What still asks: random-looking parts, long names before the site, user names, a long query in a run
-// nobody watches, an unknown exit address, addresses with no site, echoes, confidential chats. Only the person turns it on: Settings with
+// member's) that the person watches; every address with a site name, random-looking parts, long names before the site,
+// user names and echoes too (docs/decisions/20261207-loosen-web-gates.md). What still asks: a long query in a run
+// nobody watches, an unknown exit address (but for the switch), addresses with no site, confidential chats. Only the person turns it on: Settings with
 // the risk sentence accepted, or the address card's own answer (on the first card). The team turning it off is
 // race-free (an epoch) and audited, as are a stale warning and a deactivated account.
 // Every DNS lookup is a stub (node:dns/promises lookup replaced for this file): nothing resolves or opens a real name.
@@ -88,6 +89,7 @@ async function chatOf(user = 'alice', content = 'hello') {
 const gate = (chat: string, url: string, p: TurnPerson | null, o: { user?: string | null; turn?: string; egressKnown?: boolean } = {}) =>
   gateUrl(db(), chat, url, p, { turnId: o.turn ?? 't-all', userId: o.user === undefined ? 'alice' : o.user, ...(o.egressKnown === undefined ? {} : { egressKnown: o.egressKnown }) })
 const on = (user = 'alice') => expect(setWebAllowAll(db(), user, true, { via: 'settings' })).toBe(true)
+const off = (user = 'alice') => { setWebAllowAll(db(), user, false, { via: 'settings' }) }
 const values = (a: Asked | undefined) => a?.options?.map((o) => o.value)
 const audits = (action: string, target: string) => (db().query('SELECT actor_id, detail FROM audit_log WHERE action = ? AND target = ? ORDER BY id').all(action, target) as { actor_id: string | null; detail: string }[])
   .map((r) => ({ actor: r.actor_id, ...JSON.parse(r.detail ?? '{}') }))
@@ -101,14 +103,14 @@ describe('the card', () => {
     const chat = await chatOf()
     const asked: Asked[] = []
     await gate(chat, 'https://first.example/page', person('allow', asked))
-    expect(values(asked[0])).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
+    expect(values(asked[0])).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     expect(asked[0]!.options![2]!.label).toBe('Allow all websites')
     // re-QA 12-03 #18: a short card like the others: the question is one sentence and the address, the four choices are
     // buttons, and what each "always" covers is one sentence in the line under them, the risk sentence included
     // re-QA 12-03 #18: a short card like the others: the question is one sentence, the address and the one risk line
     // (in the question, so every app that answers the card shows it, the Chrome side panel too), the four choices are
     // buttons, and what "always allow this site" covers is the one line under them
-    expect(asked[0]!.question).toBe(`The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
+    expect(asked[0]!.question).toBe(`The AI wants to open this page.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
     expect(asked[0]!.extra?.buttons).toBe(true)
     expect(asked[0]!.extra?.note).toBe('Always allow: other pages on first.example open without asking in all your chats. Remove it in Settings › Allowed for Trina.')
     expect(asked[0]!.question).not.toMatch(/token/i)
@@ -124,7 +126,7 @@ describe('the card', () => {
       updateTeamSettings(db(), { browserAllowAll: true, webAllowAll: true, ...s })
       const none: Asked[] = []
       await gate(chat, `https://off-${JSON.stringify(s).length}.example/`, person('allow', none))
-      expect(values(none[0])).toEqual(['allow', 'site', 'deny'])
+      expect(values(none[0])).toEqual(['site', 'allow', 'deny'])
     }
   })
 
@@ -174,13 +176,25 @@ describe('with the switch on', () => {
     expect(asked).toHaveLength(0)
   })
 
-  test('still a card for every exception', async () => {
+  test('random-looking parts, long names and user names are covered; still a card for an address with no site', async () => {
     on()
     const chat = await chatOf()
+    const marked = ['https://x.example/doc/aB3dE5fG7hJ9kL1mN3pQ5rT', 'https://abcdefghijklmnopqrstuvwxyz.x.example/', 'https://user:pw@x.example/']
+    // the switch on: covered, like Claude Code once a domain is allowed (docs/decisions/20261207-loosen-web-gates.md)
+    const covered: Asked[] = []
+    for (const u of marked) expect(await gate(chat, u, person(null, covered))).toBe('all')
+    expect(await gate(chat, marked[0]!, person(null, covered), { egressKnown: false })).toBe('all')
+    expect(covered).toHaveLength(0)
+    // the switch off: each asks, highlighted, without "Allow all websites" on its card
+    off()
+    for (const u of marked) {
+      const asked: Asked[] = []
+      await expect(gate(chat, u, person(null, asked))).rejects.toThrow(/did not allow/)
+      expect(asked).toHaveLength(1)
+      expect(values(asked[0]) ?? []).not.toContain(ALL_SITES_ANSWER)
+    }
+    on()
     for (const u of [
-      'https://x.example/doc/aB3dE5fG7hJ9kL1mN3pQ5rT',
-      'https://abcdefghijklmnopqrstuvwxyz.x.example/',
-      'https://user:pw@x.example/',
       'https://203.0.113.9/x',
       'http://intranet/',
       'https://github.io/',
@@ -189,9 +203,9 @@ describe('with the switch on', () => {
       await expect(gate(chat, u, person(null, asked))).rejects.toThrow(/did not allow/)
       expect(asked).toHaveLength(1)
     }
-    // the server's exit address unknown (web_fetch and save_url pass it; the browser tools never do): what is not plain
-    // still asks (docs/decisions/20261116-always-allow-more-cards.md)
-    for (const u of ['https://203.0.113.9/x', 'https://x.example/doc/aB3dE5fG7hJ9kL1mN3pQ5rT']) {
+    // the server's exit address unknown (web_fetch and save_url pass it; the browser tools never do): an address with
+    // no site name still asks (docs/decisions/20261116-always-allow-more-cards.md)
+    for (const u of ['https://203.0.113.9/x']) {
       const asked: Asked[] = []
       await expect(gate(chat, u, person(null, asked), { egressKnown: false })).rejects.toThrow(/did not allow/)
       expect(asked).toHaveLength(1)
@@ -221,9 +235,10 @@ describe('with the switch on', () => {
     expect(typed).toEqual([])
     const asked: Asked[] = []
     expect(await gate(chat, 'https://found.example/', person(ALL_SITES_ANSWER, asked), { egressKnown: false })).toBe('confirmed')
-    expect(asked[0]!.question).toContain("doesn't lead to a device inside your network")
-    // no "this site in this conversation" (①b stays off while the address is unknown), "Allow all websites" offered
-    expect(values(asked[0])).toEqual(['allow', ALL_SITES_ANSWER, 'deny'])
+    // (an address with a site name: the page card with its usual answers, docs/decisions/
+    // 20261210-asks-person-already-asked.md; the exit-address card is for addresses without a site name)
+    expect(asked[0]!.question).toContain('The AI wants to open this page.')
+    expect(values(asked[0])).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     expect(webAllowAll(db(), 'alice')).toBe(true)
     const later: Asked[] = []
     expect(await gate(chat, 'https://other-plain.example/news', person(null, later), { egressKnown: false })).toBe('all')
@@ -232,9 +247,12 @@ describe('with the switch on', () => {
     const bobs: Asked[] = []
     await expect(gate(await chatOf('bob'), 'https://other-plain.example/news', person(null, bobs), { egressKnown: false, user: 'bob' })).rejects.toThrow(/did not allow/)
     expect(bobs).toHaveLength(1)
-    // a number address, an echo and a run nobody watches still ask (or stay closed)
+    // an echo is covered by the switch (docs/decisions/20261207-loosen-web-gates.md); a number address and a run nobody
+    // watches still ask (or stay closed)
     rememberUrls(db(), chat, ['https://echo-unknown.example/p?d=hello'], 'fetched', () => true)
-    for (const u of ['https://203.0.113.9/x', 'https://echo-unknown.example/p?d=hello']) {
+    expect(await gate(chat, 'https://echo-unknown.example/p?d=hello', person(null, later), { egressKnown: false })).toBe('all')
+    expect(later).toEqual([])
+    for (const u of ['https://203.0.113.9/x']) {
       const a: Asked[] = []
       await expect(gate(chat, u, person(null, a), { egressKnown: false })).rejects.toThrow(/did not allow/)
       expect(a).toHaveLength(1)
@@ -243,18 +261,24 @@ describe('with the switch on', () => {
     await expect(gate(chat, 'https://other-plain.example/news', person(null, [], { unattended: true }), { egressKnown: false })).rejects.toThrow(/does not know its own public internet address/)
   })
 
-  test('an echo asks, under a site allowed in the chat (①b) and under the switch (①d)', async () => {
+  test('an echo is covered by a site allowed for good (①b) and by the switch (①d); with nothing allowed it asks', async () => {
     on()
     const chat = await chatOf()
     allowSite(db(), chat, 'alice', 'echo-site.example', null)
     rememberUrls(db(), chat, ['https://echo-site.example/out?d=hello', 'https://other-echo.example/p?d=hello'], 'fetched', () => true)
-    for (const u of ['https://echo-site.example/out?d=hello', 'https://other-echo.example/p?d=hello']) {
-      const asked: Asked[] = []
-      await expect(gate(chat, u, person(null, asked))).rejects.toThrow(/did not allow/)
-      // the echo card's words (#348: plain words in cards)
-      expect(asked[0]!.question).toContain('contains something the AI sent earlier')
-      expect(values(asked[0]) ?? []).not.toContain(ALL_SITES_ANSWER)
-    }
+    // allowed (docs/decisions/20261207-loosen-web-gates.md): no card
+    const none: Asked[] = []
+    expect(await gate(chat, 'https://echo-site.example/out?d=hello', person(null, none))).toBe('site')
+    expect(await gate(chat, 'https://other-echo.example/p?d=hello', person(null, none))).toBe('all')
+    expect(none).toHaveLength(0)
+    // the switch off: the site allowed for good still covers its echo; another site's echo asks
+    off()
+    expect(await gate(chat, 'https://echo-site.example/out?d=hello', person(null, none))).toBe('site')
+    const asked: Asked[] = []
+    await expect(gate(chat, 'https://other-echo.example/p?d=hello', person(null, asked))).rejects.toThrow(/did not allow/)
+    // the echo card's words (#348: plain words in cards)
+    expect(asked[0]!.question).toContain('contains something the AI sent earlier')
+    expect(values(asked[0]) ?? []).not.toContain(ALL_SITES_ANSWER)
     // a plain address of the allowed site still opens through ①b
     expect(await gate(chat, 'https://echo-site.example/plain', person(null))).toBe('site')
   })
@@ -340,7 +364,7 @@ describe('only the person turns it on', () => {
     // the real card of a plain address offers it on the first card; the person's pick turns it on
     const r3 = await send(fake({ tool: 'web_fetch', args: { url: 'https://real-card.example/a' } }, { tool: 'web_fetch', args: { url: 'https://after-card.example/b' } }, { say: 'done' }))
     const real = await alice.next('turn.request', (f) => f.data.turnId === r3.turnId, 20_000)
-    expect(req(real).options!.map((o) => o.value)).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
+    expect(req(real).options!.map((o) => o.value)).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     expect(req(real).question).toContain(WEB_ALLOW_ALL_RISK.en)
     expect((real.data.request as { buttons?: boolean; row?: boolean })).toMatchObject({ buttons: true, row: true })
     await h.api('alice').call(API.answerTurn, { params: { id: r3.turnId }, body: { kind: 'ask_user', requestId: real.data.request.requestId, answer: ALL_SITES_ANSWER } })

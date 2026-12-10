@@ -63,7 +63,7 @@ People join by pasting the invite link (or the team link) into the app's first s
 - **Desktop app**: needs a certificate the computer trusts. A self-signed certificate fails the first check.
 - **Phone app**: needs https with a certificate from a public certificate authority (self-signed certificates and user-installed authorities are not trusted), and `GET /api/health` must answer directly, without a redirect.
 - **Phone notifications** go through Trina's push service (`https://push.trina.app`) by default. To turn them off, set `MYCEL_PUSH_GATEWAY=off` (or `''`); to use a gateway of your own, set it to that `https://` address. Without the variable, an owner or admin can also choose this in Settings › Notifications › Phone.
-- **The team address** is in Settings › Get the apps for everyone signed in, with a copy button.
+- **The team address** is in Settings › Apps and about for everyone signed in, with a copy button.
 - **Tapped links**: the apps open `*.trina.app` invite links directly (universal links, app links). On a domain of your own a tapped link opens the browser; the join page's **Open in the app** (`trina-ax://open?url=…`) opens the desktop or phone app. Either way the app first asks "Connect to {host}?" and loads nothing before the answer.
 
 ## Desktop app on Linux
@@ -167,7 +167,7 @@ sudo ./install-linux.sh install --from . --engine claude --engine codex
 sudo mycel-ctl status
 ```
 
-The installer creates `axserver` and `axagent` (and, with the dev environment on, `axrun` for the AI's `box_shell` commands, which cannot reach the database, secrets or config; updates move existing servers to it on their own, see [the decision](decisions/20261202-devenv-run-account.md)), installs into `/var/lib/mycel`, configures sandbox/firewall and systemd units (`mycel-server`, `mycel-launcher`, firewall and update timers). It downloads pinned engine binaries. Default app port: 47820, loopback. `--id`, `--port`, `--proxy-port` and `--no-auto-update` are advanced options; preserve the same install identity when maintaining it. `--id` cannot be `system`, `user`, `machine` or `capsule` (systemd's own slices).
+The installer creates `axserver` and `axagent` (and, with the dev environment on, `axrun` for the AI's `box_shell` commands, which cannot reach the database, secrets or config; updates move existing servers to it on their own, see [the decision](decisions/20261202-devenv-run-account.md)), installs into `/var/lib/mycel`, configures sandbox/firewall and systemd units (`mycel-server`, `mycel-launcher`, firewall and update timers). It downloads pinned engine binaries; no kit or image Trina publishes contains Claude Code or Codex. A hosted server's image only records the engines, and `install-linux.sh engines` downloads them with the same checks at first boot ([decision](decisions/20261205-image-without-engines.md)); `sudo ./install-linux.sh engines` installs only the engines `root/install.json` names that are not on disk (stop the server first). Default app port: 47820, loopback. `--id`, `--port`, `--proxy-port` and `--no-auto-update` are advanced options; preserve the same install identity when maintaining it. `--id` cannot be `system`, `user`, `machine` or `capsule` (systemd's own slices).
 
 ### System packages
 
@@ -243,7 +243,7 @@ Then create the owner, team name and language; verify the team timezone. Once th
 Then follow **permissions → AI connection → invite the team → first skill → first backup**:
 
 1. Admin → Groups/Folders: assign sources and verify access with two pilot accounts.
-2. Owner → Admin → AI providers: connect an authorized Claude or Codex account/API key. On fresh teams one company connection can serve the whole team by default; saved choices persist. Personal connections take priority; connection consent is separate. This setting is not permission under provider terms. Use HTTPS for credential setup.
+2. Owner → Admin → AI providers: connect an authorized Claude or Codex account/API key. New teams choose how to connect AI (an API key is listed first); subscription sharing (one plan for the whole team) is off until the owner or an admin turns it on, and saved choices persist. Personal connections take priority; connection consent is separate. This setting is not permission under provider terms. Use HTTPS for credential setup.
 3. Configure an HTTPS address before inviting colleagues. A separately installed tunnel/reverse proxy must reach `127.0.0.1:47820`; register its hostname with `sudo ./install-linux.sh repair --public-host team.example.com`. Tunnel credentials are managed outside this installer. Official relay registration needs an issued connection code; it is not a free hostname signup.
 4. Invite a small group, copy a [starter skill](../examples/README.md), and review its result against sources.
 5. Make a backup and practice [restore](BACKUP-RESTORE.md) before real rollout.
@@ -276,7 +276,7 @@ Every update brings one version folder, `app/versions/<version>` (about 540 MB u
 
 The Windows desktop app updates only from its own team server's `/downloads/latest.yml` (every 4 hours; installed when
 the app quits). Fifteen minutes after the server starts (an update restarts it) and every 6 hours after that, a Linux
-server puts the Windows installer and `latest.yml` of the release it runs into `data/downloads`; Settings › Get the apps shows
+server puts the Windows installer and `latest.yml` of the release it runs into `data/downloads`; Settings › Apps and about shows
 the installer too, and the "Windows app" line of Admin › System › Diagnostics shows the last result. A server whose
 automatic updates are off (`--no-auto-update`, `update.auto: false`) asks the feed only when it starts, that is after
 you updated it.

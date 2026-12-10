@@ -23,6 +23,7 @@
 // before the rename or copy (skills/guard.ts takeSkillAction): anything that differs refuses it. "I" places the bytes
 // the card showed as new files.
 import { inProjectZone } from '../policy/access'
+import { needsStepUp, stepUpWouldAllow } from '../chat/step-up'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -99,15 +100,17 @@ export interface FolderPlan {
   rename: { name: string; entry: string; text: string; oldSha: string } | null
   token: string
 }
-export interface FolderRefused { refused: { why: string; next: string; say?: 'fileMediaNext' } }
+/** `stepUp`: refused only because the person is an owner or admin whose sign-in has not stepped up (chat/step-up.ts):
+ * the tool says the one step-up answer instead of `why` */
+export interface FolderRefused { refused: { why: string; next: string; say?: 'fileMediaNext'; stepUp?: true } }
 
 /** A folder this large is moved on the Files screen. */
 export const FOLDER_MAX_FILES = 500
 export const FOLDER_MAX_BYTES = 50 * 1024 * 1024
 const INSTRUCTION = /^(CLAUDE|AGENTS|GEMINI)\.md$/i
 
-const FILES = 'the user can do it on the Files screen'
-const ADMIN = 'an admin can do it on the Files screen'
+const FILES = 'the user can do it in Drive'
+const ADMIN = 'an admin can do it in Drive'
 
 /** `say`: a next step the user is told in their own language (skills/text.ts), besides `next` for the AI */
 type Say = 'fileMediaNext'
@@ -341,10 +344,19 @@ function leaving(ctx: AppContext, user: Principal, rules: RuleSet, from: string,
 /** Plan one skill_files call for `user`: what kind it is, everything its card shows, and its token; or why not (in
  * English, for the AI) and what to do instead. Nothing changes. */
 export function planFolderAction(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPlan | FolderRefused {
+  const no = planOnce(ctx, user, a)
+  if (!('refused' in no) || no.refused.stepUp) return no
+  // (an owner or admin whose sign-in has not stepped up: refused for that alone when the stepped-up plan goes further)
+  if (stepUpWouldAllow(user, (q) => { const p = planOnce(ctx, q, a); return !('refused' in p) || p.refused.why !== no.refused.why })) return { refused: { ...no.refused, stepUp: true } }
+  return no
+}
+const liveNeedsStepUp = (ctx: AppContext, id: string) => { try { return needsStepUp(ctx.files.principal(id)) } catch { return false } }
+function planOnce(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPlan | FolderRefused {
   try { return plan(ctx, user, a) } catch (e) {
     if (e instanceof Refuse) return { refused: { why: e.why, next: e.next, ...(e.say ? { say: e.say } : {}) } }
     if (e instanceof FileError) {
-      if (e.key === 'ruleFolder') return { refused: { why: 'only an admin or the owner may move or rename a group\'s or project\'s folder, or a folder with folder permissions (or one holding such a folder)', next: ADMIN } }
+      // (thrown for an owner or admin only when their sign-in has not stepped up: TeamFiles.assertMayChangeManaged)
+      if (e.key === 'ruleFolder') return { refused: { why: 'only an admin or the owner may move or rename a group\'s or project\'s folder, or a folder with folder permissions (or one holding such a folder)', next: ADMIN, ...(liveNeedsStepUp(ctx, user.id) ? { stepUp: true as const } : {}) } }
       if (e.key === 'exists') return { refused: { why: 'something is already at that place; nothing is put next to it under another name', next: 'ask the user for another name or folder' } }
       return { refused: { why: e.message.replace(/\.$/, ''), next: FILES } }
     }
@@ -388,7 +400,7 @@ function plan(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPla
     from = fr.rel; to = tr.rel; isDir = fr.st!.isDirectory()
   } else {
     const m = svc.checkMove(user.id, src, target, 'fail', { createDirs: true })
-    if (m.switchOn.length) refuse(`moved there, the skills in it (${m.switchOn.slice(0, 5).join(', ')}) would start to apply in a project's chats; skill_files never switches a group's or project's skills on`, 'move each skill with move_skill (its card says who gets it), or the user can do it on the Files screen')
+    if (m.switchOn.length) refuse(`moved there, the skills in it (${m.switchOn.slice(0, 5).join(', ')}) would start to apply in a project's chats; skill_files never switches a group's or project's skills on`, 'move each skill with move_skill (its card says who gets it), or the user can do it in Drive')
     from = m.from; to = m.to; isDir = m.isDir; narrowed = m.narrowed
   }
   const fromSegs = segsOf(from)
@@ -397,13 +409,13 @@ function plan(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPla
   // the folder it goes into is there (a skills folder that is not there yet is made for a skill going into it)
   const dirThere = (rel: string) => { try { return lstatPinned(path.join(fx.root, ...segsOf(rel))).isDirectory() } catch { return false } }
   const toFolder = parentOf(to)
-  if (!dirThere(toFolder) && !(dstRoot && rootFolder(to) === toFolder && dirThere(parentOf(toFolder)))) refuse(`the folder '${toFolder}' is not there`, 'pick a folder that is there (list), or the user can make it on the Files screen')
+  if (!dirThere(toFolder) && !(dstRoot && rootFolder(to) === toFolder && dirThere(parentOf(toFolder)))) refuse(`the folder '${toFolder}' is not there`, 'pick a folder that is there (list), or the user can make it in Drive')
   if (isDir && fromSegs.length === 1 && fold(fromSegs[0]!) === 'skills') refuse('skills/ is the team\'s skills folder: moving or renaming it would stop every team skill and team rule for everyone at once', ADMIN)
   if (isDir && fromSegs.length === 1 && holderWord(fromSegs[0]!)) refuse(`${from}/ holds every ${fold(fromSegs[0]!) === 'groups' ? 'group' : 'project'}'s folder; moving or renaming it would stop all their skills at once`, ADMIN)
   const skillsDir = isDir ? skillsChild(path.join(fx.root, ...from.split('/'))) : null
   const holder = isDir && !!skillsDir && holderPos(from) && !srcRoot
   // a folder with a skills folder in it landing where a group's or a project's folder is: its skills would switch on
-  if (isDir && skillsDir && holderPos(to) && !(a.action === 'rename' && holder)) refuse(`'${to}' is where a group's or a project's folder goes, so the skills folder inside would start to apply there; skill_files never switches skills on`, 'move each skill with move_skill (its card says who gets it), or the user can do it on the Files screen')
+  if (isDir && skillsDir && holderPos(to) && !(a.action === 'rename' && holder)) refuse(`'${to}' is where a group's or a project's folder goes, so the skills folder inside would start to apply there; skill_files never switches skills on`, 'move each skill with move_skill (its card says who gets it), or the user can do it in Drive')
 
   // a skill of the team's or a group's renamed, or moved out of its folder: only who approves changes to it (the one
   // rule, skills/versions.ts mayChangeSkill; a group member who writes the folder proposes instead). A copy out leaves it
@@ -415,7 +427,7 @@ function plan(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPla
     const rf = rootFolder(from)
     if (isDir && parentOf(from) === rf && fs.existsSync(path.join(fx.root, ...from.split('/'), 'SKILL.md'))) return renameSkill(ctx, user, rules, a, from, to)
   }
-  if ((srcRoot || holder) && dstRoot) refuse('it would move inside or between skill folders', 'a whole skill goes to another level (the team, a group, a project, the user\'s own) with move_skill; for anything else inside a skill folder the user can use the Files screen')
+  if ((srcRoot || holder) && dstRoot) refuse('it would move inside or between skill folders', 'a whole skill goes to another level (the team, a group, a project, the user\'s own) with move_skill; for anything else inside a skill folder the user can use Drive')
   if (srcRoot || holder) return out(ctx, user, rules, a, from, to, isDir, holder ? skillsDir : null, narrowed)
   if (dstRoot) return into(ctx, user, rules, a, from, to, isDir, narrowed)
   refuse('it does not touch a skill folder', 'use move_files, copy_files or rename_file for it')
@@ -450,7 +462,7 @@ function renameFolder(ctx: AppContext, user: Principal, rules: RuleSet, a: Folde
   const after = rulesAfterMove(ctx, from, to)
   const sd = `${from}/${skillsDir}`, td = `${to}/${skillsDir}`
   const before = levelAt(ctx, `${sd}/x`), later = levelAt(ctx, `${td}/x`, { from, to })
-  if (!!before !== !!later || (before && later && (before.level !== later.level))) refuse('renamed this way, the skills in it would stop applying', 'pick a name that keeps it a group\'s or project\'s folder, or the user can do it on the Files screen')
+  if (!!before !== !!later || (before && later && (before.level !== later.level))) refuse('renamed this way, the skills in it would stop applying', 'pick a name that keeps it a group\'s or project\'s folder, or the user can do it in Drive')
   const files = walk(ctx, user, rules, sd)
   const skills: SkillTouched[] = []
   for (const e of skillEntriesOnDisk(ctx.files.fx.root, sd)) {
@@ -458,13 +470,13 @@ function renameFolder(ctx: AppContext, user: Principal, rules: RuleSet, a: Folde
     const fb = followers(ctx, rules, before, was), fa = followers(ctx, after, later, now)
     const eb = editors(ctx, rules, was), ea = editors(ctx, after, now)
     const name = entryName(was, files.find((f) => f.path === was)?.bytes)
-    if (!same(fb, fa)) refuse(`renamed, the skill "${name}" would reach other people than now`, 'the user can do it on the Files screen, where the folder permissions show who gets what')
-    if (!same(eb, ea)) refuse(`renamed, other people than now could change the skill "${name}"`, 'the user can do it on the Files screen, where the folder permissions show who gets what')
+    if (!same(fb, fa)) refuse(`renamed, the skill "${name}" would reach other people than now`, 'the user can do it in Drive, where the folder permissions show who gets what')
+    if (!same(eb, ea)) refuse(`renamed, other people than now could change the skill "${name}"`, 'the user can do it in Drive, where the folder permissions show who gets what')
     skills.push({ name, entry: now, kind: 'skill', effect: 'kept', followers: fa, readable: atLeast(rules.access(user, segsOf(was)), 'read') })
   }
   // and nobody gains or loses a file in it
   const sb = readers(ctx, rules, from, user.id), sa = readers(ctx, after, to, user.id)
-  if (!same(sb, sa)) refuse('renamed, other people than now could see what is in it', 'the user can do it on the Files screen, where the folder permissions show who gets what')
+  if (!same(sb, sa)) refuse('renamed, other people than now could see what is in it', 'the user can do it in Drive, where the folder permissions show who gets what')
   return finish({ kind: 'rename_folder', action: a.action, holder: true, from, to, isDir: true, files, texts: [], skills, level: later, lostIds: [], gainedIds: [], editorIds: [], editorsGainedIds: [], seeAdded: [], seeLost: [], narrowed, shadow: null, hiddenFor: 0, replaces: 0, rename: null })
 }
 
@@ -496,8 +508,8 @@ function renameSkill(ctx: AppContext, user: Principal, rules: RuleSet, a: Folder
 
 /** O: out of a skill root (or a group's or project's folder moved out of its place: `skillsDir`, its skills stop). */
 function out(ctx: AppContext, user: Principal, rules: RuleSet, a: FolderActionInput, from: string, to: string, isDir: boolean, skillsDir: string | null, narrowed: number): FolderPlan {
-  if (a.action === 'copy' && isDir) refuse('only single files are copied out of a skill folder', 'copy a whole skill to another level with move_skill (keep: true); for a folder, the user can use the Files screen')
-  if (a.action === 'rename' && !skillsDir && rootFolder(from) !== from) refuse('a rename keeps it in the same skill folder', 'the user can do it on the Files screen')
+  if (a.action === 'copy' && isDir) refuse('only single files are copied out of a skill folder', 'copy a whole skill to another level with move_skill (keep: true); for a folder, the user can use Drive')
+  if (a.action === 'rename' && !skillsDir && rootFolder(from) !== from) refuse('a rename keeps it in the same skill folder', 'the user can do it in Drive')
   // a skill's SKILL.md alone: the rest of its folder stays, and what it hid (a SKILL.md folder or a .md skill inside it)
   // would start to apply as skills of their own, which this card never showed (review MUST 2)
   const pkg = !isDir && a.action !== 'copy' ? packageOf(ctx, from) : null
@@ -526,7 +538,7 @@ function out(ctx: AppContext, user: Principal, rules: RuleSet, a: FolderActionIn
 /** The next step when a file that is not text would go into a skill folder (the product owner, 2026-11-10: no picture,
  * media or any other non-text file goes in through the AI; a person uploads it on the Files screen). Said to the user in
  * their language (skills/text.ts fileMediaNext). */
-const MEDIA_NEXT = 'the user can upload it into the skill folder themselves on the Files screen; tell them so in their words'
+const MEDIA_NEXT = 'the user can upload it into the skill folder themselves in Drive; tell them so in their words'
 
 /** I: a SKILL.md folder of text files into a skill root. Nothing but text goes in: every word of it is on the card. A
  * single file never does (a .md on its own is a team rule or a skill; other text is written with write / edit), nor a
@@ -550,17 +562,17 @@ function into(ctx: AppContext, user: Principal, rules: RuleSet, a: FolderActionI
   const files = walk(ctx, user, rules, from)
   const after = a.action === 'copy' ? rules : rulesAfterMove(ctx, from, to)
   // a copy lands without the folder rules inside the source: what they hide would reach more people
-  if (a.action === 'copy' && rules.boundaryFolders().some((f) => under(f, from) && f !== from)) refuse('a folder inside it has folder permissions of its own, which a copy would not keep', 'move it instead, or the user can do it on the Files screen')
+  if (a.action === 'copy' && rules.boundaryFolders().some((f) => under(f, from) && f !== from)) refuse('a folder inside it has folder permissions of its own, which a copy would not keep', 'move it instead, or the user can do it in Drive')
   const manifest = files.find((f) => f.path === `${from}/SKILL.md`)
-  if (!manifest) refuse('a folder goes into a skill folder only as a skill: a SKILL.md at its top', 'write a SKILL.md for it first (write, with the user\'s card), or the user can do it on the Files screen')
+  if (!manifest) refuse('a folder goes into a skill folder only as a skill: a SKILL.md at its top', 'write a SKILL.md for it first (write, with the user\'s card), or the user can do it in Drive')
   const texts: { path: string; text: string }[] = []
   let chars = 0
   for (const f of files) {
-    if (INSTRUCTION.test(nameOf(f.path))) refuse(`'${f.path}' is an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md); it is not put into a skill folder`, 'take it out of the folder first, or the user can do it on the Files screen')
+    if (INSTRUCTION.test(nameOf(f.path))) refuse(`'${f.path}' is an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md); it is not put into a skill folder`, 'take it out of the folder first, or the user can do it in Drive')
     if (!looksText(f.bytes)) refuse(`'${f.path}' is not a text file, and the AI does not put pictures, media or any other file that is not text into a skill folder: its content would not be on the card`, MEDIA_NEXT, 'fileMediaNext')
     const t = f.bytes.toString('utf8')
     // every word on the card: no character a person cannot see there (review MUST 1)
-    if (hiddenChars(t)) refuse(`'${f.path}' holds characters a person cannot see on the card (zero-width, direction or tag characters), so it cannot be shown in full`, 'take them out with edit first (the file is the user\'s), or the user can do it on the Files screen')
+    if (hiddenChars(t)) refuse(`'${f.path}' holds characters a person cannot see on the card (zero-width, direction or tag characters), so it cannot be shown in full`, 'take them out with edit first (the file is the user\'s), or the user can do it in Drive')
     chars += t.length
     texts.push({ path: to + f.path.slice(from.length), text: t })
   }

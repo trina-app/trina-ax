@@ -3,6 +3,8 @@
 // command after other people's changes), starts no job or dev server and patches no step. A skill's bundled scripts run
 // with box_shell when the turn has it. Teams from before the dev environment came get a one-time offer, never a switch
 // flipped. A fake srt system records each run's settings (real srt runs are Linux only: tests/linux, the Docker suite).
+import { setSetting as setSettingForFull } from '../../server/src/admin/settings'
+import { FULL_DEFAULT_SETTING } from '../../server/src/devenv/sites'
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -58,6 +60,9 @@ const CHILD = { agent: 'toolu_child1' }
 beforeAll(async () => {
   process.env.MYCEL_DEV_ENV = '1'
   h = await startHarness({ name: 'devenv-subagent', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
+  // a team from before "AI command internet: all sites" became the new-team default (migration 481 saves it off):
+  // these tests start with the lists only
+  setSettingForFull(h.ctx.db, FULL_DEFAULT_SETTING, false)
   alice = await h.ws('alice', { windowId: 'win-alice-devsub' })
   await alice.next('hello')
   base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsa-'))
@@ -127,7 +132,7 @@ describe('a sub-agent runs commands (box_shell)', () => {
     const asked: string[] = []
     const queued: unknown[] = []
     const tool = boxShellTool({ ctx: h.ctx, project: null, userId: 'alice', turnId: 't-' + crypto.randomUUID(), chatId: (await h.api('alice').call(API.createChat, { body: {} })).id, signal: new AbortController().signal, redact: (s) => s,
-      confirm: async () => 'run', askSite: async (host) => { asked.push(host); return 'once' }, queueStep: (r) => queued.push(r),
+      confirm: async () => 'run', askSites: async (q) => { asked.push(...q.hosts); return 'once' }, queueStep: (r) => queued.push(r),
       caller: (f) => (f === CHILD ? { helper: true, key: 'toolu_child1' } : { helper: false, key: '' }) })
     for (const extra of [{ job: true }, { background: true }]) {
       const r = await tool.call({ command: 'echo long', ...extra }, CHILD)

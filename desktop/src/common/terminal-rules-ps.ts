@@ -4,13 +4,16 @@
 // tests/unit/e-terminal-rules-ps.test.ts, and against PowerShell's own parser in
 // tests/unit/e-terminal-rules-ps-parser.test.ts (fixtures from a real Windows PowerShell 5.1).
 //
-// It reads ONE plain command with constant words and nothing else. Anything it cannot read for certain is asked with
-// no Always, as before: any character with a meaning of its own anywhere in the line, quoted or not (` $ @ # ; , & |
-// < > ( ) { } [ ] % ^ !), `::`, a word with a quote in its middle, a doubled quote, an empty quoted word, a number
-// PowerShell would rewrite (1kb, 0x10), a parameter with `:` or `.`, a leading `.`, a keyword, and any space or
-// invisible character but the plain space. So there is never a pipe, a redirect, a second command, an expansion or a
-// script block to follow. `% ^ !` are refused for cmd.exe: a `.cmd` program (npm.cmd) gets its words through cmd.exe,
-// which reads them.
+// psWords reads ONE plain command with constant words and nothing else. Anything it cannot read for certain is asked
+// with no Always, as before: any character with a meaning of its own anywhere in the command, quoted or not (` $ @ # ;
+// , & | < > ( ) { } [ ] % ^ !), `::`, a word with a quote in its middle, a doubled quote, an empty quoted word, a
+// number PowerShell would rewrite (1kb, 0x10), a parameter with `:` or `.`, a leading `.`, a keyword, and any space or
+// invisible character but the plain space. So there is never a redirect, an expansion or a script block to follow.
+// `% ^ !` are refused for cmd.exe: a `.cmd` program (npm.cmd) gets its words through cmd.exe, which reads them.
+// psLine (docs/decisions/20261206-terminal-always-allow-windows.md) cuts a line at every `;` and `|` and reads each
+// part with psWords, so a line of several commands is matched command by command, as on POSIX. For decide() it first
+// takes off what only throws output away (20261206-terminal-discard-redirects.md): a trailing `2>$null`, `>$null`,
+// `*>$null` on a command, and a bare `| Out-Null` at the end of a pipe.
 // Pure but for the file system checks, which go through `WinFs` (tests give their own).
 import { lstatSync, realpathSync } from 'node:fs'
 import { win32 } from 'node:path'
@@ -85,6 +88,51 @@ export function psWords(line: string): PsWord[] | null {
   return out
 }
 
+/** at most this many commands in one line (a longer line is asked with no Always) */
+export const PS_PARTS_MAX = 16
+
+/** Split one line into its statements (`;`) and each statement into the commands of its pipe (`|`), each read by
+ * psWords; null when any part is not one plain command with constant words (docs/decisions/
+ * 20261206-terminal-always-allow-windows.md). It cuts at EVERY `;` and `|` character, quoted or not: a part cut
+ * inside a quote keeps an unclosed quote, which psWords refuses, so a quoted `;` or `|` makes the whole line asked (as
+ * it did before). `&&` and `||` are not split: Windows PowerShell 5.1 cannot parse them (`&` is refused by psWords,
+ * `||` leaves an empty part). An empty part (`a;;b`, a leading or trailing `;` or `|`) is refused. */
+export function psLine(line: string, o: { discard?: boolean } = {}): PsWord[][][] | null {
+  if (typeof line !== 'string' || !line.trim()) return null
+  const out: PsWord[][][] = []
+  let count = 0
+  for (const statement of line.split(';')) {
+    const pipe: PsWord[][] = []
+    for (const part of statement.split('|')) {
+      const words = psWords(o.discard ? psDropDiscards(part) : part)
+      if (!words) return null
+      if (++count > PS_PARTS_MAX) return null
+      pipe.push(words)
+    }
+    // `| Out-Null` at the end of a pipe, with no word of its own: the output is thrown away
+    if (o.discard && pipe.length > 1) {
+      const last = pipe[pipe.length - 1]!
+      if (last.length === 1 && !last[0]!.quoted && last[0]!.value.toLowerCase() === 'out-null') pipe.pop()
+    }
+    out.push(pipe)
+  }
+  return out
+}
+
+/** a redirect at the end of a command that only throws output away: `>$null`, `1>$null`, `2>$null`, `*>$null` (with
+ * or without a space before `$null`; PowerShell's variables are not case-sensitive) */
+const PS_DISCARD = / +[12*]?> *\$null$/i
+
+/** One command of a line with its trailing discard redirects taken off (docs/decisions/
+ * 20261206-terminal-discard-redirects.md). Only at the very end: inside a quote the line would have to end in the
+ * closing quote, and a quote left open is refused by psWords. Anything else (`2>$null2`, `>$env:x`, `> NUL`, `>> x`,
+ * `2>&1`) stays in the command, where psWords refuses its `>`, `$` or `&`. */
+export function psDropDiscards(part: string): string {
+  let s = part.replace(/ +$/, '')
+  for (let k = 0; k < 4 && PS_DISCARD.test(s); k++) s = s.replace(PS_DISCARD, '')
+  return s
+}
+
 // ------------------------------------------------------------------ names
 
 /** Windows PowerShell 5.1's default aliases (`Get-Alias` with -NoProfile, 5.1.26100) */
@@ -147,7 +195,44 @@ export function psCommand(word: string): PsCommand {
 
 function canonicalCmdlet(name: string): string {
   const lower = name.toLowerCase()
-  return Object.keys(RO_CMDLETS).find((k) => k.toLowerCase() === lower) ?? name
+  return Object.keys(RO_CMDLETS).find((k) => k.toLowerCase() === lower) ?? [...PS_OFFER_CMDLETS].find((k) => k.toLowerCase() === lower) ?? name
+}
+
+/** Cmdlets of PowerShell's own core modules (Management, Utility, Security) that only read, compute or print, with no
+ * parameter that runs code, writes, loads a module or reaches another computer (docs/decisions/
+ * 20261206-terminal-always-allow-windows.md, Windows QA of 0.40.0: `Get-Date` was asked every time with no Always). They
+ * never run with no click; Always allow offers their exact line, as for a program. A script block, a variable or a
+ * redirect is refused before this by psWords. */
+export const PS_OFFER_CMDLETS: ReadonlySet<string> = new Set([
+  'Get-Date', 'Test-Path', 'Resolve-Path', 'Split-Path', 'Join-Path', 'Get-FileHash', 'Get-Acl', 'Get-ItemProperty', 'Get-ItemPropertyValue', 'Get-Process', 'Get-Service',
+  'Get-Host', 'Get-Culture', 'Get-UICulture', 'Get-TimeZone', 'Get-Random', 'Get-ComputerInfo', 'Get-PSDrive', 'Get-PSProvider', 'Get-Alias', 'Get-Variable', 'Get-ExecutionPolicy',
+  'Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide', 'Out-String', 'Write-Host', 'Start-Sleep',
+  'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv',
+])
+/** of those, the ones whose words are paths (checked as paths: inside the folder) */
+export const PS_PATH_CMDLETS: ReadonlySet<string> = new Set(['Test-Path', 'Resolve-Path', 'Split-Path', 'Join-Path', 'Get-FileHash', 'Get-Acl', 'Get-ItemProperty', 'Get-ItemPropertyValue'])
+/** of those, the ones that may come after a pipe: they shape the objects they get and bind no path from them */
+export const PS_PIPE_SHAPERS: ReadonlySet<string> = new Set(['Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide',
+  'Out-String', 'Write-Host', 'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv'])
+/** parameters that reach another computer, set a variable (a variable such as $PSDefaultParameterValues changes what
+ * later commands do) or open a prompt (-Debug, an action preference of Inquire): never in an offered cmdlet. Matched
+ * by prefix, as PowerShell binds an abbreviation. */
+export function psOfferParamRefused(words: readonly PsWord[]): boolean {
+  return words.some((w) => {
+    if (!w.param || w.value === '--') return false
+    const n = w.value.slice(1).toLowerCase()
+    // -Debug sets $DebugPreference to Inquire in 5.1: a prompt whose Suspend answer opens a nested shell
+    const names = ['computername', 'cn', 'outvariable', 'ov', 'errorvariable', 'ev', 'warningvariable', 'wv', 'informationvariable', 'iv', 'pipelinevariable', 'pv', 'credential', 'session', 'online', 'module', 'includeusername', 'debug', 'db']
+    return names.some((x) => x.startsWith(n) || n.startsWith(x))
+  }) || words.some((w, k) => {
+    // an action preference other than these four (Inquire, or its number 3, opens that same prompt; Suspend is for
+    // workflows): refused, and so is one with no value
+    if (!w.param || w.value === '--') return false
+    const n = w.value.slice(1).toLowerCase()
+    if (!['erroraction', 'ea', 'warningaction', 'wa', 'informationaction', 'infa'].some((x) => x.startsWith(n) || n.startsWith(x))) return false
+    const v = words[k + 1]
+    return !v || v.param || !/^(silentlycontinue|stop|continue|ignore|0|1|2|4)$/i.test(v.value)
+  })
 }
 
 // ------------------------------------------------------------------ the read-only cmdlets
@@ -253,6 +338,14 @@ export function bindReadOnly(cmdlet: string, words: readonly PsWord[]): { param:
   return bound
 }
 
+/** Does this read-only cmdlet's use name a path (a word bound to -Path, -LiteralPath or a positional path), or one this
+ * cannot bind? Write-Output and Get-Location never do; a cmdlet with no path reads the folder itself. */
+export function psTakesPath(cmdlet: string, words: readonly PsWord[]): boolean {
+  if (cmdlet === 'Write-Output' || cmdlet === 'Get-Location') return false
+  const bound = bindReadOnly(cmdlet, words.slice(1))
+  return !bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')
+}
+
 /** Is this read-only cmdlet's use one that only reads in the folder (its paths were checked by the caller)? */
 export function psReadOnly(cmdlet: string, words: readonly PsWord[]): boolean {
   const bound = bindReadOnly(cmdlet, words.slice(1))
@@ -311,10 +404,15 @@ export const winDriveFolder = (folder: string) => /^[A-Za-z]:\\/.test(folder) &&
 /** reserved device names, with any extension (`nul.txt` is NUL) */
 const DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)(\..*)?$/i
 
+/** a web address: `http`, `https` or `ftp`, then a host name (and a port), then nothing or a path, query or fragment
+ * with no `\` */
+const WEB_URL = /^(?:https?|ftp):\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?(?:[/?#][^\\]*)?$/i
+
 /** How a value reads as a Windows path: `outside` for certain (or not read here), `path` (has a separator or a drive:
  * checked by its real path), `name` (a plain name: a path only when something by that name is there), `short` (a
  * plain name with `~`: outside when something by that name is there, as an 8.3 short name `PROGRA~1`; else a word such
- * as git's `HEAD~1`; for a program only), `plain` (an address, not a path). Outside: UNC, `\\?\` and `\\.\` paths, a rooted `\foo` (the
+ * as git's `HEAD~1`; for a program only), `plain` (a web address given to a program, not a path; any other `://`
+ * word is read as a path: `C://x` is `C:\x`, `HKLM://x` a provider path). Outside: UNC, `\\?\` and `\\.\` paths, a rooted `\foo` (the
  * current drive), a drive-relative `C:foo`, any other `:` (provider paths `HKLM:`, `Env:`, `Function:`, `X::`, alternate
  * data streams `a.txt:s`), `~` at the start (the home folder) or in a path (8.3 short names), a `..` step, a part
  * ending in a dot or a space (Windows drops them), a reserved device name (CON, NUL, COM1), and `file:` anywhere.
@@ -322,7 +420,10 @@ const DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2
 export function winPathKind(v: string, o: { program?: boolean } = {}): 'outside' | 'path' | 'name' | 'short' | 'plain' {
   if (!v) return 'plain'
   if (/file:/i.test(v)) return 'outside'
-  if (v.includes('://')) return 'plain'
+  // `://` is not an address by itself: PowerShell reads `C://Users/me` as `C:\Users\me` and `HKCU://Software` as the
+  // registry key (Windows QA PC, 5.1.26100, 2026-12-06). Only a web address given to a program is not a path (a
+  // program's `key=https://…` too); a cmdlet does not fetch an address, so its word with `://` is outside below.
+  if (v.includes('://') && o.program && WEB_URL.test(v.replace(/^[A-Za-z0-9_.+-]+=/, ''))) return 'plain'
   if (o.program && /(^|[\\/])\.\.\.$/.test(v)) {
     if (v === '...') return 'plain'
     v = v.slice(0, -3)

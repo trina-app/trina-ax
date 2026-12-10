@@ -12,7 +12,7 @@ import { API, DEMO_GATE_KEY_HEADER, DEMO_LIMIT_DEFAULT, DEV_SESSION_COOKIE, SESS
 import { cookieFor, FREE_ROAM_SESSION_COOKIE, readToken, sessionCookie } from '../../server/src/auth/service'
 import { ConfigError, loadAppConfig } from '../../server/src/app-config'
 import { featuresOf } from '../../server/src/system/deployment'
-import { budgetBlock, demoLimitState, demoUsed, setDemoLimit } from '../../server/src/admin/budgets'
+import { DEMO_RUNNING_MARGIN, budgetBlock, demoLimitState, demoUsed, runningBudgetBlock, setDemoLimit } from '../../server/src/admin/budgets'
 import { demoQuestionsLeft } from '../../web/src/lib/freeRoam'
 import { createBroker } from '../../server/src/credentials/broker'
 import { credentialsOf, getRow, listRows } from '../../server/src/credentials/store'
@@ -93,9 +93,14 @@ describe('a free-roam demo file starts only where only the gate reaches it', () 
     expect(() => load({ ...GOOD, mode: 'prod' })).toThrow(/development demo server only/)
   })
 
-  test('the file itself: one person, the free-roam fields only with kind freeRoam', () => {
-    const two = write('two.json', { ...FREE, personas: [...FREE.personas, { key: 'lead', username: 'leo', intro: 'x', questions: [] }] })
-    expect(() => loadAppConfig({ argv: ['--config', write('g1.json', GOOD)], env: { MYCEL_DEMO: two } })).toThrow(/exactly one persona/)
+  test('the file itself: the new hire and at most one more person, the free-roam fields only with kind freeRoam', () => {
+    const ceo = { key: 'ceo' as const, username: 'daniel', intro: 'x', questions: [] }
+    const two = write('two.json', { ...FREE, personas: [...FREE.personas, ceo] })
+    expect(() => loadAppConfig({ argv: ['--config', write('g0.json', GOOD)], env: { MYCEL_DEMO: two } })).not.toThrow()
+    const three = write('three.json', { ...FREE, personas: [...FREE.personas, ceo, { key: 'lead', username: 'leo', intro: 'x', questions: [] }] })
+    expect(() => loadAppConfig({ argv: ['--config', write('g1.json', GOOD)], env: { MYCEL_DEMO: three } })).toThrow(/at most one more/)
+    const noHire = write('nohire.json', { ...FREE, personas: [ceo] })
+    expect(() => loadAppConfig({ argv: ['--config', write('g3.json', GOOD)], env: { MYCEL_DEMO: noHire } })).toThrow(/newHire persona/)
     const stray = write('stray.json', { ...SCRIPTED, limitTokens: 1000 })
     expect(() => loadAppConfig({ argv: ['--config', write('g2.json', { mode: 'dev' })], env: { MYCEL_DEMO: stray } })).toThrow(/for kind "freeRoam" only/)
   })
@@ -115,6 +120,9 @@ describe('a free-roam demo server', () => {
     h = await harness('demo-free-roam', { mode: 'dev', demo: SCRIPTED })
     owner = await withOwner(h)
     minaId = (await addMember(h, owner, { username: 'mina', password: PW })).id
+    // the CEO the gate may switch to, and an admin nobody may be switched into (the person switch test)
+    await addMember(h, owner, { username: 'daniel', password: PW })
+    await addMember(h, owner, { username: 'adminx', role: 'admin', password: PW })
     ;(h.ctx.config as { demo?: DemoFile }).demo = FREE
     startFreeRoam(h.ctx)
     mina = h.client()
@@ -157,6 +165,45 @@ describe('a free-roam demo server', () => {
     expect(DemoFile.safeParse({ ...SCRIPTED, gateKeySha256: 'a'.repeat(64) }).success).toBe(false)
   })
 
+  // docs/decisions/20261205-demo-named-file-and-switch.md: the gate switches the visitor between Mina and Daniel (both
+  // members) on their own copy; the owner or an admin is never a person anyone switches into
+  test('the person switch: the CEO, a member, with the gate key; the old session ends; never the owner or an admin; one demo limit', async () => {
+    const config = h.ctx.config as { demo?: DemoFile }
+    const ownerName = (h.ctx.db.query("SELECT username FROM users WHERE role = 'owner'").get() as { username: string }).username
+    try {
+      config.demo = { ...FREE, personas: [...FREE.personas, { key: 'ceo', username: 'daniel', intro: 'CEO', questions: [] }] }
+      const c = h.client()
+      expect((await c.try('POST', API.demoSwitch.path, { key: 'newHire' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(200)
+      const minaCookie = c.cookie
+      setDemoLimit(h.ctx.db, 5000)
+      const before = demoLimitState(h.ctx.db)
+      // no key: refused for every person
+      for (const key of ['newHire', 'ceo']) expect((await h.client().try('POST', API.demoSwitch.path, { key })).status).toBe(401)
+      // the gate's switch carries the visitor's instance cookie: Mina's session ends, Daniel's starts
+      expect((await c.try('POST', API.demoSwitch.path, { key: 'ceo' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(200)
+      expect(c.cookie).not.toBe(minaCookie)
+      const me = await c.call('GET', API.me.path)
+      expect([me.user.username, me.user.role]).toEqual(['daniel', 'member'])
+      expect((await c.call('GET', API.demoInfo.path)).current).toBe('ceo')
+      const stale = h.client(); stale.cookie = minaCookie
+      expect((await stale.try('GET', API.me.path)).status).toBe(401)
+      // the demo limit is the instance's: a switch is no fresh budget
+      expect(demoLimitState(h.ctx.db)).toEqual(before)
+      // back to Mina
+      expect((await c.try('POST', API.demoSwitch.path, { key: 'newHire' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(200)
+      expect((await c.call('GET', API.me.path)).user.username).toBe('mina')
+      // a person not in the demo file: not found; the owner or an admin named as a person: refused, no cookie
+      expect((await h.client().try('POST', API.demoSwitch.path, { key: 'lead' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(404)
+      for (const username of [ownerName, 'adminx']) {
+        config.demo = { ...FREE, personas: [...FREE.personas, { key: 'ceo', username, intro: 'x', questions: [] }] }
+        const v = h.client()
+        const r = await v.try('POST', API.demoSwitch.path, { key: 'ceo' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })
+        expect(r.status).toBe(401)
+        expect(v.cookie).toBeNull()
+      }
+    } finally { config.demo = FREE; setDemoLimit(h.ctx.db, null) }
+  })
+
   test('the visitor signs in as the demo person (Mina) through the switch, and sees no development server', async () => {
     const me = await mina.call('GET', API.me.path)
     expect(me.user.username).toBe('mina')
@@ -166,7 +213,7 @@ describe('a free-roam demo server', () => {
     expect(me.server.features.hostDiagnostics).toBe(false)
     const info = await mina.call('GET', API.demoInfo.path)
     expect(info).toMatchObject({ company: 'Steepling', current: 'newHire', kind: 'freeRoam', used: 0, cap: 5000, signupUrl: 'https://example.com/start' })
-    // what demo-gate checks before an instance is warm (demo-gate/src/pool.ts checkFenced): freeRoam, no builder
+    // what the demo gate checks before an instance is warm: freeRoam, no builder
     expect(info.builder).toBeUndefined()
     // QA TC-6790: the team default language, also signed out: the gate denies GET /api/setup, so the sign-in page reads
     // the instance's language here
@@ -544,7 +591,7 @@ describe('what a visitor reads when a free-roam answer fails', () => {
   })
 
   test('the demo limit and the gate\'s rest stay budget stops in their own words; anything else is busy', () => {
-    expect(demoRestError('en')).toEqual({ code: 'budget_exceeded', message: 'The live demo is resting, try again later.', params: { reason: 'demo_rest' } })
+    expect(demoRestError('en')).toEqual({ code: 'budget_exceeded', message: 'The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (https://github.com/trina-app/trina-ax).', params: { reason: 'demo_rest' } })
     const limit = { code: 'budget_exceeded' as const, message: "You've used this demo's AI.", params: { reason: 'demo_limit', used: 1, cap: 1 } }
     expect(freeRoamTurnError(limit, 'en')).toBe(limit)
     expect(freeRoamTurnError(demoRestError('ko'), 'ko').params?.reason).toBe('demo_rest')
@@ -688,6 +735,34 @@ describe('the model proxy on a free-roam demo', () => {
     expect(r.status).toBe(403)
     expect((await r.json()).error.message).toBe('budget_exceeded')
     expect(events.map((e) => e.ev.type)).toContain('budget')
+    env.db.query("DELETE FROM turns WHERE id = 'pt-full'").run()
+  })
+
+  test('an answer that began under the limit finishes past it, up to the running margin; a new one is refused at the limit (HN QA 12-05)', async () => {
+    answer = { status: 200, body: {} }
+    for (const id of (env.db.query("SELECT id FROM turns WHERE usage_source = 'proxy'").all() as { id: string }[]).map((x) => x.id)) env.db.query('DELETE FROM turns WHERE id = ?').run(id)
+    setDemoLimit(env.db, 1000)
+    // 900 used by earlier questions, then one turn that goes on: each of its requests 200 weighted
+    env.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, input_tokens, output_tokens, usage_source) VALUES ('pt-before', 'c', 'alice', 'claude-code', 'done', 900, 0, 'proxy')").run()
+    const turn = 'pt-running'
+    env.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status) VALUES (?, 'c', 'alice', 'claude-code', 'running')").run(turn)
+    const token = issueProxyToken(env.db, turn, 'alice', { credentialId: cred, family: 'anthropic' })
+    const ask = () => fetch(proxy.url + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': token },
+      body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] }) })
+    usages.push({ input_tokens: 200, output_tokens: 0 }, { input_tokens: 200, output_tokens: 0 })
+    expect((await ask()).status).toBe(200) // 900 -> 1100: over the limit, the answer goes on
+    expect(budgetBlock(env.db, 'alice', 'en')?.params).toMatchObject({ reason: 'demo_limit' })
+    expect(runningBudgetBlock(env.db, 'alice', turn, 'en')).toBeNull()
+    expect((await ask()).status).toBe(200) // 1300: still under 1000 x DEMO_RUNNING_MARGIN
+    usages.length = 0
+    usages.push({ input_tokens: 200, output_tokens: 0 })
+    expect((await ask()).status).toBe(200) // 1500: at the margin now
+    expect(runningBudgetBlock(env.db, 'alice', turn, 'en')?.params).toMatchObject({ reason: 'demo_limit' })
+    expect((await ask()).status).toBe(403)
+    // a turn that starts after the limit (everything before it is over) is refused at once
+    const late = await call()
+    expect(late.status).toBe(403)
+    expect(DEMO_RUNNING_MARGIN).toBeLessThan(1.4) // demo-gate's own cap per instance (limits.instanceCapMargin) stays above
   })
 })
 

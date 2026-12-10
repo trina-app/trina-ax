@@ -2,6 +2,7 @@
 // docs/decisions/20261119-demo-free-roam-a.md). One visitor's own server behind demo-gate, signed in as the demo's one
 // person, with the real AI until the demo limit. These are the plain rules the screens share; nothing here talks to the
 // server (store/demo.ts reads GET /api/demo, components/demo/FreeRoam.tsx draws it).
+import { SOURCE_CODE } from '@mycel/shared'
 import { DEMO_BUSY_REASON, DEMO_LIMIT_REASON, DEMO_QUESTION_TOKENS, DEMO_REST_REASON, type ApiErrorBody, type Chat, type DemoInfo, type Locale, type Me, type Message } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { intlTag } from './format'
@@ -78,6 +79,24 @@ export function takeFreshStart(loc: Pick<Location, 'href'> | undefined = globalT
   return true
 }
 
+/** demo-gate's answer to a failed person switch: a 303 to `/?switch=failed` (POST /__demo/switch) */
+export const SWITCH_PARAM = 'switch'
+
+/**
+ * The page after a person switch that failed: the address carries `?switch=failed` (the gate answers every failure that
+ * way, without saying which check failed). True when it was there; it leaves the address at once, like `fresh`, so a
+ * reload does not say it again.
+ */
+export function takeSwitchFailed(loc: Pick<Location, 'href'> | undefined = globalThis.location, history: Pick<History, 'replaceState' | 'state'> | undefined = globalThis.history): boolean {
+  if (!loc?.href) return false
+  let url: URL
+  try { url = new URL(loc.href) } catch { return false }
+  if (url.searchParams.get(SWITCH_PARAM) !== 'failed') return false
+  url.searchParams.delete(SWITCH_PARAM)
+  try { history?.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`) } catch { /* the address keeps it */ }
+  return true
+}
+
 /** Home's built-in suggestions when the demo file has none of its own (en and ko, the demo's first languages; the
  * others read the English ones through the i18n tables). */
 export const BUILT_IN_SUGGESTIONS: readonly MessageKey[] = ['demo.free.chip.posts', 'demo.free.chip.reply', 'demo.free.chip.assets']
@@ -93,17 +112,20 @@ export interface FreeRoamSuggestion { label: string; prompt: string }
  */
 export function freeRoamSuggestions(info: DemoInfo, t: (key: MessageKey) => string): FreeRoamSuggestion[] {
   const own: unknown = info.freeRoam?.suggestions
-  if (Array.isArray(own)) {
-    const list = own.flatMap((x): FreeRoamSuggestion[] => {
-      const o = x as { label?: unknown; prompt?: unknown } | null
-      const label = typeof o?.label === 'string' ? o.label.trim() : ''
-      const prompt = typeof o?.prompt === 'string' ? o.prompt.trim() : ''
-      return label && prompt ? [{ label, prompt }] : []
-    })
-    if (list.length) return list.slice(0, SUGGESTIONS_MAX)
-  }
+  const list = Array.isArray(own) ? own.flatMap((x): FreeRoamSuggestion[] => {
+    const o = x as { label?: unknown; prompt?: unknown } | null
+    const label = typeof o?.label === 'string' ? o.label.trim() : ''
+    const prompt = typeof o?.prompt === 'string' ? o.prompt.trim() : ''
+    return label && prompt ? [{ label, prompt }] : []
+  }) : []
   const me = info.current ? info.personas.find((p) => p.key === info.current) : info.personas[0]
   const asked = (me?.questions ?? []).map((q) => q.trim()).filter(Boolean)
+  // the other person the visitor switched to (the CEO): their own questions, the same question first, each with the
+  // demo's chip label when one asks it (docs/decisions/20261205-demo-named-file-and-switch.md)
+  if (me && me.key !== 'newHire' && asked.length) {
+    return asked.slice(0, SUGGESTIONS_MAX).map((q) => ({ label: list.find((s) => s.prompt === q)?.label ?? q, prompt: q }))
+  }
+  if (list.length) return list.slice(0, SUGGESTIONS_MAX)
   const words = asked.length ? asked : BUILT_IN_SUGGESTIONS.map((k) => t(k))
   return words.slice(0, SUGGESTIONS_MAX).map((w) => ({ label: w, prompt: w }))
 }
@@ -148,7 +170,7 @@ export function demoAnswerText(err: Pick<ApiErrorBody, 'params'> | null | undefi
   const until = demoRestUntil(err)
   if (until && Date.parse(until) > now.getTime()) return t('demo.free.restUntil', { time: formatRestTime(until, locale, now) })
   const key = demoAnswerKey(err)
-  return key ? t(key) : null
+  return key ? t(key, { repo: SOURCE_CODE.repository }) : null
 }
 
 /**
@@ -182,6 +204,25 @@ export const FREE_ROAM_HIDDEN_PAGES: ReadonlySet<string> = new Set(['account-del
  * leads to the gate's landing page). */
 export const FREE_ROAM_RESUME_PATH = '/__demo/resume'
 export const FREE_ROAM_START_PATH = '/__demo/start'
+/** "Switch person" (the bar, when the copy has more than one person): a same-origin form POST to demo-gate with
+ * `who=<persona key>`; the gate signs that person in on the visitor's own copy and answers 303 `/` (or
+ * `/?switch=failed`). The page loads again as them. */
+export const FREE_ROAM_SWITCH_PATH = '/__demo/switch'
+
+/** Submit the switch to demo-gate as a plain form POST (the browser follows the 303 and loads the app as that person). */
+export function submitFreeRoamSwitch(who: string, doc: Document = document): void {
+  const form = doc.createElement('form')
+  form.method = 'POST'
+  form.action = FREE_ROAM_SWITCH_PATH
+  form.hidden = true
+  const input = doc.createElement('input')
+  input.type = 'hidden'
+  input.name = 'who'
+  input.value = who
+  form.appendChild(input)
+  doc.body.appendChild(form)
+  form.submit()
+}
 
 /** Ask the gate to sign the visitor back in, then open the app; on a failure (or no answer) the gate's start. */
 export async function resumeFreeRoam(o: { fetch?: typeof fetch; go?: (to: string) => void } = {}): Promise<void> {

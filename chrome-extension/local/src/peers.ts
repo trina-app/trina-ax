@@ -16,7 +16,7 @@ import { LineReader } from './native-io'
 import { randomHex, sysOf, type Sys } from './paths'
 import { pipeOwner } from './pipe-owner'
 
-export interface HostHello { type: 'hello'; protocol: number; minProtocol: number; version: string; extVersion: string; profile: LocalProfile | null }
+export interface HostHello { type: 'hello'; protocol: number; minProtocol: number; version: string; extVersion: string; profile: LocalProfile | null; /** the extension's protocol (a helper of protocol 2 or later says it) */ extProtocol?: number }
 
 export interface Peer {
   path: string

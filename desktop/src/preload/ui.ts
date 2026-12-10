@@ -1,4 +1,4 @@
-// Preload of the desktop app's own screens (welcome / team list, the host strip, the browser pane toolbar and the terminal dock), served from the
+// Preload of the desktop app's own screens (welcome / team list, the host strip, the browser pane toolbar and the run card), served from the
 // mycel-ui:// scheme. The main process answers each channel only for the view it belongs to (main/main.ts registerIpc).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
@@ -80,26 +80,35 @@ contextBridge.exposeInMainWorld('mycelUi', {
     clearSites: () => ipcRenderer.send('ui:pane-sites-clear'),
     setSiteAccess: (v: 'ask' | 'all') => ipcRenderer.send('ui:pane-site-access', v === 'all' ? 'all' : 'ask'),
   },
-  // the terminal dock (ui/terminal.ts, main/terminal.ts)
+  // the run card and the folder panel (ui/terminal.ts, main/terminal.ts)
   term: {
     state: () => ipcRenderer.invoke('ui:term-state'),
     onState: on('term:state'),
-    onData: on('term:data'),
-    replay: (id: string) => ipcRenderer.invoke('ui:term-replay', String(id)),
-    newTab: () => ipcRenderer.send('ui:term-new'),
-    select: (id: string) => ipcRenderer.send('ui:term-select', String(id)),
-    close: (id: string) => ipcRenderer.send('ui:term-close', String(id)),
-    input: (id: string, data: string) => ipcRenderer.send('ui:term-input', String(id), String(data)),
-    resize: (id: string, cols: number, rows: number) => ipcRenderer.send('ui:term-resize', String(id), Number(cols), Number(rows)),
-    toggle: () => ipcRenderer.send('ui:term-toggle'),
+    onMoment: on('term:moment'),
     chooseFolder: () => ipcRenderer.send('ui:term-folder'),
     copy: (text: string) => ipcRenderer.send('ui:term-copy', String(text)),
-    clipboard: () => ipcRenderer.invoke('ui:term-clipboard'),
-    drag: (phase: string, x?: number, y?: number) => ipcRenderer.send('ui:term-drag', String(phase), x === undefined ? undefined : Number(x), y === undefined ? undefined : Number(y)),
-    placeMenu: () => ipcRenderer.send('ui:term-place-menu'),
-    /** `shown`: the exact line the bar showed (main takes the answer only for that line); `always`: the rules the bar
-     * showed under Always allow, exactly */
+    /** `shown`: the exact line the card showed (main takes the answer only for that line); `always`: the rules the card
+     * showed for Always allow, exactly */
     answer: (id: string, yes: boolean, shown: string, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, String(shown), ...(Array.isArray(always) ? [always.map(String)] : [])),
-    removeRule: (id: string) => ipcRenderer.send('ui:term-remove-rule', String(id)),
+    /** Escape on the card: Don't run (main takes it once the question has been on the screen a moment, moves or not) */
+    escape: (id: string, shown: string) => ipcRenderer.send('ui:term-escape', String(id), String(shown)),
+    folderChoice: (id: string, shown: string, choice: string) => ipcRenderer.send('ui:term-folder-choice', String(id), String(shown), String(choice)),
+    folderPick: (id: string, shown: string) => ipcRenderer.send('ui:term-folder-pick', String(id), String(shown)),
+    folderNew: (id: string, shown: string) => ipcRenderer.send('ui:term-folder-new', String(id), String(shown)),
+    /** the run card's "자동 모드로 바꾸기": the mode sheet in front of the card (main checks the head question and its line) */
+    autoMode: (id: string, shown: string) => ipcRenderer.send('ui:term-auto-mode', String(id), String(shown)),
+    size: (h: number) => ipcRenderer.send('ui:term-size', Number(h)),
+    panelClose: () => ipcRenderer.send('ui:term-panel-close'),
+    openChat: (chatId: string) => ipcRenderer.send('ui:term-open-chat', String(chatId)),
+    stop: (id: string) => ipcRenderer.send('ui:term-stop', String(id)),
+    linkAnswer: (choice: string) => ipcRenderer.send('ui:term-link-answer', String(choice)),
+    unlink: () => ipcRenderer.send('ui:term-unlink'),
+    syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
+    /** GitHub mode: the repository picked on the card ("owner/name"), with the line the card showed */
+    pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),
+    /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
+    useGitHub: () => ipcRenderer.send('ui:term-use-github'),
+    /** GitHub mode: an admin's "Switch back to normal sync" */
+    resetGitHub: () => ipcRenderer.send('ui:term-reset-github'),
   },
 })

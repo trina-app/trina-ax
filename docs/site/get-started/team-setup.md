@@ -34,7 +34,7 @@ Each account has one free team. If yours already has a team, the app offers **Op
 
 :::steps
 #### AI connection (only when no AI answers yet)
-Connect a Claude or ChatGPT subscription, or an API key. Without AI the company profile cannot be read, so this step comes first. **Do this later** leaves the steps; the setup row then says **Connect AI**.
+Choose how to connect AI: an API key (listed first) or a subscription. A Claude or ChatGPT subscription for the whole team is an option: the owner turns subscription sharing on after a terms warning, and only where the plan allows team use. Without AI the company profile cannot be read, so this step comes first. **Do this later** leaves the steps; the setup row then says **Connect AI**.
 
 #### Company profile
 Type the company website. The AI reads it and writes one line about the company ("Here's what we found: … · Edit"). You can add an intro file or a company deck with **Add an intro file if you have one**. While the AI reads, there is nothing to press. If it takes more than 90 seconds, **Don't wait, go on** moves to the next step and the reading carries on; come back to this step in the same window to see it.
@@ -79,7 +79,7 @@ At the end, **You're all set** sums up the setup: each step with what it did, or
 
 ## Coming back
 
-- **Continue setup · 2/5** shows near the top of the Trina, Chats, Files and Activity lists beside the bar on the left until the steps are finished. It opens the steps where you stopped. On a phone it is at the top of the **☰** list on the **Trina** tab and of the **Files** tab, and Home shows it as a quiet row under the message box.
+- **Continue setup · 2/5** shows near the top of the Trina, Chats, Drive and Activity lists beside the bar on the left until the steps are finished. It opens the steps where you stopped. On a phone it is at the top of the **☰** list on the **Trina** tab and of the **Drive** tab, and Home shows it as a quiet row under the message box.
 - Opening the app on Home also brings you back to the steps, once per browser session.
 - ✕ hides the row. **Show setup again** in Admin › Home brings it back.
 - Home's team goal card and **Ready in your team** have **Hide**. **Settings › Profile** shows them again (the team goal also from Admin › Home).

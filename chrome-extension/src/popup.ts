@@ -9,6 +9,7 @@ import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
 import { guideOs, guideState, helperCanSetUp, setupDownload } from './setup-guide'
 import { profileText, type LocalStatus } from './local'
+import { parsePick, WELCOME_TAB_KEY, type WelcomePick } from './welcome'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
  * report: Connect on a non-team tab opened <site>/connect-chrome, a 404) */
@@ -51,6 +52,8 @@ let probing = true
 let localRenaming: string | null = null
 /** how long after the program answers the popup waits for a running AI app to join before it says to restart one */
 const JOIN_MS = 8000
+/** opened as the first install's one tab (welcome.ts): the choice, until the person picks */
+let welcome: WelcomePick | null = parsePick(location.search)
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -119,6 +122,7 @@ function render(s: PopupStatus) {
     )
     return
   }
+  if (!s.linked && welcome) return renderWelcome(s, welcome)
   const localOn = s.local.state === 'ready' || s.local.state === 'connecting'
   if (!s.linked && localOn) return renderLocal(s)
   if (!s.linked && !teamOpen && s.pair.state === 'none') return renderChoice(s)
@@ -149,6 +153,7 @@ function render(s: PopupStatus) {
     }
     app.append(el('p', { cls: 'note', textContent: t('stopHint') }))
   } else if (s.stopped) app.append(el('p', { textContent: t('stopped') }))
+  app.append(...secretRows(s))
   app.append(
     el('p', { cls: 'note', textContent: t('groupHint') }),
     // the real key, or where to pick one (QA TC-9634: Chrome had dropped the suggested key on Windows and Linux)
@@ -170,6 +175,43 @@ const OS_NAMES: Record<string, string> = { win: 'Windows', linux: 'Linux', cros:
 function renderChoice(s: PopupStatus) {
   app.append(el('h1', { textContent: t('localChoice') }), ...setupBlock(s), el('hr'),
     el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => ((teamOpen = true), render(s)) }))
+}
+
+/** The first install's tab. The desktop app is here (pick team): two equal buttons, Claude Code / Codex first, then the
+ * team (people who use the team come in through the app, which links them by itself, so the team needs no push here).
+ * Else one big button for what this computer has (the Claude Code / Codex connector: that; neither: "Do you have a
+ * team?" with the Claude Code path big) and the other way as a small link. Not now closes the tab (it never opens
+ * again). Picking a way goes on in this tab as in the popup. */
+function renderWelcome(s: PopupStatus, pick: WelcomePick) {
+  const go = (team: boolean) => { welcome = null; teamOpen = team; render(s) }
+  const choice = (team: boolean, testid: string) => {
+    const b = el('button', { cls: 'choice', textContent: t(team ? 'teamChoice' : 'localChoice'), onclick: () => go(team) })
+    b.dataset.testid = testid
+    return b
+  }
+  let ways: HTMLElement[]
+  if (pick === 'team') ways = [choice(false, 'welcome-local'), choice(true, 'welcome-team')]
+  else {
+    const big = el('button', { cls: 'primary big', textContent: t('localChoice'), onclick: () => go(false) })
+    big.dataset.testid = 'welcome-big'
+    const other = el('button', { cls: 'link', textContent: t(pick === 'ask' ? 'welcomeHaveTeam' : 'teamChoice'), onclick: () => go(true) })
+    other.dataset.testid = 'welcome-other'
+    ways = [big, other]
+  }
+  const later = el('button', { cls: 'link', textContent: t('welcomeNotNow'), onclick: () => void closeTab() })
+  later.dataset.testid = 'welcome-not-now'
+  document.title = t('extName')
+  app.append(
+    el('h1', { textContent: t(pick === 'ask' ? 'welcomeAskTitle' : 'welcomeTitle') }),
+    el('p', { textContent: t(pick === 'team' ? 'welcomeTeamBody' : pick === 'local' ? 'welcomeLocalBody' : 'welcomeAskBody') }),
+    ...ways, el('hr'), later, el('p', { cls: 'note', textContent: t('welcomeLater') }),
+  )
+}
+
+async function closeTab() {
+  const tab = await chrome.tabs.getCurrent().catch(() => undefined)
+  if (tab?.id !== undefined) await chrome.tabs.remove(tab.id).catch(() => {})
+  else window.close()
 }
 
 /** The program is on this computer already (another profile set it up): one button turns it on here; never the
@@ -245,7 +287,7 @@ function localBlock(s: PopupStatus): Node[] {
     else if (l.readyAt && Date.now() - l.readyAt > JOIN_MS) out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
     else out.push(el('p', { cls: 'note', textContent: t('localJoining') }))
   }
-  if (!s.linked) out.push(...runRows(s))
+  if (!s.linked) out.push(...runRows(s), ...secretRows(s))
   // Connect all only while a profile of this computer is not connected (it adds the extension there; the others turn
   // themselves on): never a page with nothing to do
   if (l.profiles && l.profiles.total > l.profiles.live) {
@@ -321,6 +363,15 @@ function localNameRow(l: LocalStatus): Node[] {
 }
 
 /** the tasks working now, each with Stop (the team screen shows the same rows) */
+/** What the secret guard stopped lately (taint.ts): one line each, with "Allow these two sites" for a real copy of a key
+ * from one site into another. No question ever comes up while the AI works; this is after the fact. */
+function secretRows(s: PopupStatus): Node[] {
+  return (s.secrets ?? []).map((n) => el('div', { cls: 'secret-note' },
+    el('p', { textContent: n.allowed ? t('secretAllowed', [n.from, n.to]) : t('secretBlocked', [n.masked, n.from, n.to]) }),
+    ...(n.allowed ? [] : [el('button', { textContent: t('secretAllow'), onclick: async () => render(await ask({ type: 'secretAllow', id: n.id })) })]),
+  ))
+}
+
 function runRows(s: PopupStatus): Node[] {
   if (!s.runs.length) return s.stopped ? [el('p', { textContent: t('stopped') })] : []
   const out: Node[] = [el('p', { textContent: t('workingTitle') })]
@@ -426,6 +477,12 @@ async function start() {
   document.documentElement.lang = uiLanguage()
   // shown inside the side panel (its ⋯, or its Connect screen): as wide as the panel
   if (new URLSearchParams(location.search).get('in') === 'panel') document.body.classList.add('in-panel')
+  // the first install's tab (welcome.ts): a page, not a popup
+  if (new URLSearchParams(location.search).get('in') === 'tab') {
+    document.body.classList.add('in-tab')
+    // left for another page (typed an address, closed): a later "Connected" opens its own tab, never over that page
+    addEventListener('pagehide', () => { void chrome.storage.session.remove(WELCOME_TAB_KEY).catch(() => {}) })
+  }
   // activeTab: the address of the page in front, given for this click only
   appLinks = appLinksOn((await chrome.runtime.getPlatformInfo().catch(() => null))?.os)
   panelKey = shortcutText((await chrome.commands.getAll().catch(() => [])).find((c) => c.name === PANEL_COMMAND)?.shortcut)

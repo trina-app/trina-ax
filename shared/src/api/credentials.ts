@@ -137,6 +137,9 @@ export const CredentialLogin = z.object({
   loginId: LoginId, kind: CredentialLoginKind, state: CredentialLoginState,
   url: z.string().url().nullable(), code: z.string().max(20).nullable(), expiresAt: IsoTime,
   credential: Credential.nullable(), reason: z.string().nullable(),
+  /** the person's own AI sign-in (not the team's): ordinary use, not the administrative interface (the server sends it
+   * to every window of the person, server/src/realtime/hub.ts isAdminEvent). Absent: a team sign-in, or an older server */
+  personal: z.literal(true).optional(),
 })
 export type CredentialLogin = z.infer<typeof CredentialLogin>
 /** the code the Claude page shows after approval, sealed in the browser like a token (purpose credential.login-code) */
@@ -186,6 +189,9 @@ export const AiAccessResponse = z.object({
    * earliest time one works again (ISO). The screens then say nothing about connecting an AI (one is connected); a
    * failed answer says until when (chat error usage_used_up). Absent otherwise and from older servers */
   limitedUntil: z.string().optional(),
+  /** the owner and admins only: the ways the team may connect an AI (the kinds this server allows, the gateway's name,
+   * whether a shared subscription is allowed), for the connect dialog without reading Admin's list. Older servers omit it */
+  teamWays: z.object({ allowedKinds: z.array(CredentialKind), anthropicGateway: z.object({ label: z.string() }).nullable(), sharedSubscriptions: z.boolean() }).optional(),
 })
 export type AiAccessResponse = z.infer<typeof AiAccessResponse>
 export const AiAccessRequestResponse = z.object({ requested: z.literal(true), already: z.boolean() })

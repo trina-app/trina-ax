@@ -43,7 +43,7 @@ function desktopPage(win: TestSocket, profiles: ChromeComputerProfile[], onConne
       asks.push(ask)
       if (ask.op === 'list') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, profiles } })
       else if (ask.op === 'find') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, found: null } })
-      else void onConnect(ask).then((outcome) => win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, outcome } }))
+      else if (ask.op === 'connect') void onConnect(ask).then((outcome) => win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, outcome } }))
     }
   }, 10)
   return { asks, stop: () => clearInterval(timer) }
@@ -87,7 +87,9 @@ describe('with the desktop app open', () => {
       const c = connect('alice', true, 'Claude Code')
       const raw = textOf(await call(c.token, 'list_browser_profiles'))
       const list = JSON.parse(raw.split('\n')[0]!) as { name: string; state: string; id: string; account?: string; extensionInstalled?: boolean }[]
-      expect(list.map((p) => [p.name, p.state])).toEqual([['Home', 'connected'], ['Work (ann@work.example)', 'not connected']])
+      // the linked one is offline and its computer unknown: not connected, with what to do; the other is not linked yet
+      expect(list.map((p) => [p.name, p.state])).toEqual([['Home', 'not connected'], ['Work (ann@work.example)', 'not connected']])
+      expect(list[1]).toMatchObject({ whatToDo: expect.stringContaining('not linked yet: call connect_browser_profile') })
       expect(list[1]).toMatchObject({ id: 'chrome/Profile 2', account: 'ann@work.example', extensionInstalled: true })
       expect(raw).toContain('call connect_browser_profile')
       const r = await call(c.token, 'connect_browser_profile', { profile: 'Work' })
@@ -122,7 +124,7 @@ describe('with the desktop app open', () => {
     try {
       const c = connect('alice', true, 'Claude Code')
       const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; state: string; browser: string }[]
-      expect(list.map((p) => [p.name, p.state])).toEqual([['Your Chrome', 'connected'], ['Your Chrome (Default)', 'not connected']])
+      expect(list.map((p) => [p.name, p.state])).toEqual([['Your Chrome', 'not connected'], ['Your Chrome (Default)', 'not connected']])
     } finally { page.stop(); win.close() }
   })
 

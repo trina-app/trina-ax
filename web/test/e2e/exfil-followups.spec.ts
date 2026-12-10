@@ -22,7 +22,10 @@ test('the address card: one sentence and the address, its choices as buttons, wh
   const card = page.getByTestId('ask-card')
   await expect(card).toHaveAttribute('data-origin', 'server')
   await expect(card).toHaveAttribute('data-kind', 'buttons')
-  await expect(card).toContainText('AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.')
+  await expect(card).toContainText('AI가 이 페이지를 열려고 해요.')
+  await expect(card).not.toContainText('내 정보가 들어 있지')
+  // "Always allow this site" first (docs/decisions/20261210-asks-person-already-asked.md)
+  await expect(card.getByTestId('ask-choice').first()).toContainText('이 사이트 항상 허용 (example.co.kr)')
   // re-QA 12-03 #18: no paragraphs in the question, no radios and no second "답하기" button (a phone showed it disabled)
   await expect(card.getByTestId('ask-note')).toContainText('앞으로 모든 대화에서 example.co.kr의 다른 페이지도 묻지 않고 열어요')
   // the all-sites risk sentence stays in the question (every app that answers the card shows it)
@@ -37,7 +40,7 @@ test('the address card: one sentence and the address, its choices as buttons, wh
   expect(realErrors(errors)).toEqual([])
 })
 
-test('an address with a random-looking part: the part is marked, and the card offers no site', async ({ page }) => {
+test('an address with a random-looking part: the part is marked, and the card offers its site first too', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   await signIn(page)
@@ -45,8 +48,8 @@ test('an address with a random-looking part: the part is marked, and the card of
   const card = page.getByTestId('ask-card')
   await expect(card).toHaveAttribute('data-origin', 'server')
   await expect(card.getByTestId('ask-detail-mark')).toHaveText('c2fsyxj5ltk4nzy1ndmy')
-  await expect(card).not.toContainText('이 사이트 허용')
-  // two answers: two buttons, no radios
+  await expect(card.getByTestId('ask-choice').first()).toContainText('이 사이트 항상 허용 (example.co.kr)')
+  // three answers: three buttons, no radios
   await expect(card.getByRole('radio')).toHaveCount(0)
   await card.getByRole('button', { name: '열지 않기', exact: true }).click()
   await expect(card).toHaveCount(0)

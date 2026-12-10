@@ -18,7 +18,7 @@
 // - Send, `base` a commit of the repo that is not main: a merge (mergeApply; server/src/sync/merge.ts): clean files
 //   are written as above and main gets a merge commit (parents: main and the computer's commit). Text conflicts wait for
 //   the AI (server/src/sync/pending.ts); the next sync records the combined files as the merge. `base` unknown (not in
-//   the repo; the id map of a history rewrite comes in a later version) or null on a folder with files: nothing is
+//   the repo, also after the id map of a history rewrite: rewrite.ts) or null on a folder with files: nothing is
 //   written, the answer is needsCombine (the computer receives and sends again).
 // - The answer's `own` is the computer's own commit (its files exactly). After a merge `head` holds bytes the computer
 //   did not send: the computer receives changes since `own` before it uses `head` as its base, so every byte that came
@@ -37,6 +37,8 @@ import { audit } from '../admin/audit'
 import { ensureFolderRow } from '../admin/folders'
 import { getChatRuntime } from '../chat/runtime'
 import { chatFor } from '../chat/shared'
+import { tr } from '../chat/i18n'
+import { personLocale } from '../files/media-text'
 import { canWrite } from '../chat/projects'
 import { inProjectQueue } from '../devenv/track'
 import { atLeast, loadPrincipal, type Principal } from '../policy/access'
@@ -54,11 +56,20 @@ import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
 import { mergeSend, sorted, type Entries } from './merge'
-import { closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
+import { closePendingAsCopy, closeRow, combinedRows, conflictsOf, expirePending, openPending, openPendingRows } from './pending'
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
-import { restoresBetween, TRAILER } from './history'
-import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
+import { firstSendPart, restoresBetween, TRAILER } from './history'
+import { deadSyncRoots, dropDeadSyncRoots, dropSyncFiles, markMissing } from './cleanup'
+import { allTables, CHAT_TABLES, hasChatTables, PROJECT_TABLES, tablesOf, type SyncTables } from './tables'
+import { isPeopleRow } from '../chat/chat-audience'
+import { isInternalChat } from '../chat/internal-chats'
+import { dropFolderRow, ensureFolderRow as folderRowFor, getFolder, getFolderByPath, resolveFolderPath, writeFolderAccess } from '../admin/folders'
+import { chatFolderRules, chatRootOf, inPersonalFiles, SYNCED_DIR_NAMES, syncedDirName, titleSegment, writeChatFolderRules } from './chat-folder'
+import { foldKey } from '../policy/names'
+import { newNameProblem } from '@mycel/shared/manifest/names'
+import { rmdirPinned } from '../policy/pinned'
+import { purgedPaths, purgeItems, purgeOids, purgeTest, underItem } from './purge-due'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
 /** The clock of the 24 h fallback (tests move it). */
@@ -66,13 +77,46 @@ export const syncClock = { now: () => Date.now() }
 /** The repo cap and the synced folders of one project at most (tests lower them). */
 export const syncLimits = { repoMax: SYNC_REPO_MAX, rootsMax: SYNC_ROOTS_MAX, compactEveryMs: 10 * 60_000 }
 
-export interface RootRow { id: string; kind: 'project' | 'folder'; project_id: string; folder_id: string | null; head: string | null }
+/** A synced folder's row: a project's folder or a folder in it (sync_roots), or a chat's folder with no project
+ * (kind 'chat', sync_chat_roots: `chat_id`, no project). */
+export interface RootRow { id: string; kind: 'project' | 'folder' | 'chat'; project_id: string | null; folder_id: string | null; head: string | null; chat_id?: string | null }
 
-/** A synced folder as it is now: its path read from the project (and folders row) at this call. */
-export interface Root { row: RootRow; projectId: string; projectFolder: string; folder: string; limited: string[] }
+/** A synced folder as it is now: its path read from the project (and folders row) at this call. `t`: its tables.
+ * A chat's folder has no project (projectId and projectFolder null). */
+export interface Root { row: RootRow; t: SyncTables; projectId: string | null; projectFolder: string | null; folder: string; limited: string[] }
+
+const PROJECT_ROW = 'SELECT id, kind, project_id, folder_id, head FROM sync_roots'
+const CHAT_ROW = "SELECT id, 'chat' AS kind, NULL AS project_id, folder_id, head, chat_id FROM sync_chat_roots"
+
+/** Where a chat keeps its synced folder: its project's folder, or (no project) a folder of its own (sync/chat-folder.ts). */
+export type ChatPlace = { kind: 'project'; projectId: string; folder: string } | { kind: 'chat'; chatId: string; creator: string; title: string; people: boolean; mine: boolean }
 
 const refuse = (code: 'forbidden' | 'not_found' | 'unavailable' | 'validation' | 'payload_too_large', reason: SyncRefusal, message?: string): never => {
   throw new HttpError(code, message, { params: { reason } })
+}
+
+/** The sent paths that make names one on a Mac or Windows (foldCollisions `groups`, Linux QA F1): in each group the
+ * names the team has (a path of `teamPaths` under them) stay, or the first by code point when the team has none; every
+ * sent path under another name of the group is named. */
+export function foldClashPaths(groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): string[] {
+  const prefixes = (p: string) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))
+  const teamPre = new Set<string>()
+  for (const p of teamPaths) for (const x of prefixes(p)) teamPre.add(x)
+  const losing = new Set<string>()
+  for (const g of groups) {
+    const theirs = g.filter((x) => teamPre.has(x))
+    const keep = new Set(theirs.length ? theirs : [[...g].sort()[0]!])
+    for (const x of g) if (!keep.has(x)) losing.add(x)
+  }
+  return [...new Set(mine)].filter((p) => prefixes(p).some((x) => losing.has(x)))
+}
+
+/** A send refused for names that are one on a Mac or Windows: the sent paths of the clash are named (params.paths, as
+ * bad names are, with params.clash 'case'), so a computer on a case-sensitive disk leaves them out and sends the rest
+ * in one more try. None named (two team names clash): refused as a whole, as before. */
+const refuseFoldClash = (groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): never => {
+  const named = foldClashPaths(groups, teamPaths, mine)
+  throw new HttpError('validation', undefined, { params: { reason: 'bad_path', ...(named.length ? { clash: 'case', path: named[0]!, paths: JSON.stringify(named) } : {}) } })
 }
 
 /** Test seams: called between steps of a send (after the team-side commit; after the journal row, before the writes;
@@ -124,14 +168,40 @@ export class SyncService {
     return p!
   }
 
-  /** The chat as the person sees it now, and its project (a chat with no project is not synced in this version). */
-  private chatProject(userId: string, chatId: string): { projectId: string; folder: string } {
+  /** The chat as the person sees it now, and its project; a chat with no project (its creator's alone, or shared by
+   * name) has a synced folder of its own (sync/chat-folder.ts). Never a room's side chat or the server's own chat. */
+  chatPlace(userId: string, chatId: string): ChatPlace {
     const rt = getChatRuntime(this.ctx)
-    const chat = chatFor(rt, userId, chatId, 'view')
-    if (chat.kind === 'people' || !chat.row.project_id) refuse('forbidden', 'no_project')
+    const locale = personLocale(this.ctx.db, userId)
+    let chat: ReturnType<typeof chatFor>
+    try { chat = chatFor(rt, userId, chatId, 'view', { locale }) } catch (e) {
+      // a chat the person cannot open: never the bare 404 an older server gives for a missing route (the app would read
+      // it as "no folder sync here" and say nothing). Taken out of the chat (its people changed, or made private again):
+      // the chat's own reason with the folder's sentence; any other chat it cannot see (never in it, deleted, missing):
+      // one reason and one sentence for all of them, so the answer never tells whether a chat exists. A project's own
+      // reasons (no longer a member, in the trash) pass as they are.
+      if (e instanceof HttpError && e.code === 'not_found') {
+        const reason = e.extra.params?.reason
+        if (reason === 'no_longer_shared') throw new HttpError('not_found', tr('syncNoLongerInChat', locale), { params: { reason } })
+        if (reason === undefined) refuse('not_found', 'not_in_chat', tr('syncNotInChat', locale))
+      }
+      throw e
+    }
+    if (!chat.row.project_id) {
+      if (chat.row.side_room_id || chat.row.deleted_at || isInternalChat(this.ctx.db, chat.row.id) || !hasChatTables(this.ctx.db)) refuse('forbidden', 'no_project')
+      return { kind: 'chat', chatId: chat.row.id, creator: chat.row.user_id, title: chat.row.title, people: isPeopleRow(chat.row), mine: chat.row.user_id === userId }
+    }
+    if (chat.kind === 'people') refuse('forbidden', 'no_project')
     const p = rt.store.projectRow(chat.row.project_id!)
     if (!p || p.trashed_with !== null) refuse('not_found', 'no_access')
-    return { projectId: p!.id, folder: p!.folder_path }
+    return { kind: 'project', projectId: p!.id, folder: p!.folder_path }
+  }
+
+  /** The chat's project only (GitHub mode, ./github.ts, is a project's choice): a chat with no project is refused. */
+  chatProject(userId: string, chatId: string): { projectId: string; folder: string } {
+    const cp = this.chatPlace(userId, chatId)
+    if (cp.kind !== 'project') return refuse('forbidden', 'no_project')
+    return cp
   }
 
   /** Limited subfolders strictly inside `folder`, relative to it. */
@@ -140,9 +210,29 @@ export class SyncService {
     return rules.boundaryFolders().filter((f) => rules.limitedAt(f) && f.startsWith(folder + '/')).map((f) => f.slice(folder.length + 1)).sort()
   }
 
-  /** The root row's folder now; refused when it is gone, in the trash, or out of its project. */
+  /** A synced folder's row by its id, of either kind (null: none). */
+  rowById(syncId: string): RootRow | null {
+    const row = this.ctx.db.query(`${PROJECT_ROW} WHERE id = ?`).get(syncId) as RootRow | null
+    if (row || !hasChatTables(this.ctx.db)) return row
+    return this.ctx.db.query(`${CHAT_ROW} WHERE id = ?`).get(syncId) as RootRow | null
+  }
+
+  /** Every synced folder's row, of both kinds. */
+  allRows(): (RootRow & { mode: string })[] {
+    const rows = this.ctx.db.query('SELECT id, kind, project_id, folder_id, head, mode FROM sync_roots').all() as (RootRow & { mode: string })[]
+    if (hasChatTables(this.ctx.db)) rows.push(...(this.ctx.db.query("SELECT id, 'chat' AS kind, NULL AS project_id, folder_id, head, chat_id, mode FROM sync_chat_roots").all() as (RootRow & { mode: string })[]))
+    return rows
+  }
+
+  /** The root row's folder now; refused when it is gone, in the trash, or out of its project. A chat's folder: wherever
+   * its folders row is now (it follows moves), never in the trash. */
   where(row: RootRow): Root {
-    const p = getChatRuntime(this.ctx).store.projectRow(row.project_id)
+    if (row.kind === 'chat') {
+      const f = row.folder_id ? getFolder(this.ctx.db, row.folder_id) : null
+      if (!f || f.path === '' || f.path.split('/')[0] === PRODUCT.systemDir) refuse('not_found', 'no_access')
+      return { row, t: CHAT_TABLES, projectId: null, projectFolder: null, folder: f!.path, limited: this.limitedIn(f!.path) }
+    }
+    const p = getChatRuntime(this.ctx).store.projectRow(row.project_id!)
     if (!p || p.trashed_with !== null) refuse('not_found', 'no_access')
     let folder = p!.folder_path
     if (row.kind === 'folder') {
@@ -152,12 +242,12 @@ export class SyncService {
       folder = f!.path
     }
     if (folder.split('/')[0] === PRODUCT.systemDir) refuse('not_found', 'no_access')
-    return { row, projectId: p!.id, projectFolder: p!.folder_path, folder, limited: this.limitedIn(folder) }
+    return { row, t: PROJECT_TABLES, projectId: p!.id, projectFolder: p!.folder_path, folder, limited: this.limitedIn(folder) }
   }
 
   /** A root by id with its folder now, with no person's check (start-up recovery); null when its folder is gone. */
   rootById(syncId: string): Root | null {
-    const row = this.ctx.db.query('SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE id = ?').get(syncId) as RootRow | null
+    const row = this.rowById(syncId)
     if (!row) return null
     try { return this.where(row) } catch { return null }
   }
@@ -177,7 +267,7 @@ export class SyncService {
    * under a folder's lock does it for that folder too). */
   async expireAll(now = Date.now()): Promise<void> {
     if (this.git().state !== 'ok') return
-    const ids = this.ctx.db.query('SELECT DISTINCT root_id FROM sync_pending WHERE done_at IS NULL AND created_at < ?').all(new Date(now - 24 * 3600_000).toISOString()) as { root_id: string }[]
+    const ids = allTables(this.ctx.db).flatMap((t) => this.ctx.db.query(`SELECT DISTINCT root_id FROM ${t.pending} WHERE done_at IS NULL AND created_at < ?`).all(new Date(now - 24 * 3600_000).toISOString()) as { root_id: string }[])
     for (const { root_id } of ids) {
       const root = this.rootById(root_id)
       if (!root) continue
@@ -199,10 +289,10 @@ export class SyncService {
   /** The root of `syncId` for this person and chat, checked again (see the header). */
   private rootFor(userId: string, syncId: string, chatId: string, op: 'read' | 'write'): { root: Root; user: Principal } {
     const user = this.person(userId)
-    const row = this.ctx.db.query('SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE id = ?').get(syncId) as RootRow | null
+    const row = this.rowById(syncId)
     if (!row) refuse('not_found', 'no_access')
-    const cp = this.chatProject(userId, chatId)
-    if (cp.projectId !== row!.project_id) refuse('not_found', 'no_access')
+    const cp = this.chatPlace(userId, chatId)
+    if (cp.kind === 'project' ? cp.projectId !== row!.project_id : row!.kind !== 'chat' || row!.chat_id !== cp.chatId) refuse('not_found', 'no_access')
     const root = this.where(row!)
     this.access(user, root.folder, op)
     this.withinCap(root.row)
@@ -212,14 +302,14 @@ export class SyncService {
   /** The live linked subfolders of a project (folder in the project and on disk), oldest first. The project folder's
    * own root is not one of them: it is always allowed. */
   private liveFolderRoots(projectId: string): Root[] {
-    const rows = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND kind = 'folder' ORDER BY created_at, id").all(projectId) as RootRow[]
+    const rows = this.ctx.db.query(`${PROJECT_ROW} WHERE project_id = ? AND kind = 'folder' ORDER BY created_at, id`).all(projectId) as RootRow[]
     return rows.flatMap((r) => {
       let root: Root
       try { root = this.where(r) } catch { return [] }
       // missing from the disk: not live; marked, and dropped once missing longer than the grace (cleanup.ts)
       const here = isDir(path.join(this.teamRoot, root.folder))
       // missing only while its project folder is there (a whole mount away is not a missing subfolder)
-      if (here || isDir(path.join(this.teamRoot, root.projectFolder))) markMissing(this.ctx, r.id, !here)
+      if (here || isDir(path.join(this.teamRoot, root.projectFolder!))) markMissing(this.ctx, r.id, !here)
       return here ? [root] : []
     })
   }
@@ -228,7 +318,7 @@ export class SyncService {
    * was moved into another linked subfolder (its files would be copied twice), is refused (also for Files › Version history). */
   withinCap(row: RootRow) {
     if (row.kind !== 'folder') return
-    const allowed = this.liveFolderRoots(row.project_id).slice(0, syncLimits.rootsMax)
+    const allowed = this.liveFolderRoots(row.project_id!).slice(0, syncLimits.rootsMax)
     const me = allowed.find((r) => r.row.id === row.id)
     if (!me) refuse('validation', 'too_many_roots')
     if (allowed.some((r) => r.row.id !== row.id && me!.folder.startsWith(r.folder + '/'))) refuse('validation', 'nested_root')
@@ -247,21 +337,46 @@ export class SyncService {
     return root.limited.filter((l) => atLeast(rules.access(user, `${root.folder}/${l}`.split('/')), 'read'))
   }
 
-  /** One writer per repo: the project's queue (devenv/track.ts). */
+  /** A chat folder's own chain (its path changes when the chat is shared: a queue keyed by path would start afresh). */
+  private chatChains = new Map<string, Promise<unknown>>()
+
+  /** One writer per repo: the project's queue (devenv/track.ts). A chat's folder: its own chain, and inside it the
+   * queue of its folder as it is when the call starts (in users/<id>/: the person's own-folder queue too, the order of
+   * the box commands there). The move on sharing takes the same chain (moveChatFolder). */
   locked<T>(root: Root, fn: () => Promise<T>): Promise<T> {
     // a send that stopped half way (an error, not only a crash) is finished or rolled back before the next call
     // and the text conflicts no one combined in 24 h are kept as conflict copies (pending.ts)
-    return inProjectQueue(this.ctx, { id: root.projectId, folderPath: root.projectFolder }, async () => {
+    const run = async () => {
       await recoverJournals(this.ctx, root.row.id)
       if (this.git().state === 'ok' && openPendingRows(this.ctx, root.row.id).length) await expirePending(this, root, this.repo(root.row.id), syncClock.now())
       return fn()
+    }
+    if (root.row.kind !== 'chat') return inProjectQueue(this.ctx, { id: root.projectId!, folderPath: root.projectFolder! }, run)
+    return this.chatChain(root.row.id, async () => {
+      // the folder as it is now (a move may have run while this call waited)
+      const now = this.where(root.row)
+      root.folder = now.folder
+      root.limited = now.limited
+      return inProjectQueue(this.ctx, { id: `sync-chat-${root.row.id}`, folderPath: root.folder }, run)
     })
+  }
+
+  /** Run `fn` after every earlier call of this chat folder's chain. */
+  chatChain<T>(rootId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.chatChains.get(rootId) ?? Promise.resolve()
+    const p = prev.then(fn, fn)
+    const tail = p.catch(() => {})
+    this.chatChains.set(rootId, tail)
+    void tail.then(() => { if (this.chatChains.get(rootId) === tail) this.chatChains.delete(rootId) })
+    return p
   }
 
   // ---------------- link ----------------
   async link(userId: string, chatId: string, subfolder?: string): Promise<SyncLinked> {
     const user = this.person(userId)
-    const cp = this.chatProject(userId, chatId)
+    const cp = this.chatPlace(userId, chatId)
+    // a chat with no project: its own folder (sync/chat-folder.ts)
+    if (cp.kind === 'chat') return this.linkChat(user, cp, subfolder)
     // after the chat: someone who cannot see it learns nothing of the server
     this.needGit()
     let folder = cp.folder
@@ -284,6 +399,9 @@ export class SyncService {
     // the missing marks brought up to date first (liveFolderRoots), then what is gone for good is dropped
     this.liveFolderRoots(cp.projectId)
     await this.dropDead(cp.projectId, cp.folder)
+    // a project whose folder uses a GitHub repository (server/src/sync/github.ts) is never kept by Trina's sync. Checked
+    // with no await before the insert below, as setGitHub checks for a sync_roots row before its own insert.
+    if (this.ctx.db.query('SELECT 1 FROM sync_github WHERE project_id = ?').get(cp.projectId)) refuse('validation', 'github_mode')
     const folderId = subfolder ? ensureFolderRow(this.ctx.db, folder).id : null
     let row = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND COALESCE(folder_id, '') = ?").get(cp.projectId, folderId ?? '') as RootRow | null
     if (!row) {
@@ -302,6 +420,9 @@ export class SyncService {
         }
         for (const r of live) if (isUnderAny(folder, [r.folder]) || isUnderAny(r.folder, [folder])) refuse('validation', 'nested_root')
       }
+      // the first link of a project decides how its folder is kept in step (Trina's sync or a GitHub repository,
+      // ./github.ts): an editor's choice, never a reader's
+      if (!canWrite(this.ctx.files, user, cp.folder) && !this.ctx.db.query('SELECT 1 FROM sync_roots WHERE project_id = ? LIMIT 1').get(cp.projectId)) refuse('forbidden', 'read_only')
       assertSyncRoom(0)
       const id = newId()
       this.ctx.db.query('INSERT INTO sync_roots (id, kind, project_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -318,12 +439,221 @@ export class SyncService {
     return { syncId: row.id, mode: 'trina', folder: root.folder, head, canSend: canWrite(this.ctx.files, user, root.folder), leftOut: this.leftOutFor(user, root) }
   }
 
+  // ---------------- a chat's own folder (sync/chat-folder.ts) ----------------
+  /** The chat root of a chat (null: none yet). */
+  chatRow(chatId: string): RootRow | null {
+    if (!hasChatTables(this.ctx.db)) return null
+    return this.ctx.db.query(`${CHAT_ROW} WHERE chat_id = ?`).get(chatId) as RootRow | null
+  }
+
+  /**
+   * Link a chat with no project. Its folder is made at the first link: users/<creator>/Synced/<title>/ for a chat that
+   * is its creator's alone (only its creator sees it), shared/<title>/ with the chat's rules for a chat shared by name
+   * (anyone in it may link first). A subfolder is not offered: the chat's folder is linked whole.
+   */
+  private async linkChat(user: Principal, cp: Extract<ChatPlace, { kind: 'chat' }>, subfolder?: string): Promise<SyncLinked> {
+    if (subfolder) refuse('validation', 'bad_subfolder')
+    this.needGit()
+    this.limit(`link:${user.id}:chat:${cp.chatId}`, SYNC_RATE.linkPerMinute)
+    // one first link at a time per chat (two computers of one person, or two people of a shared chat, at once)
+    let row = await this.chatChain(`link:${cp.chatId}`, async () => {
+      const had = this.chatRow(cp.chatId)
+      if (had) return had
+      assertSyncRoom(0)
+      return this.makeChatRoot(user, cp)
+    })
+    // shared by name while its folder is still in its creator's files (the move after the share did not finish): its
+    // creator's link moves it now; anyone else cannot open it until then
+    if (cp.people && inPersonalFiles(this.where(row).folder)) {
+      if (!cp.mine) refuse('not_found', 'no_access')
+      await this.moveChatFolder(cp.chatId, user.id)
+      row = this.chatRow(cp.chatId) ?? row
+    }
+    const root = this.where(row)
+    this.access(user, root.folder, 'read')
+    const head = await this.locked(root, async () => {
+      const repo = this.repo(row.id)
+      await repo.init()
+      return (await this.teamCommit(root, repo, user.id, { stale: true })).head
+    })
+    audit(this.ctx.db, { actor: user.id, action: 'sync.link', target: row.id, detail: { chatId: cp.chatId, chat: cp.people ? 'people' : 'solo' } })
+    return { syncId: row.id, mode: 'trina', folder: root.folder, head, canSend: canWrite(this.ctx.files, user, root.folder), leftOut: this.leftOutFor(user, root) }
+  }
+
+  /** A free folder name in `parentAbs` from `base` ("Promo", "Promo (2)", …), compared as the team folder folds names.
+   * `taken`: names that count as taken though nothing is on disk (folders rows kept for a folder of that name). */
+  private freeName(parentAbs: string, base: string, taken: readonly string[] = []): string {
+    const used = new Set<string>(taken.map((n) => foldKey(n)))
+    try { for (const e of fs.readdirSync(parentAbs)) used.add(foldKey(e)) } catch { /* not there yet */ }
+    let out = base
+    for (let i = 2; used.has(foldKey(out)); i++) out = `${base} (${i})`
+    return out
+  }
+
+  /** The folder in a person's own files for their solo chats' synced folders: one already there under any language's
+   * name (the first version made "Synced" for everyone: those paths stay), else the name in their language. */
+  private syncedDirFor(userId: string): string {
+    const home = path.join(this.teamRoot, 'users', userId)
+    const names = new Set(Object.values(SYNCED_DIR_NAMES).map((n) => foldKey(n)))
+    try { for (const e of fs.readdirSync(home)) if (names.has(foldKey(e)) && isDir(path.join(home, e))) return e } catch { /* not there yet */ }
+    return syncedDirName(this.ctx.db, userId)
+  }
+
+  /** The chat's folder name (its title as one checked segment). */
+  private chatFolderName(cp: { chatId: string; title: string }): string {
+    return titleSegment(cp.title, `Chat ${cp.chatId.slice(-6)}`)
+  }
+
+  /** Make a chat's folder and its root row (see linkChat). */
+  private makeChatRoot(user: Principal, cp: Extract<ChatPlace, { kind: 'chat' }>): RootRow {
+    const db = this.ctx.db
+    const at = new Date().toISOString()
+    const id = newId()
+    const base = this.chatFolderName(cp)
+    if (!cp.people) {
+      // the creator's own chat: in their own files (only they see the chat, so the person linking is its creator)
+      if (!cp.mine) refuse('not_found', 'no_access')
+      // its folder named in the person's language ("동기화", "Synced"); one made before under any of the names is kept
+      const dir = this.syncedDirFor(user.id)
+      const parent = `users/${user.id}/${dir}`
+      const parentAbs = path.join(this.teamRoot, 'users', user.id, dir)
+      if (!isDir(parentAbs)) this.files.mkdir(user.id, parent)
+      const made = this.files.mkdir(user.id, `${parent}/${this.freeName(parentAbs, base)}`)
+      return db.transaction(() => {
+        const f = folderRowFor(db, made.path)
+        db.query(`INSERT INTO ${CHAT_TABLES.roots} (id, chat_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, 'trina', ?, ?)`).run(id, cp.chatId, f.id, user.id, at)
+        return { id, kind: 'chat' as const, project_id: null, folder_id: f.id, head: null, chat_id: cp.chatId }
+      })()
+    }
+    // shared by name: shared/<title>, limited, with the chat's rules before anything is in it
+    const made = this.makeSharedFolder(base)
+    try {
+      return db.transaction(() => {
+        const f = folderRowFor(db, made)
+        db.query(`INSERT INTO ${CHAT_TABLES.roots} (id, chat_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, 'trina', ?, ?)`).run(id, cp.chatId, f.id, user.id, at)
+        writeChatFolderRules(db, cp.chatId, user.id)
+        return { id, kind: 'chat' as const, project_id: null, folder_id: f.id, head: null, chat_id: cp.chatId }
+      })()
+    } catch (e) { this.unmakeSharedFolder(made); throw e }
+  }
+
+  /**
+   * shared/<a free name from base>, made now (by the server: a member may not make folders at the top of shared/). The
+   * name is the chat's title as one checked segment (titleSegment). It never takes the name of a folder that is there
+   * (on disk, folded as the team folder folds names) or of a folders row kept for one (an admin's folder with rules, a
+   * folder in the trash, a group's folder): " (2)", " (3)" and so on instead, so a member's chat never lands in, or
+   * takes the place of, a folder an admin set up.
+   */
+  private makeSharedFolder(base: string): string {
+    const locale = teamDefaultLocale(this.ctx.db)
+    const taken = (this.ctx.db.query("SELECT path FROM folders WHERE lower(substr(path, 1, 7)) = 'shared/'").all() as { path: string }[])
+      .map((r) => r.path.split('/')[1] ?? '').filter(Boolean)
+    for (let n = 0; n < 5; n++) {
+      const name = this.freeName(path.join(this.teamRoot, 'shared'), base, taken)
+      const want = `shared/${name}`
+      // a folders row kept there under another form of the name: another name
+      if (getFolderByPath(this.ctx.db, want)) { taken.push(name); continue }
+      const made = resolveFolderPath(this.ctx, want, { create: true, locale })
+      if (made.created) return made.path
+      taken.push(name)
+    }
+    throw new HttpError('conflict')
+  }
+
+  /** Take a folder made by makeSharedFolder away again, only while it is empty (its row and rules too). */
+  private unmakeSharedFolder(rel: string) {
+    try { rmdirPinned(path.join(this.teamRoot, ...rel.split('/'))) } catch { return }
+    const f = getFolderByPath(this.ctx.db, rel)
+    // (its rules go with the row)
+    if (f) this.ctx.db.transaction(() => { dropFolderRow(this.ctx.db, f.id) })()
+  }
+
+  /**
+   * A chat was shared by name, or its people changed (chat/people-share.ts, after the save). Its folder still in its
+   * creator's own files moves onto a new shared/<title>/ made with the chat's rules first (TeamFiles.moveFolderOnto),
+   * under the folder's chain, so no sync runs during the move; the repo (keyed by the root's id), its history and every
+   * computer's link stay. A folder already outside users/ only gets the chat's rules again (the save wrote them in its
+   * own transaction already; this catches a chat whose folder was moved elsewhere meanwhile). Returns where it went.
+   */
+  /**
+   * A chat with no project was moved into a project (routes/chats.ts updateChat): from then on it syncs its project's
+   * folder, so its own synced folder is let go. The root row, the repo and its state go; the team folder and its files
+   * stay where they are (a solo chat's in its creator's own files, a folder in shared/ with the rules it had, now
+   * editable like any folder's), and each file keeps its own version history in Files. A computer linked to the old
+   * folder is told it is gone at its next sync and links the project's folder from the same chat.
+   */
+  async dropChatRoot(chatId: string, actorId: string): Promise<boolean> {
+    const first = this.chatRow(chatId)
+    if (!first) return false
+    return this.chatChain(first.id, async () => {
+      const row = this.chatRow(chatId)
+      if (!row) return false
+      // still a chat with no project (moved back out meanwhile): it keeps its folder
+      const chat = this.ctx.db.query('SELECT project_id FROM chats WHERE id = ?').get(chatId) as { project_id: string | null } | null
+      if (chat && !chat.project_id) return false
+      let folder: string | null = null
+      try { folder = this.where(row).folder } catch { /* gone or in the trash */ }
+      const run = async () => {
+        this.ctx.db.query(`DELETE FROM ${CHAT_TABLES.roots} WHERE id = ?`).run(row.id)
+        dropSyncFiles(this.ctx, row.id)
+      }
+      // under the folder's queue, as every sync call on it (a send that started finishes first)
+      if (folder) await inProjectQueue(this.ctx, { id: `sync-chat-${row.id}`, folderPath: folder }, run)
+      else await run()
+      audit(this.ctx.db, { actor: actorId, action: 'sync.unlink', target: row.id, detail: { chatId, why: 'chat_into_project' } })
+      return true
+    })
+  }
+
+  async moveChatFolder(chatId: string, actorId: string): Promise<{ moved: boolean; folder: string } | null> {
+    const first = this.chatRow(chatId)
+    if (!first) return null
+    const db = this.ctx.db
+    return this.chatChain(first.id, async () => {
+      const row = this.chatRow(chatId)
+      if (!row) return null
+      const chat = db.query('SELECT id, user_id, title, deleted_at, people_shared_at, project_id, room_id, room_shared_at FROM chats WHERE id = ?').get(chatId) as { id: string; user_id: string; title: string; deleted_at: string | null; people_shared_at: string | null; project_id: string | null; room_id: string | null; room_shared_at: string | null } | null
+      if (!chat || chat.deleted_at || !isPeopleRow(chat as never)) return null
+      let root: Root
+      try { root = this.where(row) } catch { return null }
+      if (!inPersonalFiles(root.folder)) {
+        db.transaction(() => { writeChatFolderRules(db, chatId, actorId) })()
+        return { moved: false, folder: root.folder }
+      }
+      // only out of its creator's own files (a folder an admin cannot see: nobody else's)
+      if (root.folder.split('/')[1] !== chat.user_id) return null
+      return inProjectQueue(this.ctx, { id: `sync-chat-${row.id}`, folderPath: root.folder }, async () => {
+        // a send cut off half way is finished or rolled back first, at the old place
+        await recoverJournals(this.ctx, row.id)
+        const made = this.makeSharedFolder(this.chatFolderName({ chatId, title: chat.title }))
+        let target: { id: string } | null = null
+        try {
+          db.transaction(() => {
+            target = folderRowFor(db, made)
+            writeFolderAccess(db, target.id, { rules: chatFolderRules(db, chat), limited: true }, actorId)
+          })()
+          const at = new Date().toISOString()
+          this.files.moveFolderOnto(chat.user_id, root.folder, made, () => {
+            // (the moved folder's own row gives way to the target's: the root follows the target's row)
+            db.query(`UPDATE ${CHAT_TABLES.roots} SET folder_id = ? WHERE id = ?`).run(target!.id, row.id)
+            db.query('INSERT INTO chat_folder_events (chat_id, at, actor_id, kind, folder_id) VALUES (?, ?, ?, ?, ?)').run(chatId, at, actorId, 'moved', target!.id)
+          }, { into: 'shared' })
+        } catch (e) {
+          if (getFolder(db, row.folder_id!)) this.unmakeSharedFolder(made)
+          throw e
+        }
+        audit(db, { actor: actorId, action: 'sync.move', target: row.id, detail: { chatId, to: 'shared' } })
+        return { moved: true, folder: made }
+      })
+    })
+  }
+
   // ---------------- the repo's main and the team-side commit ----------------
   /** main from the ref (the truth), and the head cache set from it. */
   async main(root: Root, repo: GitRepo): Promise<string | null> {
     const head = await repo.ref('refs/heads/main')
     if (head !== root.row.head) {
-      this.ctx.db.query('UPDATE sync_roots SET head = ? WHERE id = ?').run(head, root.row.id)
+      this.ctx.db.query(`UPDATE ${root.t.roots} SET head = ? WHERE id = ?`).run(head, root.row.id)
       root.row.head = head
     }
     return head
@@ -362,7 +692,12 @@ export class SyncService {
     for (const [p, e] of mainEntries) if (isUnderAny(p, root.limited)) want.set(p, e)
     // text conflicts the AI combined in the team folder since (pending.ts): this commit is their merge
     const waiting = before ? openPendingRows(this.ctx, root.row.id) : []
-    const combined = waiting.length ? await combinedRows(repo, waiting, (p) => { const f = state.files.get(p); return f ? (f.oid ?? 'not-in-repo') : null }, (p) => readForRepo(this.teamRoot, root.folder, p)) : []
+    const looked = waiting.length ? await combinedRows(repo, waiting, (p) => { const f = state.files.get(p); return f ? (f.oid ?? 'not-in-repo') : null }, (p) => readForRepo(this.teamRoot, root.folder, p)) : { combined: [], edited: [] }
+    const combined = looked.combined
+    // a team file changed with no read of chat:sync/ by the chat's turn (someone edited it in Files, another chat's AI):
+    // not a combine; the computer's version is kept as a conflict copy, with the step line (the copy is recorded at the
+    // next sync)
+    for (const row of looked.edited) await closePendingAsCopy(this, root, repo, row, 'edited')
     const merging = combined.flatMap((c) => (c.commit ? [c.commit] : []))
     for (const c of combined) if (!c.commit) await closeRow(this.ctx, repo, c.row)
     const same = want.size === mainEntries.size && [...want].every(([p, e]) => { const m = mainEntries.get(p); return !!m && m.oid === e.oid && m.mode === e.mode })
@@ -442,7 +777,7 @@ export class SyncService {
     adding = real
     await repo.writeBlobs(blobs)
     // the size cached: no walk of the repo on every receive (a send measures it again)
-    if (adding) this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(this.repoSize(root, repo) + adding, root.row.id)
+    if (adding) this.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(this.repoSize(root, repo) + adding, root.row.id)
     const entries = [...want.values()].sort((a, b) => (a.path < b.path ? -1 : 1))
     const tree = await repo.buildTree(entries)
     const v = await repo.validTree(tree, [])
@@ -466,12 +801,12 @@ export class SyncService {
   /** The repo's size: the cached value (sync_roots.bytes; team-side commits add the raw bytes, an over-count), measured
    * when there is none (0, the column's default). */
   private repoSize(root: Root, repo: GitRepo): number {
-    const v = (this.ctx.db.query('SELECT bytes FROM sync_roots WHERE id = ?').get(root.row.id) as { bytes: number | null } | null)?.bytes
+    const v = (this.ctx.db.query(`SELECT bytes FROM ${root.t.roots} WHERE id = ?`).get(root.row.id) as { bytes: number | null } | null)?.bytes
     return v ? v : this.measure(root, repo)
   }
   private measure(root: Root, repo: GitRepo): number {
     const b = repo.bytes()
-    this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(b, root.row.id)
+    this.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(b, root.row.id)
     return b
   }
 
@@ -539,8 +874,8 @@ export class SyncService {
   private async startAgain(root: Root, repo: GitRepo, main: string): Promise<string> {
     const head = await repo.commit(await repo.treeOf(main), [], { name: 'team', email: 'team@users.invalid' }, `History started again (it was full)\n\n${TRAILER.kind}: restart`)
     if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
-    this.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
-    this.ctx.db.query('INSERT INTO sync_idmap (root_id, old_commit, new_commit) VALUES (?, ?, ?)').run(root.row.id, main, head)
+    this.ctx.db.query(`DELETE FROM ${root.t.idmap} WHERE root_id = ?`).run(root.row.id)
+    this.ctx.db.query(`INSERT INTO ${root.t.idmap} (root_id, old_commit, new_commit) VALUES (?, ?, ?)`).run(root.row.id, main, head)
     await this.main(root, repo)
     audit(this.ctx.db, { actor: null, action: 'sync.reroot', target: root.row.id, detail: { reason: 'full' } })
     return head
@@ -556,7 +891,7 @@ export class SyncService {
     if (!v.ok) throw new HttpError('validation', undefined, { params: { reason: 'bad_path' } })
     const head = await repo.commit(tree, [], { name: 'team', email: 'team@users.invalid' }, 'History started again from the team folder (it was full)')
     if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
-    this.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
+    this.ctx.db.query(`DELETE FROM ${root.t.idmap} WHERE root_id = ?`).run(root.row.id)
     const size = this.measure(root, repo)
     try { await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 }) } catch (e) { this.ctx.log.warn('folder sync: clean-up of a full history failed', { err: e, root: root.row.id }) }
     const after = this.measure(root, repo)
@@ -578,10 +913,16 @@ export class SyncService {
     return out
   }
 
-  /** A computer's base in this repo: translated through the id map of a history rewrite (a later version). */
+  /** A commit id as the repo has it now: translated through the id map of a history rewrite (an id the Files screen
+   * held from before it). */
+  mapCommit(rootId: string, commit: string): string {
+    return (this.ctx.db.query(`SELECT new_commit FROM ${tablesOf(this.ctx.db, rootId).idmap} WHERE root_id = ? AND old_commit = ?`).get(rootId, commit) as { new_commit: string } | null)?.new_commit ?? commit
+  }
+
+  /** A computer's base in this repo: translated through the id map of a history rewrite (rewrite.ts, a start again). */
   private async baseOf(root: Root, repo: GitRepo, base: string | null): Promise<string | null | 'unknown'> {
     if (base === null) return null
-    const mapped = (this.ctx.db.query('SELECT new_commit FROM sync_idmap WHERE root_id = ? AND old_commit = ?').get(root.row.id, base) as { new_commit: string } | null)?.new_commit ?? base
+    const mapped = (this.ctx.db.query(`SELECT new_commit FROM ${root.t.idmap} WHERE root_id = ? AND old_commit = ?`).get(root.row.id, base) as { new_commit: string } | null)?.new_commit ?? base
     return (await repo.hasCommit(mapped)) ? mapped : 'unknown'
   }
 
@@ -598,9 +939,19 @@ export class SyncService {
       const from = await this.baseOf(root, repo, since)
       const sinceOk = from === 'unknown' ? null : from
       const d = t.head ? await repo.diff(sinceOk, t.head) : { changed: [], deleted: [] }
+      // a point from before a history rewrite (rewrite.ts): the paths that left the history in a rewrite after that point
+      // are deletes for it too (the rewritten points no longer show them going). The app keeps a locally changed file
+      // it is told to delete as a copy and moves the rest to its trash (desktop sync engine, PR 2)
+      if (since && sinceOk && sinceOk !== since && t.head) {
+        const baseAt = Number((await repo.run(['log', '-1', '--format=%ct', '--end-of-options', sinceOk])).stdout.toString().trim()) * 1000
+        const gone = purgedPaths(this.ctx, root.row.id).filter((x) => (!x.at || Date.parse(x.at) > baseAt) && !t.entries.has(x.p) && !d.deleted.includes(x.p)).map((x) => x.p)
+        d.deleted.push(...gone)
+      }
       return { head: t.head, since: sinceOk, d, t }
     })
-    const keep = (p: string) => !isUnderAny(p, root.limited)
+    // limited subfolders, and a folder that became limited before the nightly rewrite (purge-due.ts)
+    const limitedDue = purgeTest(purgeItems(this.ctx.db, root.row.id).filter((i) => i.why === 'limited'))
+    const keep = (p: string) => !isUnderAny(p, root.limited) && !limitedDue(p)
     const oids = new Map<string, string>()
     const files: SyncChangesList['files'] = []
     for (const p of r.d.changed.filter(keep)) {
@@ -619,13 +970,17 @@ export class SyncService {
       const v = this.ctx.db.query('SELECT COALESCE(MAX(version), 0) AS v FROM file_versions WHERE path = ?').get(`${root.folder}/${p}`) as { v: number }
       media.push({ path: p, size: f.size, sha256: f.sha256, version: v.v })
     }
-    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], ...(r.t.full ? { full: r.t.full } : {}) }
+    // the text conflicts of this chat that still wait for the AI's combine (the team-side commit above closed the rows
+    // that were combined or edited): every sync names them, not only the send that made them (Linux app QA item 6: a
+    // conflict made by the turn-start sync was not held at the run right after it)
+    const waiting = [...new Set(openPendingRows(this.ctx, root.row.id).filter((x) => x.chat_id === chatId).flatMap((x) => conflictsOf(x).map((c) => c.path)))].filter(keep).sort()
+    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], waiting, ...(r.t.full ? { full: r.t.full } : {}) }
     audit(this.ctx.db, { actor: userId, action: 'sync.receive', target: syncId, detail: { chatId, files: files.length, deletes: list.deletes.length, media: media.length, bytes: files.reduce((n, f) => n + f.size, 0) } })
     return { list, read: (oid) => repo.blob(oid), oids }
   }
 
   // ---------------- send ----------------
-  async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array): Promise<SyncSent> {
+  async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array, o: { sendId?: string } = {}): Promise<SyncSent> {
     const parsed = SyncSendMeta.safeParse(metaIn)
     if (!parsed.success) throw new HttpError('validation', undefined, { fields: { 'body.meta': parsed.error.issues[0]?.message ?? 'invalid' } })
     const meta = parsed.data
@@ -640,11 +995,21 @@ export class SyncService {
     const paths = [...sent.map((f) => f.path), ...meta.deletes, ...meta.media.map((m) => m.path)]
     if (new Set(paths).size !== paths.length) refuse('validation', 'bad_path', 'a path is in the send twice')
     if (new Set(meta.bases.map((b) => b.path)).size !== meta.bases.length) refuse('validation', 'bad_path', 'a path is in bases twice')
+    // Paths refused by their names are all named at once (params.paths: a JSON list; params.path: the first): the
+    // computer leaves them out, lists them and sends the rest in one more try (Windows QA W4). A path the send writes
+    // also gets the rules for a new name (shared/src/manifest/names.ts, the team files' own rules) here, before anything
+    // is committed or written: such a name failed in the write step, after the commit, and stopped the whole send. Not
+    // for deletes: a name already in the team's history may be deleted.
+    const written = new Set([...sent.map((f) => f.path), ...meta.media.map((m) => m.path)])
+    const badNames: { path: string; why: string }[] = []
     for (const p of paths) {
       const v = judgePath(p)
-      if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
-      if (isUnderAny(p, root.limited)) refuse('forbidden', 'bad_path', 'a folder with its own access')
+      if (v.kind !== 'ok') { badNames.push({ path: p, why: v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})` }); continue }
+      const n = written.has(p) ? newNameProblem(p, PRODUCT.tmpPrefix) : null
+      if (n) badNames.push({ path: p, why: n.reason })
     }
+    if (badNames.length) throw new HttpError('validation', badNames[0]!.why, { params: { reason: 'bad_path', path: badNames[0]!.path, paths: JSON.stringify(badNames.map((b) => b.path)) } })
+    for (const p of paths) if (isUnderAny(p, root.limited)) refuse('forbidden', 'left_out', 'a folder with its own access')
     // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is left out
     // and listed (the team-side walk leaves the same files out: state.ts), so one such file never stops the folder's sync
     const refused: SyncSent['refused'] = []
@@ -660,7 +1025,7 @@ export class SyncService {
     })
     const repo = this.repo(syncId)
     try {
-      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media))), refused }
+      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media, o.sendId))), refused }
     } finally { for (const m of media) fs.rmSync(m.file, { force: true }) }
   }
 
@@ -684,7 +1049,7 @@ export class SyncService {
     return out
   }
 
-  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[]): Promise<Omit<SyncSent, 'refused'>> {
+  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[], sendId?: string): Promise<Omit<SyncSent, 'refused'>> {
     await repo.init()
     // 1. the team folder's own changes first
     const team = await this.teamCommit(root, repo, userId)
@@ -693,8 +1058,8 @@ export class SyncService {
     const base = await this.baseOf(root, repo, meta.base)
     // a computer with nothing yet sends onto an empty folder only
     const fast = base === main || (base === null && team.entries.size === 0)
-    // a known base that is not main: the merge (merge.ts). An unknown base keeps the answer below until the id map
-    // translation of a history rewrite (a later version)
+    // a known base that is not main (after the id map of a history rewrite: baseOf): the merge (merge.ts). An unknown
+    // base gets the answer below (needsCombine)
     if (!fast && base !== null && base !== 'unknown' && main) return this.mergeApply(userId, root, repo, meta, turnId, sent, media, team, base, main)
     if (!fast) {
       const d = main && base !== 'unknown' ? await repo.diff(base, main) : null
@@ -704,6 +1069,7 @@ export class SyncService {
     }
     // nothing to send: no point is made
     if (!sent.length && !meta.deletes.length && !media.length) return { head: main, applied: [], conflicts: [], keptBoth: [] }
+    const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
     // 2. the computer's commit on main: the folder as it will be (the state with the send in it), the repo's filters
     const next = new Map<string, { size: number; kind: MediaKind | null; oid: string | null; exec: boolean | null; sha256: string }>()
     for (const [p, f] of team.state.files) next.set(p, { size: f.size, kind: f.kind, oid: f.oid, exec: null, sha256: f.sha256 })
@@ -717,7 +1083,7 @@ export class SyncService {
       next.set(m.path, { size: m.size, kind: mediaKind(m.path, head), oid: small ? blobOid(small) : null, exec: false, sha256: m.sha256 })
     }
     const collisions = foldCollisions(next.keys())
-    if (collisions.length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    if (collisions.length) refuseFoldClash(collisions, [...next.keys()].filter((p) => team.state.files.has(p) && !written.has(p)), [...written])
     const frames = frameFolders(next)
     const entries: TreeEntry[] = []
     for (const [p, f] of next) {
@@ -755,7 +1121,11 @@ export class SyncService {
       refuse('validation', 'bad_path')
     }
     const changedCount = sent.length + meta.deletes.length + media.length
-    const commit = await repo.commit(tree, main ? [main] : [], who(userId), `${plural(changedCount, 'file', 'files')} changed on a computer`)
+    // a part of a person's first send (the desktop splits a large one by size): its id as a trailer, so the history shows
+    // the parts as one first send (history.ts). Only on the first part (no earlier send by this person) or right after
+    // a part of the same send by the same person
+    const part = sendId && await firstSendPart(repo, main, userId, sendId) ? `\n\n${TRAILER.firstSend}: ${sendId}` : ''
+    const commit = await repo.commit(tree, main ? [main] : [], who(userId), `${plural(changedCount, 'file', 'files')} changed on a computer${part}`)
     // 3. journal first: the commit and every write it needs
     const writes: JournalWrite[] = [
       ...sent.map((f) => ({ path: f.path, sha256: next.get(f.path)!.sha256 })),
@@ -783,9 +1153,33 @@ export class SyncService {
     // path, so it has the delete's checks: a known base, and the file moved is the file hashed (else a write and a
     // delete, which the loops below check)
     const moved = new Set<string>()
+    const deleteOne = async (p: string): Promise<void> => {
+      const was = team.state.files.get(p)
+      if (!was) { applied.push(p); return }
+      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); a delete with no known base
+      // never removes a file
+      const based = baseOfPath(p)
+      if (based === null) { notDeleted.push(p); return }
+      // the file hashed is the file removed: a stat before the (yielding) read and again, in the same synchronous step
+      // as the remove, after it. Gone = done; a folder, a link, a read error or a change meanwhile = not done
+      const abs = path.join(this.teamRoot, root.folder, p)
+      const before = lstatOrNull(abs)
+      if (before === 'gone') { applied.push(p); return }
+      if (!before?.isFile()) { notDeleted.push(p); return }
+      const now = await hashFile(abs).catch(() => null)
+      syncHooks.afterHash?.(p)
+      const after = lstatOrNull(abs)
+      if (after === 'gone') { applied.push(p); return }
+      if (now !== based || !after?.isFile() || !sameFile(before, after) || before.ctimeMs !== after.ctimeMs) { notDeleted.push(p); return }
+      try { this.files.remove(userId, rel(p), null); applied.push(p) } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; notDeleted.push(p) }
+      await syncHooks.afterWrite?.(++n)
+    }
     for (const [to, from] of pairMoves(meta.deletes.flatMap((p) => { const b = team.state.files.has(p) ? baseOfPath(p) : null; return b ? [{ path: p, sha256: b }] : [] }), sent.filter((f) => !team.state.files.has(f.path)).map((f) => ({ path: f.path, sha256: next.get(f.path)!.sha256 })))) {
       if (await whenUnchanged(path.join(this.teamRoot, root.folder, from), baseOfPath(from)!, from, () => this.moveFile(userId, root, from, to, by)) === true) { moved.add(from); moved.add(to); applied.push(to, from); await syncHooks.afterWrite?.(++n) }
     }
+    // a delete that frees a name the send writes in another spelling (a case-only rename with new bytes): first
+    const early = foldRenamed(meta.deletes.filter((p) => !moved.has(p)), [...sent, ...media].map((f) => f.path))
+    for (const p of early) await deleteOne(p)
     for (const f of sent) {
       if (moved.has(f.path)) continue
       const baseSha = baseOfPath(f.path)
@@ -808,33 +1202,15 @@ export class SyncService {
       await syncHooks.afterWrite?.(++n)
     }
     for (const p of meta.deletes) {
-      if (moved.has(p)) continue
-      const was = team.state.files.get(p)
-      if (!was) { applied.push(p); continue }
-      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); a delete with no known base
-      // never removes a file
-      const based = baseOfPath(p)
-      if (based === null) { notDeleted.push(p); continue }
-      // the file hashed is the file removed: a stat before the (yielding) read and again, in the same synchronous step
-      // as the remove, after it. Gone = done; a folder, a link, a read error or a change meanwhile = not done
-      const abs = path.join(this.teamRoot, root.folder, p)
-      const before = lstatOrNull(abs)
-      if (before === 'gone') { applied.push(p); continue }
-      if (!before?.isFile()) { notDeleted.push(p); continue }
-      const now = await hashFile(abs).catch(() => null)
-      syncHooks.afterHash?.(p)
-      const after = lstatOrNull(abs)
-      if (after === 'gone') { applied.push(p); continue }
-      if (now !== based || !after?.isFile() || !sameFile(before, after) || before.ctimeMs !== after.ctimeMs) { notDeleted.push(p); continue }
-      try { this.files.remove(userId, rel(p), null); applied.push(p) } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; notDeleted.push(p) }
-      await syncHooks.afterWrite?.(++n)
+      if (moved.has(p) || early.has(p)) continue
+      await deleteOne(p)
     }
     // 5. main moves to the computer's commit (compare-and-swap). A kept-both file shows on the team in the next
     // team-side commit, so the computer receives it.
     if (!(await repo.casRef('refs/heads/main', commit, main))) throw new HttpError('conflict')
     closeJournal(this.ctx.db, journalId, 'done')
     await this.main(root, repo)
-    this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
+    this.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), root.row.id)
     audit(this.ctx.db, { actor: userId, action: 'sync.send', target: root.row.id, detail: { chatId: meta.chatId, turnId, files: sent.length, media: media.length, deletes: meta.deletes.length, bytes: sent.reduce((s, f) => s + f.bytes.length, 0) + media.reduce((s, m) => s + m.size, 0), keptBoth: keptBoth.length } })
     return { head: commit, own: commit, applied, conflicts: [], keptBoth, ...(notDeleted.length ? { notDeleted } : {}) }
   }
@@ -867,6 +1243,23 @@ export class SyncService {
     try { return await this.files.writeIfUnchanged(userId, `${root.folder}/${rel}`, { file, sha256: sha256(bytes) }, baseSha, by) } finally { fs.rmSync(file, { force: true }) }
   }
 
+  /** The paths deleted for good after the computer's `base` (waiting items, and paths a rewrite or a start again
+   * already removed: purged_paths), and the blobs the waiting items name. */
+  private async purgedSince(root: Root, repo: GitRepo, base: string): Promise<{ path: (p: string) => boolean; oids: Set<string> }> {
+    const items = purgeItems(this.ctx.db, root.row.id).filter((i) => i.why === 'deleted')
+    const done = purgedPaths(this.ctx, root.row.id)
+    if (!items.length && !done.length) return { path: () => false, oids: new Set() }
+    const baseAt = Number((await repo.run(['log', '-1', '--format=%ct', '--end-of-options', base])).stdout.toString().trim()) * 1000
+    // `at` is to the millisecond, a commit's time to the second: the same second counts as after the base
+    const after = (at: string) => !at || Date.parse(at) >= baseAt
+    const live = items.filter((i) => after(i.at))
+    const gone = done.filter((x) => after(x.at))
+    return {
+      path: (p) => live.some((i) => underItem(p, i)) || gone.some((x) => p === x.p || p.startsWith(`${x.p}/`)),
+      oids: purgeOids(items),
+    }
+  }
+
   /**
    * A send on a base that is not main (plan "Applying a send" steps 5-7; see the header): the computer's commit on its
    * base, the merge (merge.ts), the folder written to the merge result as the person, a merge commit (or, with text
@@ -886,10 +1279,17 @@ export class SyncService {
       if (!inRepo(f.path, { size: f.bytes.length, kind }, frames)) { direct.push(f); T.delete(f.path); continue }
       T.set(f.path, { path: f.path, mode: f.exec ? '100755' : '100644', oid: blobOid(f.bytes) })
     }
-    if (foldCollisions(T.keys()).length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    const collisions = foldCollisions(T.keys())
+    if (collisions.length) {
+      const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
+      refuseFoldClash(collisions, [...T.keys()].filter((p) => B.has(p) && !written.has(p)), [...written])
+    }
     // a name of the computer's that is another name of the team's on a Mac or Windows (Logo.txt and logo.txt): nothing
     // is written; the computer receives the team's name and reports the clash there (the merge never makes both)
-    const folded = new Set(foldCollisions([...O.keys(), ...T.keys()]).flat())
+    // (a team name the computer deleted, unchanged on the team since its base, is not kept: its other spelling in T is a
+    // case-only rename, not a clash)
+    const kept = [...O.keys()].filter((p) => T.has(p) || O.get(p)?.oid !== B.get(p)?.oid)
+    const folded = new Set(foldCollisions([...kept, ...T.keys()]).flat())
     const clash = [...T.keys()].filter((p) => { const parts = p.split('/'); return parts.some((_, i) => folded.has(parts.slice(0, i + 1).join('/'))) })
     if (clash.length) return { head: main, applied: [], conflicts: [], keptBoth: [], needsCombine: { head: main, paths: clash } }
     const bySent = new Map(sent.map((f) => [blobOid(f.bytes), f.bytes]))
@@ -925,7 +1325,11 @@ export class SyncService {
     // a file a folder restore deleted between base and main comes back only as a conflict copy (plan "The restore is
     // authoritative for deletes"); every other edit against a delete wins (plan "Edit against delete")
     const byRestore = await restoreDeletes(repo, base, main)
-    const m = await mergeSend(repo, { main, base, theirs, B, O, T, who: who(userId), name: (seg) => conflictCopyName(seg, person, at, locale, tz), deletedByRestore: (p) => byRestore.has(p) })
+    // content deleted for good after the computer's base is as authoritative as a restore's delete: an offline edit of
+    // it becomes a conflict copy and the purged file does not come back (also when a rewrite already left it out of
+    // the base); the purged bytes themselves never come back, not even as a copy
+    const purged = await this.purgedSince(root, repo, base)
+    const m = await mergeSend(repo, { main, base, theirs, B, O, T, who: who(userId), name: (seg) => conflictCopyName(seg, person, at, locale, tz), deletedByRestore: (p) => byRestore.has(p) || purged.path(p), goneBytes: purged.oids })
     const finalTree = await repo.buildTree(sorted(m.final))
     const vf = await repo.validTree(finalTree, [])
     if (!vf.ok) await refused('merge', vf.reason)
@@ -953,6 +1357,21 @@ export class SyncService {
     const notDeleted: string[] = []
     // a move removes the old path: the file moved is the file hashed (else a write and a delete, checked below)
     for (const [to, from] of moves) if (await whenUnchanged(path.join(this.teamRoot, root.folder, from), team.state.files.get(from)!.sha256, from, () => this.moveFile(userId, root, from, to, by)) === true) { moved.add(from); moved.add(to); applied.push(to, from); await syncHooks.afterWrite?.(++n) }
+    const removeOne = async (p: string): Promise<void> => {
+      const was = team.state.files.get(p)
+      if (!was) { applied.push(p); return }
+      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); the file hashed is the file
+      // removed (apply's checks): gone = done; a change, a folder, a link or a read error = not done
+      const r = await whenUnchanged(path.join(this.teamRoot, root.folder, p), was.sha256, p, () => {
+        try { this.files.remove(userId, `${root.folder}/${p}`, null); return true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; return false }
+      })
+      if (r === false) { notDeleted.push(p); return }
+      applied.push(p)
+      if (r === true) await syncHooks.afterWrite?.(++n)
+    }
+    // a removal that frees a name written in another spelling (a case-only rename with new bytes): first
+    const early = foldRenamed(removed.filter((p) => !moved.has(p)), changed.map((e) => e.path))
+    for (const p of early) await removeOne(p)
     for (const e of changed) {
       if (moved.has(e.path)) continue
       const res = await this.writeOne(userId, root, e.path, bytesOf.get(e.oid)!, team.state.files.get(e.path)?.sha256 ?? null, by)
@@ -961,17 +1380,8 @@ export class SyncService {
       await syncHooks.afterWrite?.(++n)
     }
     for (const p of removed) {
-      if (moved.has(p)) continue
-      const was = team.state.files.get(p)
-      if (!was) { applied.push(p); continue }
-      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); the file hashed is the file
-      // removed (apply's checks): gone = done; a change, a folder, a link or a read error = not done
-      const r = await whenUnchanged(path.join(this.teamRoot, root.folder, p), was.sha256, p, () => {
-        try { this.files.remove(userId, `${root.folder}/${p}`, null); return true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; return false }
-      })
-      if (r === false) { notDeleted.push(p); continue }
-      applied.push(p)
-      if (r === true) await syncHooks.afterWrite?.(++n)
+      if (moved.has(p) || early.has(p)) continue
+      await removeOne(p)
     }
     // kept both: the team file stays; the computer's version next to it (TeamFiles names it), or at its copy path
     for (const k of m.keepBoth) {
@@ -992,13 +1402,22 @@ export class SyncService {
     const pendingId = m.conflicts.length && m.markersTree
       ? await openPending(this.ctx, repo, { rootId: root.row.id, userId, chatId: meta.chatId, turnId, theirs, markersTree: m.markersTree, conflicts: m.conflicts })
       : undefined
-    this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
+    this.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), root.row.id)
     audit(this.ctx.db, { actor: userId, action: 'sync.send', target: root.row.id, detail: { chatId: meta.chatId, turnId, files: sent.length, media: media.length, deletes: meta.deletes.length, bytes: sent.reduce((s, f) => s + f.bytes.length, 0) + media.reduce((s, x) => s + x.size, 0), keptBoth: keptBoth.length, merged: true, conflicts: m.conflicts.length, timedOut: m.timedOut } })
     return { head: commit, own: theirs, applied, conflicts: m.conflicts.map((c) => c.path), keptBoth, ...(pendingId ? { pendingId } : {}), ...(notDeleted.length ? { notDeleted } : {}) }
   }
 }
 
 /** Pairs of a delete and a new file with the same sha256 (each used once): new path -> deleted path. */
+/** The deletes of a change whose path is another spelling of a path it writes (Readme.md deleted, README.md written: a
+ * case-only rename the computer sent as a delete and a new file). They go before the writes, so the new spelling never
+ * meets the old one in the team folder (a look-alike name is refused there). */
+export function foldRenamed(deletes: readonly string[], writes: readonly string[]): Set<string> {
+  const fold = (p: string) => p.split('/').map(foldKey).join('/')
+  const written = new Map(writes.map((w) => [fold(w), w]))
+  return new Set(deletes.filter((d) => { const w = written.get(fold(d)); return w !== undefined && w !== d }))
+}
+
 export function pairMoves(deletes: readonly { path: string; sha256: string | null }[], added: readonly { path: string; sha256: string }[]): Map<string, string> {
   const free = new Map<string, string[]>()
   for (const d of deletes) if (d.sha256) free.set(d.sha256, [...(free.get(d.sha256) ?? []), d.path])
@@ -1009,7 +1428,7 @@ export function pairMoves(deletes: readonly { path: string; sha256: string | nul
 
 /** Room for `bytes` more on the team's disk: the plan's guard (assertStorageRoom); where it does not run (a Mac without
  * a plan) the free-disk floor the AI's writes keep (simpleRoom). */
-function assertSyncRoom(bytes: number): void {
+export function assertSyncRoom(bytes: number): void {
   const r = storageRoom(bytes)
   if (r === null) {
     if (simpleRoom(bytes) === false) throw new HttpError('storage_full', undefined, { params: { reason: 'storage_full', freeBytes: storageSnapshot()?.freeBytes ?? 0 } })
@@ -1031,7 +1450,7 @@ const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } c
  * 'gone': nothing there (act not run); false: a change meanwhile, a folder, a link or a read error (act not run) or act
  * refused; true: done.
  */
-async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
+export async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
   const before = lstatOrNull(abs)
   if (before === 'gone') return 'gone'
   if (!before?.isFile()) return false

@@ -19,6 +19,7 @@ import { useLocale, useT } from '../i18n'
 import { accessChanged } from '../store/live'
 import { audienceRead, keptAudience } from '../store/teamFiles'
 import { isAdmin, useMeStrict } from '../store/session'
+import { canManage } from '../lib/stepUp'
 import { offersFolderShare, type OwnShare } from '../lib/folder-share'
 import { openFileShare } from './FileShareDialog'
 import { peopleText } from './FolderShareParts'
@@ -84,10 +85,10 @@ export function useFolderAccess(path: string | null, place: ChipPlace | null, ad
 /** The chip for the folder on screen; nothing where a member learns nothing new, while loading, or after a failure.
  * A folder of mine that can be shared says "Shared" (people on it, or on a
  * folder above it) or "Only you see it", and opens the Share dialog (`own`: the Files page's read of it). */
-export function FolderAccessChip({ path, access, project, onOpen, own = null }: { path: string; access: Access; project: Project | null; onOpen: () => void; own?: OwnShare | null }) {
+export function FolderAccessChip({ path, access, project, onOpen, own = null, chat = false }: { path: string; access: Access; project: Project | null; onOpen: () => void; own?: OwnShare | null; chat?: boolean }) {
   const me = useMeStrict()
   if (offersFolderShare(path, me.user.id)) return own ? <OwnShareChip path={path} own={own} /> : null
-  return <AccessChip path={path} access={access} project={project} onOpen={onOpen} />
+  return <AccessChip path={path} access={access} project={project} onOpen={onOpen} chat={chat} />
 }
 
 /** My own folder's chip: Shared (with whom, in its name) or Only you; it opens the dialog */
@@ -115,12 +116,14 @@ function OwnShareChip({ path, own }: { path: string; own: OwnShare }) {
 
 const CHIP = "relative ml-2 inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-micro font-medium whitespace-nowrap text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent max-md:after:absolute max-md:after:-inset-x-1 max-md:after:-inset-y-2.5 max-md:after:content-['']"
 
-function AccessChip({ path, access, project, onOpen }: { path: string; access: Access; project: Project | null; onOpen: () => void }) {
+/** `chat`: a chat's synced folder, whose people follow the chat (the count says so) */
+function AccessChip({ path, access, project, onOpen, chat }: { path: string; access: Access; project: Project | null; onOpen: () => void; chat: boolean }) {
   const t = useT()
   const me = useMeStrict()
   const place = chipPlace(path, { me: me.user.id, access, project })
-  const a = useFolderAccess(path, place, isAdmin(me))
-  const chip = a.ready ? chipOf(place, { audience: a.audience, project, adminsOnly: a.adminsOnly, apart: true }) : null
+  // the tree's row is an admin read: only for a sign-in that may manage now (lib/stepUp.ts), never a background 403
+  const a = useFolderAccess(path, place, canManage(me))
+  const chip = a.ready ? chipOf(place, { audience: a.audience, project, adminsOnly: a.adminsOnly, apart: true, chat }) : null
   if (!chip) return null
   const Icon = chip.kind === 'onlyYou' ? UserRound : Users
   return (
@@ -181,7 +184,9 @@ export function FolderAccessPanel({ target, project, projectOf, onClose, fromAdm
   const access: Access = !target ? 'none' : trail.length ? 'write' : target.access
   const proj = !target ? null : trail.length ? (projectOf?.(path!) ?? null) : project
   const place = path !== null ? chipPlace(path, { me: me.user.id, access, project: proj }) : null
-  const sharing = admin && path !== null && (fromAdmin ? !path.startsWith('users/') : editableHere(path, place))
+  // the panel reads and writes admin endpoints: an owner or admin whose sign-in has not confirmed it's them gets the
+  // member's view here (lib/stepUp.ts); Admin asks them to confirm
+  const sharing = canManage(me) && path !== null && (fromAdmin ? !path.startsWith('users/') : editableHere(path, place))
   // the count (members, one's own folder, a team project's folder and inside it): never an admin endpoint
   const a = useFolderAccess(!sharing && place ? path : null, place, false)
   const chip = a.ready ? chipOf(place, { audience: a.audience, project: proj, apart: admin }) : null

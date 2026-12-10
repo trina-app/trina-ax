@@ -39,6 +39,10 @@ export const SYNC_REFUSALS = [
   'guest',
   // the person cannot open the folder (or it is in the trash)
   'no_access',
+  // the chat of the call is one the person cannot see (never in it, deleted, or no such chat: one answer for all, so it
+  // never tells whether a chat exists). A person taken out of a people chat gets the chat's own reason,
+  // 'no_longer_shared', instead. Both carry a plain sentence
+  'not_in_chat',
   // the person can read but not change the folder (send only)
   'read_only',
   // the subfolder is not a folder in the project
@@ -48,7 +52,9 @@ export const SYNC_REFUSALS = [
   // the folder holds more files than one sync reads (20,000)
   'too_many_files',
   // a path in the send is refused by the exclusion table's rules (a name with ':', a control or format character, a
-  // device name, an 8.3 name, '..', an absolute path), or two paths fold to one name
+  // device name, an 8.3 name, '..', an absolute path) or, for a file the send writes, by the rules for a new name
+  // (shared/src/manifest/names.ts), or two paths fold to one name. A refusal by name lists every such path in
+  // params.paths (params.path: the first): the app leaves them out, lists them and sends the rest
   'bad_path',
   // a zip over the caps, damaged, with two entries of one name, or names that differ between its two directories
   'bad_zip',
@@ -59,6 +65,11 @@ export const SYNC_REFUSALS = [
   'too_many_roots',
   // the subfolder is inside or around a subfolder that is linked already
   'nested_root',
+  // the project's folder uses a GitHub repository (shared/src/api/sync-github.ts): Trina's sync never keeps it
+  'github_mode',
+  // a path of the send is in a subfolder that has its own access now (made limited since the computer's last look); no
+  // folder is named (the sender may not be able to read it): the app learns its left-out folders again at the next link
+  'left_out',
 ] as const
 export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 
@@ -115,7 +126,12 @@ export const SyncSendMeta = z.strictObject({
   bases: z.array(z.strictObject({ path: RelPath, baseSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable() })).max(SYNC_ENTRIES_MAX).default([]),
 })
 export type SyncSendMeta = z.infer<typeof SyncSendMeta>
-export const SyncSendFields = z.object({ meta: z.string().min(2).max(2 * 1024 * 1024) })
+export const SyncSendFields = z.object({
+  meta: z.string().min(2).max(2 * 1024 * 1024),
+  /** one id on every part of a send the desktop split into parts (by size): on a person's first send the folder's
+   * history shows the parts as one first send. Kept apart from `meta` (strict) so an older server ignores it */
+  sendId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+})
 
 export const SyncSent = z.object({
   /** the folder's latest point after this send */
@@ -163,6 +179,9 @@ export const SyncChangesList = z.object({
    * oldest first. Each one brings back other people's bytes, so the app counts it as received code for this computer,
    * also for the person who pressed it (plan decision 12 / C1). Absent from an older server. */
   restores: z.array(z.object({ commit: SyncCommit, by: z.string().nullable(), at: z.string(), to: z.string() })).optional(),
+  /** paths whose text conflict waits in this chat for the AI's combine (chat:sync/), as of this call: the app holds its
+   * runs in the folder and says so on the pane until the list is empty. Absent from an older server. */
+  waiting: z.array(z.string()).optional(),
   /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX even after its history started
    * again (the folder's own files are more than the cap), or the team's storage is full (until space is freed). The
    * list is as of `head`; sends are refused (repo_full, storage_full) meanwhile. */

@@ -4,14 +4,15 @@
 // (`mcp:local:<random>`): its own background window and tab group in each profile it uses, titled after the app. It
 // decides nothing about sites: the extension asks the person and the call waits.
 import { uuidv7 } from '../../../shared/src/ids'
-import { CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
+import { CHROME_LOCAL_CALL_MS, CHROME_LOCAL_FILES_PROTOCOL, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
 import { browserDataDirs, browserRunning, chromeStoreUrl, listProfiles, type BrowserId, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { historyRange, historyText } from '../../../server/src/chrome/history'
 import type { BrowserResult, ChromeHistoryResult } from '../../../shared/src/api'
 import { checklistText, ConnectAll, opener, profileKey } from './connect-all'
 import { connectPeer, endpoints, liveProfiles, type Peer } from './peers'
 import { randomHex, type Paths } from './paths'
-import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
+import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, FILE_UPLOAD, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
+import { fileFrames, readUploadFiles } from './upload'
 import { OFF_TEXT, VERSION } from './host'
 
 type Json = Record<string, unknown>
@@ -38,6 +39,8 @@ export const WATCH_MS = 5000
 export const STOPPED_TEXT = 'The user stopped the AI in their browser. Do not retry; ask the user what to do next.'
 /** a session's run is finished after a minute without a call (its window may go to another task) and closed after two */
 export const RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
+/** how long a call waits for a helper still finding which profile it is (the helper itself looks for 10 s, host.ts) */
+export const NAME_WAIT_MS = 10_000
 
 const text = (t: string, isError = false): ToolOut => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) })
 
@@ -75,11 +78,23 @@ export function matchProfile<T extends { key: string; name: string; email?: stri
 const described = (p: { name: string; email?: string; chromeName?: string }) =>
   `"${p.name}"${p.email && p.email !== p.name ? ` (${p.email})` : ''}${p.chromeName && p.chromeName !== p.name ? ` [browser name "${p.chromeName}"]` : ''}`
 
+/** Why this profile cannot take files of this computer now (null: it can). Pure (tests). */
+export function uploadBlocked(h: { protocol: number; extProtocol?: number; extVersion?: string }): string | null {
+  if (!(h.protocol >= CHROME_LOCAL_FILES_PROTOCOL)) return `The ${EXT} helper serving this browser profile is an older copy that cannot attach files (it was started before ${EXT} was updated on this computer). Nothing was attached. Ask the user to quit and reopen that browser, then try again.`
+  if (!((h.extProtocol ?? 0) >= CHROME_LOCAL_FILES_PROTOCOL)) return `The ${EXT} extension in this browser profile${h.extVersion ? ` (version ${h.extVersion})` : ''} is too old to attach files from this computer. Nothing was attached. Ask the user to update it (the browser updates it by itself within a few hours; to do it now: open chrome://extensions, turn on Developer mode and press Update), then try again.`
+  return null
+}
+
 export class LocalMcp {
   private peers = new Map<string, Peer>()
   private name = 'AI app'
   private runId = `${LOCAL_RUN_PREFIX}${randomHex(8)}`
   private chatId = uuidv7()
+  /** one turn for the whole session, as the team MCP has (server remote-mcp/browser.ts `sess.turn`): the extension
+   * compares an action's page with the last outline of the same turn (outline.ts: only what changed) and remembers the
+   * session's last tab by it. A new turn per call meant every action returned the whole outline (benchmark 2026-12-06:
+   * 0 change lists in 291 results). */
+  private turnId = uuidv7()
   private last: string | null = null
   private used = new Set<string>()
   private pending = new Map<string, { resolve: (r: BrowserResult) => void; peer: Peer }>()
@@ -131,7 +146,21 @@ export class LocalMcp {
     const { profile: want, ...rest } = args
     const peer = await this.pick(typeof want === 'string' ? want : '')
     if ('error' in peer) return text(peer.error, true)
+    if (name === FILE_UPLOAD) return this.upload(peer.peer, rest)
     return this.browser(peer.peer, name, rest)
+  }
+
+  /** file_upload of files of this computer (docs/decisions/20261209-chrome-local-file-upload.md): read here (as the AI
+   * app may), sent to the profile's extension in pieces, then the call names them by ticket. Both the helper serving
+   * the profile and its extension must speak CHROME_LOCAL_FILES_PROTOCOL: an older one is named, nothing is sent. */
+  async upload(peer: Peer, args: Json): Promise<ToolOut> {
+    const why = uploadBlocked(peer.hello)
+    if (why) return text(why, true)
+    const { paths, ...rest } = args
+    const r = await readUploadFiles(paths)
+    if ('error' in r) return text(r.error, true)
+    for (const f of r.files) for (const piece of fileFrames(f)) peer.send(piece)
+    return this.browser(peer, FILE_UPLOAD, { ...rest, files: r.files.map((f) => ({ ticket: f.ticket, name: f.name, size: f.size, sha256: f.sha256 })) })
   }
 
   // ---------------------------------------------------------------- profiles
@@ -146,7 +175,7 @@ export class LocalMcp {
 
   private async refreshNow(): Promise<Map<string, Peer>> {
     const known = new Set([...this.peers.values()].map((p) => p.path))
-    for (const [k, p] of this.peers) if (p.closed) this.peers.delete(k)
+    for (const [k, p] of this.peers) if (p.closed) { this.peers.delete(k); this.unnamedSince.delete(p.path) }
     for (const ep of endpoints(this.d.paths.run)) {
       const file = ep.id
       if (known.has(file) || this.refused.has(file)) continue
@@ -157,6 +186,8 @@ export class LocalMcp {
       const old = this.peers.get(key)
       if (old && !old.closed) { p.close(); continue }
       this.peers.set(key, p)
+      // the wait for its name counts from here (pendingNames)
+      if (!p.hello.profile) this.unnamedSince.set(p.path, this.now())
       p.send({ type: 'client', name: this.name })
       p.onLine((m) => this.fromPeer(p, m))
       p.onClose(() => {
@@ -213,17 +244,47 @@ export class LocalMcp {
     return new Map([...peers.entries()].filter(([, p]) => p.hello.profile && !p.hello.profile.off))
   }
 
-  /** The profile a call goes to: the one named, else this session's last, else the only one. No profile at all: wait a
-   * little (an extension restarting), then open Chrome when it is not running. */
-  async pick(want: string): Promise<{ peer: Peer } | { error: string }> {
-    const all = await this.refresh()
-    let peers = this.usable(all)
-    // none yet, or one still being named: a little while
-    if (!peers.size || [...all.values()].some((p) => !p.hello.profile)) {
-      const end = this.now() + 10_000
-      while ((!peers.size || [...all.values()].some((p) => !p.hello.profile)) && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = this.usable(await this.refresh()) }
+  /** helpers seen without a profile: since when (by their run-folder entry) */
+  private unnamedSince = new Map<string, number>()
+  /** helpers that stayed unnamed past NAME_WAIT_MS: no call waits for them again (Windows QA 2026-12-09: a second helper
+   * that never learned its profile made every call wait 10 s) */
+  private givenUp = new Set<string>()
+
+  /** the helpers still being named (a few seconds after they start); one unnamed past NAME_WAIT_MS is given up */
+  pendingNames(all: Map<string, Peer>): Peer[] {
+    const now = this.now()
+    const out: Peer[] = []
+    for (const p of all.values()) {
+      if (p.hello.profile || this.givenUp.has(p.path)) continue
+      const since = this.unnamedSince.get(p.path) ?? now
+      this.unnamedSince.set(p.path, since)
+      if (now - since >= NAME_WAIT_MS) { this.givenUp.add(p.path); continue }
+      out.push(p)
     }
-    if (!peers.size && !all.size) {
+    return out
+  }
+
+  /** a helper can answer this call now: the profile asked for (on or off) is named, or, none asked for, one is usable */
+  private answered(want: string, all: Map<string, Peer>): boolean {
+    return want ? !!matchProfile(this.profilesOf(all), want) : this.usable(all).size > 0
+  }
+
+  /** The profile a call goes to: the one named, else this session's last, else the only one. A helper that answers it
+   * now is taken at once; only when none does, a little wait for one still being named, or for any (an extension
+   * restarting); then Chrome is opened when it is not running. */
+  async pick(want: string): Promise<{ peer: Peer } | { error: string }> {
+    let all = await this.refresh()
+    // no helper at all (an extension restarting), or one still being named that may be the one: a little while. A
+    // helper given up on is waited for no more
+    const waiting = () => !this.answered(want, all) && (all.size === 0 || this.pendingNames(all).length > 0)
+    // helpers given up on count as none here (Chrome may be closed with one left over)
+    const live = () => [...all.values()].filter((p) => !this.givenUp.has(p.path)).length
+    if (waiting()) {
+      const end = this.now() + NAME_WAIT_MS
+      while (waiting() && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); all = await this.refresh() }
+    }
+    let peers = this.usable(all)
+    if (!peers.size && !live()) {
       const opened = await this.openChromeIfClosed()
       if (opened) {
         const end = this.now() + (this.d.chromeWaitMs ?? 20_000)
@@ -325,11 +386,11 @@ export class LocalMcp {
     this.last = key
     this.touch(key)
     const callId = `c${randomHex(10)}`
-    const ms = this.d.callMs ?? 6 * 60_000
+    const ms = this.d.callMs ?? CHROME_LOCAL_CALL_MS
     const result = await new Promise<BrowserResult>((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(callId); peer.send({ type: 'browser.cancel', callId }); resolve({ callId, ok: false, content: [{ type: 'text', text: 'The browser call took too long and was stopped.' }] }) }, ms + 5000)
       this.pending.set(callId, { resolve: (r) => { clearTimeout(timer); resolve(r) }, peer })
-      peer.send({ type: 'browser.call', call: { callId, turnId: uuidv7(), chatId: this.chatId, tool, args, deadline: this.now() + ms, run: { id: this.runId, title: this.name } } })
+      peer.send({ type: 'browser.call', call: { callId, turnId: this.turnId, chatId: this.chatId, tool, args, deadline: this.now() + ms, run: { id: this.runId, title: this.name } } })
     })
     this.touch(key)
     if (result.stopped) return text(STOPPED_TEXT, true)

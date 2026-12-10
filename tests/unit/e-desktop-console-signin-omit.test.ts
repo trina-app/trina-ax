@@ -6,13 +6,10 @@ import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { electronMock } from '../fixtures/electron-mock'
 
-// every name another test file's electron mock exports is here too (bun keeps one module for the run): only the
-// keychain is used
-mock.module('electron', () => ({
-  app: {}, shell: {}, powerMonitor: {}, BaseWindow: {}, session: {}, autoUpdater: {}, dialog: {},
-  safeStorage: { isEncryptionAvailable: () => false, getSelectedStorageBackend: () => 'unknown', encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
-}))
+// the shared mock (bun keeps one module for the run): only the keychain is used, and it is off
+mock.module('electron', () => electronMock())
 const { ConsoleSignIn } = await import('../../desktop/src/main/console-signin')
 
 const dirs: string[] = []

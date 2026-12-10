@@ -7,12 +7,13 @@
 // takes the answer only from that window's own WebSocket (`chrome.computer.answer`), once. Nothing here mints a pair
 // code or sees a link token: the page asks for its code with its own cookie session as before.
 import crypto from 'node:crypto'
-import { CHROME_BROWSER_NAMES, ChromeComputerAnswer, linkOfProfile, type ChromeComputerAsk, type ChromeComputerOutcome, type ChromeComputerProfile, type ClientFrame, type ServerEventInput } from '@mycel/shared/api'
+import { CHROME_BROWSER_NAMES, ChromeComputerAnswer, type ChromeNotConnected,ChromeProfileDir, linkOfProfile, type ChromeComputerAsk, type ChromeComputerOutcome, type ChromeComputerProfile, type ClientFrame, type ServerEventInput } from '@mycel/shared/api'
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { PRODUCT } from '@mycel/shared'
+import { DESKTOP_ABILITIES } from '@mycel/shared/device'
 import type { Database } from 'bun:sqlite'
 import { audit } from '../admin/audit'
-import { linksOf, type LinkRow } from './store'
+import { linkOf, linksOf, type LinkRow } from './store'
 import { LIVE_CODES_MAX } from './store'
 
 const APP = PRODUCT.displayName
@@ -24,7 +25,33 @@ export interface ComputerHub {
   paneOfWindow(userId: string, windowId: string): number | undefined
   publishTo(userId: string, windowId: string, ev: ServerEventInput): unknown
   onClientFrame(h: (s: { userId: string; windowId: string }, f: ClientFrame) => void): void
+  /** the device a window said it is on (its computer id: the desktop app's); absent in an older hub */
+  deviceOfWindow?(userId: string, windowId: string): { computer?: string; appVersion?: string } | undefined
 }
+
+/** the desktop app version from which the app opens a closed profile (bridge chromeProfiles.open): an older app is never
+ * listed as opening it (asked anyway when a call names the profile, it answers unsupported and the AI hears so); Settings ›
+ * AI browser reads the same number to say a closed profile opens by itself */
+export const DESKTOP_OPEN_VERSION: string = DESKTOP_ABILITIES.openProfile
+
+/** the extension version from which pair.html#wake steps aside by itself (an older one gets a plain window) */
+export const WAKE_PAGE_VERSION = '0.13.0'
+/** "0.12.7" >= "0.13.0"? (plain numbers; anything else: no) */
+export function versionAtLeast(v: string | null | undefined, min: string): boolean {
+  const a = /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? ''), b = /^(\d+)\.(\d+)\.(\d+)$/.exec(min)
+  if (!a || !b) return false
+  for (let i = 1; i <= 3; i++) if (Number(a[i]) !== Number(b[i])) return Number(a[i]) > Number(b[i])
+  return true
+}
+/** a link's profile as the desktop app keeps it: `<computer>:<browser>/<dir>` */
+export function parseAppProfile(key: string | null | undefined): { computer: string; browser: 'chrome' | 'edge' | 'brave'; dir: string } | null {
+  const m = /^([0-9a-f]{32}):(chrome|edge|brave)\/(.+)$/.exec(key ?? '')
+  if (!m || !ChromeProfileDir.safeParse(m[3]).success) return null
+  return { computer: m[1]!, browser: m[2] as 'chrome' | 'edge' | 'brave', dir: m[3]! }
+}
+/** why a closed profile was not opened: no desktop app of its computer open (or the link does not know its computer), the
+ * app could not (too old, the browser did not start), opened too often lately, or it opened and did not connect in time */
+export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'
 
 /** a profile of the person's computer, and the desktop window that listed it */
 export interface ComputerProfile extends ChromeComputerProfile { windowId: string }
@@ -44,6 +71,13 @@ export const COMPUTER_LIMITS = {
   findMs: 2500,
   /** a connect waits this long for the app to open the profile */
   connectMs: 20_000,
+  /** a closed profile the AI needs: the app has this long to open it (a browser that must start first takes longest) */
+  openMs: 15_000,
+  /** ...then its extension has this long to connect (both within Codex's 60 s tool timeout, with the call itself) */
+  wakeMs: 20_000,
+  /** a profile is opened for the AI at most this many times per 10 minutes (a profile that never connects is not
+   * opened again and again) */
+  wakesPer10Min: 3,
   /** one connect_browser_profile call waits at most this long in all (Codex's default tool timeout is 60 s) */
   callMs: 50_000,
   /** the store page opened for a profile counts as still open this long (a second call waits for it, not reopening) */
@@ -100,7 +134,7 @@ export class ChromeComputers {
   }
 
   /** ask one window; null: no answer in time */
-  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'find' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
+  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'find' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'open' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
     const id = 'cc_' + crypto.randomBytes(16).toString('hex')
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve(null) }, ms)
@@ -156,6 +190,83 @@ export class ChromeComputers {
         })
       }
     })
+  }
+
+  /** a link being opened now (a second call for it waits for the same attempt) */
+  private waking = new Map<string, Promise<WakeOutcome>>()
+
+  /**
+   * A linked profile the AI needs is closed: the person's desktop app on the computer that holds it opens it, and this
+   * waits for its extension to connect (docs/decisions/20261207-browser-profile-opens-itself.md). No question to the
+   * person: it is their own link, for their own call. Only a link that knows its profile (`app_profile`: the computer
+   * and the folder), only through a desktop window of that same computer. `online`: the link's live connection now.
+   * Two calls for one link share one attempt; each stops waiting on its own `signal` only ('stopped' at once, also
+   * while the app is still opening it), never on the other's.
+   */
+  wake(userId: string, linkId: string, online: () => boolean, o: { signal?: AbortSignal; waitMs?: number; via?: Via } = {}): Promise<WakeOutcome> {
+    if (online()) return Promise.resolve('online')
+    if (o.signal?.aborted) return Promise.resolve('stopped')
+    const key = `${userId}\0${linkId}`
+    let shared = this.waking.get(key)
+    if (!shared) {
+      shared = this.wakeOnce(userId, linkId, online, { ...(o.waitMs !== undefined ? { waitMs: o.waitMs } : {}), ...(o.via ? { via: o.via } : {}) }).finally(() => this.waking.delete(key))
+      this.waking.set(key, shared)
+    }
+    const signal = o.signal
+    if (!signal) return shared
+    return new Promise<WakeOutcome>((resolve) => {
+      const stop = () => resolve(online() ? 'online' : 'stopped')
+      signal.addEventListener('abort', stop, { once: true })
+      void shared!.then((r) => { signal.removeEventListener('abort', stop); resolve(r) })
+    })
+  }
+
+  /** What a closed link can do now (docs/decisions/20261207-browser-two-states.md): `opens` when it knows its profile and
+   * a desktop app of that computer that can open it (DESKTOP_OPEN_VERSION or later, by the version its window said) is
+   * open; else why not: no app of that computer open, only an older one, or the link does not know its computer. The one
+   * rule for wake(), Settings › AI browser (`available`) and the AI's profile list. */
+  reach(userId: string, appProfile: string | null | undefined): 'opens' | ChromeNotConnected {
+    const where = parseAppProfile(appProfile)
+    if (!where) return 'unknown'
+    const wins = this.windowsOfComputer(userId, where.computer)
+    if (!wins.length) return 'no_app'
+    return wins.some((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION)) ? 'opens' : 'old_app'
+  }
+
+  /** A closed link's state for the AI's profile list (chrome/profiles.ts ChromeProfile): opens by itself, or why not */
+  closedState(userId: string, appProfile: string | null | undefined): { opens: true } | { notConnected: ChromeNotConnected } {
+    const r = this.reach(userId, appProfile)
+    return r === 'opens' ? { opens: true } : { notConnected: r }
+  }
+
+  /** A closed link that wake() can open now (reach() says `opens`). */
+  opens(userId: string, appProfile: string | null | undefined): boolean {
+    return this.reach(userId, appProfile) === 'opens'
+  }
+
+  /** the desktop windows of the computer `computer` (its app said that id) */
+  windowsOfComputer(userId: string, computer: string): string[] {
+    return this.desktopWindows(userId).filter((w) => this.hub.deviceOfWindow?.(userId, w)?.computer === computer)
+  }
+
+  private async wakeOnce(userId: string, linkId: string, online: () => boolean, o: { waitMs?: number; via?: Via }): Promise<WakeOutcome> {
+    const link = linkOf(this.db, userId, linkId)
+    const where = parseAppProfile(link?.app_profile)
+    if (!link || !where) return 'no_app'
+    const wins = this.windowsOfComputer(userId, where.computer)
+    if (!wins.length) return 'no_app'
+    // the window reach() counted: one whose app can open it (an older window listed first would answer "too old")
+    const win = wins.find((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION)) ?? wins[0]!
+    const note = (outcome: WakeOutcome | ChromeComputerOutcome | 'no_answer') =>
+      audit(this.db, { actor: userId, action: 'chrome.profile_open', target: linkId, detail: { ...(o.via ? { via: o.via.kind, ...(o.via.kind === 'mcp' ? { grant: o.via.grantId } : { chat: o.via.chatId }) } : {}), browser: where.browser, outcome } })
+    if (!this.allow(`wake\0${linkId}`, userId, COMPUTER_LIMITS.wakesPer10Min, 10 * 60_000)) { note('limited'); return 'limited' }
+    const a = await this.ask(userId, win, { op: 'open', browser: where.browser, dir: where.dir, page: versionAtLeast(link.version, WAKE_PAGE_VERSION) }, COMPUTER_LIMITS.openMs)
+    if (a?.outcome !== 'opened') { note(a?.outcome ?? 'no_answer'); return online() ? 'online' : a?.outcome === 'unsupported' ? 'old_app' : 'failed' }
+    const end = this.now() + (o.waitMs ?? COMPUTER_LIMITS.wakeMs)
+    while (!online() && this.now() < end) await sleep(COMPUTER_LIMITS.pollMs / 2)
+    const out: WakeOutcome = online() ? 'online' : 'timeout'
+    note(out)
+    return out
   }
 
   /** the computer's profiles that no link of the person matches yet */

@@ -41,7 +41,7 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 | --- | --- | --- |
 | **AI&nbsp;account** | The owner or an admin connects a Claude or OpenAI API key, or a plan whose terms allow it. | Answers for the whole team, with token limits per person, group or team. |
 | **Google** | Share Drive folders, or connect one team Google account for Gmail, Calendar, Docs and Sheets. | The people you choose use them in their chats; anyone can add their own account. |
-| **Apps** | Pick Higgsfield, Notion, Linear, Figma and more, or add any MCP server by its address. | The app's tools in everyone's chats, with one team sign-in or each person's own. |
+| **Apps** | Pick Higgsfield, Notion, Linear, GitHub and more, or add any MCP server by its address. | The app's tools in everyone's chats, with one team sign-in or each person's own. |
 | **Your company API** | Add its address, a key and a few notes. | The AI calls your own system, only under that address. |
 | **Slack** | The owner or an admin adds it once. | Ask Trina in a DM or any channel it's invited to, with your own access. |
 | **Skills** | Write a `SKILL.md`, or bring the skills in your `.claude` or `.codex` folder. | Everyone's AI follows the same steps. Type `/` to use one. |
@@ -164,7 +164,7 @@ Trina AX is open source under AGPL-3.0, and self-hosting is free with no seat li
 - No security certification, perfect answers, guaranteed savings or automatic legal, financial or HR decisions. Review outputs and deployment boundaries.
 - Linux servers run no OCR: the AI sees photos and scanned pages as images, but they are not text-searchable. Office Macs cannot read video yet.
 - HWP/HWPX text works for every team; [previews and making Hangul documents](resources/hwp/README.md) need the optional HWP Preview plugin (macOS, or Linux with glibc 2.39+; not Debian 12).
-- Connections: a person's own eligible connection comes first, then one assigned to the person, a group, then the whole team. On fresh Trina teams, one company connection can serve the whole team by default; existing saved choices persist. **This software setting does not grant permission under Anthropic's or OpenAI's terms.** [Connection details](docs/FAQ.md)
+- Connections: a person's own eligible connection comes first, then one assigned to the person, a group, then the whole team. New Trina teams start with a company API key (recommended): subscription sharing is off until the owner turns it on, or an admin does (owners are told). Turn it on (one Claude or ChatGPT plan answering for the whole team) only where that plan's terms allow team use. **This software setting does not grant permission under Anthropic's or OpenAI's terms.** [Connection details](docs/FAQ.md)
 - Linux self-hosting needs Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM and 20 GB disk. Your IT team installs, updates and restores backups.
 
 </details>

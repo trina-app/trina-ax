@@ -14,7 +14,9 @@ test('the pill: hidden while the team value is off; allowed: Ask, the first turn
 
   await page.request.post('/__test/auto-mode', { data: { team: 'allowed' } })
   await page.reload()
-  const pill = page.getByTestId('auto-mode-pill')
+  // (in the AI picker's footer: docs/decisions/20261208-engine-picker-t3-style.md)
+  await page.getByTestId('engine-picker').click()
+  const pill = page.getByTestId('picker-footer').getByTestId('auto-mode-pill')
   await expect(pill).toHaveText('묻기')
   await expect(pill).toHaveAttribute('aria-pressed', 'false')
   await pill.click()

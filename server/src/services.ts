@@ -11,9 +11,9 @@ export interface AuthInfo {
     /** a linked browser profile's side panel (chrome/panel.ts): the link's id. Such a session reaches only the panel's
      * endpoints (auth/panel-endpoints.ts) */
     panel?: string
-    /** an owner's or admin's sign-in that has not entered its second factor yet (auth/mfa.ts): no admin or owner
-     * endpoint answers it (http/route.ts enforceAuth) */
-    mfaPending?: boolean }
+    /** an owner's or admin's sign-in that has not passed a step-up yet (auth/mfa.ts): the administrative interface does
+     * not answer it (http/route.ts enforceAuth, auth/mfa.ts canManage); everything else does */
+    stepUpNeeded?: boolean }
   /** cookie: CSRF header required on state-changing requests; bearer: not */
   via: 'cookie' | 'bearer'
 }
@@ -75,9 +75,6 @@ export interface RealtimeHub {
   /** session.ended + close for the sockets of one session only (logout on one device, "sign out this device", the other sessions after
    * a password change). Optional: without it the session's sockets stay open until they reconnect. Added by A. */
   disconnectSession?(sessionId: string, reason: 'logout' | 'password_changed' | 'disabled' | 'expired' | 'revoked'): void
-  /** Close the sockets of one session that now needs its sign-in code (auth/mfa.ts closePendingSockets) with the code
-   * step's close (4428), no session.ended: the page asks /api/me and shows the code step, it is not signed out. */
-  closeForSignInStep?(sessionId: string): void
   /**
    * Drop the person's replay buffer, keeping their seq: a later resume from before this point gets `resync` and the
    * window reloads over REST. Called whenever the person's access changes (rules, groups, role, disabled, deleted),
@@ -286,6 +283,6 @@ export const noSessions: SessionService = {
   async verifyReauth() { return false },
 }
 export const nullRealtime: RealtimeHub = {
-  publish() {}, publishEach() {}, disconnectUser() {}, disconnectSession() {}, closeForSignInStep() {}, forgetReplay() {},
+  publish() {}, publishEach() {}, disconnectUser() {}, disconnectSession() {}, forgetReplay() {},
   async attach(conn) { conn.close(1012, 'realtime not available') },
 }

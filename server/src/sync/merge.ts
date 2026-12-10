@@ -14,8 +14,9 @@
 //    - "CONFLICT (contents)" and "CONFLICT (add/add)": a text conflict. The team version stays for now; the blob with
 //      markers waits for the AI (server/src/sync/pending.ts).
 //    - "CONFLICT (modify/delete)": the edit wins (git left the edited version in the tree). Except a team delete that a
-//      folder restore made (`deletedByRestore`: service.ts restoreDeletes, from history.ts restoresBetween): the restore is authoritative for
-//      deletes, so the computer's edit is kept as a conflict copy and the file does not come back.
+//      folder restore made or content deleted for good after the base (`deletedByRestore`: service.ts restoreDeletes,
+//      from history.ts restoresBetween, and purgedSince): those are authoritative for deletes, so the computer's edit is
+//      kept as a conflict copy and the file does not come back (also when a rewrite left it out of the base: step 0).
 //    - "CONFLICT (binary)": keep both.
 //    - every other conflict (file/directory, rename/rename, rename/delete, directory renames ...) and every path that is
 //      in neither side (git invents names such as "d~<commit>"): the team's shape stays, and each of the computer's
@@ -209,15 +210,26 @@ export function mergeByPath(B: Entries, O: Entries, T: Entries, name: (seg: stri
  * Merge the computer's commit `theirs` (on `base`) into `main` (see the header). `B`, `O`, `T`: the entries of base,
  * main and theirs. `name`: the conflict-copy name of one path part for the sender.
  */
-export async function mergeSend(repo: GitRepo, o: { main: string; base: string; theirs: string; B: Entries; O: Entries; T: Entries; who: { name: string; email: string }; name: (seg: string) => string; deletedByRestore?: (p: string) => boolean }): Promise<MergeResult> {
+export async function mergeSend(repo: GitRepo, o: { main: string; base: string; theirs: string; B: Entries; O: Entries; T: Entries; who: { name: string; email: string }; name: (seg: string) => string; deletedByRestore?: (p: string) => boolean; goneBytes?: ReadonlySet<string> }): Promise<MergeResult> {
   const keep: KeepBoth[] = []
-  // 1. both changed and not mergeable text: keep both, and git sees base's entry on the computer's side
   const T2: Entries = new Map(o.T)
-  const both = bothChanged(o.B, o.O, o.T)
+  let edited = false
+  // 0. bytes deleted for good (`goneBytes`) never come back from the computer, at any path: its side keeps base's entry
+  // there. A path the team deleted with authority (`deletedByRestore`: a restore, or deleted for good) that the
+  // computer's base no longer has either (a rewrite left it out of every point): its version is a conflict copy, as
+  // for a modify/delete below, never the file itself
+  for (const [p, t] of o.T) {
+    const b = o.B.get(p)
+    if (same(t, b) || same(o.O.get(p), t)) continue
+    if (o.goneBytes?.has(t.oid)) { if (b) T2.set(p, b); else T2.delete(p); edited = true; continue }
+    if (!b && !o.O.has(p) && o.deletedByRestore?.(p)) { keep.push(restoreCopy(p, t, o.name)); T2.delete(p); edited = true }
+  }
+  // 1. both changed and not mergeable text: keep both, and git sees base's entry on the computer's side
+  const both = bothChanged(o.B, o.O, T2)
   if (both.length) {
-    const sizes = await blobSizes(repo, both.flatMap((p) => [o.O.get(p)!.oid, o.T.get(p)!.oid]))
+    const sizes = await blobSizes(repo, both.flatMap((p) => [o.O.get(p)!.oid, T2.get(p)!.oid]))
     for (const p of both) {
-      const oo = o.O.get(p)!, tt = o.T.get(p)!
+      const oo = o.O.get(p)!, tt = T2.get(p)!
       let ok = (sizes.get(oo.oid) ?? Infinity) <= MERGE_LIMITS.textBytes && (sizes.get(tt.oid) ?? Infinity) <= MERGE_LIMITS.textBytes
       if (ok) {
         const [ob, tb] = [await repo.blob(oo.oid), await repo.blob(tt.oid)]
@@ -230,7 +242,7 @@ export async function mergeSend(repo: GitRepo, o: { main: string; base: string; 
     }
   }
   let theirs = o.theirs
-  if (keep.length) theirs = await repo.commit(await repo.buildTree(sorted(T2)), [o.base], o.who, 'the computer\'s side for the merge')
+  if (keep.length || edited) theirs = await repo.commit(await repo.buildTree(sorted(T2)), [o.base], o.who, 'the computer\'s side for the merge')
   const renamesOff = renamesOffFor(o.B, o.O, T2)
   // 2. the merge, with a time limit
   let out: MergeTreeOut

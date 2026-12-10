@@ -110,7 +110,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
 
       // the creator: no "shared by"
       await open(page, chatId)
-      await expect(page.getByTestId('chat-shared')).toBeVisible()
+      // a phone header keeps one of the two people marks: the Share icon (decision 20261210-group-chat-polish.md)
+      await expect(page.getByTestId(vp.phone ? 'chat-share' : 'chat-shared')).toBeVisible()
+      if (vp.phone) await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await expect(page.getByTestId('chat-shared-by')).toHaveCount(0)
       await oneBar(page)
       await shots(page, `sharer-creator-${vp.name}`)

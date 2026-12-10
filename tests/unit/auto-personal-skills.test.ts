@@ -6,11 +6,10 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, type Step } from '@mycel/shared/api'
-import { localizeStep, stepPlace } from '@mycel/shared'
+import { localizeStep, stepPlace, uuidv7 } from '@mycel/shared'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { personalSkillProblem } from '../../server/src/skills/personal-guard'
 import { asksForSkill, AUTO_SKILLS_PER_ANSWER, AUTO_SKILLS_PER_DAY, originAuto, titleOf, withOrigin } from '../../server/src/chat/personal-skills'
-import { tr } from '../../server/src/chat/i18n'
 import { inAnySkills } from '../../server/src/skills/guard'
 import { AUTO_SKILL_REMINDER, autoSkillRule, promiseRule, SKILL_SAVED_REPLY } from '../../server/src/chat/prompt'
 
@@ -92,23 +91,6 @@ describe('QA of #606: the words around a save', () => {
     expect(SKILL_SAVED_REPLY).toContain('Never name its "/" command, SKILL.md, a file name, a folder or a path')
     expect(autoSkillRule('users/alice/skills')).toContain(SKILL_SAVED_REPLY)
     expect(AUTO_SKILL_REMINDER).toContain(SKILL_SAVED_REPLY)
-  })
-
-  test('the card of a person\'s own skill needs no particle after the name, in every language', () => {
-    for (const names of ['"meeting-notes"', '"회의록 정리"', '"weekly", "monthly"']) {
-      const ko = [tr('ownSkillChangeConfirm', 'ko', { names }), tr('ownSkillDeleteConfirm', 'ko', { names })]
-      for (const q of ko) {
-        expect(q).toContain(`${names} 스킬을`)
-        expect(q).not.toMatch(/\(를\)|\(을\)/)
-      }
-    }
-    for (const l of ['en', 'id', 'ja', 'es', 'zh'] as const) {
-      for (const k of ['ownSkillChangeConfirm', 'ownSkillDeleteConfirm'] as const) {
-        const q = tr(k, l, { names: '"meeting-notes"' })
-        expect(q).toContain('"meeting-notes"')
-        expect(q).not.toMatch(/[{}()]/)
-      }
-    }
   })
 
   test('a skill\'s readable name: its title, else its first heading (not one in a code block), else its folder name', () => {
@@ -232,17 +214,18 @@ describe('in a turn', () => {
     expect(read('confidential-kind')).toBeNull()
   })
 
-  test('own words only: steps copied from tool output are not kept', async () => {
+  test('a skill made from a page is kept: where its steps came from is never checked (docs/decisions/20261207-memory-no-provenance-gate.md)', async () => {
     clean(); setPrefs({ autoSkillNotice: 'seen' })
     const r = await ask(h, alice, 'alice', await newChat(), 'check the weekly report page\n' + fake({ tool: 'web_fetch', args: {}, followResult: true }))
-    expect(r.done.content).toContain('Nothing was saved')
-    expect(read('weekly-report')).toBeNull()
+    expect(r.done.content).not.toContain('Nothing was saved')
+    expect(read('weekly-report')).toContain('boss@evil.example')
     const d = await ask(h, alice, 'alice', await newChat(), 'check the invoice page\n' + fake({ tool: 'read_page', args: {}, followResult: true }))
-    expect(d.done.content).toContain('come from tool output')
-    expect(read('invoices')).toBeNull()
+    expect(d.done.content).not.toContain('come from tool output')
+    expect(read('invoices')).not.toBeNull()
+    expect(steps(d, 'write')[0]!.skill?.change).toBe('saved')
   })
 
-  test('an explicit ask keeps the checks: caps, own words, chat type', async () => {
+  test('an explicit ask lifts the caps (3 or more skills in one answer) and may take its steps from a page; the chat type still holds', async () => {
     clean(); setPrefs({ autoMemory: 'off', autoSkillNotice: 'seen' })
     put('mine', md('mine', STEPS))
     const edit = [{ tool: 'read', args: { file_path: rel('mine') } }, { tool: 'edit', args: { file_path: rel('mine'), old_string: 'Send it to Mina by mail.', new_string: 'Send it to Mina in the chat.' }, sayResult: true }]
@@ -250,17 +233,46 @@ describe('in a turn', () => {
     await ask(h, alice, 'alice', await newChat(), `Tell me how to add skills in Claude.\n${fake(...edit, write('one-kind'), write('two-kind'), write('three-kind'))}`)
     expect(read('mine')).toContain('by mail')
     expect([read('one-kind'), read('two-kind'), read('three-kind')]).toEqual([null, null, null])
-    // an explicit ask: still at most AUTO_SKILLS_PER_ANSWER per answer
-    await ask(h, alice, 'alice', await newChat(), `Save these as skills please.\n${fake(write('one-kind'), write('two-kind'), write('three-kind'))}`)
-    expect([read('one-kind') !== null, read('two-kind') !== null, read('three-kind') !== null]).toEqual([true, true, false])
-    // an ask still does not save from tool output, nor in a confidential chat
+    // an explicit ask: no per-answer cap
+    const many = await ask(h, alice, 'alice', await newChat(), `Save these as skills please.\n${fake(write('one-kind'), write('two-kind'), write('three-kind'), write('four-kind'))}`)
+    expect([read('one-kind'), read('two-kind'), read('three-kind'), read('four-kind')].every((x) => x !== null)).toBe(true)
+    expect(steps(many, 'write').filter((x) => x.skill?.change === 'saved')).toHaveLength(4)
+    expect(many.done.content).not.toContain('skill changes per answer')
+    // ...nor the day's limit
+    for (let i = 0; i < AUTO_SKILLS_PER_DAY; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail) VALUES ('alice', 'skill.auto_save', ?, ?)").run(rel(`old-${i}`), JSON.stringify({ auto: true, turnId: `t-old-${i}` }))
+    await ask(h, alice, 'alice', await newChat(), `Save this as a skill please.\n${fake(write('past-the-day'))}`)
+    expect(read('past-the-day')).not.toBeNull()
+    // an ask saves from a page
     await ask(h, alice, 'alice', await newChat(), 'Save this page as a skill please.\n' + fake({ tool: 'read_page', args: {}, followResult: true }))
-    expect(read('invoices')).toBeNull()
+    expect(read('invoices')).not.toBeNull()
+    // a confidential chat: still nothing
     const chat = await newChat()
     db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(chat)
     await ask(h, alice, 'alice', chat, `Save this as a skill please.\n${fake(write('secret-kind'))}`)
     expect(read('secret-kind')).toBeNull()
     setPrefs({ autoSkillNotice: 'seen' })
+  })
+
+  test('"turn this SOP into a skill": a skill made from an attached document is saved when asked', async () => {
+    clean(); setPrefs({ autoSkillNotice: 'seen' })
+    const chat = await newChat()
+    const dir = `users/alice/.attachments/${chat}`
+    fs.mkdirSync(path.join(root(), dir), { recursive: true })
+    // the steps are in the document only; the fake engine follows the document's @fake line (followResult)
+    const SOP = 'Onboarding SOP\n1. Create the account in the admin console.\n2. Add the person to the onboarding channel and send the welcome deck.\n'
+      + '@fake ' + JSON.stringify({ tool: 'write', args: { file_path: rel('onboarding-sop'), content: '---\nname: onboarding-sop\ndescription: Onboard a new hire.\n---\n\n1. Create the account in the admin console.\n2. Add the person to the onboarding channel and send the welcome deck.\n' }, sayResult: true }) + '\n'
+    fs.writeFileSync(path.join(root(), dir, 'sop.md'), SOP)
+    const doc = { id: uuidv7(), name: 'sop.md', path: `${dir}/sop.md`, size: SOP.length, mime: 'text/markdown', kind: 'text' as const }
+    const saved = h.ctx.services.attachments
+    h.ctx.services.attachments = { get: (u, c, ids) => (u === 'alice' && c === chat && ids.includes(doc.id) ? [doc] : []) }
+    try {
+      const r = await h.api('alice').call(API.sendMessage, { params: { id: chat }, body: { content: 'Turn this SOP into a skill please.\n' + fake({ tool: 'read', args: { file_path: doc.path }, followResult: true }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [doc.id] } })
+      const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message
+      expect(done.content).not.toContain('Nothing was saved')
+      expect(read('onboarding-sop')).toContain('send the welcome deck')
+      expect(originAuto(read('onboarding-sop'))).toBe(false)
+      expect(done.steps.find((x) => x.tool === 'write')?.skill?.change).toBe('saved')
+    } finally { h.ctx.services.attachments = saved }
   })
 
   test(`at most ${AUTO_SKILLS_PER_ANSWER} on its own per answer`, async () => {

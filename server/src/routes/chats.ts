@@ -7,15 +7,16 @@ import { accessRequestsOf } from '../chat/access-requests'
 import { markTeamShares } from '../chat/team-shares'
 import { redactorFor } from '../integrations/connections/redact'
 import { searchForms, searchWords } from '@mycel/shared'
-import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
+import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, SendMessageBody, type AddQueuedBody as AddQueuedBodyT, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
 import type { Context } from 'hono'
+import type { z } from 'zod'
 import type { RouteModule } from './module'
 import type { AppContext } from '../context'
 import type { AppEnv } from '../http/env'
 import type { AuthInfo } from '../services'
-import { fail } from '../http/errors'
+import { fail, HttpError } from '../http/errors'
 import { newId } from '../db'
-import { getChatRuntime, installChatRuntime, type ChatRuntime } from '../chat/runtime'
+import { effortOf, getChatRuntime, installChatRuntime, type ChatRuntime } from '../chat/runtime'
 import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow, type MessageRow } from '../chat/store'
 import { hideTitle } from '../chat/title'
 import { isInternalChat, notInternalChat } from '../chat/internal-chats'
@@ -39,7 +40,7 @@ import { tr } from '../chat/i18n'
 import { cardAnswer, notOption } from '../chat/card-answer'
 import { answersToSave, answerWords, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
 import { noLongerMember } from '../chat/project-joins'
-import { chatEnginesFor, checkChatEngineChange, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
+import { chatEnginesFor, checkChatEngineChange, clampEffort, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
 import { budgetBlock } from '../admin/budgets'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
@@ -50,7 +51,9 @@ import { confirmMac } from '../chat/confirm-key'
 import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
-import { isConversationRow, readChatNotices, setMuted } from '../chat/message-notices'
+import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
+import { chatWatchers, checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
+import { guestAiChoice, isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
 import { historyWhere } from '../chat/history-list'
@@ -80,10 +83,13 @@ import { adoptLeftoverFolders } from '../chat/members-only-once'
 import { dismissUpdateNotice, joinUpdateNoticeProjects, updateNoticeProjects } from '../chat/old-projects'
 import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
-import { windowOf } from '../http/window-owner'
+import { ownWindow, windowOf } from '../http/window-owner'
 import { readdirPinned } from '../policy/pinned'
 import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
+import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
+import { syncOf } from '../sync/service'
 import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
+import { isManager } from '../policy/access'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -269,6 +275,12 @@ function messageInChat(rt: ChatRuntime, chatId: string, id: string): MessageRow 
 }
 
 /** A used-up "block" budget of this person stops the turn before it is queued (tab 5 "사용 한도 도달"). */
+/** A guest asks Trina only while their AI is on (a send, a regenerate, an edit, a card answer that starts the next
+ * turn): refused before anything is stored. They still write to the people of a shared chat (chat/people-messages.ts). */
+function guestAiOff(ctx: AppContext, userId: string, locale: Locale): void {
+  if (isGuest(ctx.db, userId) && guestAiChoice(ctx.db, userId).mode === 'none') fail('forbidden', tr('guestAiOff', locale), { params: { reason: 'guest_ai_off' } })
+}
+
 function checkBudget(ctx: AppContext, userId: string, locale: Locale): void {
   const b = budgetBlock(ctx.db, userId, locale)
   if (b) fail('budget_exceeded', b.message, { params: b.params })
@@ -287,9 +299,11 @@ function busyCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string) {
 
 /** A send in a shared chat goes after the messages of whoever has waited longer (chat/shared-waiting.ts): 409
  * shared_chat_next (naming nobody); that browser keeps its messages waiting and tries again. */
-function nextCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string) {
+function nextCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string, fromQueue = false) {
   if (!a.shared) return
-  if (rt.sharedWaiting.ahead(a.row.id, me)) fail('conflict', tr('sharedChatNext', locale), { params: { reason: 'shared_chat_next' } })
+  // someone else's messages wait on the server (chat/send-queue.ts; its own sends are already in that order), or a page
+  // from before it says so (one release: docs/decisions/20261207-server-send-queue.md "Old pages, one release")
+  if ((!fromQueue && rt.sendQueue.othersAhead(a.row.id, me)) || rt.sharedWaiting.ahead(a.row.id, me)) fail('conflict', tr('sharedChatNext', locale), { params: { reason: 'shared_chat_next' } })
 }
 
 /** PUT /api/chats/:id/waiting: at most this many a minute per person and chat (the browser says it every 15 s and on
@@ -297,10 +311,18 @@ function nextCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string) {
 const WAITING_PER_MINUTE = 30
 const waitingCallsOf = new WeakMap<AppContext, Map<string, number[]>>()
 function waitingLimit(ctx: AppContext, key: string, now = Date.now()): void {
-  const calls = waitingCallsOf.get(ctx) ?? new Map<string, number[]>()
-  waitingCallsOf.set(ctx, calls)
+  minuteLimit(waitingCallsOf, WAITING_PER_MINUTE, ctx, key, now)
+}
+/** GET /api/chats/:id/viewers: at most this many a minute per person, whatever the chat (the work card asks every 15 s
+ * and when its window comes back; a few windows stay far below it) */
+export const WATCHERS_PER_MINUTE = 60
+const watcherCallsOf = new WeakMap<AppContext, Map<string, number[]>>()
+/** One call of `key` (in memory, per server), or 429 past `max` in the last minute. */
+function minuteLimit(store: WeakMap<AppContext, Map<string, number[]>>, max: number, ctx: AppContext, key: string, now = Date.now()): void {
+  const calls = store.get(ctx) ?? new Map<string, number[]>()
+  store.set(ctx, calls)
   const recent = (calls.get(key) ?? []).filter((t) => now - t < 60_000)
-  if (recent.length >= WAITING_PER_MINUTE) {
+  if (recent.length >= max) {
     calls.set(key, recent)
     fail('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (now - recent[0]!)) / 1000)) })
   }
@@ -406,9 +428,11 @@ export const chatsRoutes: RouteModule = {
         // every such chat is read (one indexed read of my unread notices), then only the ones I see now are kept, then
         // the page: a chat I lost (its notices stay until read) never pushes one I see out of it
         const rows = ctx.db.query(`SELECT ${CHAT_COLS} FROM chats WHERE room_id IS NULL AND deleted_at IS NULL AND ${notInternalChat(ctx.db)}
-          AND id IN (SELECT chat_id FROM chat_message_notices WHERE user_id = ? AND read_at IS NULL AND suppressed = 0) ORDER BY updated_at DESC, id DESC`).all(me) as ChatRow[]
+          AND id IN (SELECT chat_id FROM chat_notices_all WHERE user_id = ? AND read_at IS NULL AND suppressed = 0) ORDER BY updated_at DESC, id DESC`).all(me) as ChatRow[]
         const aud = new Audiences(ctx.db, ctx.files)
-        const seen = rows.filter((r) => isConversationRow(r) && aud.seesChat(me, r)).slice(0, limit)
+        // only a chat whose row counts at my level (a number or a mention; 'off' is quiet): the room rules
+        const counted = (r: ChatRow) => { const n = chatCounts(levelOf(ctx.db, me, r), unreadOf(ctx.db, me, r.id)); return !n.quiet && (n.number > 0 || n.mention) }
+        const seen = rows.filter((r) => isConversationRow(r) && aud.seesChat(me, r) && counted(r)).slice(0, limit)
         const people = chatPeople(ctx.db, seen.map((r) => r.id), me)
         return { items: seen.map((r) => chatOut(rt, me, r, { aud, people })), nextCursor: null }
       }
@@ -656,7 +680,10 @@ export const chatsRoutes: RouteModule = {
       if (body.engine !== undefined) { sets.push('engine = ?'); args.push(body.engine) }
       if (body.model !== undefined) { sets.push('model = ?'); args.push(body.model) }
       else if (body.engine !== undefined && body.engine !== chat.engine) sets.push('model = NULL')
-      if (body.effort !== undefined) { sets.push('effort = ?'); args.push(body.effort) }
+      // the level kept for the chat's engine after this change: the nearest it takes (none for the API engine:
+      // docs/decisions/20261208-engine-picker-t3-style.md)
+      const effortNext = body.effort !== undefined ? body.effort ?? null : body.engine !== undefined && body.engine !== chat.engine ? effortOf(chat.effort) : undefined
+      if (effortNext !== undefined) { sets.push('effort = ?'); args.push(clampEffort((body.engine ?? chat.engine) as EngineId, effortNext)) }
       // "Detach to top level": a fork of mine leaves the chat it sits under in my history (chat/fork.ts; migration 463).
       // Only where it rows: not its last activity (the list keeps its place by date)
       const detach = body.forkParent === null && !!chat.fork_parent && chat.user_id === auth.user.id
@@ -664,12 +691,16 @@ export const chatsRoutes: RouteModule = {
         ctx.db.query('UPDATE chats SET fork_parent = NULL WHERE id = ?').run(chat.id)
         audit(ctx.db, { actor: auth.user.id, action: 'chat.fork_detach', target: chat.id, detail: { from: chat.fork_parent } })
       }
+      // a chat with no project moved into one: from now on it syncs its project's folder, so its own synced folder stops
+      // being its (sync/chat-folder.ts; SyncService.dropChatRoot: the folder and its files stay where they are)
+      const intoProject = !!body.projectId && !chat.project_id && !!chatRootOf(ctx.db, chat.id)
       if (sets.length) {
         sets.push('updated_at = ?'); args.push(new Date().toISOString())
         // into a project or out of one, the chat stays in its history section (chat/nav-folders.ts: a section shows a
         // chat while it is in its person's history; owner decision 2026-11-22)
         ctx.db.query(`UPDATE chats SET ${sets.join(', ')} WHERE id = ?`).run(...args, chat.id)
       }
+      if (intoProject) void syncOf(ctx).dropChatRoot(chat.id, auth.user.id).catch((e) => c.get('log').warn('the synced folder of a chat moved into a project was not let go', { err: String((e as Error)?.message ?? e) }))
       if (sets.length || detach) rt.publishChat(auth.user.id, chat.id, 'updated')
       return chatOut(rt, auth.user.id, rt.store.chatRow(chat.id)!)
     })
@@ -706,7 +737,12 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.restoreChat, ({ c, params, auth }) => {
       const chat = chatOf(rt, c, auth, params.id, 'manage', { deleted: true }).row
       if (chat.deleted_at) {
-        ctx.db.query('UPDATE chats SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(new Date().toISOString(), chat.id)
+        ctx.db.transaction(() => {
+          ctx.db.query('UPDATE chats SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(new Date().toISOString(), chat.id)
+          // its synced folder in shared/ is the chat's again: its rules become the chat's people once more, in this same
+          // write (in the trash nothing managed them and an admin may have changed them: sync/chat-folder.ts)
+          writeChatFolderRules(ctx.db, chat.id, auth.user.id)
+        })()
         rt.publishChat(auth.user.id, chat.id, 'restored')
         // back: the "moved to the trash" notices nobody read yet would say something untrue now
         try { notificationsOf(ctx).chatLostTakenBack(chat.id) } catch (e) { c.get('log').warn('chat deleted notices not taken back', { err: e }) }
@@ -843,15 +879,44 @@ export const chatsRoutes: RouteModule = {
     })
     // "Mute this chat" / "Unmute" (chat/message-notices.ts): a chat shared with people or a project's shared chat I see;
     // mine only. A chat of one person: 400
-    const muted = (auth: AuthInfo, a: ChatAccess, mute: boolean): Chat => {
+    const muted = (auth: AuthInfo, a: ChatAccess, level: 'all' | 'mentions' | 'off' | null): Chat => {
       if (!a.shared) fail('validation', undefined, { params: { reason: 'chat_mute_people_only' } })
-      setMuted(ctx, auth.user.id, a.row.id, mute)
+      setLevel(ctx, auth.user.id, a.row.id, level)
       const out = chatOut(rt, auth.user.id, rt.store.chatRow(a.row.id)!)
       rt.hub.publish(auth.user.id, { type: 'chat.updated', data: { chatId: a.row.id, change: 'updated', chat: liveChat(auth.user.id, a.row, out) } })
       return out
     }
-    kit.handle(API.muteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), true))
-    kit.handle(API.unmuteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), false))
+    kit.handle(API.muteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), 'off'))
+    kit.handle(API.unmuteChat, ({ c, params, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), null))
+    // my level for a shared chat (the room rules; chat/message-notices.ts): all, mentions, off; null: the default
+    kit.handle(API.setChatNotifyLevel, ({ c, params, body, auth }) => muted(auth, chatOf(rt, c, auth, params.id, 'view'), body.level))
+
+    // ---------------- people messages: a shared chat as a group chat (chat/people-messages.ts) ----------------
+    // the chat first, as for every chat route (chatFor: the one 404 for anyone who does not see it), then the module's
+    // own gate; never a turn
+    kit.handle(API.listPeopleMessages, ({ c, params, query, auth }) => listPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view', { deleted: true }).row.id, query, c.get('locale')))
+    // its photos and files: the same steps as a message to Trina in this chat (sendAs below), so they are kept where the
+    // chat's Trina uploads go and opened by the same rule (docs/decisions/20261210-people-message-attachments.md)
+    const peopleFiles = (auth: AuthInfo, locale: Locale): PeopleFiles => ({
+      pick: async (a, ids) => {
+        const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, a.row.id, [...ids], locale))
+        if (picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', locale), { params: { reason: 'shared_chat_upload' } })
+        return picked
+      },
+      copy: (a, picked) => (a.kind === 'people' ? attachCopies(ctx, a.row, auth.user.id, picked, locale) : Promise.resolve(picked)),
+      discard: (picked, atts) => discardCopies(ctx, auth.user.id, picked, atts),
+    })
+    kit.handle(API.sendPeopleMessage, ({ c, params, body, auth }) => sendPeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, body, c.get('locale'), { files: peopleFiles(auth, c.get('locale')) }))
+    kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
+    kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
+    kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))
+    // the work card's "who has it open now": a limit per person (counted before the gate: asking about chats one
+    // cannot see is no free probe), the caller's gate (the 404 of a missing chat), then each person's own
+    kit.handle(API.chatWatchers, ({ c, params, auth }) => {
+      minuteLimit(watcherCallsOf, WATCHERS_PER_MINUTE, ctx, auth.user.id)
+      const row = chatOf(rt, c, auth, params.id, 'view').row
+      return { people: chatWatchers(rt, row, auth.user.id) }
+    })
     // a file kept with a chat shared with people (chat/chat-files.ts): whoever sees the chat now (its creator in the trash
     // too), else the 404 of a missing chat; a file not sent yet only for its sender. Sent as a room file is (streamFile:
     // nosniff, a sandbox CSP, a page or script type inline as text/plain); one on the download-only list only as a
@@ -884,46 +949,55 @@ export const chatsRoutes: RouteModule = {
     })
     kit.handle(API.unhideChat, ({ c, params, auth }) => hidden(c, auth, chatOf(rt, c, auth, params.id, 'view'), false))
 
-    kit.handle(API.sendMessage, async ({ c, params, body, auth }) => {
-      const a = chatOf(rt, c, auth, params.id, 'continue')
+    /** One message sent as `auth`: POST /api/chats/:id/messages, and the server's own send of the messages that waited
+     * for an answer (chat/send-queue.ts, `fromQueue`), so both pass the same checks. */
+    const sendAs = async (who: { auth: AuthInfo; locale: Locale; window: () => string | null; fromQueue?: boolean }, chatId: string, body: z.output<typeof SendMessageBody>) => {
+      const { auth, locale } = who
+      const a = chatFor(rt, auth.user.id, chatId, 'continue', { locale })
       const chat = a.row
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
+      // a guest asks Trina only while their AI is on (they still write to the people of a shared chat: people-messages.ts)
+      guestAiOff(ctx, auth.user.id, locale)
+      // the message it quotes (답장: a message of this chat the sender sees now, else 404) and the people it mentions (kept
+      // only for people who see the chat now, never the sender; a mention never starts anything by itself)
+      const reply = checkReply(rt, chat, auth.user.id, body.replyTo, locale)
+      const mentions = validMentions(rt, chat, auth.user.id, body.mentions)
       // a new message while the asker's own answer waits on a card inside its call: typing is a no, like Claude Code
       // (ChatRuntime.askerTyped ends that wait; the app sends the message again once the answer ended). Only a message
       // the person types here: a press, a regenerate or an edit never counts as one
-      try { busy(a, c.get('locale'), auth.user.id) } catch (e) { rt.askerTyped(a.row.id, auth.user.id); throw e }
-      nextCheck(rt, a, c.get('locale'), auth.user.id)
+      try { busy(a, locale, auth.user.id) } catch (e) { if (!who.fromQueue) rt.askerTyped(a.row.id, auth.user.id); throw e }
+      nextCheck(rt, a, locale, auth.user.id, who.fromQueue)
       // a waiting message of a shared chat (`after`: the end its sender last saw): under the newest end of that branch,
       // so turns that came since are kept and a version someone switched to meanwhile is not where it lands
       const after = body.parentId === undefined && body.after ? messageInChat(rt, chat.id, body.after) : null
       const parentId = after ? rt.store.newestLeafUnder(chat.id, after.id) : body.parentId === undefined ? chat.active_leaf_id : body.parentId
       if (parentId) {
         const p = messageInChat(rt, chat.id, parentId)
-        if (p.role !== 'assistant') fail('validation', tr('badParent', c.get('locale')), { fields: { 'body.parentId': 'must be an answer' } })
+        if (p.role !== 'assistant') fail('validation', tr('badParent', locale), { fields: { 'body.parentId': 'must be an answer' } })
       }
-      const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, chat.id, body.attachmentIds, c.get('locale')))
+      const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, chat.id, body.attachmentIds, locale))
       // a shared chat takes team files only (D3), and a chat shared with people its own files too (chat/chat-files.ts):
       // a computer upload of this chat from before it was shared goes in as a team file of the sender (sharedUploads)
-      if (a.shared && picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', c.get('locale')), { params: { reason: 'shared_chat_upload' } })
-      checkBudget(ctx, auth.user.id, c.get('locale'))
+      if (a.shared && picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', locale), { params: { reason: 'shared_chat_upload' } })
+      checkBudget(ctx, auth.user.id, locale)
       // a chat shared with people: a team file some people here cannot open goes in as a copy kept with the chat (QA
       // TC-7286, chat/attach-copies.ts); the checks again after the copy (nothing may have started meanwhile)
-      const atts = a.kind === 'people' ? await attachCopies(ctx, chat, auth.user.id, picked, c.get('locale')) : picked
+      const atts = a.kind === 'people' ? await attachCopies(ctx, chat, auth.user.id, picked, locale) : picked
       if (atts !== picked) {
         // the chat and my place in it again after the copy (removed, unshared or busy meanwhile: no send, no copies left)
         try {
-          const now = chatOf(rt, c, auth, params.id, 'continue')
-          if (now.kind !== 'people' || now.row.people_shared_at !== chat.people_shared_at) fail('conflict', tr('chatShareBusy', c.get('locale')), { params: { reason: 'chat_busy' } })
+          const now = chatFor(rt, auth.user.id, chatId, 'continue', { locale })
+          if (now.kind !== 'people' || now.row.people_shared_at !== chat.people_shared_at) fail('conflict', tr('chatShareBusy', locale), { params: { reason: 'chat_busy' } })
           const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
           if (again) { discardCopies(ctx, auth.user.id, picked, atts); return again }
-          busy(now, c.get('locale'), auth.user.id)
+          busy(now, locale, auth.user.id)
         } catch (e) { discardCopies(ctx, auth.user.id, picked, atts); throw e }
       }
-      const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
+      const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, locale)
       try {
-        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
-          user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId },
+        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: who.window(), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
+          user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId, reply: reply ? { kind: reply.reply_kind, id: reply.reply_id } : null, mentions },
           // the person's own message box: all of it typed; text the app wrote: nothing (`notTyped`), or only what the
           // person changed or added to what the app put in the box (`prefill`, chat/typed-text.ts typedAfterEdit)
           typed: sentTyped(body) })
@@ -935,6 +1009,74 @@ export const chatsRoutes: RouteModule = {
         if (isClientIdClash(e)) { const r = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id); if (r) return r }
         throw e
       }
+    }
+    kit.handle(API.sendMessage, ({ c, params, body, auth }) => {
+      // (sendAs finds the chat again the same way: this keeps the route's own check where every chat route has it)
+      chatOf(rt, c, auth, params.id, 'continue')
+      return sendAs({ auth, locale: c.get('locale'), window: () => windowOf(c, rt.hub, auth) }, params.id, body)
+    })
+
+    // ---------------- my messages waiting for the running answer (chat/send-queue.ts) ----------------
+    // The server sends them as the person when the chat is free, through sendAs (the same checks as a send). Someone who
+    // is no longer an active account sends nothing: the queue then goes (send-queue.ts refused).
+    rt.sendQueue.setSender(async (q) => {
+      const u = ctx.db.query("SELECT id, username, name, role, locale, must_change_password FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(q.userId) as { id: string; username: string; name: string; role: AuthInfo['user']['role']; locale: Locale | null; must_change_password: number } | null
+      if (!u || u.must_change_password) throw new HttpError('forbidden')
+      const auth: AuthInfo = { user: { id: u.id, username: u.username, name: u.name, role: u.role, locale: u.locale ?? DEFAULT_LOCALE, mustChangePassword: false },
+        session: { id: q.sessionId ?? '', client: (q.clientKind ?? 'web') as AuthInfo['session']['client'] }, via: 'bearer' }
+      // browser tools reach the window that queued them while that sign-in still owns it; else none
+      const window = () => { if (!q.windowId || !q.sessionId) return null; try { return ownWindow(rt.hub, auth, q.windowId) } catch { return null } }
+      const body = SendMessageBody.parse(q.body)
+      // a quote that can no longer be quoted (deleted, or hidden from them since it waited) goes without its quote: the
+      // message itself still goes (a 404 here would read as the chat lost to them)
+      if (body.replyTo) {
+        const row = rt.store.chatRow(q.chatId)
+        try { if (row) checkReply(rt, row, u.id, body.replyTo, rt.userLocale(u.id)) } catch { delete body.replyTo }
+      }
+      return sendAs({ auth, locale: rt.userLocale(u.id), window, fromQueue: true }, q.chatId, body)
+    })
+    /** where a queue change came from: the app that sends them later (as a send from it would) */
+    const queuedFrom = (c: Context<AppEnv>, auth: AuthInfo) => {
+      let windowId: string | null = null
+      try { windowId = windowOf(c, rt.hub, auth) } catch { /* a window of another sign-in: none */ }
+      return { sessionId: auth.session.id, clientKind: auth.session.client, windowId }
+    }
+    /** a waiting message's files: resolved now for its author (as a send resolves them), never the client's copy; in a
+     * shared chat a computer file goes in as a team file of theirs, or is refused as a send is */
+    const queuedFiles = async (a: ChatAccess, auth: AuthInfo, ids: string[], locale: Locale) => {
+      const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, a.row.id, ids, locale))
+      if (a.shared && picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', locale), { params: { reason: 'shared_chat_upload' } })
+      return picked
+    }
+    const queuedInput = async (a: ChatAccess, auth: AuthInfo, b: AddQueuedBodyT, locale: Locale) => ({
+      id: b.id, content: b.content, attachments: await queuedFiles(a, auth, b.attachmentIds, locale),
+      ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: messageInChat(rt, a.row.id, b.after).id } : {}),
+      ...(turnZone(b.timeZone) ? { timeZone: turnZone(b.timeZone) } : {}), ...(b.upload ? { upload: true, ...(b.createdAt ? { createdAt: b.createdAt } : {}) } : {}),
+      // its quote (a message of this chat I see now, else 404) and its mentions (people who see the chat), as a send
+      // checks them; checked again when it is sent
+      ...(b.replyTo && checkReply(rt, a.row, auth.user.id, b.replyTo, locale) ? { replyTo: b.replyTo } : {}),
+      ...((m) => (m.length ? { mentions: m } : {}))(validMentions(rt, a.row, auth.user.id, b.mentions)),
+    })
+    kit.handle(API.listQueued, ({ c, params, auth }) => rt.sendQueue.view(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id))
+    kit.handle(API.addQueued, async ({ c, params, body, auth }) => {
+      const a = chatOf(rt, c, auth, params.id, 'continue')
+      const input = await queuedInput(a, auth, body, c.get('locale'))
+      // typed while my own answer runs and waits on a card of its call: typing instead is a no, as a send is (askerTyped)
+      if (!body.upload && rt.activeTurnUser(a.row.id) === auth.user.id) rt.askerTyped(a.row.id, auth.user.id)
+      return rt.sendQueue.add(a.row.id, auth.user.id, input, queuedFrom(c, auth))
+    })
+    kit.handle(API.editQueued, ({ c, params, body, auth }) => rt.sendQueue.edit(chatOf(rt, c, auth, params.id, 'continue').row.id, auth.user.id, params.itemId, body.content, c.get('locale')))
+    kit.handle(API.removeQueued, ({ c, params, auth }) => rt.sendQueue.remove(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id, params.itemId, c.get('locale')))
+    kit.handle(API.sendQueuedNow, async ({ c, params, body, auth }) => {
+      const a = chatOf(rt, c, auth, params.id, 'continue')
+      const extra = body.extra ? await queuedInput(a, auth, body.extra, c.get('locale')) : null
+      return rt.sendQueue.sendNow(a.row.id, auth.user.id, extra, queuedFrom(c, auth))
+    })
+    kit.handle(API.queueEditing, ({ c, params, body, auth }) => { rt.sendQueue.editing(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id, body.itemId) })
+    // only the person whose answer runs (only they may stop it)
+    kit.handle(API.queueStopSends, ({ c, params, auth }) => {
+      const a = chatOf(rt, c, auth, params.id, 'view')
+      if (rt.activeTurnUser(a.row.id) === auth.user.id) rt.sendQueue.stopSends(a.row.id, auth.user.id)
     })
 
     // how many of my messages wait in a shared chat (chat/shared-waiting.ts); the others hear how many wait in all
@@ -961,6 +1103,7 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.regenerate, ({ c, params, body, auth }) => {
       const a = chatOf(rt, c, auth, params.id, 'continue')
       const chat = a.row
+      guestAiOff(ctx, auth.user.id, c.get('locale'))
       const target = messageInChat(rt, chat.id, params.messageId)
       if (target.role !== 'assistant' || !target.parent_id) fail('validation', tr('notAssistantMessage', c.get('locale')))
       const question = messageInChat(rt, chat.id, target.parent_id!)
@@ -969,7 +1112,7 @@ export const chatsRoutes: RouteModule = {
       busy(a, c.get('locale'), auth.user.id)
       checkBudget(ctx, auth.user.id, c.get('locale'))
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
-      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
+      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
     })
 
     // a shared chat: one's own messages only
@@ -978,6 +1121,7 @@ export const chatsRoutes: RouteModule = {
       const chat = a.row
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
+      guestAiOff(ctx, auth.user.id, c.get('locale'))
       const target = messageInChat(rt, chat.id, params.messageId)
       if (target.role !== 'user') fail('validation', tr('notUserMessage', c.get('locale')))
       if (a.shared && target.author_id !== auth.user.id) fail('forbidden', tr('sharedChatOwnMessages', c.get('locale')), { params: { reason: 'shared_chat_own_messages' } })
@@ -1005,7 +1149,7 @@ export const chatsRoutes: RouteModule = {
       const before = row && target.author_id !== auth.user.id ? { content: row.content, cid: null, answered: null, auto: 1 } : row
       const typed = before ? typedAfterEdit(before, body.content) ?? (true as const) : ''
       try {
-        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
+        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
           user: { parentId: target.parent_id, content: body.content, attachments: atts, clientMessageId: body.clientMessageId }, typed })
       } catch (e) {
         discardCopies(ctx, auth.user.id, picked, atts)
@@ -1072,7 +1216,7 @@ export const chatsRoutes: RouteModule = {
         const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, a.row, {}, locale)
         const hidden = labelsHidden(ctx.db, a.shared, q.messageId)
         // a browser site's call runs again in the window whose browser it was for
-        rt.createTurn({ chat: a.row, userId: auth.user.id, locale: rt.userLocale(auth.user.id), // the waiting questions' window only when this sign-in owns it (another sign-in's window is never steered from
+        rt.createTurn({ chat: a.row, userId: auth.user.id, sessionId: auth.session.id, locale: rt.userLocale(auth.user.id), // the waiting questions' window only when this sign-in owns it (another sign-in's window is never steered from
         // here: docs/decisions/20261201-window-session-binding.md), else the request's own window
         windowId: ready.window && rt.hub.ownsWindow(auth.user.id, ready.window, auth.session.id) ? ready.window : windowOf(c, rt.hub, auth), clientKind: auth.session.client, engine, model, effort, substitutedFrom,
           // from the chat's newest answer: a waiting call's card stays open while the chat goes on (the person wrote
@@ -1105,6 +1249,8 @@ export const chatsRoutes: RouteModule = {
       if (later && later.request.kind !== body.kind) fail('conflict', tr('requestClosed', c.get('locale')))
       // a card for one desktop window (a browser site) is answered from that window only, as when it waited in its call
       if (later?.window && windowOf(c, rt.hub, auth) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
+      // (an answer that starts the next turn: refused before it is stored while a guest's AI is off, as a send is)
+      if (later) guestAiOff(ctx, auth.user.id, c.get('locale'))
       if (later) return answerLater(c, auth, params.id, body.requestId, later, value, body.kind === 'ask_user' ? { ...(body.prefill !== undefined ? { prefill: body.prefill } : {}), ...(body.notTyped ? { notTyped: true as const } : {}) } : {})
       const open = exec?.openRequest(body.requestId)
       const done = exec ? exec.answer(body.requestId, body.kind, value) : 'closed'
@@ -1340,12 +1486,12 @@ export const chatsRoutes: RouteModule = {
       const locale = c.get('locale')
       const p = principal(ctx, auth)
       const r = projectFor(p, params.id, true, { trashed: true })
-      if (!isTeamProject(r) || !(isAdmin(p) || (r.created_by === p.id && (r.trashed_with === null || mayRestoreProject(p, r))))) fail('forbidden', tr('projectCreatorOnly', locale))
+      if (!isTeamProject(r) || !(isManager(p) || (r.created_by === p.id && (r.trashed_with === null || mayRestoreProject(p, r))))) fail('forbidden', tr('projectCreatorOnly', locale))
       const t = r.trashed_with ? ctx.db.query('SELECT id FROM trash_items WHERE id = ? AND restored_at IS NULL').get(r.trashed_with) as { id: string } | null : null
       if (!t) fail('conflict', tr('projectRestoreGone', locale), { params: { reason: 'project_folder_purged' } })
       // its creator restores it as Files › Trash lets them (team-files/service.ts trashVisible: their own project's folder)
       // (audited as project.restore by the restore itself, as from Files › Trash)
-      mapErrors(locale, () => componentC(ctx).files.restoreTrash(auth.user.id, t!.id, isAdmin(p) ? { manager: true } : {}), 'params.id')
+      mapErrors(locale, () => componentC(ctx).files.restoreTrash(auth.user.id, t!.id, isManager(p) ? { manager: true } : {}), 'params.id')
       const after = rt.store.projectRow(r.id)!
       return projectOut(after, p, mayEdit(ctx, p, after), auth.user.id)
     })
@@ -1365,7 +1511,7 @@ export const chatsRoutes: RouteModule = {
       if (nameOnly) {
         if (!mayManage(ctx, p, r)) fail('forbidden', tr('projectCreatorOnly', locale))
       } else if (repointAsked) {
-        if (!isAdmin(p)) fail('forbidden', tr('projectFolderAdminOnly', locale))
+        if (!isManager(p)) fail('forbidden', tr('projectFolderAdminOnly', locale), isAdmin(p) ? { params: { reason: 'step_up_required' } } : undefined)
         if (!accountSeesProject(ctx.db, rulesInPlace(ctx.db, ctx.files, r), r, p.id)) fail('forbidden', tr('projectRepointMember', locale), { params: { reason: 'project_not_member' } })
       } else {
         // (in the trash: said as such; someone who manages it without being a member: that members change what is in it)
@@ -1392,7 +1538,7 @@ export const chatsRoutes: RouteModule = {
       // (review round 4). Any other project keeps its folder (docs/DECISIONS.md "Projects live only in projects/")
       const repoint = body.folderPath !== undefined && (body.folderPath !== r!.folder_path || r!.trashed_with !== null)
       if (repoint && body.folderPath !== undefined) {
-        if (!isAdmin(p)) fail('forbidden', tr('projectFolderAdminOnly', locale))
+        if (!isManager(p)) fail('forbidden', tr('projectFolderAdminOnly', locale), isAdmin(p) ? { params: { reason: 'step_up_required' } } : undefined)
         const detached = r!.trashed_with !== null || !onDisk(r!.folder_path)
         if (!detached) fail('conflict', tr('projectRepointPlace', locale), { fields: { 'body.folderPath': 'project_location' }, params: { reason: 'project_location' } })
         const look = lookupFolder(ctx.files, p, body.folderPath, locale)
@@ -1565,12 +1711,12 @@ export const chatsRoutes: RouteModule = {
       if (isProjectsFolder(r.folder_path) && r.trashed_with === null && onDisk(r.folder_path)) {
         // a member's older project on a folder an admin made (folder_made 0: its rules are the admins'): not theirs to
         // take to the trash, and deleting the project alone would leave that folder with no project to manage it
-        if (!isAdmin(p) && !accessEditable(r, ctx.files, p)) fail('conflict', tr('projectTrashFolderNot', locale), { params: { reason: 'project_folder_stays' } })
+        if (!isManager(p) && !accessEditable(r, ctx.files, p)) fail('conflict', tr('projectTrashFolderNot', locale), { params: { reason: 'project_folder_stays' } })
         const shared = ctx.db.query('SELECT id FROM chats WHERE project_id = ? AND shared_at IS NOT NULL AND deleted_at IS NULL').all(r.id) as { id: string }[]
         const audience = new Audiences(ctx.db, ctx.files).of(r)
         for (const x of shared) rt.stopChat(x.id)
         // the owner or an admin (they may not read it) put it there as the system, in their name; its creator as themselves
-        await mapErrors(locale, () => componentC(ctx).files.remove(auth.user.id, r.folder_path, null, { projectFolder: true, ...(isAdmin(p) ? { manager: true as const } : {}) }), 'params.id')
+        await mapErrors(locale, () => componentC(ctx).files.remove(auth.user.id, r.folder_path, null, { projectFolder: true, ...(isManager(p) ? { manager: true as const } : {}) }), 'params.id')
         audit(ctx.db, { actor: auth.user.id, action: 'project.trash', target: r.id, detail: { name: r.name, folderPath: r.folder_path } })
         // its shared chats leave everyone's lists until it comes back
         for (const x of shared) for (const uid of audience) rt.hub.publish(uid, { type: 'chat.updated', data: { chatId: x.id, change: 'deleted', chat: null } })

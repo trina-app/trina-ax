@@ -10,7 +10,7 @@ import { rawZip } from '../lib/sync-zip'
 import { componentC } from '../../server/src/team-files/component'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { configureSyncGit } from '../../server/src/sync/git'
-import { syncOf } from '../../server/src/sync/service'
+import { syncHooks, syncOf } from '../../server/src/sync/service'
 import { restoreHooks } from '../../server/src/sync/restore'
 import { inProjectQueue } from '../../server/src/devenv/track'
 import { readSendZip } from '../../server/src/sync/zip'
@@ -71,7 +71,7 @@ beforeAll(async () => {
   guest = (await addGuest(h, owner, { username: 'gina', place: { kind: 'project', id: projectId } })).client
 }, 60_000)
 afterAll(() => h.close())
-afterEach(() => { configureSyncGit(undefined); delete restoreHooks.afterJournal })
+afterEach(() => { configureSyncGit(undefined); delete restoreHooks.afterJournal; delete syncHooks.afterHash })
 
 describe('who sees the history', () => {
   test('the folder list: editors can restore, readers see the list only, people outside and guests see nothing', async () => {
@@ -109,6 +109,8 @@ describe('the list', () => {
     await receive()
     const list = (await history(bob)).body
     expect(list.points.map((p: { kind: string }) => p.kind)).toEqual(['team', 'computer', 'team'])
+    // the oldest point is the team folder's own (its files before the first link), not a computer's first send
+    expect(list.points.map((p: { first?: true }) => p.first)).toEqual([undefined, undefined, undefined])
     expect(list.points[1]).toMatchObject({ kind: 'computer', files: 2, people: [{ id: ids.alice, name: nm(ids.alice) }] })
     // the team point changed notes.txt and the limited budget.txt: bob sees one file and no name inside finance
     expect(list.points[0].files).toBe(1)
@@ -246,6 +248,37 @@ describe('restore', () => {
       expect(await tree()).not.toContain('purged.txt')
     } finally { h.ctx.db.query('UPDATE sync_roots SET purge_due = NULL WHERE id = ?').run(syncId) }
     expect(start).toBeTruthy()
+  })
+
+  test('a file the restore would remove but someone changed meanwhile stays (an edit wins over the delete)', async () => {
+    const before = (await head())!
+    files().save(ids.alice, `${folder}/draft.txt`, 'v1\n', null)
+    await receive()
+    // the point has no draft.txt, so the restore removes it; the Files screen does not take the folder's lock, so an
+    // edit can land after the restore's first step (the restore seam)
+    restoreHooks.afterJournal = () => { fs.writeFileSync(teamFile('draft.txt'), 'edited meanwhile\n') }
+    const res = await restore(alice, before)
+    expect(res.status).toBe(200)
+    expect(read('draft.txt')).toBe('edited meanwhile\n')
+    expect(res.body.skipped).toContain('draft.txt')
+    expect(files().trash(ids.alice, {}).items.map((i) => i.originalPath)).not.toContain(`${folder}/draft.txt`)
+    // the restore's own point keeps main's entry (computers never read the file as removed by the restore); the next
+    // sync call records the edit as a point
+    expect((await repo().run(['show', `${res.body.head}:draft.txt`])).stdout.toString()).toBe('v1\n')
+    await receive()
+    expect((await repo().run(['show', 'main:draft.txt'])).stdout.toString()).toBe('edited meanwhile\n')
+  })
+
+  test('an edit between the hash and the remove also keeps the file (same size: the second lstat sees it)', async () => {
+    const before = (await head())!
+    files().save(ids.alice, `${folder}/late.txt`, 'v1\n', null)
+    await receive()
+    syncHooks.afterHash = (p) => { if (p === 'late.txt') fs.writeFileSync(teamFile('late.txt'), 'v2\n') }
+    const res = await restore(alice, before)
+    expect(res.status).toBe(200)
+    expect(read('late.txt')).toBe('v2\n')
+    expect(res.body.skipped).toContain('late.txt')
+    await receive()
   })
 })
 

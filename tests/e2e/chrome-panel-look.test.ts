@@ -35,6 +35,8 @@ afterAll(async () => {
 const shot = async (p: Page, name: string) => { if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }) }
 const noSideways = async (p: Page) => expect(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
 const sent = (p: Page) => p.evaluate(() => (window as unknown as { __sent: Record<string, unknown>[] }).__sent)
+// plain spaces: t() keeps product names together with no-break spaces
+const plain = (s: string) => s.replace(/\u00a0/g, ' ')
 
 test('Trina AX colours in light and dark, no green', async () => {
   for (const [scheme, orange] of [['light', 'rgb(232, 82, 26)'], ['dark', 'rgb(255, 106, 51)']] as const) {
@@ -75,7 +77,7 @@ test('whose AI answers: a labelled control, a line per AI, a greyed AI with the 
   // Codex answers on this Mac; Claude Code has no desktop app behind it
   const p = await openFakePanel(ctx, extId, pricingFixture('ko', { codex: nativeReady('codex') }), { width: 360, height: 720 })
   const pick = p.locator('[data-testid=panel-engine]')
-  expect(await pick.innerText()).toBe('답하는 AI: Trina AX')
+  expect(plain(await pick.innerText())).toBe('답하는 AI: Trina AX')
   await pick.click()
   const menu = p.locator('#panel-menu')
   await menu.waitFor()
@@ -83,15 +85,15 @@ test('whose AI answers: a labelled control, a line per AI, a greyed AI with the 
   expect(await opt('trina').getAttribute('aria-pressed')).toBe('true')
   // the open menu has the focus on the AI that answers now
   expect(await p.evaluate(() => (document.activeElement as HTMLElement).dataset.engine)).toBe('trina')
-  expect(await opt('trina').innerText()).toContain('팀 AI · 팀 파일·연결 사용')
+  expect(plain(await opt('trina').innerText())).toContain('팀 AI · 팀 파일·연결 사용')
   await p.waitForFunction(() => document.querySelector('.opt[data-engine="claude-code"]')?.getAttribute('aria-disabled') === 'true')
-  expect(await opt('claude-code').innerText()).toContain('Trina AX Mac 데스크톱 앱이 필요해요')
-  expect(await opt('codex').innerText()).toContain('이 Mac의 내 Codex 로그인')
+  expect(plain(await opt('claude-code').innerText())).toContain('Trina AX Mac 데스크톱 앱이 필요해요')
+  expect(plain(await opt('codex').innerText())).toContain('이 Mac의 내 Codex 로그인')
   await noSideways(p)
   await shot(p, 'ko-picker')
   // a greyed AI cannot be picked
   await opt('claude-code').click({ force: true }) // aria-disabled: Playwright itself would not click it
-  expect(await pick.innerText()).toBe('답하는 AI: Trina AX')
+  expect(plain(await pick.innerText())).toBe('답하는 AI: Trina AX')
   expect(await menu.isVisible()).toBe(true) // the menu stays open on a greyed row
   // Escape closes it, the focus back on the picker; the keyboard opens it again
   await p.keyboard.press('Escape')
@@ -107,7 +109,7 @@ test('whose AI answers: a labelled control, a line per AI, a greyed AI with the 
   await pick.click()
   await opt('codex').click()
   expect(await p.locator('.box .chip', { hasText: 'screenshot-' }).count()).toBe(0)
-  await p.waitForFunction(() => document.querySelector('[data-testid=panel-engine]')?.textContent === '답하는 AI: Codex')
+  await p.waitForFunction(() => document.querySelector('[data-testid=panel-engine]')?.textContent?.replace(/\u00a0/g, ' ') === '답하는 AI: Codex')
   // words only to Codex: no attach; no app of its own to open
   expect(await p.locator('[data-testid=panel-attach]').count()).toBe(0)
   expect(await p.locator('header a.icon').count()).toBe(0)
@@ -115,10 +117,10 @@ test('whose AI answers: a labelled control, a line per AI, a greyed AI with the 
   await p.close()
   // the next panel starts with Codex
   const again = await openFakePanel(ctx, extId, pricingFixture('ko', { codex: nativeReady('codex') }), { width: 360, height: 720 })
-  await again.waitForFunction(() => document.querySelector('[data-testid=panel-engine]')?.textContent === '답하는 AI: Codex')
+  await again.waitForFunction(() => document.querySelector('[data-testid=panel-engine]')?.textContent?.replace(/\u00a0/g, ' ') === '답하는 AI: Codex')
   await again.locator('[data-testid=panel-engine]').click()
   await again.locator('.opt[data-engine="trina"]').click()
-  await again.waitForFunction(() => document.querySelector('[data-testid=panel-engine]')?.textContent === '답하는 AI: Trina AX')
+  await again.waitForFunction(() => document.querySelector('[data-testid=panel-engine]')?.textContent?.replace(/\u00a0/g, ' ') === '답하는 AI: Trina AX')
   await again.close()
 })
 

@@ -36,7 +36,8 @@
 - **Rule, scripts and network bodies:** offered (`javascript_tool`, `read_network_requests`) only on sites the person
   allowed, never on banking, payment or crypto sites even when allowed; the post-script request guard stays; token-like
   values (JWTs, access/refresh/id tokens, session ids, Bearer values) are hidden in response bodies; headers and cookies
-  are never returned. Left out: `file_upload` (it needs a team's file ticket), `preview_start`.
+  are never returned. Left out: `preview_start`. `file_upload` (left out at first: it needed a team's file ticket) takes
+  files of this computer by path since 2026-12-09 ([20261209-chrome-local-file-upload](20261209-chrome-local-file-upload.md)).
 - **Rule, profiles:** the helper finds which profile it serves by the one-time mark the extension writes into its own
   storage (as the desktop app does) and names it from Local State (its name, or its Google account when Chrome made the
   name up). "Connect all profiles" (the setup command for profiles that have the extension; the popup's button, which

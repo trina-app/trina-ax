@@ -34,7 +34,7 @@ Setiap akun punya satu tim gratis. Jika akun Anda sudah punya tim, aplikasi mena
 
 :::steps
 #### Koneksi AI (hanya jika belum ada AI yang menjawab)
-Hubungkan langganan Claude atau ChatGPT, atau kunci API. Tanpa AI, profil perusahaan tidak bisa dibaca, jadi langkah ini datang lebih dulu. **Nanti saja** keluar dari langkah-langkah ini; baris penyiapan lalu bertuliskan **Hubungkan AI**.
+Pilih cara menghubungkan AI: kunci API (ada paling atas) atau langganan. Langganan Claude atau ChatGPT untuk seluruh tim adalah pilihan: owner menyalakan berbagi langganan setelah peringatan ketentuan, dan hanya jika paketnya mengizinkan pemakaian tim. Tanpa AI, profil perusahaan tidak bisa dibaca, jadi langkah ini datang lebih dulu. **Nanti saja** keluar dari langkah-langkah ini; baris penyiapan lalu bertuliskan **Hubungkan AI**.
 
 #### Profil perusahaan
 Ketik alamat situs web perusahaan. AI membacanya dan menulis satu baris tentang perusahaan ("Ini yang kami pahami: … · Ubah"). Anda bisa menambahkan file perkenalan atau deck perusahaan dengan **Tambahkan berkas profil jika ada**. Selama AI membaca, tidak ada yang perlu ditekan. Jika lebih dari 90 detik, **Jangan tunggu, lanjutkan** pindah ke langkah berikutnya dan pembacaan tetap berjalan; kembali ke langkah ini di jendela yang sama untuk melihatnya.
@@ -80,7 +80,7 @@ Di akhir, **Semua siap** merangkum penyiapan: tiap langkah dengan apa yang dilak
 
 ## Kembali lagi
 
-- **Lanjutkan penyiapan · 2/5** tampil di dekat bagian atas daftar Trina, Obrolan, File, dan Aktivitas di samping bilah kiri sampai semua langkah selesai. Baris ini membuka langkah-langkah di tempat Anda berhenti. Di ponsel, baris ini ada di bagian atas daftar **☰** pada tab **Trina** dan pada tab **File**, dan Beranda menampilkannya sebagai baris tenang di bawah kotak pesan.
+- **Lanjutkan penyiapan · 2/5** tampil di dekat bagian atas daftar Trina, Obrolan, Drive, dan Aktivitas di samping bilah kiri sampai semua langkah selesai. Baris ini membuka langkah-langkah di tempat Anda berhenti. Di ponsel, baris ini ada di bagian atas daftar **☰** pada tab **Trina** dan pada tab **Drive**, dan Beranda menampilkannya sebagai baris tenang di bawah kotak pesan.
 - Membuka aplikasi di Beranda juga membawa Anda kembali ke langkah-langkah ini, satu kali per sesi browser.
 - ✕ menyembunyikan baris itu. **Tampilkan penyiapan lagi** di Admin › Beranda memunculkannya kembali.
 - Kartu target tim dan **Sudah disiapkan tim** di Beranda punya **Sembunyikan**. **Pengaturan › Profil** menampilkannya lagi (target tim juga dari Admin › Beranda).

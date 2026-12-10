@@ -26,7 +26,7 @@ afterAll(() => {
   useLocaleStore.setState({ locale: before })
 })
 beforeEach(() => {
-  useEngines.setState({ loaded: true, canChoose: true, effort: { 'claude-code': true, codex: true }, billing: { 'claude-code': 'limit' }, defaultEffort: null, defaultEngine: 'claude-code' })
+  useEngines.setState({ loaded: true, canChoose: true, effort: { 'claude-code': true, codex: true }, efforts: { 'claude-code': ['quick', 'normal', 'thorough'], codex: ['quick', 'normal', 'thorough'] }, billing: { 'claude-code': 'limit' }, defaultEffort: null, defaultEngine: 'claude-code' })
 })
 
 const m = (id: string, label = id) => ({ id, label })
@@ -54,15 +54,17 @@ describe('the depth row', () => {
     const box = await composer(['api'], { engine: 'api', model: 'gpt-x' }, [])
     try {
       await box.click('engine-picker')
-      expect(box.find('effort-row')).toBeNull()
+      // (the reasoning column says the model has no levels: docs/decisions/20261208-engine-picker-t3-style.md)
+      expect(box.find('effort-none')).not.toBeNull()
+      expect(box.find('effort-quick')).toBeNull()
     } finally { await box.unmount() }
   })
 
-  test('the button names the depth only when it is not 보통', async () => {
+  test('the button names the model and its level, as T3 Code does ("Opus · 높음")', async () => {
     let box = await composer(['claude-code'], { engine: 'claude-code', model: 'opus', effort: 'thorough' }, [])
-    try { expect(box.get('engine-picker').textContent).toContain('Claude Opus · 꼼꼼하게') } finally { await box.unmount() }
+    try { expect(box.get('engine-picker').textContent).toContain('Opus · 높음') } finally { await box.unmount() }
     box = await composer(['claude-code'], { engine: 'claude-code', model: 'opus', effort: 'normal' }, [])
-    try { expect(box.get('engine-picker').textContent).not.toContain('보통') } finally { await box.unmount() }
+    try { expect(box.get('engine-picker').textContent).toContain('Opus · 보통') } finally { await box.unmount() }
   })
 
   test('a model pick keeps the chosen depth', async () => {

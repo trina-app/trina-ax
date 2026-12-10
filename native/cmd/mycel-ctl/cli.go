@@ -22,7 +22,7 @@
 //	mycel-ctl devenv-acl setup|run <runId>|done <runId>|giveback-all|probe (the dev environment's run account)
 //	mycel-ctl supervise
 //	mycel-ctl notices-set | set-server-config | relay-registration-set | relay-key-proof | idle-wait | prepare-stop |
-//	          backup-prepare | backup-upload | export | reset-link | owner-recovery-claimed | setup-token-rotate | credentials-escrow-out |
+//	          backup-prepare | backup-upload | export | reset-link | mfa-reset | owner-recovery-claimed | setup-token-rotate | credentials-escrow-out |
 //	          hosted-speech-key-set | error-reports-set | github-app-set | microsoft-app-set | mail-in-set
 //	          (the hosted service's tenant commands, tenant.go)
 package main
@@ -89,7 +89,7 @@ const usage = `usage: mycel-ctl <command> [--base /var/lib/mycel]
 tenant commands of the hosted service (ax-hostd, control-plane 3.5.3; every one takes --json and prints one JSON object):
   status --json | apply-plan | update --version V | notices-set | set-server-config | relay-registration-set
   relay-key-proof --team-id T | idle-wait --max S [--activity] | prepare-stop --grace S | backup-prepare --kind K [--local-id ID]
-  backup-upload | export | reset-link --owner|--username U (exit 3: owner_recovery_locked) | owner-recovery-claimed
+  backup-upload | export | reset-link --owner|--username U (exit 3: owner_recovery_locked) | mfa-reset --username U (exit 3) | owner-recovery-claimed
   setup-token-rotate | credentials-escrow-out --recipient R | data-grow
   hosted-speech-key-set (the key on stdin only) | error-reports-set (the error report key on stdin only)
   github-app-set (the GitHub App on stdin only) | microsoft-app-set (the Microsoft app on stdin only)
@@ -161,6 +161,8 @@ func runEnv(e *env, args []string) int {
 		code, err = cmdExport(e, rest)
 	case "reset-link":
 		code, err = cmdResetLink(e, rest)
+	case "mfa-reset":
+		code, err = cmdMfaReset(e, rest)
 	case "owner-recovery-claimed":
 		code, err = cmdOwnerRecoveryClaimed(e, rest)
 	case "setup-token-rotate":

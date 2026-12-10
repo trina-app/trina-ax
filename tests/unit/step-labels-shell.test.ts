@@ -223,7 +223,7 @@ describe('globLabel', () => {
     expect(globLabel('파일 찾기', '매출/**/*', '')).toBe('파일 찾기 · 매출')
     expect(globLabel('파일 찾기', '**/*.xlsx', 'shared/매출')).toBe('파일 찾기 .xlsx · shared/매출')
     expect(globLabel('Find files', '**/*.{png,jpg}', undefined)).toBe('Find files .png, .jpg')
-    expect(globLabel('파일 찾기', '*배너*', '')).toBe('파일 찾기 "배너"')
+    expect(globLabel('파일 찾기', '*배너*', '')).toBe('파일 찾기 "…배너…"')
     // QA TC-b4s: alternatives with a comma and a space, the place last
     // a list of names: the AI's keyword list is not shown (re-QA 12-03 #24)
     expect(globLabel('파일 찾기', '**/*{견적,단가,가격}*', 'shared')).toBe('파일 찾기 · shared')
@@ -243,7 +243,7 @@ describe('step lines in plain words (batch 5)', () => {
     expect(searchPatternWords('invoice')).toBe('invoice')
     expect(searchPatternWords('단가표.xlsx')).toBe('단가표.xlsx')
     expect(searchPatternWords('.*')).toBe('')
-    expect(searchPatternWords('\\p{L}+원')).toBe('원')
+    expect(searchPatternWords('\\p{L}+원')).toBe('…원')
     expect(stepLabel('grep', { pattern: '.*', path: 'shared' }, 'en', none)).toBe('Search · shared')
     for (const l of L) expect(stepLabel('grep', { pattern: 'A형.{0,40}(원|단가|가격)', path: 'shared' }, l, none)).not.toMatch(/[|{}\\]|\.\{/)
   })
@@ -311,6 +311,28 @@ describe('a command that builds a document', () => {
       expect(stepLabel('box_shell', { command: 'node build.js && ls out/report.docx' }, l, new Set()).startsWith(STEP_TEXT.makingDocument[l])).toBe(true)
     }
     expect(stepLabel('box_shell', { command: 'npm run build', description: 'Build the app' }, 'en', new Set()).startsWith('Build the app')).toBe(true)
+  })
+})
+
+// A command on the person's computer (terminal_run, docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md): the server
+// writes "<plain words> · <command>"; the web app shows the words and the command in the opened step
+describe('terminal_run steps', () => {
+  const step = (label: string, detail?: string) => ({ kind: 'tool', tool: 'terminal_run', label, ...(detail ? { detail } : {}) })
+  test('the words on the line, the command when opened', () => {
+    expect(localizeStep(step('프로젝트 파일 찾기 · find . -name "*.ts"'), 'ko')).toEqual({ label: '프로젝트 파일 찾기', detail: 'find . -name "*.ts"' })
+    expect(localizeStep(step("Ran on Alice Kim's computer: Make the result · npm run build"), 'en')).toEqual({ label: "Ran on Alice Kim's computer: Make the result", detail: 'npm run build' })
+    // the folder sync's counts stay with the words
+    expect(localizeStep(step('Check files — Got 3 changes from the team, sent 0 · ls'), 'en')).toEqual({ label: 'Check files — Got 3 changes from the team, sent 0', detail: 'ls' })
+  })
+  test('a label from before 12-07 with the sync counts\' own " · ": never part of the command (final QA FAIL-1)', () => {
+    expect(localizeStep(step('명령 실행 — 팀 변경 0개 받음 · 0개 올림 · Get-Date'), 'ko')).toEqual({ label: '명령 실행 — 팀 변경 0개 받음 · 0개 올림', detail: 'Get-Date' })
+    expect(localizeStep(step('Check files — Got 3 changes from the team · sent 12 · ls -la'), 'en')).toEqual({ label: 'Check files — Got 3 changes from the team · sent 12', detail: 'ls -la' })
+    // no sync part: a command that has " · " of its own keeps it
+    expect(localizeStep(step('Print · echo "a · 0개 올림 · b"'), 'ko').detail).toBe('echo "a · 0개 올림 · b"')
+  })
+  test('a line from before: the old verb as the words, the command opened', () => {
+    expect(localizeStep(step('터미널에서 실행 · npm run build'), 'ko')).toEqual({ label: '터미널에서 실행', detail: 'npm run build' })
+    expect(localizeStep(step('Run in the terminal'), 'en')).toEqual({ label: 'Run in the terminal' })
   })
 })
 

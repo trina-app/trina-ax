@@ -6,8 +6,7 @@ import type { AppConfig } from '../../app-config'
 import type { AppContext } from '../../context'
 import type { AuthInfo } from '../../services'
 import { audit } from '../../admin/audit'
-import { mfaRequired } from '../../auth/mfa'
-import type { Role } from '@mycel/shared/api'
+import { mfaEligible, mfaOff } from '../../auth/mfa'
 import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE } from './policy'
 import { pruneScopes } from './scope'
 
@@ -133,18 +132,12 @@ export function dropAdminScope(db: Database, userId: string, reason: 'role' | 's
 }
 
 /**
- * mcp:admin (the group tools) holds while the person needs no second factor, or when the grant was approved from a
- * sign-in that entered its code (its own session row's mfa_at, set at consent: decide). Checked when the tools are
- * listed and called (tools.ts), not only at consent: a connection approved without a code before two-step sign-in
- * applied to its person (the owner turned on the requirement, the person set up an authenticator, a grant an older
- * build made) no longer manages groups (re-audit 2026-12-03 P2).
+ * mcp:admin (the group tools, skill proposals) holds for the grant's person while they are an active owner or admin. It
+ * reaches no Google data, so it needs no step-up (docs/decisions/20261207-step-up-google-data-only.md; before, the
+ * approving sign-in's step-up was needed). Checked when the tools are listed and called (tools.ts), not only at consent.
  */
-export function adminScopeVerified(ctx: AppContext, g: Pick<Grant, 'user_id' | 'session_id'>): boolean {
-  const u = ctx.db.query('SELECT role FROM users WHERE id=?').get(g.user_id) as { role: Role } | null
-  if (!u) return false
-  if (!mfaRequired(ctx, u.role, g.user_id)) return true
-  const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id=? AND user_id=?').get(g.session_id, g.user_id) as { mfa_at: string | null } | null
-  return !!s?.mfa_at
+export function adminScopeVerified(ctx: { db: Database }, g: Pick<Grant, 'user_id'>): boolean {
+  return isTeamAdmin(ctx.db, g.user_id)
 }
 
 /**
@@ -345,9 +338,10 @@ export class RemoteOAuth {
   private offered(scopes: string[], auth: AuthInfo): string[] {
     return scopes.filter(s => s !== ADMIN_SCOPE || this.mayGrantAdmin(auth))
   }
-  /** mcp:admin: an active owner or admin, in a sign-in that entered its second factor (auth/mfa.ts, CASA 3.3.1) */
+  /** mcp:admin (the team's groups, never its Google data): an active owner or admin; no step-up
+   * (docs/decisions/20261207-step-up-google-data-only.md) */
   private mayGrantAdmin(auth: AuthInfo): boolean {
-    return isTeamAdmin(this.db, auth.user.id) && !auth.session.mfaPending
+    return adminScopeVerified(this, { user_id: auth.user.id })
   }
   /**
    * `scopes`: what the app asked for (its mcp:write is the write box's starting state). `optional`: the boxes
@@ -385,11 +379,10 @@ export class RemoteOAuth {
       // out there, or that sign-in expiring, does not end it. Ending every session of the person (password change,
       // sign out everywhere, disabled, removed) does (ON DELETE CASCADE). No token exists for the row.
       const grant = secret('tax_grant_'), code = secret('tax_code_'), end = this.now() + GRANT_MS, anchor = 'connector-' + grant
-      // the row keeps whether the approving sign-in entered its code (mfa_at): mcp:admin needs it once two-step sign-in
-      // applies to the person (adminScopeVerified)
+      // the row keeps whether the approving sign-in passed its step-up (mfa_at): mcp:admin needs it (adminScopeVerified)
       const verified = (this.db.query('SELECT mfa_at FROM sessions WHERE id=? AND user_id=?').get(auth.session.id, auth.user.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
       this.db.query("INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, connector, mfa_at) VALUES (?, ?, ?, 'web', 'MCP connector', ?, ?, ?, 0, 1, ?)")
-        .run(anchor, auth.user.id, 'connector:' + grant, iso(this.now()), iso(this.now()), iso(end), auth.session.mfaPending ? null : verified)
+        .run(anchor, auth.user.id, 'connector:' + grant, iso(this.now()), iso(this.now()), iso(end), auth.session.stepUpNeeded ? null : verified)
       const asked = JSON.parse(r.scopes) as string[], chosen = new Set<string>(['mcp:read'])
       if (o.write ?? asked.includes('mcp:write')) chosen.add('mcp:write')
       if (o.rooms === true) chosen.add(ROOMS_SCOPE)

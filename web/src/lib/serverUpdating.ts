@@ -56,6 +56,12 @@ export function whenServerBack(): Promise<void> {
   return back ?? Promise.resolve()
 }
 
+/** Calls `fn` each time the server answers again after this window knew it was being updated (or moved: the relay's
+ * maintenance answer). Returns the stop function. */
+export function onServerBack(fn: () => void): () => void {
+  return useServerUpdating.subscribe((now, before) => { if (before.updating && !now.updating) fn() })
+}
+
 /** After an error that waitsForUpdate: settles once the server answers again. */
 export function waitForUpdate(): Promise<void> {
   noteServerUpdating()

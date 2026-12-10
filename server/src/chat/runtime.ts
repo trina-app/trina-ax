@@ -51,8 +51,8 @@ import { emptyAnswerText } from './step-record'
 import { Audiences, chatView, chatWriters, liveChat, isSharedRow, labelName, labelledTranscript, peopleFor, messageFor, recordOlderAnswers, severalAuthors, unshareUncheckedChats } from './shared'
 import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
-import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
+import { SendQueue } from './send-queue'
 import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 import { saveTypedOnly } from './typed-text'
 
@@ -269,8 +269,21 @@ export class ChatRuntime {
   readonly looking: Looking
   /** who has messages waiting in each shared chat, and since when (shared-waiting.ts): the order they go in */
   readonly sharedWaiting = new SharedWaiting()
-  /** the tool output each chat has seen, in memory only, for auto memory's copy check (chat/auto-memory.ts) */
-  readonly outside = new OutsideText()
+  /** messages people sent while an answer runs, kept and sent by the server (send-queue.ts) */
+  readonly sendQueue: SendQueue = new SendQueue(((rt: ChatRuntime) => ({
+    // read when used: the constructor sets the runtime's own fields after this one
+    get db() { return rt.ctx.db },
+    get log() { return rt.ctx.log },
+    activeTurn: (chatId: string) => rt.activeTurn(chatId),
+    endingUnconfirmed: (chatId: string) => rt.endingUnconfirmed(chatId),
+    publishTo: (userId: string, event: Parameters<Hub['publish']>[1]) => rt.hub.publish(userId, event),
+    chatChanged: (chatId: string) => {
+      // a shared chat: everyone sees how many people wait (Chat.shared.waiting); a chat of one person has no count
+      const r = rt.store.chatRow(chatId)
+      if (r && !r.deleted_at && isSharedRow(r)) rt.publishChat(r.user_id, chatId, 'updated')
+    },
+    legacyAhead: (chatId: string, userId: string) => !!rt.sharedWaiting.ahead(chatId, userId),
+  }))(this))
   readonly engines: EngineProvider
   /** how long an engine that has the turn may produce nothing before the turn ends (STALL_TIMEOUT_MS; a test may
    * change it). One answer has no time limit (docs/DECISIONS.md "No time limit on one answer"). */
@@ -718,6 +731,8 @@ export class ChatRuntime {
       if (why) e.stoppedFor = why
       if (this.stopChat(e.spec.chatId)) n++
     }
+    // their messages waiting in any chat go too (send-queue.ts)
+    this.sendQueue.dropUser(userId, null)
     return n + this.dropQueuedOf(userId, null, why)
   }
 
@@ -737,6 +752,7 @@ export class ChatRuntime {
   stopUserTurnsIn(userId: string, chatIds: readonly string[]): number {
     // their messages waiting there no longer hold a place in line (shared-waiting.ts)
     this.sharedWaiting.dropUser(userId, chatIds)
+    this.sendQueue.dropUser(userId, chatIds)
     const lost = new Set(chatIds)
     // an answer running there for someone else goes on, but its live text no longer reaches them (chat/live-answer.ts)
     for (const e of this.running.values()) if (lost.has(e.spec.chatId)) e.forgetLiveViewers()
@@ -1007,14 +1023,15 @@ export class ChatRuntime {
       if (this.activeTurn(q.chat_id) || this.endingUnconfirmed(q.chat_id)) continue
       const ready = readyAnswers(this.db, q.message_id, q.user_id)
       if (!ready) continue
-      const t = this.db.query('SELECT window_id, client_kind, engine, model, effort FROM turns WHERE id = ?').get(q.turn_id) as { window_id: string | null; client_kind: string | null; engine: EngineId; model: string | null; effort: string | null } | null
+      const t = this.db.query('SELECT window_id, client_kind, engine, model, effort, session_id FROM turns WHERE id = ?').get(q.turn_id) as { window_id: string | null; client_kind: string | null; engine: EngineId; model: string | null; effort: string | null; session_id: string | null } | null
       const chat = this.store.chatRow(q.chat_id)
       try {
         if (!chat || chat.deleted_at || !t) throw new Error('the chat is gone')
         const locale = this.userLocale(q.user_id)
         const hidden = labelsHidden(this.db, isSharedRow(chat), q.message_id)
         // a browser site's call runs again in the window whose browser it was for
-        this.createTurn({ chat, userId: q.user_id, locale, windowId: ready.window ?? t.window_id, clientKind: t.client_kind, engine: t.engine, model: t.model, effort: effortOf(t.effort),
+        // the answer goes on as the sign-in that asked the first turn (its step-up read live at each tool call)
+        this.createTurn({ chat, userId: q.user_id, locale, windowId: ready.window ?? t.window_id, clientKind: t.client_kind, sessionId: t.session_id, engine: t.engine, model: t.model, effort: effortOf(t.effort),
           user: { parentId: (chat) => pressParent(this.db, chat.active_leaf_id, q.message_id), content: answerWords(ready.answers, ready.requests, locale, hidden), attachments: [], clientMessageId: `answer-${ready.requests.at(-1)!.requestId}` },
           answered: answersToSave(ready.answers, ready.requests, locale, hidden), ...(recovered ? { recovered: true as const } : {}) })
       } catch (e) {
@@ -1124,6 +1141,8 @@ export class ChatRuntime {
   createTurn(o: {
     /** Scheduled runs create their chat inside the admission transaction, after the capacity check. */
     chat: ChatRow | (() => ChatRow); userId: string; locale: Locale; windowId: string | null; clientKind: string | null
+    /** the sign-in that asks (TurnSpec.sessionId): none for a scheduled run, Slack or a turn the server starts */
+    sessionId?: string | null
     /** sent from a linked profile's side panel (its link: chrome/panel.ts) */
     panelLink?: string | null
     engine: EngineId; model: string | null
@@ -1139,7 +1158,9 @@ export class ChatRuntime {
     origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
-    user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
+    user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string
+      /** the message it quotes (checked by the send: routes/chats.ts sendAs) and the people it mentions (kept by it) */
+      reply?: { kind: string; id: string } | null; mentions?: readonly string[] }
     answerTo?: MessageRow
     scheduled?: { id: string; dueAt: string; commit(chatId: string): void }
     /** the user message answers the AI's open questions (chat/open-questions.ts): the engine message names them */
@@ -1192,7 +1213,7 @@ export class ChatRuntime {
       this.sharedWaiting.turnStarted(chat.id)
       if (o.user) {
         userMessageId = this.store.insertMessage({ chatId: chat.id, parentId: typeof o.user.parentId === 'function' ? o.user.parentId(chat) : o.user.parentId, role: 'user', authorId: o.userId, content: o.user.content,
-          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled })
+          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled, reply: o.user.reply ?? null, mentions: o.user.mentions ?? [] })
         if (o.answered?.length) saveAnswered(this.db, userMessageId, o.answered)
         else if (typeof o.typed === 'string') saveTypedOnly(this.db, userMessageId, o.typed)
       }
@@ -1212,8 +1233,8 @@ export class ChatRuntime {
       // claim, turns.ts create) or ends it without running it. A queued turn an older build picks up after a rollback
       // runs without the shared chats' gates and keeps 0, so the rollback guards see it (chat/shared.ts
       // unshareUncheckedChats, chat/people-guard.ts unsharePeopleChecked; they pass turns still queued)
-      this.db.query(`INSERT INTO turns (id, chat_id, user_id, engine, model, effort, status, started_at, queued_at, message_id, user_message_id, window_id, client_kind, queue_seq, schedule_id, scheduled_for, shared_checked, people_checked)
-        VALUES (?,?,?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`).run(turnId, chat.id, o.userId, engine, model, effort, now, now, assistantId, userMessageId, o.windowId, o.clientKind, queueSeq, o.scheduled?.id ?? null, o.scheduled?.dueAt ?? null)
+      this.db.query(`INSERT INTO turns (id, chat_id, user_id, engine, model, effort, status, started_at, queued_at, message_id, user_message_id, window_id, client_kind, queue_seq, schedule_id, scheduled_for, shared_checked, people_checked, session_id)
+        VALUES (?,?,?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`).run(turnId, chat.id, o.userId, engine, model, effort, now, now, assistantId, userMessageId, o.windowId, o.clientKind, queueSeq, o.scheduled?.id ?? null, o.scheduled?.dueAt ?? null, o.scheduled ? null : o.sessionId ?? null)
       // a chat without a title gets a placeholder from this message (title.ts); the AI may name it later (set_title)
       // never a stored connection secret of this person in it (QA INT-13, B-W5-1). A continuation's "<original>
       // (이어서)" (title_source 'fork', chat/fork.ts) is replaced by its first new message's placeholder the same way and
@@ -1233,7 +1254,7 @@ export class ChatRuntime {
       if (o.origin === 'search' && o.user) this.db.query('UPDATE chats SET from_search = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id AND role = \'user\' AND id <> ?)').run(chat.id, userMessageId)
       o.scheduled?.commit(chat.id)
     })()
-    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
+    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.sessionId && !o.scheduled ? { sessionId: o.sessionId } : {}), ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
       queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}), ...(o.recovered ? { recovered: true as const } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)
@@ -1260,6 +1281,9 @@ export class ChatRuntime {
     const told = o.user && !o.scheduled && !o.answered?.length && o.clientKind !== 'slack' ? noteSharedMessage(this.ctx, chat, userMessageId, o.userId) : undefined
     // Admission is already durable. Notification failure must not leave it outside the live queue.
     this.enqueue(spec)
+    // a pause for an answer that stopped or failed: the person's own new turn (an Edit, a Regenerate) takes it off, they
+    // go after that answer; anyone else's now sits under a conversation that went on (send-queue.ts)
+    try { this.sendQueue.chatWentOn(chat.id, o.userId) } catch (err) { this.log.warn('queue pause update failed', { err, chat: chat.id }) }
     try {
     for (const q of closedQuestions) this.hub.publish(q.userId, { type: 'turn.request.closed', data: { turnId: q.turnId, requestId: q.requestId, reason: q.answered ? 'answered' : 'turn_ended' } })
     // the step under the asking answer stops waiting and says the person went past it ("답하지 않고 넘어가서 하지 않았어요")
@@ -1403,6 +1427,9 @@ export class ChatRuntime {
     if (r?.room_id) return
     // gone, in the trash or no longer shared: nobody's messages wait there any more (shared-waiting.ts)
     if (!r || r.deleted_at || change === 'deleted' || !isSharedRow(r)) this.sharedWaiting.drop(chatId)
+    // and on the server's queue (send-queue.ts): all of them with the chat; a chat no longer shared keeps its creator's
+    if (!r || r.deleted_at || change === 'deleted' || change === 'purged') this.sendQueue.dropChat(chatId)
+    else if (!isSharedRow(r)) this.sendQueue.dropChat(chatId, r.user_id)
     // a shared project chat: everyone who sees it now gets it as they see it (chat/shared.ts); what is worth telling
     // (a card, a long answer) and a window's own change are only for the person whose turn it is (`userId`)
     if (r && isSharedRow(r)) {
@@ -1546,6 +1573,8 @@ export class ChatRuntime {
     this.recovering = false
     this.schedule()
     this.answeredAfterRecovery()
+    // waiting messages kept over the restart go when their chat is free (send-queue.ts)
+    this.sendQueue.start()
   }
 
   /** after start-up recovery: answers given while their answer was ending, cut off by the restart (startAnsweredTurns) */
@@ -1632,6 +1661,7 @@ export class ChatRuntime {
   shutdown(): Promise<void> {
     if (this.shutdownP) return this.shutdownP
     this.closing = true
+    this.sendQueue.stop()
     clearInterval(this.purger)
     clearInterval(this.capacityWatcher)
     if (this.recoveryRetry) clearTimeout(this.recoveryRetry)

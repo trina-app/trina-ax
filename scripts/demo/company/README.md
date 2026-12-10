@@ -126,7 +126,7 @@ any owner password and every session and sign-in token, folds the WAL into the d
 file (one person, `kind: "freeRoam"`, the fakes' folder) and a server.json with `engine.authMode: "managed"` and the
 file list off. The result is `<snapshots dir>/<locale>/<name>/` with `manifest.json` (`codeVersion`, `locale`,
 `createdAt`, `config`, `demoFile`, the content's id and hash, the git commit, the checks) and `base/`, the layout
-`demo-gate/src/pool.ts` reads. Before it is moved there it is checked on a clone: it boots as the gate starts it, Mina
+the demo gate reads. Before it is moved there it is checked on a clone: it boots as the gate starts it, Mina
 signs in through the persona switch, her files, skills, rooms and chats are there, nothing the AI did is counted, the
 builder's routes are gone. The canary greps a snapshot or an instance's folder for the strings of a sealed file (the
 real AI account's); it reports file and string number, never the string. Its leak prompts are a stub list, to be asked

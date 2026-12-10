@@ -330,18 +330,28 @@ export function writeNativeHostManifests(dirs: string[], helperPath: string, dev
 export function pairPageUrl(id: string, nonce: string): string {
   return `chrome-extension://${id}/${CHROME_PAIR_PAGE}#nonce=${nonce}`
 }
+/** the extension's page the app opens to wake a closed profile for the AI: it minimises its window or closes itself
+ * (docs/decisions/20261207-browser-profile-opens-itself.md) */
+export function wakePageUrl(id: string): string {
+  return `chrome-extension://${id}/${CHROME_PAIR_PAGE}#wake`
+}
 export { chromeStoreUrl }
 
-export type Exec = (file: string, args: string[]) => Promise<boolean>
+/** `minimized`: Windows starts the program with its first window minimised and not active (windowsMinimizedStart) */
+export type Exec = (file: string, args: string[], o?: { minimized?: boolean }) => Promise<boolean>
 /** start a program with an argument list (no shell), detached from the app (a browser it starts outlives the app).
- * True when it exited 0 (a running browser took the URL from it) or still runs after a few seconds (it is the browser). */
-export const execBrowser: Exec = (file, args) =>
+ * True when it exited 0 (a running browser took the URL from it, or `start` handed it on) or still runs after a few
+ * seconds (it is the browser). */
+export const execBrowser: Exec = (file, args, o) =>
   new Promise((resolve) => {
     let settled = false
     const done = (ok: boolean) => { if (!settled) { settled = true; resolve(ok) } }
+    const min = o?.minimized && process.platform === 'win32' ? windowsMinimizedStart(file, args) : null
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, env: browserSpawnEnv() })
+      child = min
+        ? spawn(min.file, min.args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, env: browserSpawnEnv() })
+        : spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, env: browserSpawnEnv() })
     } catch {
       return done(false)
     }
@@ -350,6 +360,24 @@ export const execBrowser: Exec = (file, args) =>
     child.unref()
     setTimeout(() => done(true), 4000).unref()
   })
+
+/**
+ * Windows: the command that starts `file` with its first window minimised and not active (cmd's `start /min` gives it
+ * SW_SHOWMINNOACTIVE, which Chrome, Edge and Brave use for their first window; Node's spawn can only give SW_HIDE, which
+ * they ignore). A browser the app starts for the AI then does not take the foreground from the app (or from the app the
+ * person went to): Windows lets the program the foreground app starts take the foreground, and the app cannot take it
+ * back (docs/decisions/20261208-windows-chrome-cold-start-focus.md). cmd reads its command line itself, so only an
+ * argument it cannot misread goes through it, each one quoted: no `"`, `%`, `!`, `^` or control character (inside
+ * quotes `&`, `|`, `<`, `>` and `(` are plain text; `/d` skips AutoRun). Else null: the caller starts it directly.
+ */
+export function windowsMinimizedStart(file: string, args: string[], env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): { file: string; args: string[] } | null {
+  const plain = (a: string) => a.length > 0 && !/["%!^\x00-\x1f\x7f]/.test(a)
+  if (!path.win32.isAbsolute(file) || ![file, ...args].every(plain)) return null
+  const root = env.SystemRoot && path.win32.isAbsolute(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows'
+  const q = (a: string) => `"${a}"`
+  // /s: cmd takes everything between the first and the last quote of the line as the command, as it is
+  return { file: path.win32.join(root, 'System32', 'cmd.exe'), args: ['/d', '/s', '/c', `"start "" /min ${[file, ...args].map(q).join(' ')}"`] }
+}
 
 /** Chrome on macOS and Linux holds `SingletonLock` (a symlink) in its user data folder while it runs; on Windows it
  * keeps `lockfile` open for writing with no write sharing (an open for writing fails: running; missing, or opens: not
@@ -374,21 +402,30 @@ export function browserSpawnEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pr
  * Open a profile on a URL. A browser that is not running starts on the profile first, and the URL follows once it is up:
  * on a cold start Chrome opens command-line tabs before it has loaded the profile's extensions and shows
  * ERR_BLOCKED_BY_CLIENT for an extension page (seen with Chromium 1255 on this Mac). A running browser takes the URL at
- * once (its second process hands it over and exits).
+ * once (its second process hands it over and exits; one that is still starting queues it until it is up). `coldUrl:
+ * false`: a browser that had to start gets no URL after its own first window. No URL: a running browser opens a window
+ * of the profile. `isRunning`: the check for the browser's lock (tests). `background` (the AI's open): the browser does
+ * not come in front of the app; on Windows a browser that has to start opens its first window minimised and not active,
+ * and the URL gets a window of its own (`--new-window`: the wake page then closes it, or minimises it when it is the
+ * profile's only one, and Windows activates the window under it again) instead of restoring that first window
+ * (docs/decisions/20261208-windows-chrome-cold-start-focus.md).
  */
-export async function openProfile(o: { binary: string; dataDir: string; passDataDir: boolean; dir: string; url: string; exec?: Exec; running?: boolean; settleMs?: number; platform?: Platform }): Promise<boolean> {
+export async function openProfile(o: { binary: string; dataDir: string; passDataDir: boolean; dir: string; url?: string; coldUrl?: boolean; exec?: Exec; running?: boolean; settleMs?: number; platform?: Platform; isRunning?: () => boolean; background?: boolean }): Promise<boolean> {
   const exec = o.exec ?? execBrowser
   if (!isProfileDir(o.dir)) return false
   // the folder only when it is not the browser's default (tests): an explicit default changes nothing but is not needed
   const base = [...(o.passDataDir ? [`--user-data-dir=${o.dataDir}`] : []), `--profile-directory=${o.dir}`]
   // a browser that is not running starts on the profile first (Windows: its lockfile; elsewhere SingletonLock)
   const platform = o.platform ?? process.platform
-  const running = o.running ?? browserRunning(o.dataDir, platform)
+  const isRunning = o.isRunning ?? (() => browserRunning(o.dataDir, platform))
+  const running = o.running ?? isRunning()
+  const quiet = !!o.background && platform === 'win32'
   if (!running) {
-    if (!(await exec(o.binary, [...base, '--no-first-run', '--no-default-browser-check']))) return false
+    if (!(await exec(o.binary, [...base, '--no-first-run', '--no-default-browser-check'], ...(quiet ? [{ minimized: true }] : [])))) return false
     const end = Date.now() + 10_000
-    while (!browserRunning(o.dataDir, platform) && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
+    while (!isRunning() && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
     await new Promise((r) => setTimeout(r, o.settleMs ?? 2500))
+    if (!o.url || o.coldUrl === false) return true
   }
-  return exec(o.binary, [...base, o.url])
+  return exec(o.binary, [...base, ...(o.url ? [...(quiet ? ['--new-window'] : []), o.url] : [])])
 }

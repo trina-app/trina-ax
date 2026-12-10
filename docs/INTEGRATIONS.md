@@ -343,6 +343,40 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   the team's shared Google account the person may use counts as connected: no card. "Done" reads the role again; a team
   connection an admin made that leaves them out ends the card as "connected for the team", with the way to add
   themselves. Connect for the team is not in the phone app (no Google sign-in there).
+- **A pasted command or config** (decision [20261206-paste-connect](decisions/20261206-paste-connect.md), PR-5). A person
+  pastes `npx …`, `uvx …`, `docker run …`, `claude mcp add …`, `codex mcp add …` or an `mcpServers` block (or points to a
+  README) and says "add this" / "붙여줘": the AI calls `connect_service` with `pasted` (alone, never with an address)
+  and never runs it with a shell. The server parses it (`shared/src/connect/paste.ts`) and shows one card
+  (`target: 'program'`, `server/src/chat/connect-paste.ts`, `web/src/components/chat/ProgramConnectCard.tsx`): the exact
+  command with each secret as ••••, where it runs (this computer, only from the desktop app; or the team server, when
+  it has the dev environment), who uses it ("Everyone" offered only to an owner or admin; Connect reads the role again
+  and a team program needs a fresh sign-in check), each secret as its own field, and one caution line only when the
+  parsed program is not exactly one parsed from the person's own messages (`samePasted`). A secret value is taken
+  only from the person's own paste of the same program in their recent messages, for the same field: its field says
+  "From your message" and may be left empty. A value the AI put in is never used (it may come from a page, or be one
+  the person typed for something else), and a program with the caution line fills nothing: every field must be typed
+  (sealed in the browser). Always allow never adds a program: only the card's Connect does. On the team server the program is made
+  with `createProgram` and started; on this computer with `createLocal`, and the desktop app's own confirm window asks
+  for the values it has none of (`desktop/src/main/local-confirm-window.ts`), kept sealed on that computer only (a
+  value from the person's message is not carried there). Several servers in one paste: one row each with a tick box,
+  one Connect, and the AI hears each one's state. One remote address alone goes to the usual address card. A Docker
+  program runs only on a computer; one that is already connected gets no second card. Secrets never reach the answer,
+  the steps, the tool events, the activity log or the server log (`tests/security/connect-paste-secrets.test.ts`).
+- **A pasted install line** (the same decision, D8; PR-7). `npm i -g x`, `pip install x`, `pipx install x` or
+  `uv tool install x` shows on the same card as a row of its own (`install`), for the person alone: never "Everyone"
+  (the row is off while it is chosen, and Connect refuses it for everyone), never for a team card. After Connect the
+  tool installs it into the person's own dev environment on the team server through the turn's `box_shell` host
+  (every check a command has: the dev environment on for them, the allowed sites, the time limit), and the AI hears
+  `{installed, programs}` per line. npm installs into its global prefix in the run's home (`npm_config_prefix`,
+  `$HOME/.local`); pip, pipx and uv lines install with `uv tool install` (one venv per package: pip `--user` stays off
+  in a run, whose Python is a venv with the user site off). Only the package names of the paste run, quoted; its
+  options never do. The programs land in `$HOME/.local/bin`, the **last** entry of a run's PATH
+  (`server/src/devenv/srt/config.ts` `personalBin`), after the git wrapper, node, Python, uv and the system's folders,
+  so a personal `npm i -g git` never runs in place of the git wrapper (attack line `CLI1`, `tests/linux/srt-attack.ts`).
+  They work from the next command. A project chat's commands have their own home (QA TC-4939), so a program installed
+  there works in that project's commands. Not offered: in a shared chat (each command there starts with a fresh home),
+  in documents mode, without the dev environment, and team-wide. `brew install` (and apt) is refused with the reason:
+  system programs come from `scripts/system/packages.json`; on the desktop it runs in the person's own terminal.
 - **Where it is not offered.** Scheduled runs have nobody to finish a card: the tool answers "skipped" at once.
   Sub-agents never get the tool (`PARENT_ONLY_TOOLS`). Confidential chats (Safe operations) do not offer it: it is not a
   local tool, and connected services are not offered there either.
@@ -606,7 +640,7 @@ idle minutes; a 404 for it starts a new one.
   exchange sends it (refresh sends none) and the answer says `loopback: true`. From the web or the phone app (no port),
   one probe registration for 127.0.0.1 tells whether the desktop app would get in: then `oauth_desktop_only` ("Canva
   only lets you sign in from an app on your computer. Open the Trina desktop app and connect it there."; Get the desktop
-  app → Settings › Get the apps on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
+  app → Settings › Apps and about on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
   (Figma refuses that too). Whether a sign-in server takes 127.0.0.1 (keyed by its issuer and registration address,
   never the team's address) is remembered an hour in memory, and only after a clear answer: it spares the web's probe
   and a desktop try at a server that refused 127.0.0.1. Both reasons count as refused tries. A desktop app from before
@@ -903,6 +937,10 @@ connections with their address and the first 1,000 characters of their notes.
 ## Reads, writes and the confirmation card
 
 - MCP tools with `readOnlyHint: true` and `api_request` GET/HEAD are reads and run at once. Everything else is a write.
+  A tool's own marks (`readOnlyHint`, `destructiveHint: false`) count only on a listed service at its official address,
+  a Google app or any app on the person's computer (`read-mark.ts` `hintsTrusted`): on a connection someone added by its
+  address, a tool marked read-only asks on the read card (Allow, Always allow, Don't allow) in every chat, and a
+  non-destructive one never takes the create tier ([decision](decisions/20261205-unlisted-connection-hints.md)).
 - Writes follow the connection's write policy: `deny` refuses; `ask` (default) shows the server's own card
   (`ToolCtx.person.confirm`, never the AI's `ask_user`) with the connection's name, the tool or method and path, and
   everything that is sent (`details`: scrollable, with its size, recipient-like fields and `api_request`'s full address
@@ -974,6 +1012,74 @@ Decision: [Apps on your own computer as connectors](decisions/20261118-local-app
   (its stdin argument) shows on the card as a code block, byte for byte with its indentation (`cardLines` `isCode`);
   invisible characters, odd spaces and white space at line ends still mean no lines, and the exact JSON stays open.
 - **Turning it off.** The team switch `localApps` (Admin › Team settings › Members can connect apps on their computer) turns it off.
+
+## Programs on the team server
+
+Decision: [Paste a command and Trina connects it](decisions/20261206-paste-connect.md) (supersedes rules 1 and 3 of
+the 11-18 decision for these programs).
+
+- **What it is.** An MCP server that runs as a command (stdio), such as `npx -y @modelcontextprotocol/server-everything`,
+  started on the team server instead of a person's computer. In the database it is a local connection whose spec says
+  `runsOn: 'server'` (`integrations.local_app`, no migration); the API calls it kind `local` too, with that spec.
+- **Who adds it, who uses it.**
+  - A member adds one for themselves; only they use it, in every turn of theirs (web, phone, desktop), their scheduled
+    runs and their sub-agents, like any personal MCP connection.
+  - An owner or admin adds one for the team (the role is read again from the database, never taken from the request).
+    It follows its access rule like any team connection (everyone by default, or groups or people; being an admin is
+    not a rule): the turns, scheduled runs and sub-agents of the people it names, and shared or project chats under the
+    shared-chat card rules.
+  - Members see its name, its tools, that it runs on the team server and its command with every secret as `••••`. They
+    get no Remove.
+  - Both need the team's switch `localApps` ("Programs as connectors") and a server with the dev environment
+    (`srtProblem()`); without it the add is refused in words.
+- **Where it runs** (`server/src/devenv/srt/stdio.ts`, `scripts/dev-env/srt/stdio-bridge.mjs`): a long-lived srt run in
+  the connector profile. Its only writable folder is `<base>/devenv/connectors/<id>/home` (HOME and TMPDIR; npx and uv
+  caches survive). No team folder, database, secrets folder or other program's home. Full internet minus the box runs'
+  deny lists (private, CGNAT, link-local, metadata, ULA, the server's own addresses and hosts).
+- **Secrets.** Each setting the program reads (its env names) and each secret argument (`{secret: NAME}` in its args)
+  has a value sealed in `secret_enc`. At start they are sent over the bridge's token-gated connection, never in an
+  argv or a file of the server's: a secret argument is the word `@trina-secret-arg` in the bridge's argv and the
+  bridge puts the value in place inside the sandbox. The connection's redactor hides the values in every answer, step,
+  audit line and the stderr tail, and the turn's redactor has them for everyone who may use the program.
+- **How calls travel** (`server/src/integrations/connections/stdio-srt.ts`): `McpClient`'s `send` hands each JSON-RPC
+  message to the connection's one process. Calls from several members share it with ids multiplexed; at most 4 run at
+  once and at most 32 wait (one more: "too many calls waiting; try again in a minute"). A write that fills the
+  connection's buffer holds every further write until it drained. The client's first `initialize` is sent again to a
+  program started again.
+- **Lifecycle.** Started at the first call (or the check when it is added); stopped after 15 minutes with no call, on
+  Remove (its home folder goes too) and when the switch goes off (checked every minute). Three crashes within 10
+  minutes: the connection needs a look (`program_crashed`) until Check again or Restart.
+- **Limits.** 768 MB, 128 tasks and 50 % CPU each (the whole run: srt, the bridge and the program); all programs together at most 25 % of the devenv slice's memory (the
+  container's on the Docker direct path, else the machine's): at most 6 programs (2 on the direct path). At the cap the
+  least recently used program with no call in flight stops; when every one has a call in flight the new start is
+  refused for now. A server whose quarter holds no program (under 3 GB) still runs one, bounded by its own 768 MB
+  limit; a second waits while that one works ("this server has memory for only one program at a time").
+- **Adding one.** `Integrations.createProgram` (the chat's paste card and Settings call it); a member asking for team
+  scope gets 403.
+- **In Settings** (`web/src/components/integrations/PasteProgram.tsx`, `ProgramOnServer.tsx`):
+  - Settings › Connectors › Add custom connector offers "On the team server" when `GET /api/integrations/programs/ready`
+    says this server runs programs and the switch is on (a member, who adds no server by its address, gets only that,
+    and in the desktop app also "On this computer"). Its one box takes a pasted command or config, read in the browser
+    by the same parser (`shared/src/connect/paste.ts`, `program.ts`), and opens the same card as a chat's paste
+    (`ProgramCard`): the exact command with secrets as `••••`, each secret as a field filled in from the paste (it is
+    the person's own, so no caution line), "Everyone" for an owner or admin (and in a chat's card too): chosen from a
+    sign-in that has not confirmed it's them yet, it says so with "Confirm it's you" (Connect for everyone is refused
+    with `step_up_required` until then, which opens the same step). Connect
+    sends `POST /api/integrations/programs` with each value sealed in the browser for `integration.secret`, never a
+    plain value; the server opens them and calls `createProgram`, which checks everything again.
+  - Its page (Settings, and Admin › Connected apps for a team program) reads "On the team server" under its name, a
+    line in program words (one for the person's own, one for the team's; never an account's), what runs (the command
+    with secrets as `••••`) and the settings it reads (each env name, its value as `••••`), for everyone who sees it.
+    In Settings a team program's page says "Set up by the team" over it (not "Just for you"), and its privacy line
+    says its keys are shown to nobody again. Whoever manages it (its owner; for a team program an owner or admin, in
+    Settings as in Admin) also sees its Status (`GET /api/integrations/:id/program`, read again after Stop)
+    with Stop while it runs (`POST …/program` `{action: 'stop'}`: it starts again at the next call), and, when it does
+    not work, the reason with Restart (`{action: 'restart'}`: stopped, "needs a look" cleared, started and checked) and,
+    while it needs a look, its error log: the end of its stderr (at most 8 KB), already through the connection's
+    redactor, kept in memory only (a server restart forgets it). Stop and Restart are audited
+    (`integration.update`, `changed: ["program"]`). Delete stays in ⋯. A member of a team program reads its name, its
+    tools, "On the team server" and the command, with nothing to manage.
+  - The list row is the ordinary connector row; one that needs a look reads "Needs attention".
 
 ## Audit
 

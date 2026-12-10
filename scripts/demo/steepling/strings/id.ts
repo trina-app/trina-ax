@@ -30,6 +30,9 @@ export const id: FreeRoamStrings = {
         ].join('\n'),
       },
     ],
+    /** the salary bands workbook (assets/salary-bands.<locale>.xlsx, made by ../salary-bands.ts): Daniel names it in
+     * #Everyone, and Home's last chip asks for it (docs/decisions/20261205-demo-named-file-and-switch.md) */
+    salaryBands: 'Rentang gaji.xlsx',
   },
 
   files: [
@@ -53,7 +56,7 @@ export const id: FreeRoamStrings = {
 
   personas: {
     mina: 'Aku Mina Lee. Hari ini aku mulai kerja di tim Marketing Steepling.',
-    sara: 'Aku Sara Jensen, Marketing Lead di Steepling.',
+    daniel: 'Aku Daniel Okoye, CEO Steepling.',
   },
 
   memory: 'Mina bergabung di tim Marketing pada hari pertamanya di minggu peluncuran Yuzu Jahe; ia mengambil alih banner dan postingan media sosial dari Leo.',
@@ -72,6 +75,7 @@ export const id: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: 'Besok jam 07.00 toko mati 10 menit buat update ya.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: 'Bulan lalu jadi bulan terbaik kita di online sejauh ini. Makasih semuanya 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans menggandakan pesanan berikutnya ☕' },
+    { from: 'daniel', minutesAgo: 40, text: 'Rentang gaji untuk tahun depan sudah jadi: "Rentang gaji.xlsx" di folder Pimpinan. Untuk sekarang khusus pimpinan dulu; rentang masing-masing aku jelaskan pas review ya 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: 'Mingguan: brief peluncuran Yuzu Jahe sudah ada di folder grup kita. Leo, draft pertama banner paling lambat Rabu ya.' },
@@ -143,10 +147,23 @@ export const id: FreeRoamStrings = {
     'review-digest': 'Rangkuman ulasan pelanggan',
   },
 
+  ceo: {
+    question: 'Apa isi rencana 2027?',
+    chats: [
+      { title: 'Ucapan terima kasih untuk minggu peluncuran', ask: 'Tuliskan ucapan terima kasih singkat untuk tim atas minggu peluncuran', minutesAgo: 2 * 1440 + 300,
+        answer: 'Ini pesan singkat yang bisa diposting di channel semua orang:\n\n> Makasih semuanya untuk minggu peluncuran ini. Marketing, Operasional, Sales, dan toko online menyelesaikannya bareng-bareng, dan hasilnya kelihatan. Kopi hari Jumat aku yang traktir ☕\n\nMau dibuat lebih hangat atau lebih singkat?' },
+      { title: 'Kafe dengan pesanan terbanyak', ask: 'Kafe mana yang paling banyak pesan dari kita?', minutesAgo: 4 * 1440 + 200,
+        answer: 'Dari **Akun kafe** di folder Sales:\n\n| Kafe | Pesanan |\n|---|---|\n| Harbour Beans | 40 kotak / bulan |\n| The Reading Room | 25 kotak / bulan |\n| Corner Kettle | 15 kotak / bulan |\n\nHarbour Beans yang paling banyak.' },
+    ],
+  },
+
   suggestions: [
     { label: 'Buat draf postingan minggu depan', prompt: 'Tuliskan draf untuk dua slot kosong di kalender media sosial minggu depan' },
     { label: 'Rangkum ulasan pelanggan', prompt: 'Rangkum ulasan pelanggan terbaru' },
     { label: 'Chris sudah balas?', prompt: 'Apakah Chris sudah membalas emailku? Cek Gmail-ku' },
-    { label: 'Tunjukkan folder manajemen', prompt: 'Tunjukkan folder manajemen' },
+    // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
+    // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
+    // sameQuestion
+    { label: 'Rangkum rentang gaji', prompt: 'Rangkum file Rentang gaji di folder Pimpinan' },
   ],
 }

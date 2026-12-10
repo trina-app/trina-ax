@@ -35,8 +35,9 @@ export function checkOnboarding(): string[] {
   // decision (docs/decisions/, whose Supersedes links may point at an anchor in docs/DECISIONS.md)
   const errors = [...ENTRY, ...siteMarkdownFiles(), ...decisionFiles()].flatMap(file => localLinkProblems(file))
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
-  const documentedOn = readme.includes('one company connection can serve the whole team by default')
-  if (documentedOn !== PRODUCT.sharedSubscriptionsDefault) errors.push('README fresh-team default disagrees with PRODUCT; review defaults and all translations')
+  // docs/decisions/20261206-api-key-first-default.md: README says a new team starts with an API key and sharing is off
+  const documentedOff = readme.includes('subscription sharing is off until the owner turns it on')
+  if (documentedOff === PRODUCT.sharedSubscriptionsDefault) errors.push('README fresh-team default disagrees with PRODUCT; review defaults and all translations')
   const exRoot = path.join(ROOT, 'examples')
   const names = fs.readdirSync(path.join(exRoot, 'skills')).sort()
   const files = { fx: { root: exRoot, caseInsensitive: false }, rules: () => ({ canList: () => true, access: () => 'read' }) } as unknown as Parameters<typeof listSkills>[0]

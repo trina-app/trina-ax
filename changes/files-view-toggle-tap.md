@@ -1,0 +1,1 @@
+- On a phone, the Files list/grid view buttons are now as easy to tap as the other buttons.

@@ -120,7 +120,9 @@ describe('the list (scripts/system/packages.json)', () => {
     expect(packagesFor(LIST, 'debian-13', 'arm64', ['docrun'])).toEqual(expect.arrayContaining(['socat', 'ripgrep', 'xz-utils', 'python3-venv', 'python3-docx', 'python3-openpyxl']))
     for (const g of ['image', 'srt']) expect(LIST.groups[g]!.install).toBe('on-request')
     expect(LIST.groups.browser!.artifacts).toEqual(['chrome-headless-shell'])
-    expect(LIST.groups.srt!.artifacts).toEqual(['node', 'srt'])
+    expect(LIST.groups.srt!.artifacts).toEqual(['node', 'srt', 'uv'])
+    expect(LIST.groups['srt-mac']!.artifacts).toEqual(['node', 'srt', 'cpython', 'uv'])
+    expect(LIST.artifacts.uv!.version).toBe('0.13.9')
     // no SSH server on a team VM (D15)
     expect(LIST.groups.image!.remove).toEqual(['openssh-server', 'openssh-sftp-server'])
   })
@@ -201,7 +203,7 @@ pk_artifacts default; pk_artifacts minimal; pk_artifacts srt`, { PK_BUN: process
     expect(r.out.trim().split('\n')).toEqual([
       `linux-amd64 ${v} chrome-headless-shell-linux64`, `linux-arm64 ${v} chrome-headless-shell-linux-arm64`,
       `darwin-arm64 ${v} chrome-headless-shell-mac-arm64`, `darwin-amd64 ${v} chrome-headless-shell-mac-x64`,
-      'none', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'chrome-headless-shell', 'node', 'hyperframes', 'node', 'srt',
+      'none', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'chrome-headless-shell', 'node', 'hyperframes', 'node', 'srt', 'uv',
     ])
     // the list's systems by /etc/os-release names; another release is refused
     expect(lib('pk_load; pk_distro debian 13; pk_distro ubuntu 24.04; pk_distro debian 11 || echo refused', { PK_BUN: process.execPath }).out.trim().split('\n')).toEqual(['debian-13', 'ubuntu-24.04', 'refused'])
@@ -241,7 +243,7 @@ pk_artifacts default; pk_artifacts minimal; pk_artifacts srt`, { PK_BUN: process
     expect(r.code).toBe(0)
     expect(names_(b.dest)).toEqual(['.previous', '150.0.1.2', 'current', PIN].sort())
     // the next switch (a list that pins a newer version): the version it replaces is the previous one now, 150 goes
-    const next = '158.0.0.1'
+    const next = `${Number(PIN.split('.')[0]) + 1}.0.0.1` // newer than any pin
     fs.mkdirSync(path.join(b.dest, next, b.dir), { recursive: true })
     fs.writeFileSync(path.join(b.dest, next, b.dir, 'chrome-headless-shell'), fakeBrowser(true), { mode: 0o755 })
     const l = clone(); l.artifacts['chrome-headless-shell']!.version = next
@@ -568,7 +570,8 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
       return systemPackagesDiagnostic(root, { by: 'hosted', when: (x) => x, os: { osRelease: env.PK_OS_RELEASE, machineId: env.PK_MACHINE_ID } })?.status
     }
     expect(diag(want)).toBe('ok')
-    expect(diag('debian-13/ffffffffffffffffffffffffffffffff')).toBe('warn')
+    // the hosting service's next update syncs it: a step ahead, not a warning (QA 0.38.3 on new hosted teams)
+    expect(diag('debian-13/ffffffffffffffffffffffffffffffff')).toBe('scheduled')
     fs.rmSync(d, { recursive: true, force: true })
   })
 
@@ -642,7 +645,17 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
     // a tree that failed before the stop is not built again while the server is stopped
     expect(s).toContain('if [ "$VIDEO_READY" = 1 ] && VIDEO=$(pk_video_install')
     expect(s).not.toMatch(/\$\(pk_video_prepare/)
-    expect(s.indexOf('mv "$DL_WORK/engine-$name" "$stage"')).toBeGreaterThan(stop)
+    // the engines: fetch_engines (the downloads) runs before the stop, inside the update lock; install_engines (only
+    // the move of the checked file and the switch of its link) after it. Both are defined earlier, for `engines` too.
+    const fetchCall = s.indexOf('\nfetch_engines\n'), installCall = s.indexOf('\ninstall_engines\n')
+    expect(fetchCall).toBeGreaterThan(s.indexOf('flock -n 9'))
+    expect(fetchCall).toBeLessThan(stop)
+    expect(installCall).toBeGreaterThan(stop)
+    const fetchFn = s.slice(s.indexOf('fetch_engines() {'), s.indexOf('\n}\n', s.indexOf('fetch_engines() {')))
+    const installFn = s.slice(s.indexOf('install_engines() {'), s.indexOf('\n}\n', s.indexOf('install_engines() {')))
+    expect(fetchFn).toContain('download "$url" "$sha" "$size" "$stage"')
+    expect(installFn).toContain('mv "$DL_WORK/engine-$name" "$stage"')
+    expect(installFn).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |download "/)
     expect(s.slice(stop)).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache /)
     // a venv that failed before the stop is not built again while the server is stopped
     expect(s).toContain('if [[ "$PY_NOT_READY" != *" $PY "* ]] && PYPATH=$(pk_python_install')
@@ -1188,6 +1201,18 @@ describe('every install path reads the list', () => {
     expect(read('scripts/dev-env/srt/uninstall-srt.sh')).toContain('[ -d /opt/trina/hyperframes ] || rm -rf /opt/trina/node /opt/trina/node-v*')
   })
 
+  test('uv and uvx: both installers fetch the list\'s pin by sha256 into /opt/trina/uv, and a run has it on PATH', () => {
+    for (const f of ['scripts/dev-env/srt/install-srt.sh', 'scripts/dev-env/srt/install-srt-mac.sh']) {
+      const t = read(f)
+      expect(t).toContain('pk_art uv "$PLATFORM" version')
+      expect(t).toContain('pk_fetch "$(pk_art uv "$PLATFORM" url)" "$(pk_art uv "$PLATFORM" sha256)" "$(pk_art uv "$PLATFORM" size)"')
+      expect(t).toContain('ln -sfn "uv-$UV_VERSION" "$OPT/uv"')
+      expect(t).toContain('"$OPT/uv/uvx" --version')
+    }
+    expect(read('server/src/devenv/srt/config.ts')).toContain("BOX_UV_BIN = '/opt/trina/uv'")
+    expect(read('scripts/dev-env/srt/uninstall-srt.sh')).toContain('/opt/trina/uv /opt/trina/uv-*')
+  })
+
   test('srt: one version in the list, the server, package.json and the lockfile', () => {
     const srt = LIST.artifacts.srt!
     expect(srt.version).toBe(SRT_VERSION)
@@ -1308,12 +1333,16 @@ describe('updates carry the list', () => {
     fs.writeFileSync(path.join(root, 'packages.json'), list)
     const sum = new Bun.CryptoHasher('sha256').update(list).digest('hex')
     const at = (r: Record<string, string>, by: SyncBy = 'timer') => { fs.writeFileSync(path.join(root, 'packages.synced'), JSON.stringify({ format: 1, list: sum, at: '2026-11-07T03:12:00Z', ...r })); return systemPackagesDiagnostic(root, { by, when, os: noOs })! }
-    expect(systemPackagesDiagnostic(root, o)).toEqual({ status: 'warn', text: SYSTEM_PACKAGES_TEXT.pending('timer') }) // never synced
+    // never synced: the update timer does it by itself, so a step ahead, not a warning (a fresh server)
+    expect(systemPackagesDiagnostic(root, o)).toEqual({ status: 'scheduled', text: SYSTEM_PACKAGES_TEXT.pending('timer') })
     expect(at({ result: 'ok', browser: '157.0.8103.38' })).toEqual({ status: 'ok', text: SYSTEM_PACKAGES_TEXT.ok('[2026-11-07T03:12:00Z]', '157.0.8103.38') })
     expect(at({ result: 'ok', list: 'other' }).text).toEqual(SYSTEM_PACKAGES_TEXT.pending('timer'))
     expect(at({ result: 'blocked', detail: 'missing: socat' })).toEqual({ status: 'warn', text: SYSTEM_PACKAGES_TEXT.blocked('missing: socat') })
     expect(at({ result: 'incomplete', detail: 'download' }).text.en).toBe('The try at [2026-11-07T03:12:00Z] did not finish: download. The update timer tries again after some hours; now: sudo mycel-ctl update')
     // no "the update timer does it" where there is no timer: automatic updates off, a hosted team VM
+    // with automatic updates off nothing does it by itself: a warning for an administrator
+    expect(at({ result: 'ok', list: 'other' }, 'admin').status).toBe('warn')
+    expect(at({ result: 'ok', list: 'other' }, 'hosted').status).toBe('scheduled')
     expect(at({ result: 'ok', list: 'other' }, 'admin').text.en).toBe('Not yet brought to this version\'s list. Automatic updates are off, so nothing does it by itself: sudo mycel-ctl update')
     expect(at({ result: 'ok', list: 'other' }, 'hosted').text.en).toBe('Not yet brought to this version\'s list. The hosting service\'s next update does it.')
     expect(at({ result: 'incomplete', detail: 'download' }, 'hosted').text.en).not.toContain('timer')

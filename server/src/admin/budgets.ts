@@ -169,12 +169,45 @@ function demoLimitBlock(db: Database, locale: Locale): { budget: Budget; message
 }
 
 /**
+ * A free-roam answer that started under the demo limit may finish past it, up to the limit × this (HN QA 12-05: the last
+ * question stopped half way with only a warning, after the visitor waited for it). New questions are still refused at the
+ * limit itself (budgetBlock: the send, a scheduled run). demo-gate's own cap per instance (its limits.instanceCapMargin,
+ * 1.4) stays above this, so the instance stops first, on its own budget path.
+ */
+export const DEMO_RUNNING_MARGIN = 1.35
+
+/** weighted tokens one turn has used so far (the model proxy's count, as demoUsed) */
+function turnUsed(db: Database, turnId: string): number {
+  const r = db.query("SELECT COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) AS n FROM turns WHERE id = ? AND usage_source = 'proxy'").get(turnId) as { n: number } | null
+  return Math.max(0, r?.n ?? 0)
+}
+
+/**
+ * budgetBlock for an answer already running (the model proxy's check before each request, the turn's check between
+ * rounds): the same, except the free-roam demo limit, which lets the answer finish when everything before it was under
+ * the limit and the whole is under DEMO_RUNNING_MARGIN × the limit.
+ */
+export function runningBudgetBlock(db: Database, userId: string, turnId: string, locale: Locale): ReturnType<typeof budgetBlock> {
+  const b = budgetBlock(db, userId, locale)
+  if (!b || !('reason' in b.params) || b.params.reason !== DEMO_LIMIT_REASON) return b
+  const { used, cap } = b.params
+  if (used - turnUsed(db, turnId) < cap && used < cap * DEMO_RUNNING_MARGIN) {
+    // the demo limit lets this answer go on; any other block budget of the person still stops it
+    return teamBudgetBlock(db, userId, locale, new Date())
+  }
+  return b
+}
+
+/**
  * A used-up "block" budget that applies to this person, as an error to answer the send with (tab 5 "사용 한도 도달":
  * the person's own limit is checked before sending, not by queueing). null when they may start a turn.
  */
 export function budgetBlock(db: Database, userId: string, locale: Locale, now = new Date()): { budget: Budget; message: string; resetsAt: string | null; params: BudgetBlockParams } | null {
-  const demo = demoLimitBlock(db, locale)
-  if (demo) return demo
+  return demoLimitBlock(db, locale) ?? teamBudgetBlock(db, userId, locale, now)
+}
+
+/** budgetBlock without the free-roam demo limit: the team's, a group's or the person's own used-up "block" budget */
+function teamBudgetBlock(db: Database, userId: string, locale: Locale, now: Date): ReturnType<typeof budgetBlock> {
   const hit = checkBudgets(db, userId, now).find((b) => b.exceeded && b.budget.action === 'block')
   if (!hit) return null
   const tz = teamTimeZone(db)

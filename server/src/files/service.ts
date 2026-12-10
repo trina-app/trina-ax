@@ -465,6 +465,8 @@ export interface ChatPlaceHooks {
 export interface SyncPlaceHooks {
   list(ctx: ToolCtx, place: Extract<Place, { kind: 'sync' }>): Promise<ToolOutput>
   read(ctx: ToolCtx, a: ReturnType<typeof ReadInput.parse>, place: Extract<Place, { kind: 'sync' }>): Promise<ToolOutput>
+  /** this turn wrote the team file `rel` (write or edit): a conflict it read may count as combined (sync/pending.ts) */
+  wrote?(ctx: ToolCtx, rel: string, data: Buffer): void
 }
 
 /** The refusal of chat:files/ where no chat files are reachable */
@@ -604,6 +606,10 @@ export class FileService {
     this.transcripts = new media.TranscriptCache(path.join(cfg.dataDir, 'mediacache'))
   }
   rules() { return RuleSet.load(this.db) }
+  /** Whether a principal built outside any request or turn of its person may manage (auth/manage-context.ts
+   * setManageDefault, read by loadPrincipal): the app sets it to true (server/src/context.ts: management needs no step-up) */
+  manageDefault: () => boolean = () => false
+  /** The person as they are now (`manage` set by loadPrincipal from the work being done for them) */
   principal(userId: string) { const p = loadPrincipal(this.db, userId); if (!p) throw new Denied('unknown or disabled user'); return p }
   /** May this call list and read inside folders shared with the person (files/shared-folder-reads.ts)? Where a file
    * shared one by one may be read (TurnFiles.grantReads: never a scheduled run), and never in a sub-agent. */
@@ -2428,6 +2434,8 @@ export class FileService {
       this.changed(ctx, r.rel, 'create')
     }
     consumeSkillApproval(ctx, r.rel)
+    // the folder sync: a waiting conflict this turn read at chat:sync/ (the main AI only; never a person's save)
+    if (tool === 'write' && !ctx.sharedChild) ctx.files.syncPlace?.wrote?.(ctx, r.rel, data)
     seen.set(r.rel, sha256(data))
     ctx.files.bytesWritten += data.length
     ctx.files.filesWritten.add(r.rel)
@@ -2467,6 +2475,7 @@ export class FileService {
     consumeSkillApproval(ctx, r.rel)
     fileEvent(this.db, { turnId: ctx.turnId, userId: ctx.user.id, path: r.rel, action: 'update', size: data.length, sha256: sha256(data), detail: { tool: 'edit' } })
     this.changed(ctx, r.rel, 'update')
+    if (!ctx.sharedChild) ctx.files.syncPlace?.wrote?.(ctx, r.rel, data)
     ctx.files.readHashes.set(r.rel, sha256(data))
     ctx.files.bytesWritten += data.length
     return { text: `Edited ${r.rel} (${a.replace_all ? n : 1} replacement${(a.replace_all ? n : 1) > 1 ? 's' : ''})${skillWriteNote(this.fx.root, r.rel, data)}`, summary: `edit ${r.rel} -> ${a.replace_all ? n : 1} replacements` }
@@ -2538,7 +2547,7 @@ export class FileService {
     // inside a folder its owner shared after it went to the trash: refused here (no confirm on this path; the Files
     // screen's restore asks, team-files/service.ts restoreTrash)
     const now = shareReaders(this.db, r.segs), then = shareReaders(this.db, r.segs, { upTo: t.deleted_at })
-    if ([...now].some((id) => !then.has(id))) throw new ToolError('the folder it goes back to is shared with more people now; restore it on the Files screen, which asks first', 'conflict')
+    if ([...now].some((id) => !then.has(id))) throw new ToolError('the folder it goes back to is shared with more people now; restore it in Drive, which asks first', 'conflict')
     // read whole into memory: never past readRegular's limit (a trash item may be a file of any size)
     const bytes = readRegular(path.join(this.fx.root, ...t.storage_path.split('/'))).bytes
     atomicWrite(this.fx.root, r.segs, bytes, { createDirs: true })

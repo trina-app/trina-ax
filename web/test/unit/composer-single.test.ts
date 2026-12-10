@@ -26,14 +26,17 @@ const all = files(['components', 'pages'])
 // (components/composer/ComposerField.tsx), never here.
 const FIELDS: Record<string, string> = {
   'components/composer/ComposerField.tsx': 'THE message box field (every box: ComposerShell)',
+  'components/ArtifactEditBox.tsx': "an artifact's change request in its viewer (⌘/Ctrl+Enter sends; Enter is a new line)",
   'components/TokenTextarea.tsx': 'the mention field itself (used through ComposerField)',
   'components/chat/AskCard.tsx': "an ask card's own answer field",
   'components/chat/Messages.tsx': 'editing a sent message in place',
+  'components/chat/GroupChat.tsx': "editing a group chat's people message in place",
   'components/chat/QueuedMessages.tsx': 'editing a waiting message in place',
   'components/rooms/RoomMessages.tsx': "editing a room message in place (a computer's; a phone edits in the box)",
   'components/FilePanel.tsx': "a text file's editor",
   'components/integrations/IntegrationDialog.tsx': "a connection's notes",
   'components/integrations/LocalApp.tsx': "a local app's settings",
+  'components/integrations/PasteProgram.tsx': "a program's pasted command or config",
   'components/integrations/RequestDialog.tsx': "a connection request's notes",
   'components/LinkAskAccess.tsx': 'the note of an access request',
   'components/onboarding/ProfileStep.tsx': 'profile fields',
@@ -57,14 +60,13 @@ test('every text field of the web app is a known one; a message box is the shell
   expect(found.sort()).toEqual(Object.keys(FIELDS).sort())
 })
 
-// the four boxes on the shell, and where the parts are defined
+// the boxes on the shell (a shared chat's answer thread has none since the group chat: read-only), and where the parts are defined
 const BOX_PARTS_OK = new Set([
   'components/composer/ComposerShell.tsx',
   'components/composer/AttachMenu.tsx',
   'components/chat/Composer.tsx',
   'components/rooms/SideChatPanel.tsx',
   'components/rooms/RoomComposer.tsx',
-  'components/chat/ChatThreadPanel.tsx',
 ])
 
 test("a message box's parts are used by the shell and the boxes built on it only", () => {

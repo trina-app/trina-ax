@@ -30,11 +30,12 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
-import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
-import { BrowserCall } from '@mycel/shared/api/browser'
+import type { SyncHttp } from './sync/engine'
+import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL } from '@mycel/shared/api/browser-app'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -47,14 +48,14 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { overlayPng } from '../common/taskbar-badge'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
-import { windowsAppUserModelId } from '../common/app-id'
+import { INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
 import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_AUTO, TERMINAL_BRIDGE_VERSION_SYNC, TERMINAL_CHAT_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { AppTray, keepsRunningInTray } from './tray'
@@ -79,9 +80,11 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
 import { LocalAppsHost } from './local-apps'
 import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
+import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
+import { ChromeLocalSetup } from './chrome-local'
 import { LocalEngines } from './local-engines'
-import { findTermHelper, TerminalHost } from './terminal'
+import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -99,11 +102,18 @@ const kit: Kit = (() => {
   }
 })()
 
-app.setName(PRODUCT.displayName)
 // Windows: the same AppUserModelID as the installer's shortcuts (common/app-id.ts), before any Notification exists.
-// Without it Electron uses its own default id and Windows drops every notification silently (QA TC-342).
-const aumid = windowsAppUserModelId({ platform: process.platform, windowsStore: process.windowsStore })
-if (aumid) app.setAppUserModelId(aumid)
+// Without it Electron uses its own default id and Windows drops every notification silently (QA TC-342). The toast
+// activator (a press on a notification's button) is fixed too. A copy that is not the installed app (a development run,
+// or a test copy with its own data folder) takes its own id, name and activator: Electron points the Start menu
+// shortcut and the activator at whatever runs with them (Windows QA 2026-12-04).
+const otherCopy = !app.isPackaged || !!process.env.MYCEL_DESKTOP_USER_DATA
+const winId = windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID })
+app.setName(winId?.name ?? PRODUCT.displayName)
+if (winId) {
+  app.setAppUserModelId(winId.aumid)
+  try { app.setToastActivatorCLSID(winId.clsid) } catch (err) { debug('toast activator not set', String(err)) }
+}
 // the settings folder keeps its first name (PRODUCT.desktopDataDir) when the product is renamed: Electron would
 // otherwise take the new name and every desk would forget its teams, window and language. A development run keeps its
 // own folder next to it (common/teams.ts dataDirName): its dev teams never reach the installed app.
@@ -384,8 +394,9 @@ let consoleSignIn: ConsoleSignIn | undefined
 let createTeam: CreateTeam | undefined
 /** the Mac App Store build's first-run and create screens (a development run may ask for them: MYCEL_DESKTOP_TEST_STORE) */
 const storeScreens = process.mas === true || (dev && process.env.MYCEL_DESKTOP_TEST_STORE === '1')
-// the terminal dock's tabs (main/terminal.ts): off in the store builds (a sandboxed app has no real login shell) and
-// where the helper program was not built. Tabs live as long as the app, across windows; quitting ends them.
+// the AI's runs on this computer (main/terminal.ts): off in the store builds (a sandboxed app has no real login shell)
+// and where the helper program was not built. Runs live as long as the app, across windows; quitting ends them. There
+// is no terminal pane (docs/decisions/20261206-terminal-pane-removed.md): the run card and the folder panel only.
 const terminal = new TerminalHost({
   userData: app.getPath('userData'),
   helper: findTermHelper({ packaged: app.isPackaged, distDir: DIST, store: storeBuild(process) || storeScreens }),
@@ -394,6 +405,35 @@ const terminal = new TerminalHost({
   send: (channel, payload) => win?.sendTerm(channel, payload),
   testShell: dev ? process.env.MYCEL_DESKTOP_TEST_SHELL || null : null,
   asking: () => win?.terminalAsking(),
+  // the team page's folder chip for the chat it shows (bridge terminalChat.onChip)
+  chip: (c) => win?.sendChip(c),
+  // another chat's project and title, through the team page's own session (the folder that chat's run starts in)
+  projectOf: async (chatId) => (win ? win.chatInfo(chatId) : { project: null, title: null, named: false }),
+  pickFolder: async (title, at) => {
+    if (!win) return null
+    const r = await dialog.showOpenDialog(win.win, { title, message: title, buttonLabel: t(locale(), 'term.pickButton'), defaultPath: at, properties: ['openDirectory', 'createDirectory'] })
+    return !r.canceled && r.filePaths[0] ? r.filePaths[0] : null
+  },
+  // the folder sync's received deletes: the system trash (a test run keeps them in the app's own trash folder)
+  trash: async (abs) => {
+    if (dev && process.env.MYCEL_DESKTOP_TEST_NO_TRASH === '1') return false
+    await shell.trashItem(abs)
+    return true
+  },
+  syncWords: () => {
+    const L = locale()
+    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }), newFolder: t(L, 'term.newFolderName') }
+  },
+  ...(dev && process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS ? { syncStableMs: Number(process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS) } : {}),
+  // GitHub mode's Connect GitHub (Settings › Connectors › GitHub of the team shown) and GitHub's own page to let the app
+  // see more repositories (docs/decisions/20261205-folder-sync-github.md)
+  openPage: (path) => { void win?.openPage(path) },
+  openExternal: (url) => { if (url.startsWith('https://github.com/')) openExternal(url) },
+  // a call's deadline is in the team server's time (the run card's questions end before it)
+  clockOffset: () => win?.clockOffset ?? 0,
+  // Auto mode's facts and the person's value, through the app's own request (the run card's link, the one-time question)
+  autoFacts: (team) => autoFactsCached(team),
+  autoSave: (team, mode) => autoSaveOf(team, mode),
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -432,11 +472,23 @@ const localEngines = (process.platform === 'darwin' || process.platform === 'win
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
-  ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
+  ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: (done) => keepAppFocus(done), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
+// <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the app itself with the
+// local helper it downloads from the pinned chrome release (main/chrome-local.ts, docs/decisions/
+// 20261208-app-sets-up-chrome-local.md): not a store build
+const chromeLocal = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
+  ? new ChromeLocalSetup({ userData: app.getPath('userData'), dev, appVersion: app.getVersion(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') })
+  : null
+/** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
+ * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md, Windows too:
+ * ./focus-back.ts). Nothing when the person was elsewhere. */
+function keepAppFocus(done?: () => void): () => void {
+  return keepFocus(win?.win, app, process.platform, done)
+}
 // Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
 const appTray = primary && keepsRunningInTray(process.platform, process.env)
-  ? new AppTray({ userData: app.getPath('userData'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
+  ? new AppTray({ userData: app.getPath('userData'), iconDir: join(DIST, 'tray'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
   : null
 function openFromTray() {
   if (!win || win.win.isDestroyed()) return void createWindow()
@@ -450,7 +502,7 @@ const updater = new DesktopUpdater({
   locale: () => locale(),
   openApps: () => {
     const origin = win?.team?.origin
-    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/apps`)
+    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/about`)
   },
   changed: () => buildMenu(),
   // no window (closed on a Mac, the app still running): nothing on screen to lose, and it comes back without one shown
@@ -486,9 +538,14 @@ function setUiLocale(next: UiLocale | null) {
 const UI_TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }
 const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
 
-// the terminal dock's page: xterm.js writes <style> elements, so this one page allows inline styles; scripts stay 'self'
-// (docs/decisions/20261130-desktop-terminal.md)
-const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+
+/** a box the page says (its CSS pixels), or null */
+function asBox(v: unknown): { x: number; y: number; width: number; height: number } | null {
+  if (!v || typeof v !== 'object') return null
+  const b = v as Record<string, unknown>
+  const n = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 100_000
+  return n(b.x) && n(b.y) && n(b.width) && n(b.height) && (b.width as number) >= 0 && (b.height as number) >= 0 ? { x: b.x as number, y: b.y as number, width: b.width as number, height: b.height as number } : null
+}
 
 function serveUi(req: Request): Response {
   const u = new URL(req.url)
@@ -504,7 +561,7 @@ function serveUi(req: Request): Response {
   const file = join(root, rel)
   if (u.host !== 'app' || !file.startsWith(root + sep) || !UI_TYPES[extname(file)]) return new Response('not found', { status: 404 })
   try {
-    return new Response(readFileSync(file), { headers: { 'content-type': UI_TYPES[extname(file)], 'content-security-policy': rel === 'terminal.html' ? TERM_CSP : UI_CSP, 'x-content-type-options': 'nosniff' } })
+    return new Response(readFileSync(file), { headers: { 'content-type': UI_TYPES[extname(file)], 'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff' } })
   } catch {
     return new Response('not found', { status: 404 })
   }
@@ -515,6 +572,42 @@ function serveUi(req: Request): Response {
 const fromShell = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.shell.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromChrome = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.chrome.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromHostbar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.hostbar.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
+/** Auto mode's facts for the sheet, from the team server through the app's own request (GET /api/me): the team value
+ * and why the AI's connection cannot use Auto, and whether the person chose a mode (Me.user.autoModeSet). null: no
+ * answer (no sheet). */
+async function autoFactsOf(http: SyncHttp | undefined): Promise<AutoFacts | null> {
+  if (!http) return null
+  try {
+    const r = await http.json('GET', '/api/me')
+    const me = r.status === 200 && r.body && typeof r.body === 'object' ? r.body as { team?: { autoMode?: unknown }; user?: { terminalAutoOff?: unknown; autoModeSet?: unknown } } : null
+    if (!me) return null
+    const t = me.team?.autoMode
+    const off = me.user?.terminalAutoOff
+    const set = me.user?.autoModeSet === true
+    // (Me.team.autoMode is absent while the team value is off, or for someone who may not use it: the sheet says so)
+    if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team', set }
+    return { team: t, off: off === 'engine' || off === 'gateway' || off === 'office-login' || off === 'connection' ? off : null, set }
+  } catch { return null }
+}
+/** autoFactsOf for the run card (its link, the one-time question), kept a minute per team (a run card does not wait for
+ * the team server each time); dropped when the app saves a mode */
+const autoFactsCache = new Map<string, { at: number; facts: AutoFacts }>()
+async function autoFactsCached(team: string): Promise<AutoFacts | null> {
+  if (!win || win.team?.id !== team) return null
+  const had = autoFactsCache.get(team)
+  if (had && Date.now() - had.at < 60_000) return had.facts
+  const facts = await autoFactsOf(win.syncHttp())
+  if (facts && win?.team?.id === team) autoFactsCache.set(team, { at: Date.now(), facts })
+  return facts
+}
+/** the mode the app's own card chose, saved as the person's value (as the page does after the pill's sheet) */
+async function autoSaveOf(team: string, mode: 'ask' | 'auto'): Promise<void> {
+  autoFactsCache.delete(team)
+  const http = win && win.team?.id === team ? win.syncHttp() : undefined
+  if (!http) return
+  await http.json('PUT', '/api/ai-allowances/auto-mode', { on: mode === 'auto', via: 'pill' })
+}
+
 const fromTerm = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.term.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromFindBar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.findBar.view.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
@@ -567,34 +660,79 @@ function registerIpc() {
   ipcMain.on('ui:find-query', (e, text: unknown) => fromFindBar(e) && typeof text === 'string' && win!.findBar.query(text))
   ipcMain.on('ui:find-step', (e, forward: unknown) => fromFindBar(e) && win!.findBar.step(forward !== false))
   ipcMain.on('ui:find-close', (e) => fromFindBar(e) && win!.findBar.close(true))
-  // the terminal dock (main/terminal.ts): only its own page reaches the pty, never the team page or a site
+  // one picker at a time: a second press while it is open brings the window forward and opens no other (Windows QA
+  // 2026-12-06 N9: each press stacked another picker)
+  let folderPicking = false
+  // the run card and the folder panel (main/terminal.ts, ui/terminal.ts): only their own page answers a run, never the
+  // team page or a site (docs/decisions/20261206-terminal-pane-removed.md)
   ipcMain.handle('ui:term-state', (e) => (fromTerm(e) ? terminal.state() : null))
-  ipcMain.handle('ui:term-replay', (e, id: unknown) => (fromTerm(e) && typeof id === 'string' ? terminal.replay(id) : ''))
-  ipcMain.on('ui:term-new', (e) => fromTerm(e) && terminal.newTab('person'))
-  ipcMain.on('ui:term-select', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.select(id))
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
-  ipcMain.on('ui:term-input', (e, id: unknown, data: unknown) => fromTerm(e) && typeof id === 'string' && typeof data === 'string' && terminal.input(id, data.slice(0, 1_000_000)))
-  ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
-  ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
-  // the person's answer to the AI's run, on the pane's own bar only (never the team page)
+  // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
-  // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
-  ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string') return
-    void win?.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) terminal.removeRule(team, me, id) })
+  ipcMain.on('ui:term-escape', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.dismiss(id, shown))
+  // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
+  ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
+  ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string' || folderPicking) return
+    folderPicking = true
+    void terminal.pickForFolder(id, shown, t(locale(), 'term.pickAny')).finally(() => { folderPicking = false })
   })
-  ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
-  ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
+  ipcMain.on('ui:term-folder-new', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.newForFolder(id, shown))
+  // the run card's "자동 모드로 바꾸기" (매번 묻기): the app's own mode sheet in front of the card
+  ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
+  // the card's page asks for its height (its content); the panel closes (Escape, its ✕)
+  ipcMain.on('ui:term-size', (e, h: unknown) => fromTerm(e) && typeof h === 'number' && win!.cardSize(h))
+  ipcMain.on('ui:term-panel-close', (e) => fromTerm(e) && terminal.openPanel(false))
+  // "Asked in the chat '…'": open that chat
+  ipcMain.on('ui:term-open-chat', (e, chatId: unknown) => fromTerm(e) && typeof chatId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(chatId) && void win?.openPage(`/c/${chatId}`))
+  // the folder panel's Stop (Ctrl-C, then the run ends with what it started), for the person signed in now
+  ipcMain.on('ui:term-stop', (e, id: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string' || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.stopFromPanel(id, { team, me }) })
+  })
+  // the folder panel: the first link's question (send / combine, the team's files, not now, GitHub mode)
+  ipcMain.on('ui:term-link-answer', (e, choice: unknown) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.answerLink(team, me, choice, win!.syncHttp()).catch(() => {}) })
+  })
+  // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
+  ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
+  // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
+  ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
+  // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
+  ipcMain.on('ui:term-use-github', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.useGitHub(team, me, win!.syncHttp()).catch(() => {}) })
+  })
+  // GitHub mode: an admin's "Switch back to normal sync" on the GitHub line (confirmed on the bar; the server checks the role)
+  ipcMain.on('ui:term-reset-github', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.resetGitHub(team, me, win!.syncHttp()).catch(() => {}) })
+  })
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
-  ipcMain.handle('ui:term-clipboard', (e) => (fromTerm(e) ? clipboard.readText() : ''))
-  // the folder linked to the shown chat's project on this computer (a chat without a project opens in the home folder)
+  // the folder sync's Get: the videos, pictures and large files that are only on the team (main/sync/engine.ts)
+  ipcMain.on('ui:term-sync-media', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.syncGetMedia(team, me, win!.syncHttp()).catch(() => {}) })
+  })
+  // the folder panel's Choose folder / Change: the folder linked to the shown chat's project on this computer
   ipcMain.on('ui:term-folder', async (e) => {
     const project = terminal.shownProject
     if (!fromTerm(e) || !win || !project) return
-    const L = locale()
-    const pick = t(L, 'term.pickFolder', { project: project.name || '…' })
-    const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
-    if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
+    if (folderPicking) { win.win.focus(); return }
+    folderPicking = true
+    try {
+      const L = locale()
+      // a chat with no project links a folder of its own: "this chat", never a blank project name
+      const pick = project.chat || !project.name ? t(L, 'term.pickChatFolder') : t(L, 'term.pickFolder', { project: project.name })
+      const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path ?? homedir(), properties: ['openDirectory', 'createDirectory'] })
+      // another project's linked folder, inside it or around it: refused, said in the folder panel (Choose folder)
+      // the picker's answer cleaned as the folder question's is (a trailing "/", a file: its folder; terminal.ts pickedFolder)
+      const picked = r.canceled ? null : pickedFolder(r.filePaths[0])
+      if (picked && terminal.shownProject?.id === project.id) terminal.setProjectFolder(picked)
+    } finally {
+      folderPicking = false
+    }
   })
   ipcMain.handle('ui:remove-team', (e, id: string) => (fromShell(e) ? win!.removeTeam(String(id)) : null))
   ipcMain.on('ui:open-team', (e, id: string) => fromShell(e) && void win!.openTeam(String(id)))
@@ -649,7 +787,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SHARED : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -693,10 +831,55 @@ function registerIpc() {
     const team = win?.team?.id
     return !!(me && team && terminal.removeRule(team, me, id))
   })
+  // the chat's folder chip and the run card's place (bridge terminalChat; docs/decisions/20261206-terminal-pane-removed.md):
+  // the page says where its composer and chip are (the card takes only part of it: common/run-card-place.ts), opens the
+  // app's own folder panel, and reads a run's output for its step: only a run this app ran for the person signed in to
+  // the team shown, plain text, secrets masked (review B8). Nothing here answers a run.
+  ipcMain.on('bridge:terminal-composer', (e, box: unknown) => fromApp(e) && win?.composerAt(asBox(box)))
+  ipcMain.on('bridge:terminal-panel', (e, box: unknown) => fromApp(e) && terminal.available && win?.openFolderPanel(asBox(box) ?? { x: 0, y: 0, width: 0, height: 0 }))
+  ipcMain.handle('bridge:terminal-chip', (e) => (fromApp(e) ? terminal.chip() : null))
+  // Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): the page only opens it; the choice is made on the
+  // app's own card and only there can 자동 be turned on. The page gets the mode chosen back (to save the person's value)
+  ipcMain.handle('bridge:terminal-auto-mode', async (e, raw: unknown) => {
+    if (!fromApp(e) || !terminal.available || !win) return null
+    const team = win.team?.id
+    const me = await win.terminalPerson()
+    if (!team || !me || win.team?.id !== team) return null
+    // only a tap on the pill comes from the page. The one-time question is never the page's: the app asks it itself,
+    // just before the first run card (main/terminal.ts aiRun). A page that still asks for it (a team server before
+    // 0.43.1 did, each time its composer mounted: app start, Home, every chat opened) gets no sheet (launch day 12-07).
+    // The team value and whether the AI's connection can use Auto come from the app's own request to the team server
+    // (security review of #1179, item 8)
+    const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown; at?: unknown }
+    if (o.first !== undefined) return null
+    const facts = await autoFactsOf(win.syncHttp())
+    if (!facts) return null
+    // the pill's box (the page's CSS pixels): the sheet goes beside it, whole inside the window (run-card-place
+    // anchoredRect); without one (an older page) it is placed like a run card. Only a place: a wrong box cannot put it
+    // off screen
+    const at = asBox(o.at)
+    const w = win
+    w.autoSheetAt(at)
+    try {
+      return await terminal.openAutoMode(team, me, {
+        ...(facts.team ? { team: facts.team } : {}),
+        ...(facts.off ? { off: facts.off } : {}),
+      })
+    } finally { w.autoSheetAt(null) }
+  })
+  ipcMain.handle('bridge:terminal-output', async (e, callId: unknown) => {
+    if (!fromApp(e) || typeof callId !== 'string' || callId.length > 100 || !terminal.available) return null
+    const me = await win?.terminalPerson()
+    const team = win?.team?.id
+    return me && team ? terminal.runOutput(team, me, callId) : null
+  })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
+  ipcMain.handle('bridge:chrome-profiles-open', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.open(p as { browser: unknown; dir: unknown; page?: unknown }) : 'failed'))
   ipcMain.on('bridge:chrome-pair-answer', (e, id: unknown, r: unknown) => { if (fromApp(e)) chromeProfiles?.answer(e.sender, id, r) })
+  ipcMain.handle('bridge:chrome-local-get', (e) => (fromApp(e) && chromeLocal?.available() ? chromeLocal.state() : null))
+  ipcMain.handle('bridge:chrome-local-set', (e, on: unknown) => (fromApp(e) && chromeLocal?.available() && typeof on === 'boolean' ? chromeLocal.set(on) : null))
   // a refused microphone is turned on again in the system's settings (a fixed address; the page names nothing): macOS
   // System Settings › Privacy & Security › Microphone, Windows Settings › Privacy & security › Microphone
   ipcMain.on('bridge:mic-settings', (e) => {
@@ -714,20 +897,30 @@ function registerIpc() {
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's
-    if (isTerminalTool(call.data.tool)) {
+    if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL || call.data.tool === TERMINAL_TURN_CALL || call.data.tool === TERMINAL_CHECK_CALL || call.data.tool === TERMINAL_WRITE_CALL || call.data.tool === TERMINAL_BLOCKED_CALL || call.data.tool === TERMINAL_PROMPT_CALL) {
       const team = win!.team?.id
       if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
       // the person signed in to this team, as the app itself checks it (the tabs and rules are theirs)
       const me = await win!.terminalPerson()
       if (!me || win!.team?.id !== team) return errorResult(call.data.callId, 'Who is signed in could not be checked. Sign in and try again.')
-      return terminal.aiCall(team, me, call.data, win!.teamIo())
+      // the turn's folder sync (docs/decisions/20261202-folder-sync.md): the chat's folder before the AI starts
+      if (call.data.tool === FOLDER_SYNC_CALL) return terminal.turnSync(team, me, call.data, win!.syncHttp())
+      // Auto mode (docs/decisions/20261206-terminal-auto-mode.md): the turn-start report and the rule check read only; the
+      // write needs this computer's own 자동 and a verdict (main/terminal.ts). The app reports no pane version that asks
+      // for them until its mode sheet ships (TERMINAL_BRIDGE_VERSION_AUTO)
+      if (call.data.tool === TERMINAL_TURN_CALL) return terminal.autoTurn(team, me, call.data)
+      if (call.data.tool === TERMINAL_CHECK_CALL) return terminal.autoCheck(team, me, call.data)
+      if (call.data.tool === TERMINAL_WRITE_CALL) return terminal.aiWrite(team, me, call.data, win!.teamIo())
+      if (call.data.tool === TERMINAL_PROMPT_CALL) return terminal.aiPrompt(team, me, call.data)
+      if (call.data.tool === TERMINAL_BLOCKED_CALL) return terminal.aiBlocked(team, me, call.data, win!.teamIo(), win!.syncHttp())
+      return terminal.aiCall(team, me, call.data, win!.teamIo(), win!.syncHttp())
     }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane
     // the pane's data must belong to the person signed in now (common/browser-owner.ts)
     if (!(await win!.ensureBrowserOwner().catch(() => false))) return errorResult(call.data.callId, 'The browser identity could not be verified. Sign in and try again.')
     if (!fromApp(e) || win!.pane !== pane) return errorResult(call.data.callId, 'The browser pane changed while identity was checked. Try again.')
-    return pane.run(call.data)
+    return pane.run({ ...call.data, tool: call.data.tool })
   })
   ipcMain.on('bridge:browser-cancel', (e, callId: string) => {
     if (!fromApp(e)) return
@@ -763,6 +956,10 @@ function registerIpc() {
   })
   ipcMain.handle('bridge:pane-state', (e) => (fromApp(e) ? win!.paneStateForPage() : null))
   ipcMain.handle('bridge:connection', (e) => (fromApp(e) ? win!.connection() : null))
+  // Windows: a press on a notification's button that reaches no live Notification object (Action Center after the
+  // object is gone): "Mark as read" of a notification this run made (common/notify.ts activated); the live object's
+  // own 'action' and this one read once together
+  if (process.platform === 'win32') Notification.handleActivation((a) => win?.notificationActivated(a))
   ipcMain.on('bridge:notify', (e, n: { title?: string; body?: string; tag?: unknown; open?: unknown; read?: unknown }) => fromApp(e) && win!.notify({ title: String(n?.title ?? ''), body: String(n?.body ?? ''), tag: n?.tag, open: n?.open, read: n?.read }))
   // Settings › Notifications' "Test notification": shown while focused too, with the app's own words (the page gives
   // none), a few a minute apart from the others; the answer says whether the system took it ('off': notifications are
@@ -938,8 +1135,9 @@ function buildMenu() {
       submenu: [
         { label: tr('menu.reload'), accelerator: 'CmdOrCtrl+R', click: () => win?.app?.webContents.reload() },
         { label: tr('menu.browser'), accelerator: 'CmdOrCtrl+Shift+B', click: () => win?.paneByPerson('toggle') },
-        // the terminal dock: Ctrl+` on every system, as in Claude Desktop and VS Code (the dock's own page also takes it)
-        ...(terminal.available ? [{ id: 'terminal', label: tr('menu.terminal'), accelerator: 'Ctrl+`', click: () => win?.toggleTerminal() } as MenuItemConstructorOptions] : []),
+        // the folder panel for every chat: the chat's folder and the programs the AI left running, each with Stop (also
+        // for a team server too old for the page's chip: review B6)
+        ...(terminal.available ? [{ id: 'run-panel', label: tr('menu.runPanel'), click: () => win?.openFolderPanel(null) } as MenuItemConstructorOptions] : []),
         { type: 'separator' },
         { role: 'resetZoom', label: tr('menu.actualSize') },
         { role: 'zoomIn', label: tr('menu.zoomIn') },
@@ -978,6 +1176,7 @@ async function createWindow() {
   store = new TeamsStore(app.getPath('userData'))
   localApps ??= new LocalAppsHost({
     userData: app.getPath('userData'),
+    preload: join(DIST, 'preload-local-confirm.cjs'),
     parent: () => (win && !win.win.isDestroyed() ? win.win : null),
     locale,
     teamLabel: (team) => win?.teamList().find((x) => x.id === team)?.label ?? '',
@@ -1121,6 +1320,13 @@ if (primary) {
     if (launchSendTo?.length) void receiveSendTo(launchSendTo)
     launchSendTo = null
     updater.start()
+    // the local helper for the person's own AI apps: set up after the window is up, in the background (first run, after
+    // an update; then checked every hour, which acts only after a failed download or a day; nothing when it is off)
+    if (chromeLocal) {
+      const check = () => void chromeLocal.ensure().catch((err) => console.warn('[desktop] chrome-local setup failed', String((err as Error)?.message ?? err)))
+      setTimeout(check, 5000)
+      setInterval(check, 60 * 60_000).unref()
+    }
     // still the old version after the update was installed twice on quit: one plain line with the download page
     if (updateFailed) void updater.offerDownload(updateFailed)
   })

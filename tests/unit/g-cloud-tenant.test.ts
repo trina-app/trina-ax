@@ -9,6 +9,8 @@ import { TenantStatus } from '@mycel/shared/cloud-protocol'
 import { openDb } from '../../server/src/db'
 import { ageUnarmorWith, newAgeIdentity } from '../../server/src/system/streams'
 import { WORK } from '../lib/env'
+import { TEAM_DATA_KEY, snapshotOf } from '../../server/src/system/storage'
+import { diskStat } from '../../server/src/system/disk-stat'
 
 setDefaultTimeout(60_000)
 const W = path.join(WORK, `g-cloud-tenant-${process.pid}`)
@@ -68,6 +70,35 @@ describe('admin.js cloud-status', () => {
     // a stale file (the server stopped writing it): no queue, no checks
     fs.writeFileSync(path.join(t.base, 'status', 'status.json'), JSON.stringify({ ...status, writtenAt: '2020-01-01T00:00:00Z' }))
     expect(JSON.parse(t.run('cloud-status').out)).toMatchObject({ queue: null, relay: null, overall: 'unknown', checks: [] })
+  })
+})
+
+// The plan counts the team's data, not the software we install (system/storage.ts): mycel-ctl reports teamDataBytes as
+// resources.diskUsed. Left out without a plan or before the first measurement (mycel-ctl then reports statfs).
+describe('admin.js cloud-status: the team\'s data for the plan', () => {
+  test('with a plan and a measurement: the team\'s data; without either: left out', () => {
+    const t = install('team-data')
+    const plan = path.join(t.base, 'plan.json')
+    fs.writeFileSync(plan, JSON.stringify({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    const run = (env: Record<string, string>) => {
+      const p = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, '../../server/src/system/cli.ts'), 'cloud-status'], { env: { ...process.env, MYCEL_CONFIG: path.join(t.base, 'server.json'), MYCEL_MODE: 'dev', ...env } })
+      expect(p.exitCode).toBe(0)
+      return JSON.parse(p.stdout.toString())
+    }
+    // a plan, no measurement yet
+    expect(run({ MYCEL_PLAN_FILE: plan })).not.toHaveProperty('teamDataBytes')
+    // measured: the disk said 1 TB used then; the disk use now is what it is, so the figure is the team's 7 MB plus that change
+    const db = t.db()
+    const usedNow = snapshotOf(diskStat(path.join(t.base, 'team'))).usedBytes
+    db.query('INSERT INTO settings (key, value) VALUES (?, ?)').run(TEAM_DATA_KEY, JSON.stringify(JSON.stringify({ at: '2026-12-07T10:00:00.000Z', teamBytes: 7 * 1024 ** 2, diskUsedBytes: usedNow })))
+    db.close()
+    const s = run({ MYCEL_PLAN_FILE: plan })
+    expect(Math.abs(s.teamDataBytes - 7 * 1024 ** 2)).toBeLessThan(512 * 1024 ** 2)
+    // mycel-ctl drops it before the strict TenantStatus; the rest still parses
+    const { teamDataBytes: _, ...app } = s
+    expect(TenantStatus.safeParse({ ...rootPart, ...app }).success).toBe(true)
+    // no plan (self-hosted): left out
+    expect(run({ MYCEL_PLAN_FILE: path.join(t.base, 'no-plan.json') })).not.toHaveProperty('teamDataBytes')
   })
 })
 

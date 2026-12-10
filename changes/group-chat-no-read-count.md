@@ -1,0 +1,1 @@
+- Shared group chats show no read count, as team chat rooms don't: nobody is told who has read their message.

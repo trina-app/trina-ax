@@ -34,6 +34,8 @@ import { parseInput, verifyChain } from '../policy/resolve'
 import { CHANGED, listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor, mkdirsPinned, openChild, readdirPinned, readdirTypesPinned, renamePinned, rmdirAt, rmdirPinned, rmTreePinned, segsUnder, statsInPinned, teamFs, withDir, writeAt, type Dir, type DirEntry } from '../policy/pinned'
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
+import { isTeamDefaultFolder } from '../admin/folder-keep'
+import { chatFolderAt } from '../sync/chat-folder-at'
 import { PRODUCT } from '@mycel/shared'
 import { publishChanges } from './changes'
 import { FileError, fileError } from './errors'
@@ -43,8 +45,12 @@ import crypto from 'node:crypto'
 import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
+import { artifactMarks } from '../artifacts/thumb'
+import { artifactDocsForgotten, artifactDocsMoved, artifactDocsPurged, artifactDocsRestored, artifactDocsTrashed } from '../artifacts/file-life'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
+import { markPurge } from '../sync/purge-due'
+import { isManager } from '../policy/access'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
 const BINARY_EXT = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'ods', 'odp', 'pdf', 'hwp', 'hwpx', 'zip', 'gz', 'tgz', '7z', 'rar',
@@ -120,7 +126,7 @@ export interface AiTrashPlan {
 /** delete_files' refusal for a skill root (also TeamFiles.remove's for every AI turn). Only for a skill folder,
  * something in one, or a folder with one in it now: the other folders that hold a skill root by their path get the
  * reason of what they are (AI_TRASH_FOLDER_REFUSAL). */
-export const AI_SKILL_TRASH_REFUSAL = 'a skill folder (skills/, a group\'s, a project\'s or a person\'s own skills: what people\'s AI follows), something in one, or a folder that holds one: skills are not deleted from a chat. The user deletes it on the Files screen or the Skills page'
+export const AI_SKILL_TRASH_REFUSAL = 'a skill folder (skills/, a group\'s, a project\'s or a person\'s own skills: what people\'s AI follows), something in one, or a folder that holds one: skills are not deleted from a chat. The user deletes it in Drive or the Skills page'
 /** Who deletes it where a reason says so: the asker when they may (the owner or an admin; a project's creator for the
  * project), else in general words ("an admin"). Never a person's name (docs/DECISIONS.md "Admins are never named"). */
 const deletes = (mayDelete: boolean, others = 'An admin') => (mayDelete ? 'The user deletes' : `${others} deletes`)
@@ -129,13 +135,13 @@ const deletes = (mayDelete: boolean, others = 'An admin') => (mayDelete ? 'The u
  * page). Each says where it is done and who may do it: `may` is whether the asker may (see `deletes`). */
 export const AI_TRASH_FOLDER_REFUSAL = {
   project: (may: boolean) => `a project's folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may, 'Its creator or an admin')} the project on the Projects screen, where a team project's own folder can go to the trash with it`,
-  group: (may: boolean) => `a group's folder, or a folder that holds one (what the group's members share): it does not go to the trash from a chat. ${deletes(may)} it on the Files screen; deleting the group itself keeps its folder`,
-  own: 'the user\'s own personal folder: it never goes to the trash, from a chat or on the Files screen. The files and folders in it can',
-  rule: (may: boolean) => `a folder with its own permissions, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
-  projectsPlace: (may: boolean) => `a folder right in projects/, where a team project keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
-  groupsPlace: (may: boolean) => `a folder right in groups/, where a group keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
+  group: (may: boolean) => `a group's folder, or a folder that holds one (what the group's members share): it does not go to the trash from a chat. ${deletes(may)} it in Drive; deleting the group itself keeps its folder`,
+  own: 'the user\'s own personal folder: it never goes to the trash, from a chat or in Drive. The files and folders in it can',
+  rule: (may: boolean) => `a folder with its own permissions, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
+  projectsPlace: (may: boolean) => `a folder right in projects/, where a team project keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
+  groupsPlace: (may: boolean) => `a folder right in groups/, where a group keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
   /** a folder holding a group, project or rule folder the asker cannot read: which kind it is would say what is there */
-  managed: (may: boolean) => `a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
+  managed: (may: boolean) => `a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
 }
 
 /** Names the system keeps in a folder (QA 12-03 #28): the file list the AI reads there (`_FILES.md`, file-list/) and
@@ -225,7 +231,10 @@ export class TeamFiles {
     })
     // the caller's own files: which entries are shared (their own people, or through a shared folder above; files/folder-shares.ts)
     const mark = folderSharesOf(this.ctx).entryMarks(user, r.segs)
-    const entries = mark ? items.map((e) => { const m = mark(e.name); return m ? { ...e, shared: m } : e }) : items
+    const marked = mark ? items.map((e) => { const m = mark(e.name); return m ? { ...e, shared: m } : e }) : items
+    // artifacts made from a template (artifacts/thumb.ts): their viewer id, kind and newest version, on this page only
+    const docs = artifactMarks(this.ctx, marked, (rel) => { try { return lstatPinned(path.join(this.root, ...rel.split('/'))) } catch { return null } })
+    const entries = docs.size ? marked.map((e) => { const d = docs.get(e.path); return d ? { ...e, artifact: d } : e }) : marked
     return { path: r.rel, access: rules.access(user, r.segs), entries, nextCursor: start + limit < out.length ? encodeCursor(start + limit) : null }
   }
 
@@ -487,6 +496,18 @@ export class TeamFiles {
     if (why === 'protected') fileError('forbidden', 'protectedFolder')
     if (why === 'plugin') fileError('forbidden', 'pluginManaged', undefined, { reason: 'plugin_managed' })
   }
+  /**
+   * A chat's synced folder (sync/chat-folder.ts chatFolderAt) is `rel` or inside it: refused for everyone, owner
+   * included (409 managed_by_chat, with the chat's title). Its rules are the chat's people, written only where it is:
+   * moved into someone's own files it would be theirs alone (a member who can write it took it from the chat), renamed
+   * or moved elsewhere it would leave the place the chat named in its line, in the trash the chat's people lose it. A
+   * solo chat's folder may move inside its owner's own files (`to` there too), never out of them (it would carry no
+   * rules). Every client goes through here: the Files screen, the AI's file tools, MCP, the HTTP API.
+   */
+  private assertNotChatFolder(rel: string, to?: readonly string[]) {
+    const m = chatFolderAt(this.ctx.db, rel) ?? (to && to[0] !== 'users' ? chatFolderAt(this.ctx.db, rel, 'any') : null)
+    if (m) fileError('conflict', 'managedByChat', undefined, { reason: 'managed_by_chat', chatId: m.chatId, chat: m.title })
+  }
   /** Why assertMovable() refuses `segs` (null: it does not); the file listing's `fixed: 'always'` asks the same. */
   private unmovable(segs: string[]): 'protected' | 'plugin' | null {
     if (segs.length === 0 || (segs[0] === 'users' && segs.length <= 2) || segs[0] === PRODUCT.systemDir) return 'protected'
@@ -504,6 +525,8 @@ export class TeamFiles {
    */
   private fixedFor(user: Principal, rules: RuleSet, rel: string): 'admin' | 'always' | null {
     if (this.unmovable(segsOf(rel))) return 'always'
+    // a chat's synced folder whose access the chat manages: nobody moves, renames or deletes it (assertNotChatFolder)
+    if (chatFolderAt(this.ctx.db, rel)) return 'always'
     if (user.role !== 'owner' && user.role !== 'admin' && this.managedInside(rules, rel)) return 'admin'
     return null
   }
@@ -558,7 +581,8 @@ export class TeamFiles {
   }
   private assertMayChangeManaged(user: Principal, rules: RuleSet, base: string): boolean {
     const managed = this.managedInside(rules, base)
-    if (managed && user.role !== 'owner' && user.role !== 'admin') fileError('forbidden', 'ruleFolder')
+    // moving or trashing a group, project or rule folder is management: a stepped-up owner or admin (auth/manage-context.ts)
+    if (managed && !isManager(user)) fileError('forbidden', 'ruleFolder')
     return managed
   }
   /** Active people other than `self` who can read `from` now but could not read `to` (counted, never named). */
@@ -597,13 +621,26 @@ export class TeamFiles {
   private moveChecks(user: Principal, rules: RuleSet, from: string, to: string, onExists: 'fail' | 'rename', createDirs = false) {
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
     this.assertMovable(fr.segs)
+    // shared/ or skills/ itself renamed only in case on a case-sensitive disk: they are kept by their exact name
+    // (admin/folder-keep.ts), so `Shared` would lose the protection. Said as the folder's own reason, before the chat
+    // check below: shared/ holds chats' synced folders, and naming one chat told the person nothing about shared/
+    if (fr.segs.length === 1 && !this.fx.caseInsensitive && isTeamDefaultFolder(fr.rel, false)) {
+      const typed = segsOf(composedPath(to))
+      if (typed.length === 1 && typed[0] !== fr.rel && foldKey(typed[0]!) === foldKey(fr.rel)) fileError('conflict', 'protectedFolder')
+    }
+    // a chat's synced folder whose access the chat manages: nobody, said as that (before "admins only")
+    if (fr.st!.isDirectory()) this.assertNotChatFolder(fr.rel)
     // a group / project / rule folder (or one holding such a folder): admins and the owner only, renames included
     const managed = this.assertMayChangeManaged(user, rules, fr.rel)
     const isDir = fr.st!.isDirectory()
     if (!isDir) checkRegular(fr.abs)
     const typedSegs = segsOf(composedPath(to))
     refuseKept(typedSegs.at(-1), 'to')
-    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
+    // `renaming`: a case-only rename on a case-sensitive disk goes through (folder sync: Readme.md -> README.md), except
+    // for shared/ and skills/: there they are kept by their exact name (admin/folder-keep.ts), so `Shared` would lose the
+    // protection; the look-alike refusal stays for them
+    const keptHere = !this.fx.caseInsensitive && isTeamDefaultFolder(fr.rel, false)
+    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs, ...(keptHere ? {} : { renaming: fr.segs }) })
     let target: string[]
     if (tr.exists && tr.rel === fr.rel) {
       // same entry: case-only / Unicode-form rename on a case-insensitive volume
@@ -620,6 +657,7 @@ export class TeamFiles {
     }
     if (isDir && (target.join('/') === fr.rel || isUnder(fr.rel, target.join('/')))) fileError('validation', 'intoItself', { to })
     this.assertMovable(target)
+    if (isDir) this.assertNotChatFolder(fr.rel, target)
     if (isDir) this.assertSubtreeWritable(user, rules, fr.segs)
     return { fr, target, isDir, managed, same: false }
   }
@@ -974,6 +1012,8 @@ export class TeamFiles {
         if (moved.length) markTeamShares(db, userId, 'moved', moved)
       }
       re('file_versions', 'path')
+      // an artifact's row follows its file (artifacts/file-life.ts)
+      artifactDocsMoved(db, fr.rel, toRel)
       re('file_versions', 'conflict_path')
       // a shared file's link follows it (files/shares.ts)
       sharesMoved(db, fr.rel, toRel)
@@ -1481,9 +1521,11 @@ export class TeamFiles {
    * database part and the rename in one transaction, so either all of it moved or nothing did and the folder is where
    * it was. `to` keeps its folders row and rules, so the files are the members' alone the moment they arrive. `inTx`
    * runs in that transaction right before the rename (the project's own row). A folder row with rules or a group below
-   * `from` (rules are not read under users/; moved, they would start to count) refuses the move.
+   * `from` (rules are not read under users/; moved, they would start to count) refuses the move. `into: 'shared'`: onto
+   * `shared/<name>` instead, the folder the server made for a chat's synced folder when the chat is shared by name, with
+   * the chat's rules (sync/chat-folder.ts; docs/decisions/20261205-folder-sync-solo.md).
    */
-  moveFolderOnto(userId: string, from: string, to: string, inTx: () => void): { files: number; bytes: number } {
+  moveFolderOnto(userId: string, from: string, to: string, inTx: () => void, o: { into?: 'projects' | 'shared' } = {}): { files: number; bytes: number } {
     const user = this.principal(userId)
     const rules = this.rules()
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
@@ -1493,7 +1535,9 @@ export class TeamFiles {
     this.assertSubtreeWritable(user, rules, fr.segs)
     const tr = authorize(this.fx, rules, user, to, 'write', { mustExist: true })
     if (!tr.st!.isDirectory() || tr.st!.isSymbolicLink()) throw new ToolError('not a folder', 'not_folder')
-    if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
+    if (o.into === 'shared') {
+      if (tr.segs.length !== 2 || tr.segs[0]!.normalize('NFC').toLowerCase() !== 'shared' || !isTeamDefaultFolder(tr.segs[0]!, this.fx.caseInsensitive)) throw new Denied('only onto a shared/<name> folder')
+    } else if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
     if (readdirPinned(tr.abs).length) fileError('conflict', 'exists', { to: tr.rel })
     const db = this.ctx.db
     const rows = db.query("SELECT id FROM folders WHERE path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(fr.rel, fr.rel, fr.rel) as { id: string }[]
@@ -1501,7 +1545,7 @@ export class TeamFiles {
       if (hasAccessSettings(db, f.id) || db.query('SELECT 1 FROM groups WHERE folder_id = ? LIMIT 1').get(f.id)) fileError('forbidden', 'ruleFolder')
     }
     const size = treeSize(fr.abs)
-    this.relocate(userId, fr, tr.segs, true, { tool: 'project-share', onto: true, inTx })
+    this.relocate(userId, fr, tr.segs, true, { tool: o.into === 'shared' ? 'chat-share' : 'project-share', onto: true, inTx })
     this.publish([{ path: tr.rel, from: fr.rel, action: 'move', by: this.by(userId), turnId: null }], rules)
     return size
   }
@@ -1563,6 +1607,7 @@ export class TeamFiles {
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, rel, 'write', { mustExist: true })
     this.assertMovable(r.segs)
+    if (r.st!.isDirectory()) this.assertNotChatFolder(r.rel)
     if (turnId !== null) {
       if (aiSkillPath(r.rel)) throw new Denied(AI_SKILL_TRASH_REFUSAL)
       // a folder that holds a skill root by its path, whatever it holds now; the reason says what it is
@@ -1576,7 +1621,7 @@ export class TeamFiles {
     if (!o.projectFolder) this.assertMayChangeManaged(user, rules, r.rel)
     // the project's own folder is its editor's to trash; anything managed inside it (a rule folder, a group's folder,
     // another project's folder) stays admin-only, as for any other trash (review: another project went to the trash)
-    else if (user.role !== 'owner' && user.role !== 'admin' && this.managedBelow(rules, r.rel)) fileError('forbidden', 'ruleFolder')
+    else if (!isManager(user) && this.managedBelow(rules, r.rel)) fileError('forbidden', 'ruleFolder')
     const isDir = r.st!.isDirectory()
     if (sys && isDir) throw new Denied('the server\'s own clean-up removes single files only')
     let size: number
@@ -1600,6 +1645,7 @@ export class TeamFiles {
       if (isDir) rebaseFolders(db, r.rel, storage)
       // shared files' links wait in the trash with them (files/shares.ts)
       sharesTrashed(db, r.rel, id)
+      artifactDocsTrashed(db, r.rel, id)
       // the team projects of this folder and below go with it: nobody reads them until it comes back, the owner and admins
       // manage them (chat/projects.ts canSeeProject, mayManageProject), and they follow it when it is restored. A project already marked keeps the
       // folder trashed first. Personal projects are their person's in the trash too.
@@ -1728,13 +1774,14 @@ export class TeamFiles {
     if (segs.length === 0 || fold(segs[0]!) === fold(PRODUCT.systemDir)) return 'the team root and the system folder never go to the trash'
     if (segs.some((x) => fold(x) === '.attachments')) return 'chat attachments (.attachments) go with their chats, not to the trash'
     if (fold(segs[0]!) === 'users' && segs.length >= 2 && segs[1] !== user.id) return 'another person\'s folder'
-    if (isDir && segs.length === 1) return `a top-level folder never goes to the trash from a chat; ${manager ? 'the user deletes' : 'an admin deletes'} it on the Files screen`
+    if (isDir && segs.length === 1) return `a top-level folder never goes to the trash from a chat; ${manager ? 'the user deletes' : 'an admin deletes'} it in Drive`
     if (aiSkillPath(rel)) return AI_SKILL_TRASH_REFUSAL
+    if (isDir && chatFolderAt(this.ctx.db, rel)) return 'a chat\'s synced folder (or one that holds it): who can open it follows that chat, and it is not moved or deleted by hand'
     // a folder by what it is: a project's, a group's, the person's own, a rule folder, one that holds a skill root
     const folder = isDir ? this.aiFolderRefusal(user, rules, segs) : null
     if (folder) return folder
-    if (segs.some((x) => x.startsWith('.'))) return 'a hidden item; the user deletes it on the Files screen'
-    if (instructionFile(rel)) return 'an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md: what an AI follows); the user deletes it on the Files screen'
+    if (segs.some((x) => x.startsWith('.'))) return 'a hidden item; the user deletes it in Drive'
+    if (instructionFile(rel)) return 'an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md: what an AI follows); the user deletes it in Drive'
     // a file is never a rule folder; asked as before all the same
     if (this.managedInside(rules, rel)) return AI_TRASH_FOLDER_REFUSAL.rule(manager)
     if (this.fx.managed?.managerOf(segs) || this.fx.managed?.heldBelow(segs)) return 'a plugin\'s folder, or one that holds it: an admin turns the plugin off in Admin > Plugins'
@@ -1900,7 +1947,7 @@ export class TeamFiles {
     for (const f of found) if (!uniq.has(key(f.r.rel))) uniq.set(key(f.r.rel), f)
     const all = [...uniq.values()]
     const listed = all.filter((f) => !all.some((g) => g !== f && g.isDir && key(f.r.rel).startsWith(key(g.r.rel) + '/')))
-    const tooMany = `more than ${max} files and folders (everything inside a folder counts), so nothing was moved to the trash. Ask the user to delete fewer at once, or to delete it on the Files screen`
+    const tooMany = `more than ${max} files and folders (everything inside a folder counts), so nothing was moved to the trash. Ask the user to delete fewer at once, or to delete it in Drive`
     let total = 0
     const items: AiTrashItem[] = []
     const lost = new Set<string>(), noRestore = new Set<string>(), others = new Set<string>()
@@ -1915,7 +1962,7 @@ export class TeamFiles {
         const full = `${f.r.rel}/${e.rel}`
         const segs = segsOf(full)
         const no = aiSkillPath(full) ? AI_SKILL_TRASH_REFUSAL : segs.at(-1)!.normalize('NFC').toLowerCase() === '.attachments' ? 'it holds chat attachments (.attachments)'
-          : instructionFile(full) ? `it holds an instruction file (${full}); the user deletes it on the Files screen` : this.fx.managed?.managerOf(segs) ? 'it holds a plugin\'s folder' : null
+          : instructionFile(full) ? `it holds an instruction file (${full}); the user deletes it in Drive` : this.fx.managed?.managerOf(segs) ? 'it holds a plugin\'s folder' : null
         if (no) return { refused: [{ path: f.r.rel, error: no }] }
       }
       const aud = this.aiAudience(rules, user.id, f.r.segs)
@@ -2285,8 +2332,8 @@ export class TeamFiles {
     // restore it here as on its page (QA TC-1061); so does its creator, while they may write it by its own parked rules,
     // that is while they are one of its members (QA TC-1062)
     const project = t.kind === 'folder' ? this.projectFolderOf(t, home) : null
-    if (project && isStaff(user)) return true
-    if (t.kind === 'folder' && user.role !== 'owner' && user.role !== 'admin' && this.managedRows(t.storage_path, home, t.id) && project?.created_by !== user.id) return false
+    if (project && isManager(user)) return true
+    if (t.kind === 'folder' && !isManager(user) && this.managedRows(t.storage_path, home, t.id) && project?.created_by !== user.id) return false
     // a trashed folder's own (parked) rules count as if it were still in place; rules of a folder that took its name
     // since belong to that other folder and do not
     const r = t.kind === 'folder' ? RuleSet.fromDb(this.ctx.db, { mapPath: inPlace(t.storage_path, home) }) : rules
@@ -2404,7 +2451,7 @@ export class TeamFiles {
       const was = this.ctx.db.query('SELECT original_path, deleted_by FROM trash_items WHERE id = ? AND restored_at IS NOT NULL').get(id) as { original_path: string; deleted_by: string | null } | null
       if (was && (was.deleted_by === person.id || atLeast(rules.access(person, segsOf(was.original_path)), 'read'))) fileError('conflict', 'restoreAlready', undefined, { reason: 'already_restored' })
     }
-    if (!t || !(o.manager && projectFolder ? isStaff(person) : this.trashVisible(person, rules, t))) throw new HttpError('not_found')
+    if (!t || !(o.manager && projectFolder ? isManager(person) : this.trashVisible(person, rules, t))) throw new HttpError('not_found')
     const user = projectFolder ? SYSTEM_PRINCIPAL : person
     const isDir = t.kind === 'folder'
     const want = segsOf(home!)
@@ -2455,6 +2502,7 @@ export class TeamFiles {
           .run(r.rel, t.original_path, t.id)
         back = this.projectsBack(t, r.rel)
         sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
+        artifactDocsRestored(this.ctx.db, t.id, t.original_path, r.rel)
         teamFs.rename(this.root, src, r.abs)
       })()
     } else {
@@ -2462,6 +2510,7 @@ export class TeamFiles {
       // .system/trash is on the team folder's volume: a rename, never a copy
       installRenamed(this.root, r.segs, src)
       sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
+      artifactDocsRestored(this.ctx.db, t.id, t.original_path, r.rel)
     }
     this.ctx.db.query('UPDATE trash_items SET restored_at = ? WHERE id = ?').run(new Date().toISOString(), id)
     this.hookSafe(userId, r.abs)
@@ -2516,7 +2565,8 @@ export class TeamFiles {
    * of their own personal folder (QA audit 12-02 #62: a member waited 30 days to get rid of their own private file;
    * nobody else can see it anyway). A team project's own folder: staff only (routes/files.ts purgeTrash). */
   private mayPurge(user: Principal, t: TrashRow): boolean {
-    if (isStaff(user)) return true
+    // deleting anything for good is management: a stepped-up owner or admin (auth/manage-context.ts)
+    if (isManager(user)) return true
     const home = this.trashHome(t)
     return !!home && segsOf(home)[0] === 'users' && segsOf(home)[1] === user.id
   }
@@ -2529,9 +2579,12 @@ export class TeamFiles {
     this.purgeRow(t)
     this.ctx.db.query('INSERT INTO audit_log (actor_id, action, target, detail) VALUES (?,?,?,?)').run(byUserId, 'trash.purge', t.original_path, JSON.stringify({ trashId: id, size: t.size, kind: t.kind }))
   }
-  private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind'>) {
+  private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>) {
     const db = this.ctx.db
     const abs = path.join(this.root, ...t.storage_path.split('/'))
+    // deleted for good: a synced folder that held it drops it from its history too, its bytes hashed from the trash
+    // copy before it goes (hidden at once; rewritten at night: server/src/sync/purge-due.ts, rewrite.ts)
+    markPurge(db, t.original_path, 'deleted', { folderId: t.folder_id, bytesAt: abs })
     if (t.storage_path.startsWith(`${PRODUCT.systemDir}/trash/`)) teamFs.rmTree(this.root, abs)
     if (t.kind === 'folder') {
       // the folder's parked rules and the history kept under them go for good as well
@@ -2539,7 +2592,7 @@ export class TeamFiles {
       for (const fid of ids) {
         // what was trashed from inside it earlier goes for good with it (its place is gone; restoring it by its path
         // alone would put it into whatever folder takes the old name)
-        for (const inner of db.query('SELECT id, storage_path, kind FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]) this.purgeRow(inner)
+        for (const inner of db.query('SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>[]) this.purgeRow(inner)
         for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE folder_id = ?').all(fid) as { id: string; storage_path: string | null }[]) {
           if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
           db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
@@ -2550,6 +2603,7 @@ export class TeamFiles {
       dropPurgedSyncRoots(this.ctx, ids)
     }
     sharesPurged(db, t.id)
+    artifactDocsPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)
   }
 
@@ -2666,8 +2720,8 @@ export class TeamFiles {
    * follow it there). Returns how many trash items went. */
   forgetTrashUnder(prefix: string): number {
     if (!/^users\/[^/]+$/.test(prefix)) throw new Error(`not a personal folder: ${prefix}`)
-    const rows = this.ctx.db.query("SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND (original_path = ? OR substr(original_path, 1, length(?) + 1) = ? || '/')")
-      .all(prefix, prefix, prefix) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]
+    const rows = this.ctx.db.query("SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE restored_at IS NULL AND (original_path = ? OR substr(original_path, 1, length(?) + 1) = ? || '/')")
+      .all(prefix, prefix, prefix) as Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>[]
     let n = 0
     for (const t of rows) {
       // a folder purged earlier in this loop took its inner items with it
@@ -2684,6 +2738,7 @@ export class TeamFiles {
     const db = this.ctx.db
     const under = "(path = ? OR substr(path, 1, length(?) + 1) = ? || '/')"
     sharesForgotten(db, prefix)
+    artifactDocsForgotten(db, prefix)
     let versions = 0
     for (const v of db.query(`SELECT id, storage_path FROM file_versions WHERE ${under}`).all(prefix, prefix, prefix) as { id: string; storage_path: string | null }[]) {
       if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
@@ -2701,7 +2756,7 @@ export class TeamFiles {
     const db = this.ctx.db
     let trash = 0, versions = 0
     // one item that cannot be removed is logged and left; it never stops the clean-up of the others
-    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
+    for (const t of db.query('SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
       try { this.purgeRow(t); trash++ } catch (err) { this.ctx.log.warn('a trash item could not be removed', { id: t.id, err: String((err as Error)?.message ?? err) }) }
     }
     // the value the admin screen shows (stored setting or DEFAULT_SETTINGS): one source, so the two cannot drift

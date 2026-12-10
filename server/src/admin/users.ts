@@ -30,7 +30,7 @@ import { getTeamSettings, LOCALE_CHANGED } from './settings'
 import { MY_PROFILE_CHANGED } from '../auth/profiles'
 import { revokeTeamLinksBy } from '../auth/team-links'
 import { dropAdminScope } from '../connectors/remote-mcp/oauth'
-import { closePendingSockets } from '../auth/mfa'
+import { revokeStepUp } from '../auth/mfa'
 import { integrationsOf } from '../integrations/connections/service'
 import { syncRoomsNow } from '../rooms/service'
 import { cancelDeletion, closeDeletionRequest } from '../auth/deletion-requests'
@@ -41,6 +41,8 @@ import { purgePrivateChatsOf } from '../auth/sweeper'
 import { newId } from '../db'
 import { endConnections, handoverText, recordEnded, setRecoveryLockIn, tellTransfer, toEndOf } from './handover'
 import { componentC } from '../team-files/component'
+import { markAccountPurge, personalRoots } from '../sync/purge-due'
+import { dropSyncRootsLocked } from '../sync/cleanup'
 import { afterPrune, pruneAssignments, type Pruned } from '../credentials/assignees'
 import { liveStatusOf, statusGoneWithAccount } from '../auth/status-messages'
 import { accountDeactivated } from '../tools/web-allow-all'
@@ -48,6 +50,7 @@ import { pruneMemberAllows } from '../integrations/connections/store'
 import { GUEST_ONE_PLACE_MSG, GUEST_ROLE_MSG, assertGuestFree, emailUsedByOther, isGuest, placeOut, seenBy } from '../auth/guests'
 import { forgetLoginIdentities } from '../auth/login-identities'
 import { forgetTrustedDevices } from '../auth/mfa'
+import { deleteSms } from '../auth/sms'
 import { takePersonalGoogle } from '../integrations/account-cleanup'
 
 type In<T extends z.ZodType> = z.output<T>
@@ -201,6 +204,8 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
     // a member has no admin work to protect: the devices they trusted to skip the code as an owner or admin end, and a
     // role given back later asks for the code again on every device (auth/mfa.ts)
     if (changed.role === 'member') forgetTrustedDevices(ctx.db, id)
+    // their text-message number's purpose ended with the role (auth/sms.ts): it and its send rows go
+    if (changed.role === 'member') deleteSms(ctx.db, id)
     // a disabled account's own Always allow on team connections goes and does not come back when it is enabled again
     if (changed.status === 'disabled') { ctx.db.query('DELETE FROM integration_user_allow WHERE user_id = ?').run(id); ctx.db.query('DELETE FROM connector_tool_allow WHERE user_id = ?').run(id) }
     // null = follow the team default again
@@ -255,8 +260,9 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
   if (changed.status === 'disabled' || changed.role === 'member') { revokeInvitesBy(ctx, id); revokeResetLinksBy(ctx, id); revokeTeamLinksBy(ctx, id) }
   // their AI apps' group management (connector scope mcp:admin) ends for good, like their invites
   if (changed.status === 'disabled' || changed.role === 'member') dropAdminScope(ctx.db, id, changed.role === 'member' ? 'role' : 'status', auth.user.id)
-  // made an admin where two-step sign-in applies to admins: their sign-ins without a code stop getting team events now
-  if (changed.role === 'admin') closePendingSockets(ctx, [id])
+  // any role change ends their trusted devices and the step-up of their sign-ins (auth/mfa.ts): the administrative
+  // interface asks again under the new role
+  if (changed.role !== undefined) { forgetTrustedDevices(ctx.db, id); revokeStepUp(ctx.db, [id]) }
   // enabled again: whatever it reads now counts from here (captureState holds active accounts only), so the team projects
   // it gets back are recorded and their members told like any other join (chat/project-joins.ts; docs/DECISIONS.md
   // "Project contents only for members")
@@ -307,7 +313,9 @@ function handlePersonalFolder(ctx: AppContext, id: string, how: 'transfer' | 'de
   let st: fs.Stats
   try { st = fs.lstatSync(src) } catch { return null }
   if (!st.isDirectory() || st.isSymbolicLink()) return null
-  if (how === 'delete') { fs.rmSync(src, { recursive: true, force: true }); return null }
+  // the synced folders in it (read before it moves): their history goes with the content (sync/purge-due.ts)
+  const synced = personalRoots(ctx.db, id)
+  if (how === 'delete') { fs.rmSync(src, { recursive: true, force: true }); void dropSyncRootsLocked(ctx, synced); return null }
   const owner = ctx.db.query("SELECT id, locale FROM users WHERE role = 'owner' AND deleted_at IS NULL LIMIT 1").get() as { id: string; locale: Locale | null } | null
   if (!owner) { fs.rmSync(path.join(src, '.attachments'), { recursive: true, force: true }); return null }
   const ownerDir = path.join(root, 'users', owner.id)
@@ -330,6 +338,8 @@ function handlePersonalFolder(ctx: AppContext, id: string, how: 'transfer' | 'de
   for (let i = 2; taken(name); i++) name = `${id}-${i}`
   // the server's own deletion (a request that came due) records the move as the owner's: the archive is theirs
   componentC(ctx).files.archiveFolder(actorId ?? owner.id, `users/${id}`, rel(name))
+  // in the owner's archive now: each synced folder's history starts again at night, hidden until then
+  markAccountPurge(ctx.db, synced)
   return rel(name)
 }
 
@@ -712,8 +722,8 @@ export async function transferOwnership(c: Context<AppEnv>, ctx: AppContext, b: 
   let ended: EndedConnection[] = []
   try { ended = toEnd.length ? await endConnections(ctx, me, toEnd) : [] } catch (err) { c.get('log').error('ending connections after a handover failed', { err }) }
   recordEnded(ctx, t, ended)
-  // the new owner's sign-ins without a code (two-step sign-in for owners): no more team events on them
-  closePendingSockets(ctx, [b.userId])
+  // both people's roles changed: their trusted devices and the step-up of their sign-ins end (auth/mfa.ts)
+  for (const id of [me, b.userId]) { forgetTrustedDevices(ctx.db, id); revokeStepUp(ctx.db, [id]) }
   return { ok: true, ended }
 }
 

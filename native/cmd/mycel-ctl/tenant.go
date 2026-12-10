@@ -193,9 +193,10 @@ type adminExit struct {
 
 func (a adminExit) Error() string { return a.msg }
 
-// errOwnerRecoveryLocked: reset-link after a handover on a hosted team with handoverSafe, until owner-recovery-claimed
-// (admin.js exit 3). mycel-ctl exits 3 too, so the control plane can tell it from a failure (TENANT_COMMANDS reset-link).
-var errOwnerRecoveryLocked = errors.New("owner_recovery_locked: the team changed hands; owners and admins get no reset link until the new owner claims recovery")
+// errOwnerRecoveryLocked: reset-link or mfa-reset for an owner or admin after a handover on a hosted team with
+// handoverSafe, until owner-recovery-claimed (admin.js exit 3). mycel-ctl exits 3 too, so the control plane can tell it
+// from a failure (TENANT_COMMANDS reset-link, mfa-reset).
+var errOwnerRecoveryLocked = errors.New("owner_recovery_locked: the team changed hands; owners and admins get no reset link or authenticator reset until the new owner claims recovery")
 
 type limitedBuffer struct {
 	b   *bytes.Buffer
@@ -604,6 +605,31 @@ func cmdResetLink(e *env, args []string) (int, error) {
 		a = append(a, "--username", *username)
 	}
 	raw, err := t.admin(nil, 30*time.Second, a...)
+	if err != nil {
+		var ae adminExit
+		if errors.As(err, &ae) && ae.code == 3 {
+			return 3, errOwnerRecoveryLocked
+		}
+		return 1, err
+	}
+	return t.passOn(raw)
+}
+
+// mfa-reset --username U: { ok, removed } (admin.js mfa-reset). An owner or admin lost every two-step verification method
+// (server/src/auth/mfa.ts resetMfa): their methods, trusted devices and sign-ins end, and they set up a new one the next
+// time they open the admin pages. The control plane's tenant command (TENANT_COMMANDS mfa-reset), and an operator on the
+// VM after the identity check of docs/MFA-RESET.md: sudo mycel-ctl mfa-reset --username U. Exit 3
+// (owner_recovery_locked) for an owner or admin after a hosted handover, as reset-link.
+func cmdMfaReset(e *env, args []string) (int, error) {
+	t := newTenant(e, "mfa-reset")
+	username := t.fs.String("username", "", "the account")
+	if c, err := t.open(args); err != nil {
+		return c, err
+	}
+	if *username == "" || !usernameRE.MatchString(*username) {
+		return 2, usageError{"--username U"}
+	}
+	raw, err := t.admin(nil, 30*time.Second, "mfa-reset", "--username", *username)
 	if err != nil {
 		var ae adminExit
 		if errors.As(err, &ae) && ae.code == 3 {

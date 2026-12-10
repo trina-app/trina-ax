@@ -199,8 +199,9 @@ export default function Usage() {
           engines › Team provider settings, so a link goes there */}
       <AdminPageHeader
         title={t('admin.usage')}
-        desc={t('usage.console.desc', { tz: zoneLabelInline(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })}
+        desc={`${t('usage.console.desc', { tz: zoneLabelInline(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })} ${t('usage.autoNote')}`}
         testId="usage-header"
+        wrapDesc
         className="!mb-0"
         actions={
           phone ? undefined : (

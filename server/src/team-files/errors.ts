@@ -54,6 +54,8 @@ export const MSG = {
   sharedChatSafeOps: CHAT_TEXT.sharedChatSafeOps,
   chatFileReadOnly: CHAT_TEXT.chatFileReadOnly,
   completing: { ko: '업로드를 마무리하는 중이라 취소할 수 없어요.', en: 'The upload is being finished and cannot be canceled now.', id: 'Unggahan sedang diselesaikan dan tidak dapat dibatalkan.', ja: "アップロードの完了処理中のため、今はキャンセルできません。", es: "La carga se está finalizando y no se puede cancelar ahora.", zh: "上传正在收尾，现在无法取消。" },
+  // a chat's synced folder (sync/chat-folder.ts chatFolderAt): {chat} is the chat's title (params.chat)
+  managedByChat: { ko: '이 폴더는 “{chat}” 채팅의 동기화 폴더라서 옮기거나 이름을 바꾸거나 지울 수 없어요.', en: 'This is the synced folder of the chat “{chat}”, so it can\'t be moved, renamed or deleted.', id: 'Ini folder sinkron chat “{chat}”, jadi tidak bisa dipindah, diganti nama, atau dihapus.', ja: 'これはチャット「{chat}」の同期フォルダーのため、移動・名前変更・削除はできません。', es: 'Es la carpeta sincronizada del chat “{chat}”, así que no se puede mover, cambiar de nombre ni eliminar.', zh: '这是聊天“{chat}”的同步文件夹，不能移动、重命名或删除。' },
   ruleFolder: { ko: '부서·프로젝트 폴더나 권한 규칙이 걸린 폴더(또는 그런 폴더가 든 폴더)는 관리자만 옮기거나 이름을 바꾸거나 지울 수 있어요.', en: 'Group, project and rule folders (and folders that contain one) can only be moved, renamed or deleted by an admin.', id: 'Folder grup, proyek, dan folder berizin (atau yang berisi folder tersebut) hanya dapat dipindah, diganti nama, atau dihapus oleh admin.', ja: "グループやプロジェクトのフォルダー、および権限ルールが設定されたフォルダー（またはそれらを含むフォルダー）を移動・名前変更・削除できるのは管理者のみです。", es: "Solo un administrador puede mover, cambiar el nombre o eliminar carpetas de grupos o proyectos y carpetas con reglas de permisos, o carpetas que las contengan.", zh: "小组、项目和带规则的文件夹（以及包含它们的文件夹）只能由管理员移动、重命名或删除。" },
   projectSkillsOn: { ko: '이 폴더를 projects/로 옮기면 안의 스킬이 이 프로젝트 채팅에서 켜져요.', en: 'Moved into projects/, the skills in this folder start to count in this project\'s chats.', id: 'Jika dipindah ke projects/, skill di folder ini mulai dipakai di chat proyek ini.', ja: "このフォルダーをprojects/に移動すると、中のスキルがこのプロジェクトのチャットで有効になります。", es: "Si se mueve a projects/, las habilidades de esta carpeta empiezan a usarse en los chats de este proyecto.", zh: "移到 projects/ 后，此文件夹中的技能会开始在该项目的对话中生效。" },
   ruleFolderToUsers: { ko: '부서·프로젝트 폴더나 권한 규칙이 걸린 폴더는 개인 폴더(users/) 안으로 옮길 수 없어요.', en: 'Group, project and rule folders cannot be moved into a personal folder (users/).', id: 'Folder grup, proyek, dan folder berizin tidak dapat dipindah ke folder pribadi (users/).', ja: "グループやプロジェクトのフォルダー、および権限ルールが設定されたフォルダーは個人フォルダー（users/）に移動できません。", es: "Las carpetas de grupos o proyectos y carpetas con reglas de permisos no pueden moverse a una carpeta personal (users/).", zh: "小组、项目和带规则的文件夹不能移到个人文件夹（users/）中。" },
@@ -73,6 +75,7 @@ export const MSG = {
   htmlPdfPages: { ko: '페이지가 너무 길어서 PDF로 만들 수 없어요(200쪽까지). 나눠서 저장해 주세요.', en: 'The page is too long to make a PDF (200 pages at most). Split it and save each part.', id: 'Halaman terlalu panjang untuk dijadikan PDF (maksimal 200 halaman). Pisahkan lalu simpan tiap bagian.', ja: "ページが長すぎるためPDFにできません（最大200ページ）。分割して保存してください。", es: "La página es demasiado larga para crear un PDF (200 páginas como máximo). Divídala y guarde cada parte.", zh: "页面太长，无法生成 PDF（最多200页）。请拆分后分别保存。" },
   htmlPdfTooLarge: { ko: '페이지가 너무 커서 PDF로 만들 수 없어요.', en: 'The page is too large to make a PDF.', id: 'Halaman terlalu besar untuk dijadikan PDF.', ja: "ページが大きすぎるためPDFにできません。", es: "La página es demasiado grande para crear un PDF.", zh: "页面太大，无法生成 PDF。" },
   htmlPdfTimeout: { ko: 'PDF를 만드는 데 시간이 너무 오래 걸려서 멈췄어요.', en: 'Making the PDF took too long and was stopped.', id: 'Pembuatan PDF terlalu lama dan dihentikan.', ja: "PDFの作成に時間がかかりすぎたため停止しました。", es: "Crear el PDF tardó demasiado y se detuvo.", zh: "生成 PDF 用时太长，已停止。" },
+  thumbCrossSite: { ko: '미리보기 그림은 이 앱에서만 볼 수 있어요.', en: 'Thumbnails can only be shown in this app.', id: 'Gambar mini hanya dapat ditampilkan di aplikasi ini.', ja: "サムネイルはこのアプリでのみ表示できます。", es: "Las miniaturas solo se pueden mostrar en esta aplicación.", zh: "缩略图只能在此应用中显示。" },
   htmlPdfCrossSite: { ko: 'PDF는 이 앱에서만 만들 수 있어요.', en: 'PDFs can only be made from this app.', id: 'PDF hanya dapat dibuat dari aplikasi ini.', ja: "PDFはこのアプリからのみ作成できます。", es: "Los PDF solo se pueden crear desde esta aplicación.", zh: "只能从此应用生成 PDF。" },
   htmlPdfWider: { ko: '이 페이지에 들어가는 파일 중 이 폴더를 보는 사람 모두가 볼 수는 없는 파일이 있어서 여기에 저장하지 않았어요.', en: 'Some files in this page cannot be seen by everyone who sees this folder, so the PDF was not saved here.', id: 'Beberapa berkas di halaman ini tidak bisa dilihat semua orang yang melihat folder ini, jadi PDF tidak disimpan di sini.', ja: "このページに含まれるファイルの一部は、このフォルダーを見るすべての人が閲覧できるわけではないため、PDFをここに保存しませんでした。", es: "Algunos archivos de esta página no los pueden ver todas las personas que ven esta carpeta, así que el PDF no se guardó aquí.", zh: "此页面中的部分文件不是所有能看到此文件夹的人都能看到，因此 PDF 没有保存到这里。" },
   htmlPdfFailed: { ko: '이 페이지를 PDF로 만들지 못했어요.', en: 'This page could not be made into a PDF.', id: 'Halaman ini tidak dapat dijadikan PDF.', ja: "このページをPDFにできませんでした。", es: "No se pudo crear un PDF de esta página.", zh: "无法把此页面生成为 PDF。" },
@@ -83,7 +86,10 @@ export type MsgKey = keyof typeof MSG
 
 type Params = Record<string, string | number | boolean>
 export const httpError = (code: ConstructorParameters<typeof HttpError>[0], key: MsgKey, locale: Locale, fields?: Record<string, string>, params?: Params) =>
-  new HttpError(code, MSG[key][locale], { ...(fields ? { fields } : {}), ...(params ? { params } : {}) })
+  new HttpError(code, fillMsg(MSG[key][locale], params), { ...(fields ? { fields } : {}), ...(params ? { params } : {}) })
+
+/** A message's "{name}" filled from its string params (managedByChat's {chat}); a message without one is unchanged. */
+const fillMsg = (m: string, params?: Params) => (params && m.includes('{') ? m.replace(/\{(\w+)\}/g, (all, k: string) => (typeof params[k] === 'string' ? params[k] as string : all)) : m)
 
 /** The words for a name's problem (policy/names.ts badSegment's reason, English, for the AI and logs): what is wrong,
  * not one sentence for every rule (QA audit 12-02 #63). badName for a reason not known here. */
@@ -104,7 +110,7 @@ export function badNameKey(reason: string | undefined): MsgKey {
 /** Thrown by the file services (which don't know the caller's language); the route layer localizes it. */
 export class FileError extends Error {
   constructor(readonly code: ConstructorParameters<typeof HttpError>[0], readonly key: MsgKey, readonly fields?: Record<string, string>, readonly params?: Params) {
-    super(MSG[key].en)
+    super(fillMsg(MSG[key].en, params))
     this.name = 'FileError'
   }
 }

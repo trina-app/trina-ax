@@ -43,6 +43,11 @@ export const ChromeProfileTag = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 /** A one-time mark the extension writes into its own storage just before it spends a code (from its own icon): the
  * person's desktop app finds which profile holds it (docs/decisions/20261130-browser-relink-and-phone.md) */
 export const ChromeMark = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+/** Why a linked profile is not connected (docs/decisions/20261207-browser-two-states.md): the desktop app of its computer
+ * is not open (`no_app`), only an older one that cannot open it is (`old_app`), or the link does not know its computer
+ * (`unknown`: linked from the extension's own icon) */
+export const ChromeNotConnected = z.enum(['no_app', 'old_app', 'unknown'])
+export type ChromeNotConnected = z.infer<typeof ChromeNotConnected>
 export const ChromeLink = z.object({
   id: z.string(),
   /** the profile's name (the person's, else its account's email, else "Chrome on Mac") */
@@ -71,6 +76,12 @@ export const ChromeLink = z.object({
   /** the AI may search this profile's browsing history (search_browser_history; Chrome still asks the person once).
    * The person turns it off in Settings › AI browser. An older server leaves it out. */
   history: z.boolean().optional(),
+  /** Connected for the person (docs/decisions/20261207-browser-two-states.md): online, or closed while the desktop app
+   * of the computer that holds it (0.43.0 or later) is open, which opens it by itself when the AI needs it. An older
+   * server leaves it out (read `online`). */
+  available: z.boolean().optional(),
+  /** not available: why */
+  notConnected: ChromeNotConnected.optional(),
 })
 export type ChromeLink = z.infer<typeof ChromeLink>
 /** "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's choice for every
@@ -261,7 +272,7 @@ export const CHROME = {
   chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink), allProfiles: ChromeAllProfiles.optional() }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
   chromeSetAllProfiles: endpoint({ method: 'PUT', path: '/api/chrome/all-profiles', auth: 'user', owner: 'B', body: z.strictObject({ on: z.boolean() }), response: ChromeAllProfiles, summary: 'Don\'t ask for sites in any profile: every browser profile of this person, linked now or later, lets the AI use any site without asking unless that profile is limited to its own list (banking, payment and crypto sites still ask; the extension\'s hard blocks stay). On: 403 while the team does not allow it (Admin › Team AI settings: Always allow and Allow all websites). Audited.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
-  chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional(), history: z.boolean().optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), add or remove a site the AI may use there without asking, or let the AI search that profile\'s browsing history or not (history; off also drops the extension\'s Chrome permission). 404: not theirs.' }),
+  chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional(), history: z.boolean().optional(), appProfile: ChromeAppProfile.optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, name the profile of their computer it is (appProfile: the desktop app learned it from that profile\'s extension; the key leaves their other links), limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), add or remove a site the AI may use there without asking, or let the AI search that profile\'s browsing history or not (history; off also drops the extension\'s Chrome permission). 404: not theirs.' }),
   chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret, appProfile: ChromeAppProfile.optional(), profileTag: ChromeProfileTag.optional() }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. The desktop app\'s page names the profile it opened (appProfile: its computer, browser and folder); the Connect page in a profile names that profile\'s own tag (profileTag). The link keeps them, and a link of that same profile is renewed instead of a second row. Cookie sessions only; a guest: 403.' }),
   chromeRedeem: endpoint({ method: 'POST', path: '/api/chrome/redeem', auth: 'public', owner: 'B', body: ChromeRedeemBody, response: ChromeRedeemed, summary: 'The extension spends a code with its verifier for a link token (only its sha256 is kept): one more browser profile of the person, or the link of the same profile renewed (`previous`: the one this install held; the code\'s app profile or profile tag; `mark`: the profile the person\'s open desktop app finds holding it). Past CHROME_LINKS_MAX: 409 links_full, nothing removed. Wrong, used or expired: 410; failures are counted per address.' }),
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),

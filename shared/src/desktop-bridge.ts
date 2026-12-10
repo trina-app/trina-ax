@@ -11,7 +11,7 @@
 //   const bridge = getDesktopBridge()
 //   const relay = bridge && createBrowserRelay({ bridge, windowId, send: (f) => ws.send(JSON.stringify(f)) })
 //   ws.onmessage = (m) => { const ev = ServerFrame.parse(JSON.parse(m.data)); relay?.handle(ev); ... }
-import { BrowserCall, BrowserResult } from './api/browser'
+import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from './api/browser-app'
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
 
@@ -40,6 +40,10 @@ export interface DesktopPaneTab {
   loading: boolean
   /** page-opened popup (sign-in window): only the user may drive it */
   popup?: boolean
+  /** its page was stopped before anything of it came (the address, credentials taken out): 'timeout' it did not answer
+   * in time, 'stopped' the open was stopped (Stop, the call's deadline). The panel says so in place of the loading line.
+   * An older app leaves it out. */
+  failed?: { url: string; why: 'timeout' | 'stopped' }
 }
 export interface DesktopPaneState {
   open: boolean
@@ -140,6 +144,21 @@ export const TERMINAL_BRIDGE_VERSION = 2
  * terminal tools in a shared chat, and terminal_files anywhere, only to such a window; a private chat still needs
  * TERMINAL_BRIDGE_VERSION. */
 export const TERMINAL_BRIDGE_VERSION_SHARED = 3
+/** The pane version of a desktop app that keeps a project chat's folder in step with the team folder (folder sync,
+ * docs/decisions/20261202-folder-sync.md): it takes the turn-start call (BrowserCall tool FOLDER_SYNC_CALL) and syncs
+ * around each terminal_run. The server sends the turn-start call only to such a window. */
+export const TERMINAL_BRIDGE_VERSION_SYNC = 4
+/** The pane version of a desktop app that has Auto mode for the AI's commands (docs/decisions/20261206-terminal-auto-mode.md):
+ * it answers the turn-start report (TERMINAL_TURN_CALL: its own mode, the folder's facts) and the rule check
+ * (TERMINAL_CHECK_CALL), and honours BrowserCall.auto only while its own mode is Auto. The server runs a turn in Auto
+ * only for such a window. */
+// (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
+// both, so Auto's sheet and block card sit in that app's trusted run card)
+export const TERMINAL_BRIDGE_VERSION_AUTO = 6
+// (7 and 8 were Local Claude Code's pane versions, TERMINAL_BRIDGE_VERSION_DEV_AGENT and _DEV_ASK, removed with it:
+// docs/decisions/20261209-remove-local-claude-code.md. Desktop apps 0.47.x report them, so they are never used again; the
+// next pane version step is 9. An app without Local Claude Code reports TERMINAL_BRIDGE_VERSION_AUTO, so an older server
+// never offers it there.)
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
@@ -247,6 +266,23 @@ export type DesktopDictationEvent =
   | { id: number; event: 'text'; final: boolean; text: string }
   | { id: number; event: 'done' }
   | { id: number; event: 'error'; code: string }
+
+/** DesktopBridge.terminalChat's version (the chat's folder chip, the run card over the composer, a run's output) */
+export const TERMINAL_CHAT_BRIDGE_VERSION = 1
+export interface DesktopBox { x: number; y: number; width: number; height: number }
+/** The chat's folder chip (desktop common/terminal.ts FolderChip): the folder's name only, never its path */
+export interface DesktopFolderChip {
+  /** null: nothing linked (the chip says "Choose a folder" when canLink, or shows only running programs) */
+  name: string | null
+  /** something needs the person (the folder is gone, sync is off for a reason, a first-link question waits, a run waits
+   * for input) */
+  dot: boolean
+  running: number
+  canLink: boolean
+  /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
+   * saved value (they can differ). Absent: an older app */
+  auto?: boolean
+}
 
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form
  * (`npm run *`, `ffmpeg *`, an exact line) for the runs that start in `folder` or a folder under it. */
@@ -532,12 +568,37 @@ export interface DesktopBridge {
   /**
    * The terminal's "Always allow" rules of the person signed in to this team on this computer
    * (docs/decisions/20261201-terminal-always-allow.md): Settings › Allowed for <app> lists them and can remove one. There
-   * is no way to add one from a page: only the terminal pane's own bar does. Optional: store builds, browsers and
-   * desktop apps before this addition do not have it.
+   * is no way to add one from a page: only the app's own run card does. Optional: store builds, browsers and desktop
+   * apps before this addition do not have it.
    */
   terminalRules?: {
     list(): Promise<DesktopTerminalRule[]>
     remove(id: string): Promise<boolean>
+  }
+  /**
+   * The AI's runs in the chat, with no terminal pane (docs/decisions/20261206-terminal-pane-removed.md): the chat's
+   * folder chip, where the page's composer is (the app's own run card goes just above it), the app's folder panel, and a
+   * run's output for its step. The page never answers a run; the card is the app's. Optional: browsers, store builds and
+   * desktop apps before this addition (version TERMINAL_CHAT_BRIDGE_VERSION) do not have it.
+   */
+  terminalChat?: {
+    version: number
+    /** the composer's box in the page's CSS pixels (null: none on screen); sent when it moves or changes size */
+    composerBox(box: DesktopBox | null): void
+    /** open (or close) the app's folder panel under the chip (its box) */
+    openFolder(box: DesktopBox): void
+    /** the chat's folder chip: now and on every change */
+    chip(): Promise<DesktopFolderChip | null>
+    onChip(cb: (chip: DesktopFolderChip) => void): () => void
+    /** a run's output for its step's Details (the call id the page relayed): plain text, secrets masked; null when this
+     * app does not have it (another computer's run, an older one, after a restart) */
+    output(callId: string): Promise<{ text: string; running: boolean; waiting: boolean } | null>
+    /** Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): 매번 묻기 / 자동 on the app's own card; the page
+     * only opens it (the composer's pill, the one-time question). `first`: the one-time question (null when it was shown
+     * on this computer already); `team`: the team value; `off`: why the AI's connection cannot use Auto. Resolves to the
+     * mode chosen (null: no answer); the page then saves it as the person's own value. `at`: the pill's box in the page's
+     * CSS pixels, so the sheet opens beside it (an older app ignores it and places the sheet like a run card). */
+    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection'; at?: DesktopBox }): Promise<'ask' | 'auto' | null>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>
@@ -546,6 +607,17 @@ export interface DesktopBridge {
     setAccess(v: 'ask' | 'all'): Promise<DesktopAccessOutcome>
     removeSite(host: string): Promise<DesktopBrowserSettings | null>
     clearSites(): Promise<DesktopBrowserSettings | null>
+  }
+  /**
+   * <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the desktop app itself
+   * with the local helper it carries (docs/decisions/20261208-app-sets-up-chrome-local.md): Settings › AI browser's one
+   * switch and what the last setup found. Optional: older apps, store builds and builds without the helper lack it.
+   */
+  chromeLocal?: {
+    /** null: the app cannot set it up in this run */
+    get(): Promise<DesktopChromeLocal | null>
+    /** on: set up now; off: remove exactly what the setup added. Resolves when done. */
+    set(on: boolean): Promise<DesktopChromeLocal | null>
   }
   /**
    * App-led linking of the <app> in Chrome extension (shared/src/chrome-native.ts,
@@ -563,12 +635,35 @@ export interface DesktopBridge {
      * 'unavailable': the app cannot answer a pair page in this run (its socket or helper is missing; the app's log says
      * which), so nothing was opened; linking from the extension's own icon still works. Older apps never answer it. */
     connect(p: { browser: DesktopBrowserProfile['browser']; dir: string }): Promise<'store' | 'pair' | 'failed' | 'unavailable'>
+    /** Open a linked profile that is closed, so its extension connects (the AI needs it; docs/decisions/
+     * 20261207-browser-profile-opens-itself.md): on the extension's wake page (`page`), else a plain window; a browser
+     * that is not running starts on the profile. The app's window takes focus back. 'failed': not on this computer, no
+     * extension there, or the browser did not start. Older apps lack it. */
+    open?(p: { browser: DesktopBrowserProfile['browser']; dir: string; page: boolean }): Promise<'opened' | 'failed'>
     /** the app needs a one-time pair code for an extension it opened (bound to its PKCE challenge): the page answers
      * with POST /api/chrome/pair as itself (its cookie session), or null when it cannot (a guest, a limit) */
     onPairRequest(cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>): () => void
     /** a profile linked through the app: the page's quiet notice with Undo (Undo = Disconnect that link) */
     onLinked(cb: (l: { linkId: string; label: string; browser: string }) => void): () => void
+    /** a profile's extension told the app which link of this team it holds (docs/decisions/
+     * 20261205-chrome-install-connects-itself.md): the page keeps that profile's key on the link. Older apps lack it. */
+    onProfileKnown?(cb: (k: { linkId: string; appProfile: string }) => void): () => void
   }
+}
+
+/** The desktop app's setup of <app> in Chrome for the person's own AI apps (DesktopBridge.chromeLocal) */
+export interface DesktopChromeLocal {
+  /** the switch (on unless the person turned it off) */
+  on: boolean
+  /** a setup or a removal runs now */
+  busy: boolean
+  /** what the last setup found per app (null: none yet, or off) */
+  apps: { app: 'claude' | 'codex' | 'claude-desktop'; state: 'added' | 'absent' | 'failed' }[] | null
+  /** the program could not be downloaded yet (no internet or a server error): it sets itself up once online. Older
+   * apps also said it for a file that did not match. */
+  offline?: boolean
+  /** the downloaded file did not match the pin (size or sha256): being online does not fix it. Older apps never say it. */
+  checkFailed?: boolean
 }
 
 /** One browser profile of this computer (Local State `profile.info_cache`). */
@@ -585,6 +680,9 @@ export interface DesktopBrowserProfile {
   /** this computer's key for it (`<computer>:<browser>/<dir>`, ChromeAppProfile): a link the app made keeps the same
    * key, so Settings › AI browser matches it exactly. An older app sends none. */
   key?: string
+  /** the link this profile's extension told the app it holds (any way it was linked, this app run): Settings › AI
+   * browser shows the profile as connected even before the team knows the link's profile. Older apps send none. */
+  linkId?: string
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

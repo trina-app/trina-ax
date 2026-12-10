@@ -15,7 +15,7 @@ export const CARD_LEAD: { [K in Kind]: (r: Of<K>, locale: Locale) => string } = 
   // a server check (save, send, share, delete, a connector's write) or the AI's own question
   ask_user: (r, L) => tr(r.origin === 'server' ? 'cardLeadConfirm' : 'cardLeadQuestion', L),
   browser_site: (r, L) => tr(r.chrome ? 'cardLeadChrome' : 'cardLeadSite', L, { host: r.host }),
-  dev_env_site: (r, L) => tr('cardLeadDevSite', L, { host: r.host }),
+  dev_env_site: (r, L) => tr('cardLeadDevSite', L, { host: (r.hosts?.length ? r.hosts : [r.host]).join(', ') }),
 }
 
 /** The line the server writes when `request` opens with no words of the AI about it. */

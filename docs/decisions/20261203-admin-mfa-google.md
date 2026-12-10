@@ -1,7 +1,7 @@
 # Two-step sign-in is required for owners and admins while the team has Google data; a device may be trusted 30 days
 
 - Date: 2026-12-03
-- Status: accepted
+- Status: superseded by [20261205-admin-step-up-mfa](20261205-admin-step-up-mfa.md) (the code limits and recovery parts it kept stay)
 - Supersedes: for servers that hold Google data, the opt-in default ("personal") of
   [20261202-admin-mfa-opt-in](20261202-admin-mfa-opt-in.md); the "Left out: trusted devices" line there. Everything
   else of [20261202-casa-admin-mfa-uploads](20261202-casa-admin-mfa-uploads.md) 3.3.1 (how the code is checked, stored,

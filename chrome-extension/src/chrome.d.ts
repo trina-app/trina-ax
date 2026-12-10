@@ -35,6 +35,9 @@ declare namespace chrome {
     const onConnect: Event<(p: Port) => void>
     const onStartup: Event<() => void>
     const onInstalled: Event<(details: { reason: string }) => void>
+    /** Chrome downloaded a newer version: it is applied when the worker stops, or at once by reload() */
+    const onUpdateAvailable: Event<(details: { version: string }) => void>
+    function reload(): void
   }
 
   export namespace i18n {

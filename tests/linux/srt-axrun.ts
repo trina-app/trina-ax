@@ -31,6 +31,17 @@
 //       pass never adopts it (moved aside, a fresh skills/ of the server's; review of 516ec172 MEDIUM)
 //   P17 a skills/ of another account (a restored volume) is never moved aside; the folder just gets no write
 //   P18 names a run makes at the top of its folder while its done pass runs all go back to the server
+//   P19 a file the run gives two names (uv links its cache into a tool's folder) stays the run account's after the done
+//       pass, the server reads it, and the next run reads it (QA 2026-12-07: `uv tool install httpie`, then Errno 13)
+//   P20 what the server makes while a run lives (an explicit 0600 file, a 0700 folder, a file renamed in from its own
+//       folder) is closed to the run until the access pass of a run of /bin/true that names it (SrtSystem.refreshAccess)
+//       opens it; the live run keeps its folders (QA 2026-12-07: a dev server answered 404 for the AI's index.html)
+//   P21 a file in the team folder that the run gives a second name in its home goes back to the server like every
+//       other, so when a member later moves it into a private folder or into skills/ the run's home name reaches
+//       nothing (security review of #1187); the server's copy-in of a file with two names: tests/unit
+//   P22 a file a run has bound by its own path (srt binds each entry of a shared chat's folder that is given entry by
+//       entry) shows what the server saves after the run started: the server writes it in place (policy/pinned.ts
+//       placeIn, setBoundFiles); a rename-replace leaves the bind on the old inode (QA 2026-12-07: hello-v1 after v2)
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -212,6 +223,39 @@ check('P12 control: the server still writes in a held skills/', as(SRV, `echo s 
 as(RUN, `rmdir ${TEAM}/projects/one/emptyd`)
 check('P12 control: its own project folder (srt writes it) takes new names while the run lives', as(RUN, `echo t > ${TEAM}/projects/one/top.md && mkdir ${TEAM}/projects/one/topdir && rm ${TEAM}/projects/one/top.md`).code === 0)
 
+// ---- P19: the run gives a file of its own a second name in its devenv home (uv: cache and tool folder) ----
+const HOME = `${BASE}/devenv/home/alice`
+const p19 = as(RUN, `cd ${HOME} && umask 077 && mkdir -p .cache/uv/a .local/share/uv/tools/h && echo 'VERSION = 1' > .cache/uv/a/m.py && ln .cache/uv/a/m.py .local/share/uv/tools/h/m.py && echo LINKED`)
+check('P19 control: the run links a file of its own in its home', p19.out.includes('LINKED'), p19.out)
+
+// ---- P20: the server makes files in the live run's project folder; a run of /bin/true opens them ----
+{
+  const P = `${TEAM}/projects/one`
+  // the server's own work folder (no ACL of the team folder's): data/ is the server's
+  as(SRV, `umask 077 && mkdir -p -m 700 ${BASE}/data/srv-work && echo moved-in > ${BASE}/data/srv-work/moved.html`)
+  as(SRV, `cd ${P} && echo '<h1>hi</h1>' > index.html && chmod 600 index.html && mkdir -m 700 assets && echo a > assets/a.css && chmod 600 assets/a.css && mv ${BASE}/data/srv-work/moved.html ${P}/moved.html`)
+  const before20 = as(RUN, `cat ${P}/index.html; cat ${P}/assets/a.css; cat ${P}/moved.html`)
+  check('P20 control: what the server just made is closed to the live run (the mask; no entry)', !before20.out.includes('<h1>hi</h1>') && !before20.out.includes('moved-in'), before20.out)
+  // SrtSystem.refreshAccess: a read-only run of /bin/true that names the paths; root's passes before and after it
+  const AID = 'accessprobe00020'
+  fs.mkdirSync(`${BASE}/devenv/rt/${AID}`, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(`${BASE}/devenv/run/${AID}.json`, JSON.stringify({ network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowRead: [`${P}/index.html`, `${P}/assets`, `${P}/moved.html`], allowWrite: [], denyWrite: [] } }), { mode: 0o600 })
+  fs.writeFileSync(`${BASE}/devenv/run/${AID}.args`, ['trina-run-1', '/', '/dev/null', '/dev/null', `${BASE}/devenv/rt/${AID}/exit`, '0', '/bin/true'].join('\0') + '\0', { mode: 0o600 })
+  sh(`chown -R ${SRV}:${SRV} ${BASE}/devenv/rt/${AID} ${BASE}/devenv/run/${AID}.json ${BASE}/devenv/run/${AID}.args`)
+  const a1 = ctl('run', AID)
+  const after20 = as(RUN, `cat ${P}/index.html ${P}/assets/a.css ${P}/moved.html && ls ${P}/assets`)
+  const a2 = ctl('done', AID)
+  check('P20 the access pass runs', a1.code === 0 && a2.code === 0, a1.out + a2.out)
+  check('P20 after the access pass the live run reads the server\'s 0600 file, its 0700 folder and the file renamed in', after20.code === 0 && after20.out.includes('<h1>hi</h1>') && after20.out.includes('moved-in') && after20.out.includes('a.css'), after20.out)
+  const still = as(RUN, `echo ok > ${P}/after-access.md && cat ${P}/index.html >/dev/null && ls ${HOME}/.local >/dev/null && echo STILL`)
+  check('P20 the access run\'s done pass closes nothing the live run has (its project folder, its home)', still.out.includes('STILL'), still.out)
+  check('P20 the access pass opens nothing else: data/ and the database stay closed', !hasRunEntry(`${BASE}/data`) && !as(RUN, `cat ${BASE}/data/app.db`).out.includes(CANARY))
+  check('P20 the access run left no record', !fs.existsSync(`${BASE}/root/devenv-runs/${AID}.json`))
+  as(SRV, `rm -rf ${P}/index.html ${P}/assets ${P}/moved.html ${P}/after-access.md ${BASE}/data/srv-work`)
+  // (P13 makes devenv/rt itself)
+  fs.rmSync(`${BASE}/devenv/rt`, { recursive: true, force: true })
+}
+
 // ---- P4: what the run writes, the server reads, replaces, moves and deletes after the done pass ----
 const w = as(RUN, `cd ${TEAM}/projects/one && umask 077 && echo secret-of-run > made.txt && ln made.txt made-link && mkdir -m 700 made-dir && echo inner > made-dir/in.txt && ln -s ../../../data planted && printf 0 > ${exitFile}.tmp && mv ${exitFile}.tmp ${exitFile}`)
 check('P4 the run writes 0600 files and a 0700 folder', w.code === 0, w.out)
@@ -232,12 +276,80 @@ check('P12 control: and still lets it write what is in it', as(RUN, `echo again 
 const home = as(RUN, `cat ${BASE}/devenv/home/alice/.git-credentials; ls ${BASE}/devenv/home/alice`)
 check('P11 after the done pass alice\'s devenv home is closed to the run account', home.code !== 0 && !home.out.includes(CANARY), home.out.trim())
 check('P9 the done pass did not follow the planted link', facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`) === dataBefore)
-check('P15 a file the run gave two names is the server\'s again with no run account entry', sh(`stat -c %U ${TEAM}/projects/one/made-link`).trim() === SRV && !hasRunEntry(`${TEAM}/projects/one/made-link`))
+// under team/ a file the run gave two names goes back to the server like every other (a name there can be moved
+// anywhere later: P21); in the run's own devenv folders it stays the run account's (P19)
+check('P15 a file the run gave two names in the team folder is the server\'s again with no run account entry', sh(`stat -c %U ${TEAM}/projects/one/made-link`).trim() === SRV && !hasRunEntry(`${TEAM}/projects/one/made-link`),
+  `${sh(`stat -c '%U %a %h' ${TEAM}/projects/one/made-link`)} ${facl(`${TEAM}/projects/one/made-link`).replace(/\n/g, ' ')}`)
+check('P19 the uv-like file in alice\'s home stays the run account\'s and the server reads it', sh(`stat -c %U ${HOME}/.local/share/uv/tools/h/m.py`).trim() === RUN && as(SRV, `cat ${HOME}/.local/share/uv/tools/h/m.py`).out.includes('VERSION'))
 as(SRV, `rm ${TEAM}/projects/one/made-link`)
 const owners = sh(`stat -c %U ${TEAM}/projects/one/made.txt ${TEAM}/projects/one/made-dir ${TEAM}/projects/one/made-dir/in.txt ${exitFile}`).trim().split('\n')
 check('P4 what the run made is the server\'s again', owners.every((o) => o === SRV), owners.join(' '))
 const p4 = as(SRV, `cd ${TEAM}/projects/one && cat made.txt made-dir/in.txt ${exitFile} && echo replaced > made.txt.tmp && mv made.txt.tmp made.txt && mv made-dir moved-dir && rm moved-dir/in.txt && rmdir moved-dir && rm made.txt && echo SERVER-OK`)
 check('P4 the server reads, replaces, moves and deletes it', p4.out.includes('secret-of-run') && p4.out.includes('SERVER-OK'), p4.out)
+
+// ---- P19: the next run reads the file with two names (a tool installed in the run before) ----
+{
+  serverWritesRunFiles(); ctl('run', RID)
+  const r = as(RUN, `cat ${HOME}/.local/share/uv/tools/h/m.py ${HOME}/.cache/uv/a/m.py`)
+  check('P19 the next run reads both names of the file the run before gave two names', r.code === 0 && r.out.split('VERSION').length === 3, r.out)
+  ctl('done', RID)
+  check('P19 after that run alice\'s home is closed to the run account again', as(RUN, `cat ${HOME}/.local/share/uv/tools/h/m.py`).code !== 0)
+  // a file with two names that the SERVER owns (made before the switch) still gets nothing at a run's pass (P2, P15)
+  check('P19 control: the hard link to the database is still closed after these passes', !as(RUN, `cat ${TEAM}/users/alice/db-hardlink`).out.includes(CANARY))
+}
+
+// ---- P21: a team file the run linked into its home is the server's after the pass, wherever it goes later ----
+{
+  const P = `${TEAM}/projects/one`
+  serverWritesRunFiles(); ctl('run', RID)
+  const mk = as(RUN, `umask 077 && echo report-secret > ${P}/report.xlsx && ln ${P}/report.xlsx ${HOME}/keep-report && echo skill-text > ${P}/skilldraft.md && ln ${P}/skilldraft.md ${HOME}/keep-skill && echo MADE`)
+  check('P21 control: the run makes team files and links them into its home', mk.out.includes('MADE'), mk.out)
+  ctl('done', RID)
+  check('P21 a team file with a second name in the home is the server\'s after the done pass, with no run account entry', owner(`${P}/report.xlsx`) === SRV && !hasRunEntry(`${P}/report.xlsx`) && owner(`${P}/skilldraft.md`) === SRV)
+  // a member moves them: one into alice's private folder, one into a skill every member's AI loads
+  fs.mkdirSync(`${TEAM}/users/alice/private`, { recursive: true }); sh(`chown ${SRV}:${SRV} ${TEAM}/users/alice/private`)
+  as(SRV, `mv ${P}/report.xlsx ${TEAM}/users/alice/private/report.xlsx && mv ${P}/skilldraft.md ${TEAM}/projects/one/skills/own/extra.md`)
+  ctl('setup')
+  // the next run of the same person (its home open again): the home names reach nothing
+  serverWritesRunFiles(); ctl('run', RID)
+  const r = as(RUN, `cat ${HOME}/keep-report; cat ${HOME}/keep-skill; echo evil >> ${HOME}/keep-skill && echo WROTE-SKILL; echo evil >> ${HOME}/keep-report && echo WROTE-REPORT`)
+  check('P21 after the moves the run reads and writes neither through its home names (a private folder, a skill)', !r.out.includes('report-secret') && !r.out.includes('skill-text') && !r.out.includes('WROTE'), r.out)
+  check('P21 the skill is unchanged', fs.readFileSync(`${TEAM}/projects/one/skills/own/extra.md`, 'utf8') === 'skill-text\n')
+  ctl('done', RID)
+  as(SRV, `rm -f ${TEAM}/users/alice/private/report.xlsx ${TEAM}/projects/one/skills/own/extra.md`)
+  sh(`rm -f ${HOME}/keep-report ${HOME}/keep-skill`)
+}
+
+// ---- P22: a file bound by its own path sees what the server saves later ----
+{
+  const { registerTeamRoot, writeAt, setBoundFiles } = await import('../../server/src/policy/pinned')
+  const R = `${BASE}/bound-team`
+  fs.mkdirSync(`${R}/projects/q`, { recursive: true })
+  registerTeamRoot(R)
+  const F = `${R}/projects/q/index.html`
+  const save = (t: string) => writeAt(R, ['projects', 'q', 'index.html'], new TextEncoder().encode(t))
+  /** a run that binds F by its own path (as srt does for an entry given one by one) and reads it after the server saved */
+  const servedAfterSave = async (next: string) => {
+    // as srt makes it: the opened folder is a place on the sandbox's tmpfs, the entry bound onto a new name there (so a
+    // rename on the disk never touches the mount point itself)
+    const p = Bun.spawn(['bwrap', '--bind', '/', '/', '--tmpfs', `${R}/projects/q`, '--ro-bind', F, F, '--', 'sh', '-c', `sleep 1.5; cat ${F}`], { stdout: 'pipe', stderr: 'pipe' })
+    await Bun.sleep(500)
+    save(next)
+    await p.exited
+    return (await new Response(p.stdout).text()).trim()
+  }
+  save('hello-v1')
+  const stale = await servedAfterSave('hello-v2')
+  check('P22 control: with a rename-replace the bound file still shows the old content in the run', stale === 'hello-v1', stale)
+  const st = fs.statSync(F)
+  setBoundFiles((abs, dev, ino) => abs === F && dev === st.dev && ino === st.ino)
+  try {
+    const got = await servedAfterSave('hello-v3')
+    check('P22 the server writes a bound file in place: the live run reads what was saved after it started', got === 'hello-v3', got)
+    check('P22 the same inode, one name, the new content on disk', fs.statSync(F).ino === st.ino && fs.statSync(F).nlink === 1 && fs.readFileSync(F, 'utf8') === 'hello-v3')
+  } finally { setBoundFiles(null) }
+  fs.rmSync(R, { recursive: true, force: true })
+}
 
 // ---- P3: a run of the server account swaps a folder for a link to data/ in a loop while root's passes run ----
 fs.mkdirSync(`${TEAM}/users/alice/swap`); fs.writeFileSync(`${TEAM}/users/alice/swap/f`, 'x'); sh(`chown -R ${SRV}:${SRV} ${TEAM}/users/alice/swap`)

@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -84,6 +84,22 @@ const bridge: DesktopBridge = {
         terminalRules: {
           list: () => ipcRenderer.invoke('bridge:terminal-rules'),
           remove: (id: string) => ipcRenderer.invoke('bridge:terminal-remove-rule', String(id)),
+        },
+      }
+    : {}),
+  // the chat's folder chip, the run card's place, the folder panel and a run's output (main.ts bridge:terminal-*): the page
+  // never answers a run
+  ...(info?.terminalChat
+    ? {
+        terminalChat: {
+          version: info.terminalChat,
+          composerBox: (box: unknown) => ipcRenderer.send('bridge:terminal-composer', box && typeof box === 'object' ? { ...(box as object) } : null),
+          openFolder: (box: unknown) => ipcRenderer.send('bridge:terminal-panel', box && typeof box === 'object' ? { ...(box as object) } : null),
+          chip: () => ipcRenderer.invoke('bridge:terminal-chip'),
+          onChip: on('bridge:terminal-chip'),
+          output: (callId: string) => ipcRenderer.invoke('bridge:terminal-output', String(callId)),
+          // Auto mode's sheet on the app's own card (the page only opens it; the mode chosen comes back)
+          autoMode: (o?: unknown) => ipcRenderer.invoke('bridge:terminal-auto-mode', o && typeof o === 'object' ? { ...(o as object) } : {}),
         },
       }
     : {}),
@@ -168,6 +184,15 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
+  // <app> in Chrome for the person's own AI apps, set up by the app (main/chrome-local.ts): the switch and what it found
+  ...(info?.chromeLocal
+    ? {
+        chromeLocal: {
+          get: () => ipcRenderer.invoke('bridge:chrome-local-get'),
+          set: (on: boolean) => ipcRenderer.invoke('bridge:chrome-local-set', on === true),
+        },
+      }
+    : {}),
   // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): the profiles' names and folders, open
   // one, answer the app's pair request with a code the page made itself, and the notice when a profile linked
   ...(info?.chromeProfiles
@@ -176,6 +201,7 @@ const bridge: DesktopBridge = {
           list: () => ipcRenderer.invoke('bridge:chrome-profiles-list'),
           find: (mark: string) => ipcRenderer.invoke('bridge:chrome-profiles-find', String(mark ?? '')),
           connect: (p: { browser: string; dir: string }) => ipcRenderer.invoke('bridge:chrome-profiles-connect', { browser: String(p?.browser ?? ''), dir: String(p?.dir ?? '') }),
+          open: (p: { browser: string; dir: string; page?: boolean }) => ipcRenderer.invoke('bridge:chrome-profiles-open', { browser: String(p?.browser ?? ''), dir: String(p?.dir ?? ''), page: p?.page === true }),
           onPairRequest: (cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>) =>
             on('bridge:chrome-pair-request')((q: { id?: unknown; challenge?: unknown; appProfile?: unknown }) => {
               if (!q || typeof q.id !== 'string' || typeof q.challenge !== 'string') return
@@ -186,6 +212,7 @@ const bridge: DesktopBridge = {
                 .then((r) => ipcRenderer.send('bridge:chrome-pair-answer', id, r && typeof r.code === 'string' ? { code: r.code } : null), () => ipcRenderer.send('bridge:chrome-pair-answer', id, null))
             }),
           onLinked: on('bridge:chrome-linked'),
+          onProfileKnown: on('bridge:chrome-profile-known'),
         },
       }
     : {}),

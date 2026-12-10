@@ -3,7 +3,7 @@
 // GET /api/browser/calls waits for browser.call of this window, POST /api/browser/results answers one.
 // PUT /api/terminal/files/:ticket: one file of a terminal_files out call from the desktop app (realtime/terminal-out.ts).
 // Contract: shared/src/api/browser.ts
-import { API, BrowserUploadTicket } from '@mycel/shared/api'
+import { API, APP_ONLY_CALLS, BrowserUploadTicket, type BrowserCall } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
@@ -21,7 +21,11 @@ export const browserRoutes: RouteModule = {
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(query.windowId)) fail('validation', undefined, { fields: { 'query.windowId': 'bad window id' } })
       // only the sign-in that owns this window polls it (docs/decisions/20261201-window-session-binding.md)
       const calls = await rt.relay.poll(auth.user.id, ownWindow(rt.hub, auth, query.windowId), query.waitMs ?? 25_000, c.req.raw.signal, query.pane)
-      return { calls }
+      // the turn's folder sync is not offered over the long-poll fallback (its contract is browser.ts's, which the Chrome
+      // extension bundles: shared/src/api/browser-app.ts); that turn starts after its 10 s wait with "not synced", and
+      // the sync before each terminal_run still runs
+      // (nor Auto mode's turn-start report and rule check: no answer means a normal turn and the review decides)
+      return { calls: calls.filter((x): x is BrowserCall => !APP_ONLY_CALLS.includes(x.tool)) }
     })
     // file_upload's files, one ticket each (realtime/browser-uploads.ts): the person's own, once, after the file is
     // checked again; whatever goes wrong is the same 404 (no hint whether a ticket exists or whose it is)
@@ -46,6 +50,13 @@ export const browserRoutes: RouteModule = {
       if (r.why === 'too_large') return fail('payload_too_large')
       if (r.why === 'busy') return fail('unavailable')
       return fail('not_found')
+    })
+    // Auto mode's verdict check (realtime/terminal-verdicts.ts): the desktop app's main process asks, once per call, for
+    // the verdict the server gave it; anything else (another person's call, used, expired, none) is the same 404
+    kit.handle(API.terminalVerdict, ({ c, auth }) => {
+      const callId = c.req.param('callId') ?? ''
+      const v = /^[A-Za-z0-9_-]{1,100}$/.test(callId) ? rt.relay.verdicts.take(callId, auth.user.id) : null
+      return v ?? fail('not_found')
     })
     // the result names its window (x-mycel-window), which this sign-in owns; only the window the call went to answers it
     kit.handle(API.postResult, ({ c, body, auth }) => {

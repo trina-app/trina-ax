@@ -142,6 +142,8 @@ function WelcomeSteps() {
   const [loadError, setLoadError] = useState<unknown>(null)
   // 회사 소개's brand materials did not go in (the profile is saved): one note on 내 스킬, once
   const [brandNote, setBrandNote] = useState(false)
+  // the AI step was put off and 회사 소개 with it (laterAi): one line on the step it lands on says why (launch QA w12)
+  const [aiLaterNote, setAiLaterNote] = useState(false)
   const region = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const computer = !useMediaQuery(PHONE_QUERY)
@@ -331,6 +333,7 @@ function WelcomeSteps() {
     const at = atNow()
     if (at && at !== from) { fromDone.current = false; return false }
     setBrandNote(false)
+    setAiLaterNote(false)
     const n = whereNext(p, from)
     fromDone.current = false
     // the end screen or Home: the walk back is over
@@ -378,6 +381,18 @@ function WelcomeSteps() {
     if (await go(await w.update({ step: { id: 'profile', state } }), 'profile')) setBrandNote(brandFailed)
   })
 
+  /** The AI step's "나중에 하기" (launch walk, P6): only what needs AI is put off (회사 소개, its website reading), and the
+   * steps go on to the next one that works without it (내 스킬, 팀 파일, 도구 연결, 팀원 초대); none left: Home. Before,
+   * it left the whole setup. */
+  const laterAi = () => run(async () => {
+    const w = useWelcome.getState()
+    let p = w.progress
+    if (p && (p.steps.profile ?? null) === null) p = await w.update({ step: { id: 'profile', state: 'skipped' } })
+    // the step it lands on says once that 회사 소개 waits for AI (not something the owner chose to put off)
+    if (p) { if (await go(p, 'profile')) setAiLaterNote(true) }
+    else leave()
+  })
+
   // a phone's own bar over the steps (computers: none): ‹ · the step · 나중에
   const bar = (title: string, later: boolean) => (computer ? undefined : <WelcomeBar title={title} onLater={later ? leave : undefined} />)
   if (loadError)
@@ -403,19 +418,20 @@ function WelcomeSteps() {
   }
   const at = step === 'done' ? null : progressAt(progress, gate ? 'ai' : step, aiReady, computer)
   return (
-    <Page bar={bar(at ? t('welcome.progress.item', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done')} scroller={scroller}>
+    <Page bar={bar(at ? t('welcome.progress.bar', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done')} scroller={scroller}>
       {/* a phone's bar says where the steps are: the heading stays for screen readers */}
       <h1 className="text-xs font-medium tracking-wide text-accent-text max-md:sr-only">{t('welcome.eyebrow')}</h1>
       {step !== 'done' && <Progress progress={progress} step={gate ? 'ai' : step} aiReady={aiReady} computer={computer} />}
       {back && (
         <div className="mt-5 -ml-2.5">
-          <Button size="sm" variant="ghost" onClick={() => { setError(null); setBrandNote(false); walkedBack.current = true; setStep(back) }} disabled={busy} data-testid="welcome-back">
+          <Button size="sm" variant="ghost" onClick={() => { setError(null); setBrandNote(false); setAiLaterNote(false); walkedBack.current = true; setStep(back) }} disabled={busy} data-testid="welcome-back">
             <ArrowLeft size={14} aria-hidden /> {t('welcome.back')}
           </Button>
         </div>
       )}
       <div ref={region} tabIndex={-1} className={back ? 'mt-2 outline-none' : 'mt-8 outline-none max-md:mt-6'} data-step={gate ? 'ai' : step}>
-        {gate && <AiStep busy={busy} onLater={computer ? leave : undefined} />}
+        {aiLaterNote && !gate && step !== 'done' && <p className="mb-4 text-sm text-muted" role="status" data-testid="welcome-ai-later-note">{t('welcome.aiLater.note')}</p>}
+        {gate && <AiStep busy={busy} onLater={computer ? laterAi : undefined} />}
         {!gate && step === 'profile' && <ProfileWizardStep progress={progress} busy={busy} onContinue={(brandFailed) => void leaveProfile('done', brandFailed)} onSkip={() => void leaveProfile('skipped')} />}
         {!gate && step === 'skills' && (
           <SkillsStep nextLabel={nextLabel('skills')} busy={busy}
@@ -504,12 +520,15 @@ function Progress({ progress, step, aiReady, computer }: { progress: WelcomeProg
         {counted.map((s, i) => {
           // the AI step is recorded `skipped` once it was shown (docs/DECISIONS.md "W2"): nothing was put off, it is open
           const state = s === 'ai' && progress.steps.ai === 'skipped' ? null : (progress.steps[s] ?? null)
+          // 회사 소개 put off with the AI step (no AI yet): not filled as passed, it waits for AI (launch QA w12)
+          const waitsAi = waitsForAi(progress, s, aiReady)
           return (
-            <li key={s} className="min-w-0" aria-current={i === at ? 'step' : undefined} data-progress-step={s}>
-              <span aria-hidden className={clsx('block h-1.5 rounded-full', i <= at ? 'bg-accent' : 'bg-hover')} />
+            <li key={s} className="min-w-0" aria-current={i === at ? 'step' : undefined} data-progress-step={s} data-waits-ai={waitsAi || undefined}>
+              <span aria-hidden className={clsx('block h-1.5 rounded-full', i <= at && !waitsAi ? 'bg-accent' : 'bg-hover')} />
               <span className={clsx('mt-1.5 block break-words text-xs max-sm:sr-only', i === at ? 'font-medium text-ink' : 'text-faint')}>
                 {t('welcome.progress.item', { n: i + 1, total: counted.length, label: t(STEP_LABEL[s]!) })}
-                {state && <span className="sr-only"> · {t(state === 'done' ? 'common.done' : 'welcome.progress.skipped')}</span>}
+                {waitsAi ? <span className="sr-only"> · {t('welcome.progress.needsAi')}</span>
+                  : state && <span className="sr-only"> · {t(state === 'done' ? 'common.done' : 'welcome.progress.skipped')}</span>}
               </span>
             </li>
           )
@@ -518,6 +537,10 @@ function Progress({ progress, step, aiReady, computer }: { progress: WelcomeProg
     </>
   )
 }
+
+/** A step that needs AI (회사 소개), put off while no AI answers: it waits for AI rather than being one the owner put
+ * off (the AI step's "나중에 하기" records it so: laterAi). */
+const waitsForAi = (p: WelcomeProgress, s: WelcomeStep, aiReady: boolean) => !aiReady && needsAi(s) && p.steps[s] === 'skipped'
 
 const COLS: Record<number, string> = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6' }
 
@@ -680,10 +703,10 @@ function ProfileLine({ profile, onSaved }: { profile: CompanyProfile; onSaved: (
 /**
  * AI 연결, only while no AI answers the owner (GET /api/me/ai-access; a managed engine or any working connection
  * skips it). One reason line, then the shared way to connect (components/onboarding/ConnectAi.tsx:
- * "Claude 구독 연결" (추천), "ChatGPT 구독 연결" and "API 키로 연결" at once, and a quiet line to the AI engines page;
- * the same panel is Home's card and the same dialog opens from "AI 연결하기" anywhere). When AI answers, the steps move
+ * "API 키로 연결", "Claude 구독 연결" and "ChatGPT 구독 연결" at once, equal buttons, none recommended; the same panel
+ * opens from Home's "AI 연결하기" and from "AI 연결하기" anywhere). When AI answers, the steps move
  * on by themselves (WelcomeSteps). "나중에
- * 하기" leaves the steps: nothing after this works without AI.
+ * 하기" puts off this step and 회사 소개 (which needs AI) and goes on to the steps that work without it (laterAi).
  */
 function AiStep({ busy, onLater }: { busy: boolean; onLater?: () => void }) {
   const t = useT()
@@ -873,14 +896,18 @@ async function countFiles(root: string, skip: ReadonlySet<string>): Promise<numb
 
 /** One short fact per step done, read for the end screen; a fact that cannot be read is left out (the row shows
  * without it), never a count that could mislead. */
-function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeStep>): { facts: Partial<Record<WelcomeStep, string>>; skillsIn: number | null } {
+function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeStep>): { facts: Partial<Record<WelcomeStep, string>>; skillsIn: number | null; settled: boolean } {
   const t = useT()
   const words = useFolderWords()
   const [facts, setFacts] = useState<Partial<Record<WelcomeStep, string>>>({})
   // how many skills the setup's step left in the team (null: not read yet)
   const [skillsIn, setSkillsIn] = useState<number | null>(null)
+  // every read answered (or refused): the end screen is marked seen only then, as its reads answer the owner without a
+  // step-up only until it is (server/src/onboarding/welcome-open.ts welcomeDoneWindowOpen)
+  const [settled, setSettled] = useState(false)
   useEffect(() => {
     let live = true
+    const reads: Promise<unknown>[] = []
     const put = (s: WelcomeStep, v: string | null) => { if (live && v) setFacts((f) => ({ ...f, [s]: v })) }
     const g = progress.teamGroup
     // a row without its fact (put off elsewhere: "컴퓨터에서 할 수 있어요") asks nothing
@@ -896,24 +923,24 @@ function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeSte
     // nothing ticked or installed)
     const shared = (progress.shared?.skills ?? []).map((x) => skillLabel({ name: skillNameOf(x.path), title: x.title }))
     if (done('skills')) {
-      api.call(API.listSkillPacks).then((c) => setupRows(c.skills).filter((r) => r.inTeam).map((r) => r.title), () => null).then((inTeam) => {
+      reads.push(api.call(API.listSkillPacks).then((c) => setupRows(c.skills).filter((r) => r.inTeam).map((r) => r.title), () => null).then((inTeam) => {
         if (!live) return
         // the catalog not read: what the progress says (a ✓ without a fact, as before, when it names nothing)
         const names = [...new Set([...(inTeam ?? []), ...shared])]
         setSkillsIn(inTeam === null && !names.length ? -1 : names.length)
         if (names.length) put('skills', names.length > 1 ? t('welcome.done.fact.skillsMore', { names: names[0]!, n: names.length - 1 }) : names[0]!)
-      })
+      }))
     }
     // 팀 파일: the files in the team's home (teamHome: shared/ since "Team folder basics"), every level, without its
     // notes and brand folders (the setup's own)
     if (done('files') && g && home) {
-      countFiles(home, new Set([g.notesFolder, g.brandFolder].filter((x): x is string => !!x)))
-        .then((n) => put('files', n ? t('welcome.done.fact.files', { files: n }) : null), () => {})
+      reads.push(countFiles(home, new Set([g.notesFolder, g.brandFolder].filter((x): x is string => !!x)))
+        .then((n) => put('files', n ? t('welcome.done.fact.files', { files: n }) : null), () => {}))
     }
     // 팀이 쓸 도구: the team's connections that work (Slack and the shared Google accounts too), and the tools everyone
     // is asked to connect
     if (done('tools')) {
-      void Promise.all([
+      reads.push(Promise.all([
         // only what works now, as Connectors' rows say it: never one that needs a sign-in, a check or the desktop app
         api.call(API.listTeamIntegrations).then((r) => r.items.filter((i) => i.scope === 'team' && connectionRowStatus(i) === 'connected').map((i) => i.name), () => null),
         api.call(SLACK.slackAdmin).then((x) => (x.state === 'connected' && slackView(x).row === 'on' ? ['Slack'] : []), () => []),
@@ -924,16 +951,17 @@ function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeSte
         const on = [...(team ?? []), ...slack, ...drive, ...gapps]
         const parts = [on.length ? t('welcome.done.fact.toolsTeam', { names: on.join(', ') }) : null, rec?.length ? t('welcome.done.fact.toolsRecommended', { names: rec.join(', ') }) : null].filter(Boolean)
         put('tools', parts.length ? parts.join(' · ') : null)
-      })
+      }))
     }
     // 팀원 초대: the team link (what the step makes), and how many came in with it
     if (done('invite')) {
-      api.call(API.getTeamLink).then((r) => put('invite', !r.link ? null : r.link.uses > 0 ? `${t('welcome.done.fact.teamLink')} · ${t('welcome.done.fact.joined', { n: r.link.uses })}` : t('welcome.done.fact.teamLink')), () => {})
+      reads.push(api.call(API.getTeamLink).then((r) => put('invite', !r.link ? null : r.link.uses > 0 ? `${t('welcome.done.fact.teamLink')} · ${t('welcome.done.fact.joined', { n: r.link.uses })}` : t('welcome.done.fact.teamLink')), () => {}))
     }
+    void Promise.allSettled(reads).then(() => { if (live) setSettled(true) })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  return { facts, skillsIn }
+  return { facts, skillsIn, settled }
 }
 
 /** a recommended tool's name (Google Drive, Gmail …, a listed service), else its id */
@@ -953,16 +981,24 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
   // before the finishing save came back with it done (welcome.ts settlePutOff: any working connection, made before the
   // setup). Done for real (on a computer, before): its ✓ and fact.
   const elsewhereOf = (s: WelcomeStep) => !offeredHere(s, computer) && (!stepDone(progress, s) || putOffHere.has(s))
-  const { facts, skillsIn } = useDoneFacts(progress, new Set(SUMMED.filter(elsewhereOf)))
+  const { facts, skillsIn, settled } = useDoneFacts(progress, new Set(SUMMED.filter(elsewhereOf)))
+  const marked = useRef(false)
   useEffect(() => {
+    if (!settled || marked.current) return
+    marked.current = true
     if (!progress.doneShownAt) void useWelcome.getState().update({ doneShown: true }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [settled])
+  // 지금 하기 after the setup is finished: the step opens (no step-up: docs/decisions/20261207-step-up-google-data-only.md)
+  const openStep = (s: WelcomeStep) => onStep(s)
   // out of the steps (on a phone their entries go: Back from where this leads never walks them again)
   const home = () => onExit('/')
+  // "준비 끝났어요" only when every row is done and AI answers; anything left: "거의 다 됐어요" and where the rest is (launch
+  // QA w16: the title said all set over four put-off rows). A row still being checked counts as done meanwhile.
+  const left = !aiReady || SUMMED.some((s) => elsewhereOf(s) || !stepDone(progress, s) || (s === 'skills' && skillsIn === 0))
   return (
-    <div className="space-y-6" data-testid="welcome-done">
-      <StepHead title={t('welcome.done.title')} />
+    <div className="space-y-6" data-testid="welcome-done" data-left={left || undefined}>
+      <StepHead title={t(left ? 'welcome.done.titleLeft' : 'welcome.done.title')} desc={left ? t('welcome.done.leftDesc') : undefined} />
       <ul className="divide-y divide-line rounded-xl border border-line" data-testid="welcome-done-summary">
         {SUMMED.map((s) => {
           // "컴퓨터에서 할 수 있어요", never "나중에 하기로 했어요", and never a ✓ the setup did not earn (QA: a phone's 4
@@ -972,15 +1008,17 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
           // while that is read the row shows no mark yet
           const checking = s === 'skills' && !elsewhere && stepDone(progress, s) && skillsIn === null
           const later = elsewhere || !stepDone(progress, s) || (s === 'skills' && skillsIn === 0)
+          // 회사 소개 waiting for AI: "AI를 연결하면 할 수 있어요", and no 지금 하기 (the page's button connects AI)
+          const waitsAi = !elsewhere && waitsForAi(progress, s, aiReady)
           return (
-            <li key={s} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid="welcome-done-row" data-step={s} data-state={elsewhere ? 'elsewhere' : later ? 'later' : checking ? 'checking' : 'done'}>
+            <li key={s} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid="welcome-done-row" data-step={s} data-state={elsewhere ? 'elsewhere' : waitsAi ? 'needs-ai' : later ? 'later' : checking ? 'checking' : 'done'}>
               {checking ? <span aria-hidden className="size-4 shrink-0" /> : later ? <span aria-hidden className="size-4 shrink-0 rounded-full border border-line-strong" /> : <Check size={16} className="shrink-0 text-ok" aria-hidden />}
               <span className="min-w-0 flex-1">
                 <span className="font-medium text-ink">{t(STEP_LABEL[s]!)}</span>
-                {later ? <span className="text-muted"> · {t(elsewhere ? 'welcome.done.onComputer' : 'welcome.done.laterRow')}</span>
+                {later ? <span className="text-muted"> · {t(elsewhere ? 'welcome.done.onComputer' : waitsAi ? 'welcome.done.needsAiRow' : 'welcome.done.laterRow')}</span>
                   : facts[s] ? <span className="text-muted" data-testid="welcome-done-fact"> · {facts[s]}</span> : null}
               </span>
-              {later && !elsewhere && <Button size="sm" onClick={() => onStep(s)} data-testid="welcome-done-later-open">{t('welcome.done.laterOpen')}</Button>}
+              {later && !elsewhere && !waitsAi && <Button size="sm" onClick={() => openStep(s)} data-testid="welcome-done-later-open">{t('welcome.done.laterOpen')}</Button>}
             </li>
           )
         })}

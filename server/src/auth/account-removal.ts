@@ -75,7 +75,7 @@ export const REMOVED_BY_REMOVE_ACCOUNT: readonly string[] = [
 
 /** Columns that hold a person's id without a foreign key to users(id) (the coverage test reads them with the ones that
  * have one, so they are decided too). */
-export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.user_id', 'chat_thread_replies.author_id', 'chat_thread_notices.by_user', 'chat_message_notices.by_user', 'access_requests.owner_id', 'access_requests.decided_by', 'storage_notices.by_user', 'room_message_mentions.user_id', 'room_file_moves.actor', 'room_file_moves.sender', 'chat_audience_events.actor_id', 'chat_lost_notices.by_user', 'chat_file_events.actor_id', 'chat_left_notices.by_user']
+export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.user_id', 'chat_thread_replies.author_id', 'chat_thread_notices.by_user', 'chat_message_notices.by_user', 'access_requests.owner_id', 'access_requests.decided_by', 'storage_notices.by_user', 'room_message_mentions.user_id', 'room_file_moves.actor', 'room_file_moves.sender', 'chat_audience_events.actor_id', 'chat_lost_notices.by_user', 'chat_file_events.actor_id', 'chat_left_notices.by_user', 'chat_people_messages.author_id', 'chat_people_notices.by_user']
 
 /**
  * Columns that point at users(id) and stay after the account is deleted, with the reason (the coverage test checks
@@ -83,7 +83,10 @@ export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.use
  */
 export const KEPT_WITH_ACCOUNT: Record<string, string> = {
   'sync_roots.linked_by': 'who first linked a synced folder (server/src/sync/): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_github.linked_by': 'who set a project folder to use a GitHub repository (server/src/sync/github.ts): only to show "Uses GitHub" on that person\'s own pane; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_pending.user_id': 'whose computer sent a change that waits to be combined (folder sync, a later version closes it within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_chat_roots.linked_by': 'who first linked a chat\'s synced folder (server/src/sync/chat-folder.ts): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_chat_pending.user_id': 'whose computer sent a change to a chat\'s synced folder that waits to be combined (closed within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
   'person_aliases.user_id': 'the names the person called teammates by (a title meaning someone): never read for an account that is gone (aliasOf joins active users), removed with the user row (CASCADE)',
   'person_aliases.target_id': 'as user_id: an alias that points at a removed account resolves to nobody (aliasOf only takes an active person), removed with the user row (CASCADE)',
   'account_deletion_requests.user_id': 'the handled request (dates only) stays with the tombstone; the audit log has the history',
@@ -111,6 +114,8 @@ export const KEPT_WITH_ACCOUNT: Record<string, string> = {
   'room_message_mentions.user_id': 'where a message mentions them, kept by triggers from room_messages.mentions (which keeps their id like author_id): goes when the message is deleted, its mentions cleared or the room goes',
   'chat_thread_notices.by_user': 'other people\'s Inbox notices name the newest replier only while that account is active (chat/threads.ts chatThreadNoticeOut); the id alone stays until the notice is read or ages out',
   'chat_message_notices.by_user': 'who wrote the message of another person\'s notice in a shared chat: never shown (chat/message-notices.ts); the id alone stays until the notice ages out',
+  'chat_people_messages.author_id': 'people messages they wrote in shared chats stay, under the tombstone name, as thread replies and room messages (the delete page says so); their id leaves every mention list (chat/account-cleanup.ts)',
+  'chat_people_notices.by_user': 'who wrote the people message of another person\'s notice in a shared chat: never shown but as the push\'s writer while that account is active (chat/message-notices.ts); the id alone stays until the notice ages out',
   'access_requests.owner_id': 'whose chat or project another person asked to open: the key of the per-owner daily limit (chat/access-requests.ts), never shown; the request goes with the asker\'s account or ages with its target',
   'access_requests.decided_by': 'who answered another person\'s request (Share or Decline), never shown to anyone; the audit log has the history',
   'storage_notices.by_user': 'the admin who asked people to clean up (the next step of docs/decisions/20261116-storage-full-notices.md), named only while that account is active; the id alone stays until the notice ages out',
@@ -150,6 +155,8 @@ export function registerAccountsCleanup(ctx: AppContext): void {
       'member_welcome.user_id', 'group_member_since.user_id',
       // the person's authenticator and recovery codes (auth/mfa.ts): nothing of a second factor outlives the account
       'user_mfa.user_id', 'user_mfa_recovery.user_id', 'mfa_trusted_devices.user_id', 'mfa_code_nets.user_id',
+      // the text-message number and its send rows (auth/sms.ts)
+      'mfa_sms.user_id', 'mfa_sms_codes.user_id',
       'account_deletion_notices.user_id', 'account_deletion_due_notices.user_id', 'reset_link_notices.user_id', 'google_connect_notices.user_id', 'handover_notices.user_id',
       'hosting_notices.user_id', 'engine_start_notices.user_id', 'storage_notices.user_id', 'credential_change_notices.user_id', 'team_join_notices.user_id',
       // the person's problem reports' outbox rows (system/problem-reports.ts): a pending report is not sent after the account goes

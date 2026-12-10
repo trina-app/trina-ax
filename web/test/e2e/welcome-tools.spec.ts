@@ -121,8 +121,9 @@ test('Google Drive and Gmail both ways: [팀으로 연결] opens the shared Goog
   await reset(page)
   await fakeDrive(page)
   // a server where the team can share a Google account (the mock has no Google client): the admin Google reads
-  await page.route('**/api/admin/google-drive', (r) => r.fulfill({ json: { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0 } }))
-  await page.route('**/api/admin/google-drive/shares', (r) => r.fulfill({ json: { items: [] } }))
+  await page.route('**/api/admin/google-drive', (r) => r.fulfill({ json: { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0, teamShare: null } }))
+  // the share list is the team's Google data (a step-up): the step never reads it
+  await page.route('**/api/admin/google-drive/shares', (r) => r.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'forbidden', params: { reason: 'step_up_required' } } } }))
   await page.route('**/api/integrations/google-apps', (r) => r.fulfill({ json: { apps: [{ id: 'gmail', available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] }] } }))
   await page.route('**/api/admin/google-apps', (r) => r.fulfill({ json: { apps: [{ id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0,
     team: { id: 'gt-1', status: 'connected', account: { name: 'Acme Ops', email: 'ops@acme.example' }, access: { everyone: true, groups: [], users: [] }, usedBy: 3, connectedBy: null, connectedAt: '2026-11-20T00:00:00.000Z' } }] } }))
@@ -379,7 +380,8 @@ test('준비 끝: the five steps summed up (✓ with a fact, or 나중에 하기
   await page.getByTestId('welcome-later').click()
   await page.getByTestId('invite-step-done').click()
   const done = page.getByTestId('welcome-done')
-  await expect(done).toContainText('준비 끝났어요')
+  // 도구 연결 put off: "거의 다 됐어요", never "준비 끝났어요" over a put-off row (launch QA w16)
+  await expect(done.locator('h2')).toHaveText('거의 다 됐어요')
   const rows = page.getByTestId('welcome-done-row')
   await expect(rows).toHaveCount(5)
   await expect(rows.nth(0)).toHaveAttribute('data-step', 'profile')

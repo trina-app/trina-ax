@@ -20,7 +20,12 @@
 // phones: a list you tap into"). Team settings is one more list there: its groups, each a page at
 // /admin/settings/<group> under "‹ Team settings" (teamSettingsGroups.ts); System too, at /admin/system/<group> under
 // "‹ System" (systemGroups.ts). Computers keep each one page.
-import { Activity, Bot, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
+//
+// The admin step-up (server/src/auth/mfa.ts): an owner's or admin's sign-in confirms it's them before any page here
+// answers. Until then (Me.session.stepUp not verified), and while the recovery codes it made are on screen, Admin shows
+// the step-up screen (components/stepup/StepUp.tsx) in place of every page, with "Back to the app"; nothing else in the
+// app waits for it.
+import { Activity, Bot, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Palette, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useParams } from 'react-router-dom'
 import clsx from 'clsx'
@@ -41,6 +46,9 @@ import { ADMIN_DETAILS, adminChain, adminDesktopOf, adminParent, isAdminDetail }
 import { AdminBarProvider, type AdminBar } from './phoneBar'
 import { AdminBarSlot } from './barActions'
 import { SetupReturn, useSetupReturnShown } from '../../components/onboarding/SetupReturn'
+import { StepUp } from '../../components/stepup/StepUp'
+import { useShownRecoveryCodes } from '../../components/RecoveryCodes'
+import { needsRecoveryCodes } from '../../lib/stepUp'
 
 const Home = lazy(() => import('./Home'))
 const PhoneRoot = lazy(() => import('./PhoneRoot'))
@@ -52,6 +60,7 @@ const Integrations = lazy(() => import('./Integrations'))
 const AiApps = lazy(() => import('./AiApps'))
 const Plugins = lazy(() => import('./Plugins'))
 const TeamSettingsPage = lazy(() => import('./TeamSettings'))
+const Brand = lazy(() => import('./Brand'))
 const Usage = lazy(() => import('./Usage'))
 const Audit = lazy(() => import('./Audit'))
 const System = lazy(() => import('./System'))
@@ -94,6 +103,8 @@ const MENU: { label: MessageKey | null; items: Section[] }[] = [
     label: 'admin.group.team',
     items: [
       { id: 'settings', label: 'admin.settings', icon: Settings2 },
+      // the brand kit every slide, document and dashboard is drawn with (Brand.tsx)
+      { id: 'brand', label: 'admin.brand', icon: Palette },
       // owner: everything; admins: the storage use (and, in office mode, the automatic update card)
       { id: 'system', label: 'admin.system', icon: Activity },
     ],
@@ -251,11 +262,16 @@ export default function AdminLayout() {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null)
   // opened from the welcome steps: their way back is the page's one back on a phone (SetupReturn.tsx), no ‹ beside it
   const setupBack = useSetupReturnShown() !== null
+  // recovery codes the step-up just made: on screen until saved, whatever the next read of the account says
+  const shownCodes = useShownRecoveryCodes((x) => x.codes)
   const back = () => {
     if (!bar?.beforeBack) return goBack()
     void bar.beforeBack().then((ok) => ok && goBack())
   }
   if (!admin) return <AdminOnly />
+  // Admin opens without a step-up (docs/decisions/20261207-step-up-google-data-only.md): only the team's Google data asks,
+  // in the step-up dialog (StepUpDialog.tsx); recovery codes a step-up just made stay on screen until saved
+  if (shownCodes || needsRecoveryCodes(me.session.stepUp)) return <StepUp />
   if (redirect) return <Navigate to={redirect} replace state={resized ? { [BELOW]: entryBelow(location.key) ?? null } : undefined} />
   const current = menu.flatMap((g) => g.items).find((s) => s.id === section)
 
@@ -274,6 +290,7 @@ export default function AdminLayout() {
       {section === 'usage' && <Usage />}
       {section === 'audit' && <Audit />}
       {section === 'settings' && <TeamSettingsPage />}
+      {section === 'brand' && <Brand />}
       {section === 'system' && <System />}
       {section === 'sign-in' && <SignInMethods />}
     </Suspense>

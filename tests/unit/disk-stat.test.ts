@@ -8,12 +8,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { diskStat, DiskSpaceUnknown, parseDfK, plausibleStatfs, primeDiskStat, setDfRunnerForTests, type DfRun } from '../../server/src/system/disk-stat'
 import { diskSpace, diskSpaceOrUnknown, primeDiskSpace, resolveLayout } from '../../server/src/system/layout'
-import { configureStorageGuard, diskAlmostFull, snapshotOf, storageSnapshot } from '../../server/src/system/storage'
+import { configureStorageGuard, diskAlmostFull, snapshotOf, storageSnapshot, TEAM_DATA_KEY } from '../../server/src/system/storage'
+import { setSetting } from '../../server/src/admin/settings'
+import { errorInput } from '../../server/src/system/error-reports'
 import type { AppConfig } from '../../server/src/app-config'
 import { openDb } from '../../server/src/db'
 import type { Logger } from '../../server/src/log'
 import { silentLogger } from '../../server/src/log'
-import { BackupManager } from '../../server/src/system/backup'
+import { BackupError, BackupManager } from '../../server/src/system/backup'
 import { roomFor } from '../../server/src/office/update'
 
 /** what Bun 1.3.12 darwin-x64 gave on the mac1.metal host (macOS 15.8.2, 129 GB free) */
@@ -252,7 +254,8 @@ describe('the backup gate', () => {
     const warns: { msg: string; f?: unknown }[] = []
     const infos: string[] = []
     const log = { ...silentLogger, warn: (msg: string, f?: unknown) => { warns.push({ msg, f }) }, info: (msg: string) => { infos.push(msg) }, child: () => log } as unknown as Logger
-    return { db, mgr: new BackupManager({ db, dbFile, layout: resolveLayout(cfg), log, version: '0.1.0', now: (() => { let t = Date.parse('2026-11-15T00:00:00Z'); return () => new Date(t += 1000) })() }), warns, infos }
+    const layout = resolveLayout(cfg)
+    return { db, dbFile, layout, log, mgr: new BackupManager({ db, dbFile, layout, log, version: '0.1.0', now: (() => { let t = Date.parse('2026-11-15T00:00:00Z'); return () => new Date(t += 1000) })() }), warns, infos }
   }
 
   test.skipIf(process.platform === 'win32')('the Intel Mac reading: df gives the free space and the backup is made', async () => {
@@ -288,7 +291,61 @@ describe('the backup gate', () => {
     const e = setup('low')
     spy = spyOn(fs, 'statfsSync').mockImplementation((() => ({ bsize: 4096, frsize: 4096, blocks: 1e6, bfree: 100, bavail: 100 })) as unknown as typeof fs.statfsSync)
     try {
-      await expect(e.mgr.run({ kind: 'pre-update', scope: 'db' })).rejects.toThrow(/not enough free disk space for a backup \(0 MB free, 2 GB needed\)/)
+      await expect(e.mgr.run({ kind: 'pre-update', scope: 'db' })).rejects.toThrow(/not enough free disk space for a backup \(0 MB free, \d+ MB needed\)/)
+    } finally { e.db.close() }
+  })
+
+  // the hosting service's 5 GB disk after an update (two app versions until the prune): 1.5 GB free, a few MB of team
+  // data. A fixed 2 GB floor refused every backup there ("backups: fail", and the update was rolled back)
+  const SMALL_DISK = (freeGiB: number) => {
+    const blocks = 5 * GiB / 4096, free = Math.round(freeGiB * GiB / 4096)
+    return { type: 26, bsize: 4096, frsize: 4096, blocks, bfree: free, bavail: free, files: 327680, ffree: 300000 }
+  }
+  const markTeamData = (db: ReturnType<typeof openDb>, teamBytes: number, freeGiB: number) =>
+    setSetting(db, TEAM_DATA_KEY, JSON.stringify({ at: new Date().toISOString(), teamBytes, diskUsedBytes: snapshotOf(SMALL_DISK(freeGiB) as unknown as Parameters<typeof snapshotOf>[0]).usedBytes }))
+
+  test('a small team on a 5 GB disk with 1.5 GB free is backed up (full and db); the need is the backup\'s own', async () => {
+    const e = setup('small-disk')
+    spy = spyOn(fs, 'statfsSync').mockImplementation((() => SMALL_DISK(1.5)) as unknown as typeof fs.statfsSync)
+    try {
+      markTeamData(e.db, 20 * 1024 ** 2, 1.5)
+      expect((await e.mgr.run({ kind: 'daily', scope: 'full' })).scope).toBe('full')
+      expect((await e.mgr.run({ kind: 'pre-update', scope: 'db' })).scope).toBe('db')
+      expect(e.mgr.lastError()).toBeNull()
+    } finally { e.db.close() }
+  })
+
+  test('still refused when the team data does not fit, or with no measurement (2 GB as before); the report names the reason', async () => {
+    const e = setup('small-disk-low')
+    spy = spyOn(fs, 'statfsSync').mockImplementation((() => SMALL_DISK(1.5)) as unknown as typeof fs.statfsSync)
+    try {
+      // no measurement of the team's data yet: the full 2 GB is asked for
+      const err = await e.mgr.run({ kind: 'daily', scope: 'full' }).catch((x: unknown) => x)
+      expect(err).toBeInstanceOf(BackupError)
+      expect((err as Error).message).toMatch(/\(1536 MB free, 2048 MB needed\)/)
+      expect(e.mgr.lastError()?.reason).toBe('disk_space')
+      // the error report keeps the reason as a fixed code (never the message)
+      expect(errorInput('daily backup failed', err).message).toBe('daily backup failed: DISK_SPACE')
+      // 1.2 GB of team data + the reserve do not fit in 1.5 GB
+      markTeamData(e.db, 1.2 * GiB, 1.5)
+      await expect(e.mgr.run({ kind: 'daily', scope: 'full' })).rejects.toThrow(/not enough free disk space for a backup \(1536 MB free, \d+ MB needed\)/)
+    } finally { e.db.close() }
+  })
+
+  test('a folder-history bundle step that throws never fails the backup: .system/git is walked instead', async () => {
+    const e = setup('bundle-throws')
+    try {
+      const repo = path.join(e.layout.teamRoot, '.system', 'git', 'abcdef0123456789.git')
+      fs.mkdirSync(repo, { recursive: true })
+      fs.writeFileSync(path.join(repo, 'HEAD'), 'ref: refs/heads/main\n')
+      const mgr = new BackupManager({ db: e.db, dbFile: e.dbFile, layout: e.layout, log: e.log, version: '0.1.0', syncBundles: async () => { throw new Error('EROFS: read-only file system, mkdtemp') } })
+      const m = await mgr.run({ kind: 'manual', scope: 'full' })
+      expect(m.scope).toBe('full')
+      expect(m.team?.gitBundles).toBeUndefined()
+      const manifest = JSON.parse(fs.readFileSync(path.join(mgr.teamDir(m.id), 'manifest.json'), 'utf8')) as Record<string, unknown>
+      expect(Object.keys(manifest)).toContain('.system/git/abcdef0123456789.git/HEAD')
+      expect(fs.existsSync(path.join(mgr.teamDir(m.id), 'git'))).toBe(false)
+      expect(e.warns.some((w) => w.msg === 'backup: the folder histories could not be bundled; their files are walked instead')).toBe(true)
     } finally { e.db.close() }
   })
 })

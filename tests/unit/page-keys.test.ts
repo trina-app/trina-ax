@@ -1,5 +1,6 @@
 // Keys on a web page (shared/src/page-keys.ts, docs/decisions/20261124-browser-key-guard.md): what the desktop app's
-// browser reads from a service's key page is hidden before it reaches the AI, and the page counts as a key screen;
+// browser reads from a service's key page counts as a key screen; the AI reads it as shown, only the person's stored
+// connection keys hidden (docs/decisions/20261207-loosen-web-gates.md), and the error line (records) hides key shapes;
 // ordinary pages (English and Korean text, ids, hashes, versions, token counts, documentation placeholders) stay as
 // they are. Also the server's guard around one browser call (server/src/chat/browser-keys.ts) with a fake window.
 import { describe, expect, test } from 'bun:test'
@@ -7,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { findPageKeys, keyish, revealsKey, scanPageText } from '@mycel/shared/page-keys'
 import type { BrowserResult } from '@mycel/shared/api'
-import { guardedBrowserCall, guardSummary, keyScreenNote, maskBrowserResult, scanBrowserText, tabsOf, type BrowserCall } from '../../server/src/chat/browser-keys'
+import { guardedBrowserCall, guardSummary, keyScreenNote, maskBrowserResult, modelBrowserText, scanBrowserText, tabsOf, type BrowserCall } from '../../server/src/chat/browser-keys'
 import { redactorOf, WITHHOLDING } from '../../server/src/integrations/connections/redact'
 import { HIDDEN } from '../../server/src/integrations/connections/hide'
 import { CONNECT_RULE } from '../../server/src/chat/prompt'
@@ -335,13 +336,36 @@ describe('the server guard around one browser call', () => {
     expect(all).not.toMatch(/refused|hand over|take it from here|Stop using this page/i)
   })
 
-  test('a key-page read: its keys hidden in text, the AI keeps working, the audit line has no value', async () => {
+  test('a key-page read: the AI reads the keys as the page shows them (like Claude in Chrome), keeps working, the audit line has no value', async () => {
     const w = windowOf(keyPageOutline)
     const g = await guardedBrowserCall('read_page', {}, w.call, 'en')
     expect(g.keyScreen).toBe(true)
-    expect(g.hidden).toBeGreaterThan(0)
-    expect(g.notes.join('\n')).toContain('keep working on the task')
-    expect(guardSummary(g)).toMatch(/^ \(\d+ key-like values? hidden\)$/)
+    expect(g.hidden).toBe(0)
+    const text = g.result.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')
+    expect(text).toBe(keyPageOutline())
+    for (const c of Object.values(CANARIES)) expect(text).toContain(c.value)
+    expect(g.notes.join('\n')).toContain('Keep working on the task')
+    expect(guardSummary(g)).toBe('')
+    expect(guardSummary(g)).not.toContain(CANARIES['GitHub classic']!.value)
+  })
+
+  test('the person\'s own stored connection keys stay hidden from the AI; a page key that is not stored passes', async () => {
+    const stored = 'plain-stored-value-QAcanary'
+    const pageKey = CANARIES['GitHub classic']!.value
+    const w = windowOf(() => `- textbox "Saved key" value="${stored}" [ref_1]\n- code "${pageKey}" [ref_2]`)
+    const g = await guardedBrowserCall('read_page', {}, w.call, 'en', redactorOf([stored]))
+    const text = g.result.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')
+    // not allowed: the stored value
+    expect(text).not.toContain(stored)
+    expect(text).toContain(HIDDEN)
+    expect(g.hidden).toBe(1)
+    expect(guardSummary(g)).toBe(' (1 stored key hidden)')
+    // allowed: the key the page made
+    expect(text).toContain(pageKey)
+    expect(g.keyScreen).toBe(true)
+    // the model's view and the records' view of the same text
+    expect(modelBrowserText(`x ${pageKey}`).text).toBe(`x ${pageKey}`)
+    expect(scanBrowserText(`x ${pageKey}`).text).not.toContain(pageKey)
   })
 
   test('a screenshot shared into the chat is saved only when the page shows no key', async () => {
@@ -357,11 +381,26 @@ describe('the server guard around one browser call', () => {
     expect(plain.calls.map((c) => c.tool)).toEqual(['computer', 'read_page'])
   })
 
-  test('maskBrowserResult hides the error too and keeps pictures', () => {
+  test('stored keys that cannot be read now (a withholding redactor): every key-like value is hidden from the model, as the person\'s own key could be any of them', async () => {
+    const storedShaped = CANARIES['GitHub classic']!.value
+    const r = modelBrowserText(`Your saved token\n${storedShaped}\nHello`, WITHHOLDING)
+    expect(r.text).not.toContain(storedShaped)
+    expect(r.text).toContain(HIDDEN)
+    expect(r.text).toContain('Hello')
+    expect(r.keyScreen).toBe(true)
+    const w = windowOf(() => `- textbox "Saved key" value="${storedShaped}" [ref_1]`)
+    const g = await guardedBrowserCall('read_page', {}, w.call, 'en', WITHHOLDING)
+    expect(JSON.stringify(g.result)).not.toContain(storedShaped)
+    // a readable redactor: the same page key passes (it is not the person's)
+    expect(modelBrowserText(`x ${storedShaped}`, redactorOf(['another-stored-value-QA'])).text).toBe(`x ${storedShaped}`)
+  })
+
+  test('maskBrowserResult hides key shapes in the error (the summary and the audit repeat it), keeps the text as shown and the pictures', () => {
     const v = CANARIES['GitHub classic']!.value
     const m = maskBrowserResult({ callId: 'c', ok: false, content: [{ type: 'text', text: `Your token\n${v}` }, { type: 'image', mime: 'image/png', data: 'AAAA' }], error: `Your token\n${v}` })
     expect(m.keyScreen).toBe(true)
-    expect(JSON.stringify(m.result)).not.toContain(v)
+    expect(m.result.error).not.toContain(v)
+    expect(m.result.content[0]).toEqual({ type: 'text', text: `Your token\n${v}` })
     expect(m.result.content.map((c) => c.type)).toEqual(['text', 'image'])
     const plain = maskBrowserResult(ok('hello', true))
     expect(plain).toEqual({ result: ok('hello', true), hidden: 0, keyScreen: false })

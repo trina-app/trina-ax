@@ -66,14 +66,14 @@ export const DELETE_TEXT = {
   yes: t('휴지통으로 옮기기', 'Move to trash', 'Pindahkan ke tempat sampah', 'ゴミ箱に移動', 'Mover a la papelera', '移到回收站'),
   no: t('하지 않기', 'Don’t', 'Jangan', '実行しない', 'No hacerlo', '不要'),
   /** where the person restores it (web/src/i18n files.title › files.trash) */
-  where: t('파일 › 휴지통', 'Files › Trash', 'File › Sampah', 'ファイル › ゴミ箱', 'Archivos › Papelera', '文件 › 回收站'),
+  where: t('드라이브 › 휴지통', 'Drive › Trash', 'Drive › Sampah', 'ドライブ › ゴミ箱', 'Drive › Papelera', '云盘 › 回收站'),
 }
 const fill = (s: string, v: Record<string, string | number>, L: Locale) => fillPlurals(s, v, L).replace(/\{(\w+)\}/g, (_, k) => String(v[k]))
 const DAY = 86_400_000
 
 /** The refusals, with what did not happen, why, and what the person can do instead (English: the AI tells the person). */
 const NONE = 'Nothing was moved to the trash'
-const SCREEN = 'they can delete it themselves on the Files screen (it goes to the trash there too)'
+const SCREEN = 'they can delete it themselves in Drive (it goes to the trash there too)'
 /** ...for a guest, who has no Files screen */
 const GUEST_SCREEN = 'they can ask again in a chat of their own (for project files, the project\'s people who can change them can also delete them)'
 export const DELETE_REFUSAL = {
@@ -257,7 +257,7 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     const until = done.trashed[0] && restoreUntilDay(done.trashed[0].purgeAt, timeZone)
     const text = [
       `These were files you made yourself in this chat (nobody else changed them), so no card was shown. Moved to the team trash (${done.trashed.length}, ${plan.entries} files and folders in all):\n${done.trashed.map((x) => `- ${neutralizeTags(x.path)}`).join('\n')}`,
-      until ? `They can be restored until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in the app: ${DELETE_TEXT.where[spec.locale]}), or put back with the Undo button under your answer. Tell the user what went.` : '',
+      until ? `They can be restored until ${until} (in the team's time zone, ${timeZone}) in Drive › Trash (in the app: ${DELETE_TEXT.where[spec.locale]}), or put back with the Undo button under your answer. Tell the user what went.` : '',
       done.stranded.length ? `Moved out of its place but not listed in the trash (the server log says where): ${done.stranded.map((x) => neutralizeTags(x.path)).join(', ')}. Tell the user an admin can recover it.` : '',
       done.changed.length ? `Not moved, changed while it was checked (left where it was): ${done.changed.map(neutralizeTags).join(', ')}.` : '',
       done.failed.length ? `Not moved:\n${done.failed.map((f) => `- ${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('\n')}` : '',
@@ -407,9 +407,9 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
       done.trashed.length ? `Moved to the team trash (${done.trashed.length}):\n${done.trashed.map((x) => `- ${neutralizeTags(x.path)}${x.changed ? ' (it changed while it moved and could not go back: everything in it went to the trash; tell the user to check it there)' : ''}`).join('\n')}` : '',
       until ? (guest
         ? `The user is a guest and has no trash screen. Project files stay in the team trash until ${until} (in the team's time zone, ${timeZone}), and the people who can change the project's files can bring them back until then (an admin can empty the trash sooner); files from the user's own folder cannot be brought back. Tell the user what went.`
-        : `The user can restore each item until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in their app: ${DELETE_TEXT.where[L]}); an admin can empty the trash before then.${undo} Tell the user in one or two short sentences what went and that they can undo it.`) : '',
+        : `The user can restore each item until ${until} (in the team's time zone, ${timeZone}) in Drive › Trash (in their app: ${DELETE_TEXT.where[L]}); an admin can empty the trash before then.${undo} Tell the user in one or two short sentences what went and that they can undo it.`) : '',
       // a double fault (TeamFiles.remove): moved, but the trash list could not record it; the server log says where it is
-      done.stranded.length ? `Moved out of its place but not listed in the trash (the server could not record it; it is kept in the server's trash storage, and the server log says where): ${done.stranded.map((x) => neutralizeTags(x.path)).join(', ')}. Tell the user it was removed from its folder and that an admin can recover it${guest ? '' : '; it is not in Files › Trash'}.` : '',
+      done.stranded.length ? `Moved out of its place but not listed in the trash (the server could not record it; it is kept in the server's trash storage, and the server log says where): ${done.stranded.map((x) => neutralizeTags(x.path)).join(', ')}. Tell the user it was removed from its folder and that an admin can recover it${guest ? '' : '; it is not in Drive › Trash'}.` : '',
       done.changed.length ? `Not moved, changed ${requestId ? 'after the card was shown' : 'while it was checked'} (left where it was): ${done.changed.map(neutralizeTags).join(', ')}.` : '',
       done.failed.length ? `Not moved:\n${done.failed.map((f) => `- ${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n')

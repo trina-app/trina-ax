@@ -54,8 +54,10 @@ builtin unsetopt zle prompt_subst correct correct_all rcs
 # paths the shell expands or checks on its own (cd's search path, mail checks before a prompt)
 builtin unset CDPATH cdpath MAILPATH mailpath MAIL MAILCHECK TMOUT REPORTTIME REPORTMEMORY BASH_ENV ENV
 builtin hash -r
-# a prompt with no named directories (%~ calls zsh_directory_name)
-PROMPT='%/ %# ' PS1='%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='%B%S%#%s%b' SPROMPT='zsh: correct %R to %r [nyae]? '
+# a prompt with no named directories (%~ calls zsh_directory_name); no mark after output with no last newline (its
+# "%" ended the step's output: Mac re-check 12-07); the prompt starts with OSC 133;A, the run's end mark for its step's
+# output (common/terminal.ts runStepText; terminals that do not know it ignore it)
+PROMPT=$'%{\\e]133;A\\a%}%/ %# ' PS1=$'%{\\e]133;A\\a%}%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='' SPROMPT='zsh: correct %R to %r [nyae]? '
 [[ -n "$_mycel_seal" && -r "$_mycel_seal" ]] && builtin source "$_mycel_seal"
 builtin unset _mycel_seal _mycel_zd _mycel_wrap
 `
@@ -91,7 +93,7 @@ builtin hash -r
 # ble.sh keeps hooks of its own (starship registers there): detached, and no line editor at all (no bind -x)
 if [ -n "\${BLE_VERSION-}" ]; then ble-detach 2>/dev/null; fi
 builtin set +o emacs +o vi
-PS1='\\w \\$ '; PS0=''; PS2='> '
+PS1='\\[\\e]133;A\\a\\]\\w \\$ '; PS0=''; PS2='> '
 if [ -n "$_mycel_seal" ] && [ -r "$_mycel_seal" ]; then builtin source "$_mycel_seal"; fi
 builtin unset _mycel_seal
 `
@@ -114,7 +116,10 @@ export function aiSealScript(shell: 'zsh' | 'bash', folder: string, git: Record<
   const f = q(folder)
   // the shell started in an empty folder of ours (its startup files ran there, not in the project: a DEBUG trap or a
   // plugin that runs git at startup reads nothing of it); it goes into the folder at the end, once the seal checked
-  const lines: string[] = []
+  // history expansion off here, so `!` and `^` in an approved line run as shown and nothing is typed into the tab for
+  // it (the typed line showed in the tab before every AI command: Linux app QA of 0.40.0, LOW 1); main/terminal.ts types
+  // historyOffLine only into a tab whose seal did not run
+  const lines: string[] = [shell === 'zsh' ? 'builtin setopt no_bang_hist' : 'builtin set +H']
   if (shell === 'zsh') {
     // (by code point: a folder name with an emoji is one character to zsh)
     const pat = folder.replace(/[^A-Za-z0-9_/.-]/gu, (c) => `\\${c}`)
@@ -178,7 +183,7 @@ function zshVerify(v: string, folder: string, noClick: boolean): string[] {
     `if [[ -n "\${_mycel_seal-}" ]]; then builtin trap >| "\${_mycel_seal}.t"; [[ -s "\${_mycel_seal}.t" ]] && ${v}=; else ${v}=; fi`,
     `for _mycel_n in ${fns.join(' ')}; do (( \${+functions[\$_mycel_n]} )) && ${v}=; done`,
     `[[ -o zle || -o xtrace || -o verbose || -o prompt_subst || -o rcs || -o correct || -o correct_all ]] && ${v}=`,
-    `[[ "\${PROMPT-}" == '%/ %# ' && -z "\${RPROMPT-}" && "\${PS4-}" == '+ ' && "\${PS2-}" == '> ' ]] || ${v}=`,
+    `[[ "\${PROMPT-}" == $'%{\\e]133;A\\a%}%/ %# ' && -z "\${RPROMPT-}" && "\${PS4-}" == '+ ' && "\${PS2-}" == '> ' ]] || ${v}=`,
     `[[ -n "\${MAILPATH-}\${MAIL-}\${CDPATH-}\${TMOUT-}\${REPORTTIME-}" ]] && ${v}=`,
     `(( \${+zsh_scheduled_events} )) && (( \${#zsh_scheduled_events} )) && ${v}=`,
     `(( \${#\${path:#/*}} || \${path[(I)${pat}]} || \${path[(I)${pat}/*]} )) && ${v}=`,
@@ -194,7 +199,7 @@ function bashVerify(v: string, folder: string, noClick: boolean): string[] {
   return [
     `${v}=1`,
     `[[ -z "\${PROMPT_COMMAND[*]-}" ]] || ${v}=`,
-    `[[ "$PS1" == '\\w \\$ ' && "$PS2" == '> ' && "$PS4" == '+ ' && -z "\${PS0-}" ]] || ${v}=`,
+    `[[ "$PS1" == '\\[\\e]133;A\\a\\]\\w \\$ ' && "$PS2" == '> ' && "$PS4" == '+ ' && -z "\${PS0-}" ]] || ${v}=`,
     `[[ -z "\${MAILPATH-}\${MAIL-}\${CDPATH-}\${TMOUT-}\${BASH_ENV-}" ]] || ${v}=`,
     // (trap -p is not reliable in a subshell on bash 3.2: through a file of ours)
     `if [[ -n "\${_mycel_seal-}" ]]; then builtin trap -p > "\${_mycel_seal}.t"; [[ -s "\${_mycel_seal}.t" ]] && ${v}=; else ${v}=; fi`,
@@ -206,8 +211,9 @@ function bashVerify(v: string, folder: string, noClick: boolean): string[] {
   ]
 }
 
-/** the commands the read-only set and its wrappers run (terminal-rules.ts READ_ONLY, WRAPPERS) */
-const RO_NAMES = ['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd', 'git', 'timeout', 'time', 'nice', 'nohup', 'stdbuf', 'noglob']
+/** the commands the read-only set, the free reads and their wrappers run (terminal-rules.ts READ_ONLY, FREE_READ,
+ * WRAPPERS) */
+const RO_NAMES = ['ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'file', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd', 'git', 'basename', 'dirname', 'realpath', 'sort', 'uniq', 'cut', 'tr', 'timeout', 'time', 'nice', 'nohup', 'stdbuf', 'noglob']
 
 /** the marker the seal script prints, as it reaches the tab */
 export const sealMark = (token: string) => `\u001b]777;mycel-sealed;${token}\u0007`

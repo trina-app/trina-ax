@@ -48,7 +48,7 @@ done
 [[ "$SLOTS" =~ ^[0-9]{1,2}$ ]] && [ "$SLOTS" -ge 2 ] && [ "$SLOTS" -le 16 ] || die "--slots must be 2-16"
 [[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,40}$ ]] || NAME=$ID
 [ -x /usr/bin/sandbox-exec ] || die "no /usr/bin/sandbox-exec on this Mac"
-for f in package.json package-lock.json srt-full.mjs srt-mac.mjs run-wrap-mac; do [ -f "$HERE/$f" ] || die "$HERE/$f is missing"; done
+for f in package.json package-lock.json srt-full.mjs srt-mac.mjs run-wrap-mac stdio-bridge.mjs; do [ -f "$HERE/$f" ] || die "$HERE/$f is missing"; done
 SRT_VERSION=$(sed -n 's/.*"@anthropic-ai\/sandbox-runtime": "\([0-9.]*\)".*/\1/p' "$HERE/package.json" | head -n 1)
 [[ "$SRT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "package.json does not pin srt"
 SRT_DIR=$OPT/srt/$SRT_VERSION
@@ -102,6 +102,24 @@ if [ ! -x "$PY_DIR/bin/python3" ]; then
 fi
 ln -sfn "python3-$PY_VERSION" "$OPT/python3"
 "$OPT/python3/bin/python3" -c 'import ssl, sqlite3, venv, pip' || die "python $PY_VERSION is not complete (ssl, sqlite3, venv, pip)"
+# ---- uv and uvx (pinned tarball, the list's sha256 and size) in /opt/trina/uv: the PATH of a run (srt/config.ts) ----
+UV_VERSION=$(pk_art uv "$PLATFORM" version) || die "the list has no uv for $PLATFORM"
+[[ "$UV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the list's uv version $UV_VERSION is not a version"
+UV_DIR=$OPT/uv-$UV_VERSION
+if [ ! -x "$UV_DIR/uv" ] || [ ! -x "$UV_DIR/uvx" ]; then
+  say "uv $UV_VERSION"
+  UV_TOP=$(pk_art uv "$PLATFORM" dir) && [[ "$UV_TOP" =~ ^uv-[a-z0-9_]+-apple-darwin$ ]] || die "the list's uv has no folder name for $PLATFORM"
+  pk_fetch "$(pk_art uv "$PLATFORM" url)" "$(pk_art uv "$PLATFORM" sha256)" "$(pk_art uv "$PLATFORM" size)" "$TMP/uv.tar.gz" \
+    || die "uv tarball: not downloaded, or not the one the list pins"
+  mkdir "$TMP/uvx" && tar -xzf "$TMP/uv.tar.gz" -C "$TMP/uvx"
+  [ -x "$TMP/uvx/$UV_TOP/uv" ] && [ -x "$TMP/uvx/$UV_TOP/uvx" ] || die "uv tarball: no uv and uvx in $UV_TOP"
+  rm -rf "$UV_DIR"; mkdir "$UV_DIR"
+  install -o root -g wheel -m 755 "$TMP/uvx/$UV_TOP/uv" "$TMP/uvx/$UV_TOP/uvx" "$UV_DIR/"
+  chown root:wheel "$UV_DIR"; chmod 755 "$UV_DIR"
+fi
+ln -sfn "uv-$UV_VERSION" "$OPT/uv"
+[ "$("$OPT/uv/uvx" --version | awk '{print $2}')" = "$UV_VERSION" ] || die "uvx does not answer --version $UV_VERSION"
+for old in "$OPT"/uv-*/; do old=${old%/}; [ "$old" = "$UV_DIR" ] || rm -rf "$old"; done
 # git, make and cc come from Apple's Command Line Tools (not pinned: Apple's own, updated by Software Update)
 [ -x /Library/Developer/CommandLineTools/usr/bin/git ] || say "warning: no Command Line Tools on this Mac: a run has no git, make or cc (install them: xcode-select --install)"
 
@@ -126,6 +144,8 @@ for old in "$OPT"/srt/*/; do
   if pgrep -f "$old/" >/dev/null 2>&1; then say "kept $old: a run still uses it"; else rm -rf "$old"; fi
 done
 install -o root -g wheel -m 755 "$HERE/run-wrap-mac" "$OPT/devenv/run-wrap-mac"
+# the stdio bridge of a program that runs as a connector (server/src/devenv/srt/stdio.ts): read by the run's node
+install -o root -g wheel -m 644 "$HERE/stdio-bridge.mjs" "$OPT/devenv/stdio-bridge.mjs"
 
 # ---- Node libraries a run has without npm install (pptxgenjs, docx; NODE_PATH of a run): node-libs.package-lock.json
 # next to this file, npm ci --ignore-scripts into /opt/trina/node-libs/<sha12>. A failure is a note: a run still works ----

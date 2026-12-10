@@ -9,7 +9,7 @@
 //   cloud-backup upload                      (stdin BackupUploadInput)
 //   archive --passphrase-random --upload     (stdin ExportInput: the whole team, age with a random passphrase; with
 //                                            `zip`, also the plain ZIP for people, age to the control plane's key)
-//   restore-artifacts --dir <downloaded, decrypted chain> --to <new folder>
+//   restore-artifacts --dir <downloaded, decrypted chain> --to <new folder> [--keep-sign-ins]
 //   restore-verify --dir <…> --expect '{"files":N,"bytes":N,"schemaVersion":N}'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -95,7 +95,7 @@ export function lastUploadedLocalId(dataDir: string): string | null {
  * Pick (or make) the local backup to take off-site and stage what is not a plain file yet (the DB copy, zstd).
  * manual / final: a new full backup now. daily / pre-update: `localId` if given (the control plane walks a chain),
  * else the newest local backup. Files: db.sqlite.zst, meta.json and, when the backup has the team folder,
- * team.tar.zst, manifest.json, deleted.json, dirs.json.
+ * team.tar.zst, manifest.json, deleted.json, dirs.json, and git.tar when it has folder sync histories.
  */
 export async function cloudBackupPrepare(o: { db: Database; dbFile: string; layout: InstallLayout; dataDir: string; version: string; log: Logger }, kind: 'daily' | 'manual' | 'pre-update' | 'final', localId: string | null): Promise<BackupPrepareResult & { totals: { files: number; bytes: number; schemaVersion: number } | null }> {
   const mgr = new BackupManager({ db: o.db, dbFile: o.dbFile, layout: o.layout, log: o.log, version: o.version })
@@ -126,6 +126,15 @@ export async function cloudBackupPrepare(o: { db: Database; dbFile: string; layo
   if (meta.team) {
     const dir = mgr.teamDir(meta.id)
     for (const n of ['team.tar.zst', 'manifest.json', 'deleted.json', 'dirs.json']) if (fs.existsSync(path.join(dir, n))) files[n] = path.join(dir, n)
+    // the folder sync histories (git bundles and refs.json in git/: system/backup.ts) as one plain tar: the bundles are
+    // packed already; a restore reads git.tar (sync/bundle.ts unbundleChain)
+    const git = path.join(dir, 'git')
+    let gitFiles: string[] = []
+    try { gitFiles = fs.readdirSync(git).filter((n) => fs.statSync(path.join(git, n)).isFile() && !n.endsWith('.partial')).sort() } catch { /* none */ }
+    if (gitFiles.length) {
+      files['git.tar'] = path.join(stage, 'git.tar')
+      if (!fs.existsSync(files['git.tar'])) await writeAtomic(tarStream([{ name: 'git', type: 'dir' as const }, ...gitFiles.map((n) => ({ name: `git/${n}`, type: 'file' as const, source: path.join(git, n) }))]), files['git.tar'])
+    }
     const manifest = JSON.parse(await fsp.readFile(path.join(dir, 'manifest.json'), 'utf8')) as Record<string, { s: number }>
     totals = { files: Object.keys(manifest).length, bytes: Object.values(manifest).reduce((a, e) => a + Math.max(0, e.s), 0), schemaVersion: meta.schemaVersion }
   }
@@ -299,8 +308,14 @@ async function chainOf(dir: string): Promise<{ id: string; dir: string; meta: Ba
  * Rebuild `<to>/db/app.sqlite` and `<to>/team/` (the layout of restore-archive) from a downloaded, decrypted chain:
  * the DB of the newest backup (checked, every sign-in ended), the team folder from the full archive and every
  * incremental after it. `to` appears only when everything worked.
+ *
+ * `keepSignIns`: the hosting service's server move only (a paid upgrade off the trial host, an ops host migration;
+ * EnrollRestore.keepSignIns). Its newest backup is the `final` one, made from the stopped server after the freeze:
+ * nothing could sign out, revoke or change a password after it, so its sign-ins are the live ones and endSessions'
+ * reason (an older copy bringing ended sign-ins back) does not apply. Web, desktop, phone and the Chrome extension stay
+ * signed in. Every other restore ends them.
  */
-export async function restoreArtifacts(dir: string, to: string): Promise<{ restoredTo: string; files: number; bytes: number; schemaVersion: number }> {
+export async function restoreArtifacts(dir: string, to: string, o: { keepSignIns?: boolean } = {}): Promise<{ restoredTo: string; files: number; bytes: number; schemaVersion: number }> {
   const target = path.resolve(to)
   if (fs.existsSync(target)) throw new CloudAdminError(`${target} already exists`)
   const chain = await chainOf(dir)
@@ -324,7 +339,7 @@ export async function restoreArtifacts(dir: string, to: string): Promise<{ resto
     const dbFile = path.join(tmp, 'db', 'app.sqlite')
     await writeAtomic(zstdDecompress(readFileChunks(dbz)), dbFile)
     const { schemaVersion } = inspectDbCopy(dbFile)
-    endSessions(dbFile)
+    if (!o.keepSignIns) endSessions(dbFile)
     await restoreTeamChain(teamItems.map((c) => c.dir), path.join(tmp, 'team'))
     const tree = await walkTree(path.join(tmp, 'team'))
     await fsp.rename(tmp, target)

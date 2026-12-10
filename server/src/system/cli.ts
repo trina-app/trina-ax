@@ -50,7 +50,8 @@
 //   restore-verify --dir <chain> --expect JSON   the same into a throwaway folder, compared with the backup's totals
 //   cloud-status [--onboarding]                  the app's part of TenantStatus (system/cloud-tenant.ts)
 //   cloud-idle                                   F2 sleep facts from status.json (system/cloud-tenant.ts)
-//   mfa-reset --username U                       remove an owner's or admin's authenticator (lost phone), JSON
+//   mfa-reset --username U                       remove an owner's or admin's authenticator (lost phone), JSON;
+//                                                exit 3 "owner_recovery_locked" like reset-link
 //   reset-link [--username U]                    one-time reset link at publicOrigins[0] (the owner by default), JSON;
 //                                                exit 3 "owner_recovery_locked" for an owner or admin after a hosted
 //                                                handover until owner-recovery-claimed (admin/handover.ts)
@@ -100,6 +101,7 @@ import { rekeyDrive } from '../integrations/google-drive/rekey'
 import { googleBrokerKey } from '../integrations/google-drive/broker'
 import { rekeyCredentials } from '../credentials/rekey'
 import { cloudIdle, cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedSpeechKey } from './cloud-tenant'
+import { configurePlan } from './limits'
 import { createResetLink } from '../auth/accounts'
 import { clearRecoveryLock, resetLinkRefused } from '../admin/handover'
 import { authOf, installAuth } from '../auth/service'
@@ -332,8 +334,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'restore-artifacts': {
       const dir = arg(args, '--dir'), to = arg(args, '--to')
-      if (!dir || !to) throw new Error('restore-artifacts needs --dir <downloaded chain> --to <new folder>')
-      out(await restoreArtifacts(path.resolve(dir), path.resolve(to)))
+      if (!dir || !to) throw new Error('restore-artifacts needs --dir <downloaded chain> --to <new folder> [--keep-sign-ins]')
+      // --keep-sign-ins: only mycel-enroll, when the hosting service's answer says the restore is a server move
+      out(await restoreArtifacts(path.resolve(dir), path.resolve(to), { keepSignIns: args.includes('--keep-sign-ins') }))
       return 0
     }
     case 'restore-verify': {
@@ -346,6 +349,8 @@ export async function main(argv: string[]): Promise<number> {
     // the hosted service's tenant commands that need the app (system/cloud-tenant.ts, run by mycel-ctl)
     case 'cloud-status': {
       const { db, mgr } = backups()
+      // the plan decides whether the team's data or statfs is reported (system/storage.ts teamDataBytesNow)
+      configurePlan({ file: layout.planFile })
       // --onboarding: add the team's first days (mycel-ctl status --json --onboarding; counted only when asked)
       try { out(cloudStatus({ db, config: cfg, dataDir: cfg.dataDir, statusDir: layout.statusDir, secretsDir: layout.secretsDir, backups: mgr.metas(), onboarding: args.includes('--onboarding') })) } finally { db.close() }
       return 0
@@ -389,8 +394,14 @@ export async function main(argv: string[]): Promise<number> {
       ctx.onClose(() => ctx.db.close())
       installAuth(ctx)
       try {
-        const row = ctx.db.query('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').get(u) as { id: string } | null
+        const row = ctx.db.query("SELECT id, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE username = ? AND deleted_at IS NULL").get(u) as { id: string; role: string } | null
         if (!row) throw new Error(`no account "${u}"`)
+        // the same lock as reset-link (admin/handover.ts): after a hosted handover, removing an owner's or admin's
+        // authenticator is a second way back into the team, so it waits for owner-recovery-claimed too. Exit 3.
+        if (resetLinkRefused(ctx.db, row)) {
+          console.error('error: owner_recovery_locked: the team changed hands; owners and admins get no reset link or authenticator reset until the new owner claims recovery')
+          return 3
+        }
         const removed = resetMfa(ctx.db, row.id)
         authOf(ctx).endUserSessions(row.id, 'logout')
         audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: row.id, detail: { via: 'ctl', had: removed } })
@@ -410,8 +421,10 @@ export async function main(argv: string[]): Promise<number> {
       const r = arg(args, '--recipient')
       if (!r) throw new Error('credentials-escrow-out needs --recipient age1…')
       const res = await credentialsEscrowOut(layout.secretsDir, r)
-      // no key yet: nothing was copied
-      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, { event: 'hosting.key_copied', source: `credentials-key-v${res.keyVersion}` })
+      // no key yet: nothing was copied. The control plane takes this copy of every hosted team on day one (and after a
+      // rekey), so it is routine setup: an activity-log line only, no Inbox notice (launch QA 2026-12-07,
+      // docs/decisions/20261207-key-escrow-no-bell.md)
+      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, null)
       out(res)
       return 0
     }
@@ -472,10 +485,10 @@ export async function main(argv: string[]): Promise<number> {
 
 /**
  * The hosting service took a copy of something that is the team's (QA TC-348): the AI connections' key, a full export
- * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the key and
- * the export, a notice to the owners (Inbox, shown always). The notice's source is the audit row, or for the key its
- * version: the same key copied again (a retried job) is one notice, a new key after a rekey is told again. Called after
- * the copy was made, and never fails the command: the export's passphrase is printed only once, after this.
+ * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the export
+ * only, a notice to the owners (Inbox, shown always; its source is the audit row). The key copy and the daily backup
+ * are routine hosting work and give no notice. Called after the copy was made, and never fails the command: the
+ * export's passphrase is printed only once, after this.
  */
 async function hostingCopied(cfg: AppConfig, dbFile: string, action: 'hosting.key_escrow' | 'hosting.export' | 'hosting.offsite_backup', detail: Record<string, unknown>, notice: { event: HostingNoticeEvent; source?: string } | null): Promise<void> {
   try {

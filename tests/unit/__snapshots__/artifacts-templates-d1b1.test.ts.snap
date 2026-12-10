@@ -1,0 +1,49 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`D1 and B1: every block and tile, golden D1 ko 1`] = `
+{
+  "docx": "7416e10197d34af18b38bf13c927009633f7a5214649474c36d5c6f4f2d47f65",
+  "html": "d2002465d215638a24e14ef34ef8bc0513637b1efa0be7a7405776ac240a3591",
+  "typst": "81250e89370f0214eb14040b43409c4d703b222f2878e8e93f16f231f96e41f3",
+}
+`;
+
+exports[`D1 and B1: every block and tile, golden D1 en 1`] = `
+{
+  "docx": "7a576d7f8185c2d49faf6ccfe36a01924c43587870186788346081b82e6fe178",
+  "html": "57096ccea0c716f19fa45955062ee41bf0073acbed36f5dfb795916f1ee69b05",
+  "typst": "70724229e34366107cb7b810db653897798954481e809dc0fcc302edbe9d4987",
+}
+`;
+
+exports[`D1 and B1: every block and tile, golden D1 ko serif no logo 1`] = `
+{
+  "docx": "a9124edbf40f4894cde504d6ae78d70b693189a97fe58f28c2cc352238117762",
+  "html": "dfaac7557dda761f67b5defa817a7ba3bfc6c64b21ec2e80b7073cf5ec9de826",
+  "typst": "f57c8f9ba3213127075fa4f38e9bac591f9dcd9c7d39d0e61109159a6940d1f1",
+}
+`;
+
+exports[`D1 and B1: every block and tile, golden B1 ko 1`] = `
+{
+  "html": "8c15550c411b3249f107d70cdc932250e096849edaace98b88388321cb0dd3f5",
+  "list": "646429a63be25cf8d1a81cd8d8d2299755e7b41f4da3a4d9d0713ffc8ec8af96",
+  "typst": "8993b3bcc726e33080891d3dbef6006c04ff76f005685ccb4ba0c5ef859fe37d",
+}
+`;
+
+exports[`D1 and B1: every block and tile, golden B1 en 1`] = `
+{
+  "html": "136b4a25c6d5f7fce9f4a2f6c35812d953f251b73a2a0ea2fb1773b80cdf5ecf",
+  "list": "98af7bc8e69ec05d5ce950994066c4cbb7bde0a5e884be86601bc51b185bcfe0",
+  "typst": "1327e5395f3dddea39c717cbe518e94157ac472da3959f573ab5ee5852c432bd",
+}
+`;
+
+exports[`D1 and B1: every block and tile, golden B1 ko ink 1`] = `
+{
+  "html": "97f671d511c37e8e43694f4a3f076391ef2de6094b12765b98d2b1065c36662c",
+  "list": "db000b0431340b7af7729584db12025824aee1771319de298b6790d5bbf37c19",
+  "typst": "e3c7f70272b64b351c1382f5969ba34930346b9773eb6dd0d8362cb192c7a201",
+}
+`;

@@ -1,7 +1,7 @@
 # CASA revalidation on team servers: MFA for owners and admins, 48-hour temporary credentials, upload type checks
 
 - Date: 2026-12-02
-- Status: accepted
+- Status: accepted (its 3.3.1 sign-in gate superseded by [20261205-admin-step-up-mfa](20261205-admin-step-up-mfa.md))
 - Supersedes: the 7-day lifetime of temporary passwords (docs/DECISIONS.md, temporary passwords); uploads of any type
   into team files
 - Branch: fix/casa-reval-ax (Google CASA AL1 by TAC Security, results 2026-12-02; the CTO approved fixing all of them)

@@ -25,9 +25,9 @@ import { authorize } from '../policy/authorize'
 import { assertStorageRoomForAI } from '../system/storage'
 import { newJobName, pendingShared, pollSrt, runResultsForAI } from './jobs'
 import { commandMode, mayUseDevEnv, teamSetting, type ProjectRef } from './setting'
-import { networkNow, noteSharedReads, othersInProject, personNetNow, reachSupported, reachTargets, runCommand, runNameInUse, sharedLockedTops, sharedLogKey, sharedVisible, spaceOf, startServer, submitJob, teamHosts, type SharedRun, type Space } from './srt/runner'
-import { grantUserSite, siteAllowed, userSitesFull } from './sites'
-import { DEV_ENV_MAX_USER_SITES, siteFromInput, userSiteProblem } from '@mycel/shared'
+import { fullAvailable, networkNow, noteSharedReads, othersInProject, personNetNow, reachSupported, reachTargets, runCommand, runNameInUse, sharedLockedTops, sharedLogKey, sharedVisible, spaceOf, startServer, submitJob, teamHosts, type SharedRun, type Space } from './srt/runner'
+import { fullAllowedByTeam, grantUserSite, setFullInternet, siteAllowed, userSitesFull } from './sites'
+import { DEV_ENV_CARD_HOSTS, DEV_ENV_FULL_WARNING_VERSION, DEV_ENV_MAX_USER_SITES, siteFromInput, userSiteProblem } from '@mycel/shared'
 import { FILE_VIEW_PATH } from '@mycel/shared/api'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,7 +43,7 @@ import { newId } from '../db'
 import { inOthersSkills } from '../skills/script-copies'
 import { hideProxyLogin } from './srt/proxy-login'
 import { auditBulk, BULK_BYTES, BULK_FILES, moveToScratch, newBulkState, overBulk, sizeWords, type BulkState } from './bulk'
-import { RAN_UNDER_ALWAYS } from '../chat/always-allow'
+import { RAN_UNDER_ALWAYS, teamAllowsAlways } from '../chat/always-allow'
 
 export const BOX_SHELL_TOOL = 'box_shell'
 
@@ -57,7 +57,7 @@ export const BoxShellInput = z.object({
   background: z.boolean().optional().describe('start a long-running process (a dev server, a watcher) and return at once; its output goes to the log <log_name>.log (the tool text says where)'),
   job: z.boolean().optional().describe('run a long command (a render, a large build) in the background as a job: it returns at once, it has an exit status and a log, and the person gets a notice when it ends'),
   log_name: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional().describe('name of the log file for a background command or a job'),
-  port: z.number().int().min(1).max(65535).optional().describe('with background=true: the port the dev server listens on (for example 3000 or 5173); the person gets a Preview button for it'),
+  port: z.number().int().min(1).max(65535).optional().describe('with background=true: the port the dev server listens on (for example 3000 or 5173). The tool text says whether this server gives the person a Preview button for it; never promise one it does not'),
   request_sites: z.array(z.string().min(1).max(300)).max(5).optional().describe('host names this command needs that are not allowed yet (for example ["api.example.com"]): the person is asked to allow each one before the command runs. Give it up front when you know the command needs a site that is not allowed, or after a command failed because a site was blocked'),
 })
 export type BoxShellInput = z.infer<typeof BoxShellInput>
@@ -67,13 +67,18 @@ export type BoxShellInput = z.infer<typeof BoxShellInput>
  * same chat reaches the ports of the chat's own running jobs and dev servers, nothing else (srt-mac.mjs); the Preview
  * button is Linux only. Linux: each run has its own localhost; with preview the person opens it from the step, and with
  * the sandbox helper a later command reaches it at the port the AI named (mycel-sandbox port-bridge). */
-const MAC_DEV_SERVER_TEXT = 'For a dev server use background=true and make it listen on port $PORT (each command has its own; no other localhost port can listen), for example: npm run dev -- --port $PORT (Next.js reads PORT itself). The answer names that port: later box_shell commands in this chat reach the dev server at localhost:<that port> (for example curl -s localhost:<port>), and no other localhost port. There is no preview link yet. '
+/** what the AI does instead of a Preview button when this server has none (QA 2026-12-07: the AI promised a button in a
+ * shared project chat on a server with no preview origin) */
+export const NO_PREVIEW_TEXT = 'This server has no Preview button and no preview link: never tell the person one is coming. To show a web app, check it yourself (curl the page, or take a screenshot with the headless browser and read it) and tell them what it shows; to use it themselves, they run it on their own computer (give them the commands). '
+const MAC_DEV_SERVER_TEXT = 'For a dev server use background=true and make it listen on port $PORT (each command has its own; no other localhost port can listen), for example: npm run dev -- --port $PORT (Next.js reads PORT itself). The answer names that port: later box_shell commands in this chat reach the dev server at localhost:<that port> (for example curl -s localhost:<port>), and no other localhost port. ' + NO_PREVIEW_TEXT
 const reachText = 'Later box_shell commands in this chat reach it at localhost:<port> (for example curl -s localhost:3000), as long as it runs; no other localhost port of the server. '
 const devServerText = (preview: boolean, reach: boolean = reachSupported()) => runPlatform() === 'darwin' ? MAC_DEV_SERVER_TEXT : preview
   ? 'For a dev server use background=true and set port to the port it listens on: the person gets a Preview button on this step and opens the app in their browser. '
     + (reach ? reachText : 'A later command cannot reach the dev server: to test it yourself, start a second copy, call it and stop it in one command, for example: npm run dev -- --port 3001 & sleep 5; curl -s localhost:3001; kill %1. ')
-  : reach ? 'For a dev server use background=true and set port to the port it listens on. There is no preview link on this server. ' + reachText
-  : 'For a dev server use background=true. There is no preview link on this server, and a later command cannot reach the dev server: to test it, start it, call it and stop it in one command, for example: npm run dev & sleep 5; curl -s localhost:3000; kill %1. '
+  : reach ? 'For a dev server use background=true and set port to the port it listens on. ' + NO_PREVIEW_TEXT + reachText
+  : 'For a dev server use background=true. ' + NO_PREVIEW_TEXT + 'A later command cannot reach the dev server: to test it, start it, call it and stop it in one command, for example: npm run dev & sleep 5; curl -s localhost:3000; kill %1. '
+/** a finished file is not a web app: with preview, the button is not the way to show it */
+const finishedFileText = (preview: boolean) => preview ? 'Do not start a dev server to show a finished file: Preview is for a web app. ' : 'Do not start a dev server to show a finished file. '
 
 const libsLine = () => `Already installed: python3 with ${BOX_PYTHON_LIBS.join(', ')}; node with ${BOX_NODE_LIB_NAMES.join(' and ')} (require them). `
 /** What a command has without installing (docs/decisions/20261121-box-python-libs.md), in one line: Linux has the
@@ -107,7 +112,8 @@ export const srtShellDescription = (preview: boolean) => 'Run a shell command in
   + 'In a project chat the command starts in the project folder, and changes there are shared with the team and recorded with your name. '
   + 'It also has this chat\'s own work folder $TRINA_WORK, which only this chat uses and which is not a team folder (chat:work/ in the file tools). '
   + PROJECT_SCRATCH_TEXT
-  + 'In a chat with no project it starts in the chat\'s own work folder ($TRINA_WORK), which only this chat uses: in the file tools it is chat:work/ (chat:work/out/frame.png is $TRINA_WORK/out/frame.png in a command). Bring a team file or folder in with copy_files (to_folder "chat:work/in/"); open a picture, a video, a PDF or any file made there with read (chat:work/out/frame.png, or the absolute path a command prints) to see it yourself; list, glob and grep take chat:work/ too; hand a finished file over with copy_files (paths ["chat:work/out/promo.mp4"], to_folder a team folder, the person\'s own folder users/<id>/ by default), then link it. write and edit do not change the work folder: make a text file there with a command (cat > report.txt <<\'EOF\' … EOF). Do not start a dev server to show a finished file: Preview is for a web app. '
+  + 'In a chat with no project it starts in the chat\'s own work folder ($TRINA_WORK), which only this chat uses: in the file tools it is chat:work/ (chat:work/out/frame.png is $TRINA_WORK/out/frame.png in a command). Bring a team file or folder in with copy_files (to_folder "chat:work/in/"); open a picture, a video, a PDF or any file made there with read (chat:work/out/frame.png, or the absolute path a command prints) to see it yourself; list, glob and grep take chat:work/ too; hand a finished file over with copy_files (paths ["chat:work/out/promo.mp4"], to_folder a team folder, the person\'s own folder users/<id>/ by default), then link it. write and edit do not change the work folder: make a text file there with a command (cat > report.txt <<\'EOF\' … EOF). '
+  + finishedFileText(preview)
   + 'node_modules, .venv and build output are in that folder and use team disk. '
   + 'The network reaches only allowed sites (npm, PyPI, GitHub, the team\'s sites and the sites this person allowed), or nothing (the team setting No network). '
   + 'A site that is not allowed answers HTTP 403 (curl: "CONNECT tunnel failed, response 403"). Set request_sites to the host names a command needs (up front, or again with the same command after a 403): the person is asked once on a card, and the command runs when they allow it. Never ask for an IP address, localhost or the team server; those stay blocked. '
@@ -129,7 +135,8 @@ export const sharedShellDescription = (project: boolean) => 'Run a shell command
   + (project
     ? 'It starts in the project folder and sees only the parts of it that everyone here may open (a folder some of them cannot open is not there); it can write only in the project folder, where the person may write, and in this chat\'s own work folder $TRINA_WORK (chat:work/ in the file tools; not a team folder, and everyone in this chat sees what is there). Changes in the project folder are shared with the team and recorded with your name. To use a file from somewhere else, the person must copy it into the project folder first. '
       + PROJECT_SCRATCH_TEXT
-    : 'It starts in the chat\'s own work folder ($TRINA_WORK), which it can write: in the file tools it is chat:work/ (chat:work/out/frame.png is $TRINA_WORK/out/frame.png in a command). A file from a place not everyone here may open (the person\'s own folder) comes in only with copy_files (to_folder "chat:work/in/"; a whole folder too, an HTML file with its images folder): the person is asked first. Open a picture, a video, a PDF or any file made there with read (chat:work/out/frame.png) to see it yourself; list, glob and grep take chat:work/ too; hand a finished file over with copy_files to "chat:files/": it is attached to your answer for everyone here. write and edit do not change the work folder: make a text file there with a command (cat > report.txt <<\'EOF\' … EOF), then copy_files it to "chat:files/"; never save it in someone\'s own folder first. It can read the team folders that everyone in this chat may open, under $TRINA_TEAM with the same paths as in the file tools, and write none of them. Do not start a dev server to show a finished file: Preview is for a web app. ')
+    : 'It starts in the chat\'s own work folder ($TRINA_WORK), which it can write: in the file tools it is chat:work/ (chat:work/out/frame.png is $TRINA_WORK/out/frame.png in a command). A file from a place not everyone here may open (the person\'s own folder) comes in only with copy_files (to_folder "chat:work/in/"; a whole folder too, an HTML file with its images folder): the person is asked first. Open a picture, a video, a PDF or any file made there with read (chat:work/out/frame.png) to see it yourself; list, glob and grep take chat:work/ too; hand a finished file over with copy_files to "chat:files/": it is attached to your answer for everyone here. write and edit do not change the work folder: make a text file there with a command (cat > report.txt <<\'EOF\' … EOF), then copy_files it to "chat:files/"; never save it in someone\'s own folder first. It can read the team folders that everyone in this chat may open, under $TRINA_TEAM with the same paths as in the file tools, and write none of them. ')
+  + finishedFileText(previewReady())
   + 'The network reaches only allowed sites (npm, PyPI, GitHub, the team\'s sites and the sites this person allowed), or nothing (the team setting No network). '
   + 'A site that is not allowed answers HTTP 403 (curl: "CONNECT tunnel failed, response 403"). Set request_sites to the host names a command needs (up front, or again with the same command after a 403): the person is asked once on a card, and the command runs when they allow it. Never ask for an IP address, localhost or the team server; those stay blocked. '
   + 'There are NO credentials, and commands that need a login (git push, npm publish, ssh ...) are refused here: tell the person to do them on their own computer. '
@@ -236,9 +243,9 @@ export interface BoxShellHost {
   confirm(question: string, options: { label: string; value: string }[], details: string[], o?: { always?: 'dev_login' }): Promise<string | null>
   /** the person's "Always allow" for this kind is on here (no card will show): the result says so */
   alwaysOn?(kind: 'dev_login'): boolean
-  /** the site card (dev_env_site): may the AI reach this host? null: no answer (a scheduled run, timeout, turn ended) */
-  /** `o.listFull`: the person's own list is full, so the card offers no Always and says so */
-  askSite?(host: string, command: string, o?: { listFull?: boolean }): Promise<'once' | 'always' | 'deny' | null>
+  /** the site card (dev_env_site): one card for every host a command needs or was refused. null: no answer (a
+   * scheduled run, timeout, turn ended) */
+  askSites?(q: SiteQuestion): Promise<SiteDecision | null>
   /** nobody can answer a card in this turn (a scheduled run): no site card is raised */
   unattended?: boolean
   /** documents mode at the start of the turn (the tool's text); every call checks the mode again */
@@ -259,6 +266,21 @@ export interface BoxShellHost {
   bulk?: BulkState
   redact(s: string): string
 }
+
+/** One site card (docs/decisions/20261207-devenv-net-one-card.md): the hosts it lists (checked, at most
+ * DEV_ENV_CARD_HOSTS), how many more were refused, the command, and which choices it offers. */
+export interface SiteQuestion {
+  hosts: string[]
+  more: number
+  command: string
+  /** "Allow all sites": yes = offered; team_off = the team's policy is off (the card says so); null = not offered */
+  full: 'yes' | 'team_off' | null
+  /** the team's Always switch is off: "this answer only" instead of the Always choices */
+  noAlways: boolean
+  /** the person's own list is full: no "only these sites", and the card says so */
+  listFull: boolean
+}
+export type SiteDecision = 'all' | 'always' | 'once' | 'deny'
 
 /** What a shared chat's command cannot do in a folder given entry by entry (srt/mounts.ts). Names only folders everyone
  * in the chat may open, and never what is hidden or why. */
@@ -339,7 +361,7 @@ const NO_WINDOW: Window = { changes: [], background: [], conflicts: [] }
 
 /** A command waits for its end; a job starts or waits in the queue; a dev server starts or is refused. In the project
  * folder of a project chat they run in a change window. Elsewhere (the chat's work folder) nothing is recorded: that folder is not a team folder. */
-async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space; tracked: ProjectRef | null; cwd: string; what: string; jobName: string | null; notes: string[]; jobNotes: SrtNotes; once: Set<string> }) {
+async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space; tracked: ProjectRef | null; cwd: string; what: string; jobName: string | null; notes: string[]; jobNotes: SrtNotes; once: Set<string>; denied: Set<string> }) {
   const { ctx } = h
   const { space, cwd, what, jobName, notes } = o
   const background = !!input.background && !jobName
@@ -429,8 +451,10 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
     // where later commands of this chat reach it (srt/runner.ts reachTargets): macOS its own $PORT, Linux the port named
     const at = out.r.port
     const later = at ? `Later box_shell commands in this chat reach it at localhost:${at} while it runs (for example curl -s localhost:${at}).` : 'A later command cannot reach it; test it in one command with curl.'
-    const head = runPlatform() === 'darwin' ? `Started in the background (log: ${log}), listening on $PORT, which is ${at ?? 'its own port'}. ${later}`
-      : !preview ? `Started in the background (log: ${log}). ${later}`
+    // no preview here: say so in the result too, so the answer never promises a button (QA 2026-12-07)
+    const none = `There is no Preview button on this server: do not tell the person one is coming. Check the page yourself (curl it${at ? ` at localhost:${at}` : ''}, or a headless-browser screenshot) and tell them what it shows, or how to run it on their own computer.`
+    const head = runPlatform() === 'darwin' ? `Started in the background (log: ${log}), listening on $PORT, which is ${at ?? 'its own port'}. ${later} ${none}`
+      : !preview ? `Started in the background (log: ${log}). ${later} ${none}`
       : input.port ? `Started in the background (log: ${log}). The person now has a Preview button for port ${input.port} on this step: tell them to press it${h.shared ? ' (everyone in this chat can open it)' : ''}. If the page does not open, read the log. ${later}`
       : `Started in the background (log: ${log}), with no port: the person has no Preview button. Stop it and start it again with port set to the port the dev server listens on.`
     return answer(h, { notes, head, started, exit: empty, w, background: true, what, space })
@@ -442,7 +466,11 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
     : e.signal === 'stopped' ? 'Stopped.'
     : e.signal === 'setting' ? 'Stopped: the dev environment setting or your access to this folder changed. Check the access, then try again.'
     : `Exit code ${e.code}.`
-  if (e.code !== 0 && networkNow(ctx) === 'open' && (BLOCKED_SITE.test(e.stderr) || BLOCKED_SITE.test(e.stdout))) notes.push(blockedHint({ full: personNetNow(ctx, h.userId).full }))
+  // the hosts srt refused (its deny record): one card for all of them, after the command; whatever its exit code (a
+  // script that catches its errors exits 0). No run again by the server: the first run may have sent or written
+  // already; the AI decides. Without a record (an older full.mjs): the command's own words, as before
+  if (e.blocked?.hosts.length && networkNow(ctx) === 'open') notes.push(...await askBlocked(h, input, e.blocked, o.once, o.denied))
+  else if (e.code !== 0 && networkNow(ctx) === 'open' && (BLOCKED_SITE.test(e.stderr) || BLOCKED_SITE.test(e.stdout))) notes.push(blockedHint({ full: personNetNow(ctx, h.userId).full }))
   return answer(h, { notes, head, started, exit: e, w, background: false, what, space })
 }
 
@@ -616,7 +644,7 @@ async function srtCall(h: BoxShellHost, data: BoxShellInput, what: string, first
     if (asked.refusal) return { ...text(h.redact([...notes, ...asked.notes, asked.refusal].join('\n')), true), summary: `${what} -> ${asked.summary}` }
     notes.push(...asked.notes)
   }
-  return srtShell(h, data, { space, tracked, cwd, what, jobName, notes, jobNotes, once })
+  return srtShell(h, data, { space, tracked, cwd, what, jobName, notes, jobNotes, once, denied })
 }
 
 /**
@@ -636,14 +664,15 @@ export async function askLoginAfterOthers(h: Pick<BoxShellHost, 'confirm' | 'alw
   return ok !== 'run' ? 'no' : quiet ? 'always' : 'run'
 }
 
-/** The sites the AI asked for (request_sites): each host is checked; one that is allowed already needs no card; for the
- * others the person who owns the turn answers a server card. A refusal stops the command. Nothing is asked when the
- * team (or the plan) set No network. */
+/** The sites the AI asked for (request_sites): each host is checked; the ones allowed already need no card; the others
+ * go on ONE card for the person who owns the turn (docs/decisions/20261207-devenv-net-one-card.md). A refusal stops
+ * the command. Nothing is asked when the team (or the plan) set No network. */
 async function askSites(h: BoxShellHost, data: BoxShellInput, once: Set<string>, denied: Set<string>): Promise<{ notes: string[]; refusal?: string; summary?: string }> {
   const { ctx } = h
   if (networkNow(ctx) === 'offline') return { notes: [], refusal: 'The team set the dev environment to No network: no site can be allowed, and commands have no network. Do not ask for sites again; tell the person that the command needs the network.', summary: 'sites refused (No network)' }
   const hosts = teamHosts(ctx)
   const notes: string[] = []
+  const need: string[] = []
   for (const raw of data.request_sites ?? []) {
     const host = siteFromInput(raw)
     // the AI asks for one exact host name: a "*." pattern from a card would cover every name under a domain (every
@@ -653,44 +682,88 @@ async function askSites(h: BoxShellHost, data: BoxShellInput, once: Set<string>,
       audit(ctx.db, { actor: h.userId, action: 'dev_env.site_refused', target: null, detail: { host: (host ?? raw).slice(0, 253), why, turnId: h.turnId, chatId: h.chatId ?? null } })
       return { notes, refusal: `${(host ?? raw).slice(0, 253)} cannot be allowed: ${why}. The command did not run. Do not ask for it again.`, summary: `site ${(host ?? raw).slice(0, 100)} refused (${why})` }
     }
-    const person = personNetNow(ctx, h.userId)
-    if (siteAllowed(host, { teamSites: teamSetting(ctx.db).extraDomains, person, once })) { notes.push(`${host} is allowed already.`); continue }
+    if (siteAllowed(host, { teamSites: teamSetting(ctx.db).extraDomains, person: personNetNow(ctx, h.userId), once })) { notes.push(`${host} is allowed already.`); continue }
     // a host that the person did not allow in this turn is not asked again: no second card (the AI may try again
     // because a web page or a file tells it to; the person said no once)
     if (denied.has(host)) return { notes, refusal: `The person did not allow ${host} in this answer, so the command did not run. Do not ask for it again; tell the person what does not work without it.`, summary: `site ${host} not allowed (asked again)` }
-    // a sub-agent cannot ask the person: the main AI asks for the site (no card, nothing recorded as denied)
-    if (h.helper) return { notes, refusal: `${host} is not on the allowed list, and a sub-agent cannot ask the person to allow it, so the command did not run. Say in your report that the command needs ${host}: the main assistant can ask for it.`, summary: `site ${host} not asked (sub-agent)` }
-    if (h.unattended) {
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: 'none', turnId: h.turnId, chatId: h.chatId ?? null } })
-      denied.add(host)
-      return { notes, refusal: `Nobody can answer a site card in this run (a scheduled task, for example): ${host} is not on the allowed list, so the command did not run. Sites that the person allowed with "Always allow" work here; tell the person to allow ${host} in a chat first.`, summary: `site ${host} not allowed (no person to ask)` }
-    }
-    const full = userSitesFull(ctx.db, h.userId)
-    const decision = h.askSite ? await h.askSite(host, h.redact(data.command.slice(0, 300)), full ? { listFull: true } : undefined) : null
-    if (decision === 'always') {
-      if (grantUserSite(ctx.db, h.userId, host) === 'full') {
-        once.add(host)
-        notes.push(`The person allowed ${host}, for this chat only: their list of allowed sites is full (${DEV_ENV_MAX_USER_SITES}).`)
-      } else notes.push(`The person allowed ${host} (always).`)
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_allowed', target: null, detail: { host, scope: 'always', turnId: h.turnId, chatId: h.chatId ?? null } })
-    } else if (decision === 'once') {
-      once.add(host)
-      notes.push(`The person allowed ${host} for this answer.`)
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_allowed', target: null, detail: { host, scope: 'once', turnId: h.turnId, chatId: h.chatId ?? null } })
-    } else {
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: decision === null ? 'none' : 'deny', turnId: h.turnId, chatId: h.chatId ?? null } })
-      denied.add(host)
-      return { notes, refusal: `The person did not allow ${host}, so the command did not run. Do not ask for ${host} again in this answer; tell the person what does not work without it.`, summary: `site ${host} not allowed` }
-    }
+    if (!need.includes(host)) need.push(host)
   }
-  return { notes }
+  if (!need.length) return { notes }
+  const r = await askHostsOnce(h, need, 0, data.command, once, denied)
+  if (r.allowed) return { notes: [...notes, r.note] }
+  return { notes, refusal: `${r.note} The command did not run.`, summary: r.summary }
+}
+
+/** After a foreground command: the hosts srt refused (its deny record), checked, on one card. The command has run;
+ * the notes say what the person chose and leave running it again to the AI. */
+async function askBlocked(h: BoxShellHost, data: BoxShellInput, rec: { hosts: string[]; total: number }, once: Set<string>, denied: Set<string>): Promise<string[]> {
+  const { ctx } = h
+  const team = teamHosts(ctx)
+  // only host names a person may allow (no address, local name or team host), not allowed now, not refused already
+  const person = personNetNow(ctx, h.userId)
+  const ok = rec.hosts.filter((x) => { const host = siteFromInput(x); return host === x && !host.includes('*') && !userSiteProblem(host, team) })
+  const refusedBefore = ok.filter((x) => denied.has(x))
+  const need = ok.filter((x) => !denied.has(x) && !siteAllowed(x, { teamSites: teamSetting(ctx.db).extraDomains, person, once }))
+  // the record keeps 200 names; the rest are only counted
+  const others = Math.max(0, rec.total - rec.hosts.length)
+  const notes: string[] = []
+  if (refusedBefore.length) notes.push(`The command was blocked on ${refusedBefore.slice(0, 10).join(', ')}, which the person did not allow in this answer. Do not ask for ${refusedBefore.length === 1 ? 'it' : 'them'} again.`)
+  if (!need.length) {
+    if (!refusedBefore.length) notes.push(blockedHint({ full: person.full }))
+    return notes
+  }
+  const r = await askHostsOnce(h, need, others, data.command, once, denied)
+  notes.push(`The command was blocked on ${need.slice(0, 10).join(', ')}${need.length > 10 ? ` and ${need.length - 10} more` : ''}. ${r.note}${r.allowed ? ' Run the command again if it is still needed: nothing ran it again, and the first run may have done part of its work.' : ''}`)
+  return notes
+}
+
+/** The one card for a set of hosts (checked by the caller, none allowed yet). Only the hosts it lists are granted by
+ * "only these sites" or "this answer only"; "all sites" turns on the person's command internet: all sites. */
+async function askHostsOnce(h: BoxShellHost, need: string[], othersRefused: number, command: string, once: Set<string>, denied: Set<string>): Promise<{ allowed: boolean; note: string; summary: string }> {
+  const { ctx } = h
+  const shown = need.slice(0, DEV_ENV_CARD_HOSTS)
+  const more = need.length - shown.length + othersRefused
+  const names = shown.join(', ')
+  const notShown = more > 0 ? ` ${more} more ${more === 1 ? 'host was' : 'hosts were'} not on the card and stay blocked unless all sites are allowed; ask for the ones the command needs with request_sites in a later call.` : ''
+  const at = { turnId: h.turnId, chatId: h.chatId ?? null }
+  // a sub-agent cannot ask the person: the main AI asks for the sites (no card, nothing recorded as denied)
+  if (h.helper) return { allowed: false, note: `${names} ${shown.length === 1 ? 'is' : 'are'} not on the allowed list, and a sub-agent cannot ask the person to allow ${shown.length === 1 ? 'it' : 'them'}. Say in your report that the command needs ${names}: the main assistant can ask for ${shown.length === 1 ? 'it' : 'them'}.`, summary: `sites ${names.slice(0, 100)} not asked (sub-agent)` }
+  if (h.unattended || !h.askSites) {
+    for (const host of shown) { audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: 'none', ...at } }); denied.add(host) }
+    return { allowed: false, note: h.unattended
+      ? `Nobody can answer a site card in this run (a scheduled task, for example): ${names} ${shown.length === 1 ? 'is' : 'are'} not on the allowed list. Sites that the person allowed for good, and all sites if they allowed all, work here; tell the person to allow ${names} in a chat first.`
+      : `The person did not allow ${names}. Do not ask for ${shown.length === 1 ? 'it' : 'them'} again in this answer; tell the person what does not work without ${shown.length === 1 ? 'it' : 'them'}.`, summary: `sites ${names.slice(0, 100)} not allowed (no person to ask)` }
+  }
+  const noAlways = !teamAllowsAlways(ctx.db)
+  const full: SiteQuestion['full'] = noAlways || !fullAvailable() ? null : fullAllowedByTeam(ctx.db) ? 'yes' : 'team_off'
+  const listFull = userSitesFull(ctx.db, h.userId)
+  const decision = await h.askSites({ hosts: shown, more, command: h.redact(command.slice(0, 300)), full, noAlways, listFull })
+  // what the card did not offer counts as no answer (an older or forged client)
+  const d: SiteDecision | null = decision === 'all' ? (full === 'yes' ? 'all' : null)
+    : decision === 'always' ? (noAlways ? null : 'always')
+    : decision === 'once' ? 'once' : decision === 'deny' ? 'deny' : null
+  if (d === 'all' && setFullInternet(ctx.db, h.userId, true)) {
+    audit(ctx.db, { actor: h.userId, action: 'dev_env.full_on', target: null, detail: { warningVersion: DEV_ENV_FULL_WARNING_VERSION, via: 'card', hosts: shown, ...at } })
+    return { allowed: true, note: 'The person allowed all sites for the AI\'s commands (every public site; the team server and private addresses stay blocked).', summary: 'all sites allowed' }
+  }
+  if (d === 'always' || d === 'once') {
+    let kept = d === 'always'
+    for (const host of shown) {
+      if (d === 'always' && grantUserSite(ctx.db, h.userId, host) === 'full') { once.add(host); kept = false } else if (d === 'once') once.add(host)
+      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_allowed', target: null, detail: { host, scope: d === 'always' && kept ? 'always' : 'once', ...at } })
+    }
+    const how = d === 'once' ? ' for this answer' : kept ? ' (always)' : `, for this chat only: their list of allowed sites is full (${DEV_ENV_MAX_USER_SITES})`
+    return { allowed: true, note: `The person allowed ${names}${how}.${notShown}`, summary: `sites ${names.slice(0, 100)} allowed` }
+  }
+  for (const host of shown) { audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: d === 'deny' ? 'deny' : 'none', ...at } }); denied.add(host) }
+  return { allowed: false, note: `The person did not allow ${names}. Do not ask for ${shown.length === 1 ? 'it' : 'them'} again in this answer; tell the person what does not work without ${shown.length === 1 ? 'it' : 'them'}.`, summary: `site${shown.length === 1 ? '' : 's'} ${names.slice(0, 100)} not allowed` }
 }
 
 /** srt's proxy refused a connection (HTTP 403 "blocked-by-allowlist"; curl prints "CONNECT tunnel failed, response 403") */
 export const BLOCKED_SITE = /blocked-by-allowlist|Connection blocked by network allowlist|CONNECT tunnel failed, response 403|tunneling socket could not be established, statusCode=403|ProxyError\('Unable to connect to proxy', OSError\('Tunnel connection failed: 403/i
 export const blockedHint = (o: { full: boolean }) => o.full
   ? 'A connection was blocked. With Full internet only the team server, IP addresses, local names and private addresses are blocked, and the person cannot allow them.'
-  : 'A connection was blocked: the site is not on the allowed list. If the command needs it, call box_shell again with the same command and request_sites set to the host name (not an IP address): the person is asked to allow it.'
+  : 'A connection was blocked: the site is not on the allowed list. If the command needs it, call box_shell again with the same command and request_sites set to every host name it needs (not IP addresses), all in one call: the person is asked once.'
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }] as McpContent[], ...(isError ? { isError: true } : {}) })
 

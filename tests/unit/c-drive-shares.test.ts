@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { makeCApp, jsonBody, type CApp } from '../lib/c-app'
 import { googleDriveOf, type GoogleDrive } from '../../server/src/integrations/google-drive/oauth'
+import { driveAdminStatus } from '../../server/src/integrations/google-drive/admin-setup'
 import { listShares, setMembersCanConnect, stopShare, updateShare } from '../../server/src/integrations/google-drive/share-admin'
 import { shareRow } from '../../server/src/integrations/google-drive/shares'
 import { checkDriveShareOwners } from '../../server/src/integrations/google-drive/shares'
@@ -290,4 +291,14 @@ test('saving a team-share file: only inside the shared folders, and the card see
   expect(r.structured).toMatchObject({ path: 'shared/budget.txt' })
   expect(fs.readFileSync(path.join(a.team, 'shared', 'budget.txt'), 'utf8')).toBe('IN-FOLDER budget')
   expect(seen).toEqual([{ type: 'drive_share', id: shareId }])
+})
+
+test('the status read carries the team share\'s summary (Welcome, chat card): account, works, who; never folders or the rule', async () => {
+  const st = driveAdminStatus(a.ctx)
+  expect(st.sharesOn).toBe(1)
+  expect(st.teamShare).toEqual({ id: shareId, name: 'Company Drive', account: expect.any(Object), status: 'connected', usedBy: expect.any(Number), nobody: false })
+  expect(JSON.stringify(st)).not.toContain('F-shared')
+  expect(JSON.stringify(st)).not.toContain('Finance')
+  await stopShare(a.ctx, 'carol', shareId)
+  expect(driveAdminStatus(a.ctx)).toMatchObject({ sharesOn: 0, teamShare: null })
 })

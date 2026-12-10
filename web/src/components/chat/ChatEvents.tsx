@@ -8,6 +8,8 @@ import type { ChatAudience } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
+import { labeledPath } from '@mycel/shared'
+import { useMe } from '../../store/session'
 
 export type AudienceEvent = NonNullable<ChatAudience['events']>[number]
 
@@ -35,15 +37,23 @@ export function eventsBetween(events: readonly AudienceEvent[], after: string | 
 export function ChatEventLine({ e }: { e: AudienceEvent }) {
   const t = useT()
   const locale = useLocale()
+  const me = useMe()?.user.id ?? null
   const names = e.names.join(t('rooms.nameSep'))
   const text = e.kind === 'left' ? t('chat.event.left', { actor: e.actor })
+    // the chat's synced folder moved when it was shared (docs/decisions/20261205-folder-sync-solo.md): its place
+    // in the Files screen's words ("Shared › Promo")
+    // ("your synced folder" for the person who shared it)
+    : e.kind === 'folder' ? t(e.mine ? 'chat.event.folderMine' : 'chat.event.folder', { actor: e.actor, place: labeledPath(e.names[0] ?? '', locale, me, ' › ') })
+    // someone restored the chat's synced folder to an earlier point (Files › Version history)
+    : e.kind === 'folderRestored' ? t('chat.event.folderRestored', { name: e.actor, time: formatDateTime(e.names[0] ?? e.at, locale) })
     : e.kind === 'restored' ? t('chat.event.restored', { actor: e.actor, file: e.names[0] ?? '', n: e.version ?? 1 })
     : t(e.kind === 'added' ? 'chat.event.added' : 'chat.event.removed', { actor: e.actor, names })
   return <p className="text-center text-xs break-words text-faint" title={formatDateTime(e.at, locale)} data-testid="chat-event" data-kind={e.kind}>{text}</p>
 }
 
 /** A chat made by "Continue in a chat only you see" (Chat.forkedFrom, docs/decisions/20261126-chat-fork.md): one quiet
- * line above its copied messages, "Continued from ‹title›", the title a link while I may still open that chat. Not on a
+ * row above its copied messages, "Continued from ‹title›", the title a link while I may still open that chat, and at its
+ * end "Original chat ›" to the same place (plan 20261209-2334-shared-chat-3c: "새 채팅으로" leads back). Not on a
  * phone (below 768 px, the composer's phone row): the line under the box says the same with the same link (WhoSees.tsx
  * ForkWho) and stays in sight, and on a short continuation both were on one screen, the same words twice (QA after
  * #651). A computer keeps both (the UX review): there the box's line is a small footnote beside the AI notice. */
@@ -53,12 +63,19 @@ export function ForkedFromLine({ from }: { from: { title: string; chatId?: strin
   const [before = '', after = ''] = t('chat.forkedFrom', { title: mark }).split(mark)
   const title = from.title.trim() || t('chat.untitled')
   return (
-    <p className="text-center text-xs break-words text-faint max-md:hidden" data-testid="chat-forked-from">
-      {before}
-      {from.chatId
-        ? <Link to={`/c/${from.chatId}`} className="font-medium text-muted underline decoration-line-strong underline-offset-4 hover:text-ink" title={t('chat.forkedFromOpen')} data-testid="chat-forked-from-link">{title}</Link>
-        : <span>{title}</span>}
-      {after}
-    </p>
+    <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2 max-md:hidden" data-testid="chat-forked-from-row">
+      <p className="min-w-0 flex-1 text-xs break-words text-muted" data-testid="chat-forked-from">
+        {before}
+        {from.chatId
+          ? <Link to={`/c/${from.chatId}`} className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink" title={t('chat.forkedFromOpen')} data-testid="chat-forked-from-link">{title}</Link>
+          : <span className="font-medium text-ink">{title}</span>}
+        {after}
+      </p>
+      {from.chatId && (
+        <Link to={`/c/${from.chatId}`} className="shrink-0 text-xs font-medium whitespace-nowrap text-accent-text hover:underline" data-testid="chat-forked-back">
+          {t('chat.forkedBack')}<span aria-hidden className="ml-0.5">›</span>
+        </Link>
+      )}
+    </div>
   )
 }

@@ -1,15 +1,18 @@
 // Route module "demo" (docs/DECISIONS.md "Demo company: a new hire at 트리나"). Exists only on a development server
 // started with MYCEL_DEMO (`bun run demo:company`); every endpoint answers 404 otherwise, like a route that is not there.
 // app-config.ts refuses the flag in production, on the hosted service and in office mode; the mode is checked here again.
-// A free-roam demo (DemoFile.kind "freeRoam", docs/decisions/20261119-demo-free-roam-a.md) has one person, whom
-// demo-gate signs the visitor in as through the switch below; GET /api/demo also says the demo limit and its use.
+// A free-roam demo (DemoFile.kind "freeRoam", docs/decisions/20261119-demo-free-roam-a.md) has the new hire, whom
+// demo-gate signs the visitor in as through the switch below, and at most one more person (the CEO, a member too) the
+// gate switches the visitor to on request (docs/decisions/20261205-demo-named-file-and-switch.md); only the gate holds
+// the key the switch needs. GET /api/demo also says the demo limit and its use.
 //
 // Switching to another demo person is not an impersonation shortcut: the server checks the seeded account's password
 // (the demo's public password) like a sign-in, writes the same audit row ("auth.login", detail demo: true), makes a
-// normal session with its cookie and ends the caller's previous session. An account whose password was changed cannot
-// be entered this way, and neither can the owner or an admin (the demo people are members; the owner has a password of
-// its own, scripts/demo/company/start.ts). The sign-in page's failure counters are not used: the switch takes no password
-// from the caller, so there is nothing to guess, and a stranger's wrong guesses there must not lock the demo.
+// normal session with its cookie (of the caller's client kind: desktop stays desktop) and ends the caller's previous
+// session. An account whose password was changed cannot be entered this way, and neither can the owner or an admin
+// (the demo people are members; the owner has a password of its own, scripts/demo/company/start.ts). The sign-in
+// page's failure counters are not used: the switch takes no password from the caller, so there is nothing to guess, and
+// a stranger's wrong guesses there must not lock the demo.
 import crypto from 'node:crypto'
 import { API, DEMO_GATE_KEY_HEADER, type DemoFile, type DemoInfo, type DemoPersonaKey } from '@mycel/shared/api'
 import type { AppContext } from '../context'
@@ -87,8 +90,14 @@ export const demoRoutes: RouteModule = {
       const ok = !!u && u.status === 'active' && u.role === 'member' && !u.must_change_password && (await verifyPassword(demo.password, u.password_hash))
       if (!ok) return fail('unauthorized', msg('badLogin', c.get('locale')))
       const info = c.get('info')
-      audit(ctx.db, { actor: u!.id, action: 'auth.login', target: u!.id, detail: { ip: info.ip, via: viaOf(info), client: 'web', demo: true } })
-      const r = authOf(ctx).signIn(c, u!.id, 'web', 'cookie')
+      // the new session is the same kind as the one it replaces: inside the desktop app it stays 'desktop', so a
+      // connector sign-in started there still finishes through the app's held code (integrations/connections/service.ts
+      // answerReturn; a Higgsfield sign-in on a demo server ended on "link expired"). This route takes no kind from the
+      // caller (strict body): it only carries over the one the caller's session has; with no session before (the
+      // free-roam gate's first sign-in) it is 'web'.
+      const client = auth?.session.client ?? 'web'
+      audit(ctx.db, { actor: u!.id, action: 'auth.login', target: u!.id, detail: { ip: info.ip, via: viaOf(info), client, demo: true } })
+      const r = authOf(ctx).signIn(c, u!.id, client, 'cookie')
       if (auth && auth.session.id !== r.me.session.id) authOf(ctx).revokeSession(auth.session.id, 'logout')
       return { ok: true as const }
     })

@@ -87,11 +87,14 @@ describe('the MCP server', () => {
     expect(matchProfile(list, 'chrome/Profile 2')?.name).toBe('Home')
     expect(matchProfile(list, 'nope')).toBeNull()
   })
-  test('the tool list: browser tools with profile, the profile tools, no file_upload or preview', () => {
+  test('the tool list: browser tools with profile, the profile tools, file_upload of local paths, no preview', () => {
     const names = TOOLS.map((t) => t.name)
-    for (const n of ['list_browser_profiles', 'connect_browser_profile', 'connect_all_browser_profiles', 'search_browser_history', 'navigate', 'read_page', 'computer', 'javascript_tool', 'read_network_requests']) expect(names).toContain(n)
-    expect(names).not.toContain('file_upload')
+    for (const n of ['list_browser_profiles', 'connect_browser_profile', 'connect_all_browser_profiles', 'search_browser_history', 'navigate', 'read_page', 'computer', 'javascript_tool', 'read_network_requests', 'file_upload']) expect(names).toContain(n)
     expect(names).not.toContain('preview_start')
+    // this computer's files by path, never team files (docs/decisions/20261209-chrome-local-file-upload.md)
+    const up = TOOLS.find((t) => t.name === 'file_upload')!.inputSchema as { properties: Record<string, unknown>; required: string[] }
+    expect(Object.keys(up.properties).sort()).toEqual(['coordinate', 'how', 'paths', 'profile', 'ref', 'tabId'])
+    expect(up.required).toEqual(['paths'])
     for (const t of TOOLS) expect(t.description.startsWith('Trina AX in Chrome:')).toBe(true)
     expect((TOOLS.find((t) => t.name === 'navigate')!.inputSchema.properties as Record<string, unknown>).profile).toBeDefined()
   })
@@ -167,6 +170,14 @@ describe('helper and MCP server together (a fake extension)', () => {
     const r = (await answer) as any
     expect(r.result.content).toEqual([{ type: 'text', text: 'Opened example.com' }, { type: 'image', data: 'iVBOR', mimeType: 'image/png' }])
     expect(otherLines.join('')).not.toContain('Opened example.com')
+    // the next call is the same turn (the extension then returns only what changed on the page; benchmark 2026-12-06)
+    const second = mcp.handle({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'read_page', arguments: {} } })
+    let call2: any
+    for (let i = 0; i < 200 && !call2; i++) { call2 = fromHost.filter((m) => m.type === 'browser.call')[1]; await Bun.sleep(20) }
+    expect(call2.call.turnId).toBe(call.call.turnId)
+    expect(call2.call.callId).not.toBe(call.call.callId)
+    ext.stdin.write(frame({ type: 'browser.result', result: { callId: call2.call.callId, ok: true, content: [{ type: 'text', text: 'page' }] } }))
+    await second
     // a stop the person pressed: the next call says so
     ext.stdin.write(frame({ type: 'run.stopped', runId: call.call.run.id }))
     await Bun.sleep(100)

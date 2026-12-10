@@ -52,7 +52,7 @@ import { placeProduced } from './make-file'
 import { savePathArg } from './save-target'
 import { ACCEPTED, RefusedKind, refusedName, settleKind, sniffDownload, withExtension, type FileKind, type ReadAt } from './sniff'
 import { redirectGuard } from './connection-urls'
-import { gateUrl } from './url-gate'
+import { connectionHops, gateUrl } from './url-gate'
 import { acceptLanguage, precheckTarget } from './web-fetch'
 import { teamDefaultLocale } from '../admin/settings'
 import { diskStat } from '../system/disk-stat'
@@ -213,7 +213,8 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
       const blockedIps = () => egressOf(ctx).ips
       precheckTarget(source, { testAllow: o.testAllow, blockedIps })
       await egressSettled(ctx)
-      const how = await gateUrl(ctx.db, chatId, source, t.person ?? null, { egressKnown: egressOf(ctx).known, turnId: t.turnId, userId: t.user.id, connection: true })
+      const egressKnown = egressOf(ctx).known
+      const how = await gateUrl(ctx.db, chatId, source, t.person ?? null, { egressKnown, turnId: t.turnId, userId: t.user.id, connection: true })
       if (how === 'confirmed') confirmed = ' (address confirmed by the user)'
       else if (how === 'site') confirmed = ' (site allowed in this chat)'
       else if (how === 'all') confirmed = ' (all websites allowed)'
@@ -225,13 +226,15 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
         ask: TEXT.redirectEcho,
         unattended: 'the address redirected to one that matches what the AI had sent to a tool earlier in this chat (a service may have kept it and given it back, like a link shortener), which needs a person to confirm it, and nobody can confirm it here, so nothing was saved',
         declined: 'the user did not allow following the redirect, so nothing was saved. Do not try to get it another way; ask the user what they want',
-      })
+      }, { userId: t.user.id })
+      // a connection's own address opened while the exit address is unknown: a hop off its site asks like any address
+      const connHops = connectionHops(ctx.db, chatId, source, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id, egressKnown })
       const r = await downloadToFile(source, tmp, {
         lookup: o.lookup, testAllow: o.testAllow, insecureTlsForTests: o.insecureTlsForTests, connectTimeoutMs: o.connectTimeoutMs, idleTimeoutMs: o.idleTimeoutMs, roomStep: o.roomStep, totalTimeoutMs: o.totalTimeoutMs,
         blockedIps, signal: t.signal, acceptLanguage: acceptLanguage(t.person?.locale ?? teamDefaultLocale(ctx.db)),
         // no card for a big file (docs/decisions/20261201-undo-not-cards.md): the disk guard (`room`) is the limit, a plain
         // error when the file would not leave the disk's reserve free
-        onRedirect: redirects.check,
+        onRedirect: async (next) => { await connHops(next); await redirects.check(next) },
         room: (more) => room(more, fs.existsSync(tmp)),
         sniff: (b, ct) => { kind = judge(b, ct, firstName || nameFromUrl(source)) },
       })

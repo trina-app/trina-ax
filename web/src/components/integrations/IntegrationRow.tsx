@@ -287,6 +287,21 @@ export function useIntegrationActions({ add, replace: put, reload }: { add: (i: 
       setChecking(null)
     }
   }
+  /** a program on the team server: Stop (it starts again at its next call), or Restart (cleared, started and checked) */
+  const program = async (i: Pick<Integration, 'id' | 'name'>, action: 'stop' | 'restart') => {
+    setChecking(i.id)
+    try {
+      const r = await api.call(API.controlIntegrationProgram, { params: { id: i.id }, body: { action } })
+      replace(r)
+      toast(action === 'stop' ? { level: 'success', text: t('programs.stopped', { name: i.name }) }
+        : r.status === 'connected' && !r.lastError ? { level: 'success', text: t('integrations.checked') } : { level: 'warn', text: t('integrations.checkFailed') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setChecking(null)
+    }
+  }
   const remove = async (i: Integration) => {
     const ok = await confirmDialog({ title: t('integrations.deleteTitle', { name: i.name }), body: t(i.scope === 'team' ? 'integrations.deleteBodyTeam' : 'integrations.deleteBody'), confirm: t('common.delete'), danger: true })
     if (!ok) return
@@ -349,7 +364,7 @@ export function useIntegrationActions({ add, replace: put, reload }: { add: (i: 
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     }
   }
-  return { checking, refresh, remove, signIn, saved, setTool, askAgain, setIcon, removeIcon }
+  return { checking, refresh, program, remove, signIn, saved, setTool, askAgain, setIcon, removeIcon }
 }
 
 export type IntegrationActions = ReturnType<typeof useIntegrationActions>
@@ -400,7 +415,7 @@ export function SignInPanel({ flow, onRetry, onCancel, name, url, phone = !!mobi
         {failed && flow.desktopOnly && phone ? (
           name ? <span className="text-muted" data-testid="integration-signin-on-computer">{t('integrations.onComputer', { name })}</span> : null
         ) : failed && flow.desktopOnly ? (
-          <Link to="/settings/apps" className={buttonClass({ variant: 'primary', size: 'sm' })} data-testid="integration-signin-desktop">
+          <Link to="/settings/about" className={buttonClass({ variant: 'primary', size: 'sm' })} data-testid="integration-signin-desktop">
             {t('integrations.signIn.getDesktop')}
           </Link>
         ) : (

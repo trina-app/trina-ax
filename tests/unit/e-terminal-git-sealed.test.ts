@@ -10,10 +10,11 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { aiSealScript, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
+import { aiSealScript, aiShellFiles, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
 import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
+import { promptBefore, runStepText } from '../../desktop/src/common/terminal'
 
 let base = ''
 let home = ''
@@ -65,6 +66,14 @@ function asked(folder: string, label: string) {
   expect(gitRunsPrograms(folder), label).toBe(true)
   for (const c of ['git status', 'git log -p', 'git show HEAD:s.env', 'git diff', 'git branch', 'git rev-parse HEAD']) expect(d(c, folder).kind, `${label}: ${c}`).toBe('ask')
 }
+
+describe('the AI tab\'s zsh', () => {
+  test('no "%" mark after output with no last newline (Mac re-check 12-07: the step\'s output ended with it)', () => {
+    const text = Object.values(aiShellFiles()).join('\n')
+    expect(text).toContain("PROMPT_EOL_MARK=''")
+    expect(text).not.toContain('%B%S%#%s%b')
+  })
+})
 
 describe('P2-A: a git read walks into no other repository', () => {
   test('an embedded repository (gitlink, its .git a folder in its own work tree) with its own clean filter', () => {
@@ -183,6 +192,11 @@ describe('P2-B: git reads nothing outside the folder', () => {
   test('a repository above the folder, or the folder as a bare repository', () => {
     const outer = repo(join(proj, 'above'))
     mkdirSync(join(outer, 'sub'), { recursive: true })
+    expect(gitRunsPrograms(join(outer, 'sub'))).toBe(true)
+    // a free read (docs/decisions/20261210-free-reads-like-claude-code.md) checks the repository above itself: a plain
+    // one is read; one whose config names a program asks
+    expect(d('git status', join(outer, 'sub')).kind).toBe('allow')
+    appendFileSync(join(outer, '.git', 'config'), '[core]\n\tfsmonitor = /bin/echo\n')
     asked(join(outer, 'sub'), 'repository above')
     const bare = join(proj, 'bare')
     mkdirSync(bare, { recursive: true })
@@ -537,7 +551,10 @@ describe('third review of #1035', () => {
   test('cd into a subfolder of the folder\'s repository, then git, stays zero-click', () => {
     const dir = repo(join(proj, 'cd-sub'), { 'src/a.ts': 'x\n' })
     expect(d('cd src && git status', dir)).toEqual({ kind: 'allow', rules: [] })
-    repo(join(dir, 'src', 'nested'))
+    const nested = repo(join(dir, 'src', 'nested'))
+    // the nested repository is checked itself (a free read): plain, a read; a config that names a program, asked
+    expect(d('cd src/nested && git status', dir).kind).toBe('allow')
+    appendFileSync(join(nested, '.git', 'config'), '[core]\n\tfsmonitor = /bin/echo\n')
     expect(d('cd src/nested && git status', dir).kind).toBe('ask')
   })
 })
@@ -654,6 +671,18 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
     expect(r.sealed).toBe(true)
     expect(r.out).toContain('CDP=[]')
   }, 60000)
+  // Linux app QA of 0.40.0, LOW 1: the app typed `builtin set +H` into every new AI tab, and bash showed it. The seal
+  // turns history expansion off itself now: `!!` in an approved line runs as shown, with no setup line typed
+  for (const [name, shell] of [['zsh', zsh], ['bash', bash]] as const) {
+    test.skipIf(!py || !shell)(`${name}: history expansion is off after the seal, with nothing typed for it`, () => {
+      const dir = repo(join(proj, `bang-${name}`))
+      const r = aiTab(shell, name === 'zsh' ? '.zshrc' : '.bash_profile', name === 'zsh' ? 'setopt bang_hist\n' : 'set -H\n', dir, ['true', `printf '%s-%s\\n' "q!!" done`])
+      expect(r.sealed).toBe(true)
+      expect(r.out).toContain('q!!-done')
+      expect(r.out).not.toContain('set +H')
+      expect(r.out).not.toContain('no_bang_hist')
+    }, 60000)
+  }
   test.skipIf(!py || !zsh)('zsh: powerlevel10k-style instant prompt: the output reaches the tab', () => {
     const dir = repo(join(proj, 'p10k4'), { 'visible-file.txt': 'x\n' })
     const rc = 'exec {__fd_0}<&0 {__fd_1}>&1 {__fd_2}>&2 0</dev/null 1>$HOME/instant-out 2>&1\nrestore() { exec 0<&$__fd_0 1>&$__fd_1 2>&$__fd_2; precmd_functions=(${precmd_functions:#restore}) }\nprecmd_functions=(restore $precmd_functions)\n'
@@ -661,6 +690,26 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
     expect(r.sealed).toBe(true)
     expect(r.out).toContain('visible-file.txt')
   }, 60000)
+  // Mac QA of #1200: the step's output ended with zsh's "%" line and the next prompt. A real AI tab of each shell: the
+  // output since the typed line, cut by runStepText, holds the run's output and nothing of the next prompt.
+  for (const [name, shell] of [['zsh', zsh], ['bash', bash]] as const) {
+    test.skipIf(!py || !shell)(`${name}: a run step's output ends at the run (no prompt, no "%" mark)`, () => {
+      const dir = repo(join(proj, `step-${name}`), { 'a.txt': 'a\n', 'b.txt': 'b\n' })
+      const rc = name === 'zsh' ? '.zshrc' : '.bash_profile'
+      // the person's own prompt and zsh's default mark in their startup file: the wrapper sets its own after them
+      const mine = name === 'zsh' ? `PROMPT_EOL_MARK='%B%S%#%s%b'\nPS1='me@host %# '\n` : `PS1='me@host \\$ '\n`
+      for (const [line, want] of [['ls -la', /a\.txt[\s\S]*b\.txt(?:\n.*\.git)?$/], ['printf hi', /^hi$/], ['cd .. && printf "x\\n"', /^x$/]] as const) {
+        const r = aiTab(shell, rc, mine, dir, [line])
+        expect(r.sealed).toBe(true)
+        const at = r.out.lastIndexOf(line)
+        expect(at, `${name}: the line shows back`).toBeGreaterThan(-1)
+        const text = runStepText(r.out.slice(at), { max: 16_000, cols: 80, prompt: promptBefore(r.out.slice(0, at)), idle: true })
+        const body = text.split('\n').slice(1).join('\n').replace(/^\n+/, '')
+        expect(body, `${name}: ${line}`).toMatch(want)
+        expect(body).not.toMatch(/me@host|%\s*$|\$\s*$/)
+      }
+    }, 60000)
+  }
 })
 
 // Review of the follow-up branch: cleared by category, not by a list of names.

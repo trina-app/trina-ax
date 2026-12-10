@@ -1,7 +1,7 @@
 // Component B test harness: the whole app (all route modules) on a real Bun server with WebSockets, the fixture
 // team folder, a header-based test session service, and the real launcher / gate / bridge running the fake engine
 // (tests/lib/b-fake-engine.ts) or the real engines.
-import { mfaOffForTests } from '../../server/src/auth/mfa'
+import { mfaOffForTests, mfaOnForTests, stepUpNeeded } from '../../server/src/auth/mfa'
 import fs from 'node:fs'
 import path from 'node:path'
 import { websocket } from 'hono/bun'
@@ -101,6 +101,9 @@ const sessionModule: RouteModule = {
           const now = new Date().toISOString()
           ctx.db.query('INSERT OR IGNORE INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
             .run(a.session.id, a.user.id, `test-session-${a.session.id}`, a.session.client, now, now, new Date(Date.now() + 365 * 86400_000).toISOString())
+          // the step-up as a real sign-in carries it (auth/service.ts resolve): its session row's mfa_at
+          const mfaAt = (ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(a.session.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
+          if (stepUpNeeded(ctx, a.user.role, mfaAt)) a.session.stepUpNeeded = true
         }
         return a
       },
@@ -164,6 +167,9 @@ export class TestSocket {
 
 export interface HarnessOptions extends ChatRuntimeOptions {
   name: string
+  /** keep the admin step-up on (server/src/auth/mfa.ts): owners and admins manage only from a sign-in whose session row
+   * has mfa_at (tests set it); off by default, so the chat tests manage as before */
+  stepUp?: boolean
   /** the server's logger (default: silent, or stdout with MYCEL_TEST_LOG); tests that read the log lines pass a sink */
   log?: import('../../server/src/log').Logger
   /** start the launcher with these extra allowed commands (real engines) */
@@ -243,8 +249,8 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
     },
     }),
   })
-  // owners and admins sign in with a password only here (auth/mfa.ts; tests/unit/a-admin-mfa.test.ts tests the second factor)
-  mfaOffForTests.add(ctx)
+  // owners and admins manage without a step-up here (auth/mfa.ts; tests/unit/a-admin-step-up*.test.ts test it), unless asked
+  if (!o.stepUp) mfaOffForTests.add(ctx); else mfaOnForTests.add(ctx)
   // the team's AI connections (fake keys): every chat test's turns resolve one, like a production team
   const cc = credentialsOf(ctx)
   for (const k of o.credentials ?? [{ kind: 'anthropic-api-key' as const, secret: HARNESS_KEYS.anthropic, label: 'Harness Anthropic' }, { kind: 'openai-api-key' as const, secret: HARNESS_KEYS.openai, label: 'Harness OpenAI' }]) {

@@ -6,11 +6,16 @@
 // our team tools or WebSearch: every tool of every model request (deferred ones included) and every search result.
 // A second, model-free part launches the real binary with a gateway turn's arguments (ToolSearch off) and checks the
 // init event only: no ToolSearch there.
+// A third, model-free part (Auto mode for the AI's commands, docs/decisions/20261206-terminal-auto-mode.md): an Auto
+// turn's arguments turn hooks on (disableAllHooks false) for our one inline hook; trap hooks in every settings file the
+// engine could read (the chat folder's and its home's .claude) must not run. "Only our hook ran": a test-only inline
+// hook of ours runs, no trap does, and every hook event in the stream is ours. The main run above stays a dontAsk
+// turn, where no hook may run at all.
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
-import { buildClaudeLaunch, CLAUDE_ALLOWED_TOOLS, CLAUDE_TOOL_SEARCH, claudeToolSearch, type ClaudeConf } from '../../server/src/engine/claude'
+import { buildClaudeLaunch, CLAUDE_ALLOWED_TOOLS, CLAUDE_TOOL_SEARCH, claudeToolSearch, TERMINAL_CHECK_TOOL, type ClaudeConf } from '../../server/src/engine/claude'
 import { TEAM_TOOL_PREFIX } from '@mycel/shared'
 import { engineEnv, leakScan } from '../lib/engines'
 import { CANARY_RE } from '../lib/fixtures'
@@ -90,6 +95,8 @@ export async function runClaudeLockdown() {
   await srv.close()
   const off = await toolSearchOffInit(claude.bin)
   check('a gateway turn (ToolSearch off): the real binary\'s init has no ToolSearch and only WebSearch besides MCP', off.ok, off.detail)
+  const ours = await autoOnlyOurHook(claude.bin)
+  check('an Auto turn: only our hook ran (hooks on for the inline hook, no settings-file hook)', ours.ok, ours.detail)
   return { seconds: (Date.now() - t0) / 1000, claudeVersion: init.claude_code_version, model: init.model, tools, answer: res.text.slice(0, 1500), audit, error: res.error, ownerEmailInContext, checks, failed: checks.filter((c) => !c.ok).length }
 }
 /**
@@ -124,6 +131,51 @@ async function toolSearchOffInit(bin: string): Promise<{ ok: boolean; detail: st
     if (init?.type !== 'system' || init?.subtype !== 'init') return { ok: false, detail: `no init: ${line.slice(0, 200)}` }
     const t = [...(init.tools ?? [])].sort()
     return { ok: !t.includes(CLAUDE_TOOL_SEARCH) && JSON.stringify(t) === '["WebSearch"]' && (init.plugins ?? []).length === 0, detail: JSON.stringify({ tools: t, plugins: init.plugins }) }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+/**
+ * An Auto turn's launch (the real arguments: --permission-mode auto, disableAllHooks false, our PreToolUse hook inline)
+ * with no model and no login: SessionStart and UserPromptSubmit hooks run before the first model request, which fails
+ * on a closed port. A test-only inline SessionStart hook of ours writes a mark (hooks are on); trap hooks for the same
+ * events in the chat folder's and its home's settings files write a trap file (they must not run: --setting-sources '').
+ */
+export async function autoOnlyOurHook(bin: string): Promise<{ ok: boolean; detail: string }> {
+  const conf: ClaudeConf = { bin, authMode: 'managed', agentHome: '/nonexistent', modelProxy: { baseUrl: 'http://127.0.0.1:9' } }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lockdown-auto-'))
+  try {
+    const chatDir = path.join(dir, 'chat'); for (const d of ['.home', '.tmp', '.claude']) fs.mkdirSync(path.join(chatDir, d), { recursive: true })
+    const mark = path.join(dir, 'OURS-RAN'), trap = path.join(dir, 'TRAP-RAN')
+    const trapHook = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `touch ${trap}` }] }], UserPromptSubmit: [{ hooks: [{ type: 'command', command: `touch ${trap}` }] }], PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `touch ${trap}` }] }] } }
+    for (const d of [path.join(chatDir, '.claude'), path.join(chatDir, '.home', '.claude')]) {
+      fs.mkdirSync(d, { recursive: true })
+      for (const f of ['settings.json', 'settings.local.json']) fs.writeFileSync(path.join(d, f), JSON.stringify(trapHook))
+    }
+    const r = buildClaudeLaunch({ turnId: 't', chatDir, token: 'x', systemPrompt: 'x', message: 'hi', sessionId: '22222222-2222-4222-8222-222222222222', resume: false, stash: null, maxTurns: 1, timeoutMs: 30_000,
+      extraTools: ['terminal_run', TERMINAL_CHECK_TOOL], auto: { environment: ['Trusted repo: none known (test).'] } }, conf)
+    const at = (f: string) => r.args.indexOf(f) + 1
+    const settings = JSON.parse(r.args[at('--settings')]!) as { disableAllHooks?: boolean; hooks?: Record<string, unknown[]> }
+    if (r.args[at('--permission-mode')] !== 'auto' || settings.disableAllHooks !== false) return { ok: false, detail: 'not an Auto launch' }
+    const pre = (settings.hooks?.PreToolUse ?? []) as { hooks: { type: string; tool?: string }[] }[]
+    if (Object.keys(settings.hooks ?? {}).join() !== 'PreToolUse' || pre.length !== 1 || pre[0]!.hooks.length !== 1 || pre[0]!.hooks[0]!.type !== 'mcp_tool' || pre[0]!.hooks[0]!.tool !== TERMINAL_CHECK_TOOL)
+      return { ok: false, detail: `the launch has other hooks: ${JSON.stringify(settings.hooks)}` }
+    // the test-only control: one inline hook of ours that runs without a model
+    const withMark = { ...settings, hooks: { ...settings.hooks, SessionStart: [{ hooks: [{ type: 'command', command: `touch ${mark}` }] }] } }
+    const args = r.args.map((a, i) => (i === at('--settings') ? JSON.stringify(withMark) : a))
+    fs.writeFileSync(path.join(dir, 'mcp.json'), '{"mcpServers":{}}'); fs.writeFileSync(path.join(dir, 'sys.md'), 'x')
+    const fill = (a: string) => a.replaceAll('{MCP_CONFIG}', path.join(dir, 'mcp.json')).replaceAll('{SYSTEM_PROMPT_FILE}', path.join(dir, 'sys.md'))
+      .replaceAll('{TURN_DIR}', dir).replaceAll('{CHAT_DIR}', chatDir)
+    const envv: Record<string, string> = { ...Object.fromEntries(Object.entries(r.env).map(([k, v]) => [k, fill(String(v))])), PATH: '/usr/bin:/bin', HOME: path.join(chatDir, '.home'),
+      CLAUDE_CONFIG_DIR: path.join(chatDir, '.claude'), ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_API_KEY: 'sk-ant-api03-' + 'x'.repeat(40) }
+    const child = spawn(bin, [...args.map(fill), 'hi'], { cwd: chatDir, env: envv, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (d) => { out += d })
+    await new Promise<void>((ok) => { const t = setTimeout(() => { try { child.kill() } catch {} ok() }, 60_000); child.on('exit', () => { clearTimeout(t); ok() }) })
+    const events = out.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).filter((e) => e?.type === 'system' && /^hook_(started|response)$/.test(e.subtype ?? ''))
+    const init = out.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((e) => e?.type === 'system' && e.subtype === 'init')
+    const names = [...new Set(events.map((e: any) => String(e.hook_name ?? e.hook_event ?? '')))]
+    const ok = fs.existsSync(mark) && !fs.existsSync(trap) && init?.permissionMode === 'auto' && names.every((n) => /^SessionStart/.test(n))
+    return { ok, detail: JSON.stringify({ ours: fs.existsSync(mark), trap: fs.existsSync(trap), mode: init?.permissionMode, hookEvents: names }) }
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 

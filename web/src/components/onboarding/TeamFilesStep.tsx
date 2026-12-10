@@ -358,6 +358,8 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
   const place = places.find((p) => p.id === draft.placeId) ?? places[0] ?? home
   const sharedName = words.name(SHARED_HOME, SHARED_HOME)
   const sorted = useSortedHere(place.id === SHARED_HOME)
+  // no AI answers the person yet: the start says they pick the files themselves now (launch QA w13), not that AI picks
+  const noAi = useNoAiHere()
   // back from "Restart <product>" on Find work files' Full Disk Access screen (lib/workFiles.ts saveResume): that screen
   // again, which goes on by itself once the app has the access
   const location = useLocation()
@@ -523,7 +525,7 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
     const done = progress.steps.files === 'done' && !dialog
     body = (
       <div className="space-y-5">
-        <StepHead title={t('welcome.teamFiles.title')} desc={sorted ? t('welcome.teamFiles.descShared', { shared: sharedName }) : t('welcome.teamFiles.desc')} />
+        <StepHead title={t('welcome.teamFiles.title')} desc={sorted ? t('welcome.teamFiles.descShared', { shared: sharedName }) : t(noAi ? 'welcome.teamFiles.descNoAi' : 'welcome.teamFiles.desc')} />
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
             {done && <Button variant="primary" className="max-sm:w-full" disabled={stepBusy} onClick={() => onDone(0)} data-testid="welcome-team-files-next">{nextLabel}</Button>}
@@ -579,6 +581,13 @@ function useSortedHere(shared: boolean): boolean {
   const ai = useAiAccess()
   useEffect(() => { if (shared) void useAiAccess.getState().load() }, [shared])
   return shared && ai.loaded && ai.usable
+}
+
+/** No AI answers the person (an answered read only: a failed one says nothing). */
+function useNoAiHere(): boolean {
+  const ai = useAiAccess()
+  useEffect(() => { void useAiAccess.getState().load() }, [])
+  return ai.loaded && ai.answered && !ai.usable
 }
 
 function StepHead({ title, desc }: { title: string; desc?: string }) {

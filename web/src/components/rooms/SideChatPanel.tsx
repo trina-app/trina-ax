@@ -48,7 +48,7 @@ import { GuestNoAi, useGuestNoAi } from '../GuestView'
 import { isGuestMe, meGuest } from '../../lib/guests'
 import { textOverLimit } from '../../lib/longPaste'
 import { useAiAccess } from '../../store/aiAccess'
-import { QueueFull, stopAndSendQueued, useSendQueue } from '../../store/sendQueue'
+import { queuedHint, QueueFull, stopAndSendQueued, useSendQueue } from '../../store/sendQueue'
 import { parseQueue, queueKey } from '../../lib/sendQueue'
 import { sideChatWasOpen } from '../../lib/sideChatOpenKeep'
 import QueuedMessages from '../chat/QueuedMessages'
@@ -144,11 +144,13 @@ function keptIn(roomId: string, chatId: string): boolean {
   return !!kept && kept.chatId === chatId && !!kept.text.trim()
 }
 
-/** Messages of mine wait in the chat to be sent (store/sendQueue.ts): in this window, or kept by this browser (a reload). */
+/** Messages of mine wait in the chat to be sent (store/sendQueue.ts, kept by the server): known in this window, named by
+ * the hint this browser keeps for a reload, or still in an older page's stored queue not uploaded yet. */
 function queuedIn(chatId: string): boolean {
   if (useSendQueue.getState().queues[chatId]?.items.length) return true
   const st = useSession.getState().status
   if (st.kind !== 'signed-in') return false
+  if (queuedHint(st.me.user.id).includes(chatId)) return true
   try {
     return !!parseQueue(localStorage.getItem(queueKey(st.me.user.id, chatId)))
   } catch {
@@ -156,10 +158,11 @@ function queuedIn(chatId: string): boolean {
   }
 }
 
-/** Any messages of mine waiting to be sent in any chat (this window, or kept by this browser): cheap, before asking the
- * server which side chat is the room's newest. */
+/** Any messages of mine waiting to be sent in any chat (as queuedIn knows it): cheap, before asking the server which
+ * side chat is the room's newest. */
 function anyQueued(userId: string): boolean {
   if (Object.values(useSendQueue.getState().queues).some((q) => q?.items.length)) return true
+  if (queuedHint(userId).length) return true
   try {
     const prefix = queueKey(userId, '')
     for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i)?.startsWith(prefix)) return true
@@ -795,7 +798,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
         )}
     </>
   )
-  const hint = composerHint(t, { transcribing: voice.transcribing ? voice.transcribingText : null, waiting: busy && queueing, own: boxLabel })
+  const hint = demoOut ? t('demo.free.outPlaceholder') : composerHint(t, { transcribing: voice.transcribing ? voice.transcribingText : null, waiting: busy && queueing, own: boxLabel })
 
   const body = (
     // files dropped anywhere on the panel go with the next question (the overlay over the panel shows the drop)

@@ -46,5 +46,6 @@ Instructions for coding agents that work in this repository.
   `/var/lib/trina-dev-update/status.json` on the QA server.
 - `main` and releases: only through a PR `dev -> main` with full CI green. Only the release owner merges it and cuts
   a release.
-- Never deploy a dev build to potanlab.trina.app or any customer server. Never use the release key for dev builds.
+- Never deploy a dev build to a customer server. Our own team server potenlab.trina.app follows `dev` like the QA
+  server (owner decision, 2026-12-07). Never use the release key for dev builds.
   Do not change `dev-build.yml` without the release owner.

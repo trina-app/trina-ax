@@ -226,7 +226,7 @@ describe('access and moves, at once and without reading', () => {
 })
 
 describe('a real _FILES.md on disk', () => {
-  test('stays a normal file in Files; the AI\'s tools show the list in its place where the person has one, the file elsewhere', async () => {
+  test('stays a normal file in Drive; the AI\'s tools show the list in its place where the person has one, the file elsewhere', async () => {
     write('shared/_FILES.md', 'a note someone saved under that name\n')
     write('shared/empty-folder/_FILES.md', 'mine\n')
     const t = await A.json('/api/files/tree?path=shared', { as: 'alice' })
@@ -481,6 +481,8 @@ describe('whose AI sign-in the runs use', () => {
   test('a team AI account, with who signed it in; never a person\'s own or assigned one', () => {
     const { cc } = testCredCtx(A.ctx.db, path.join(A.data, 'cred-test'))
     A.ctx.db.query("INSERT INTO settings (key, value) VALUES ('credentials.memberOwn', 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()
+    // a team subscription below: the team shares subscriptions (off for new teams, docs/decisions/20261206-api-key-first-default.md)
+    A.ctx.db.query("INSERT INTO settings (key, value) VALUES ('credentials.sharedSubscriptions', 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()
     const own = addCred(cc, 'anthropic-api-key', 'sk-ant-api03-' + 'D'.repeat(40), { label: 'Dana key', owner: 'dana' })
     const assigned = addCred(cc, 'anthropic-api-key', 'sk-ant-api03-' + 'E'.repeat(40), { label: 'For Dana', assignments: [{ subjectType: 'user', subjectId: 'dana' }] })
     const r = new EngineReader(A.ctx, { engine: 'claude-code', conf: managed })

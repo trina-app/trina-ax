@@ -102,10 +102,26 @@ export const Notice = z.object({
   until: IsoTime.nullable(),
 })
 export type Notice = z.infer<typeof Notice>
+/** The hosting service is moving the team server to a bigger one (a team that paid while on the small shared server:
+ * the new plan file goes out at once, the server itself moves a little later by a fresh backup and a restore). While it
+ * is waiting or moving, the server's disk is smaller than plan.json says on purpose, so the server does not warn about
+ * it (server/src/system/ops.ts, the disk.plan check). waiting: queued, or waiting for room on a bigger server; moving:
+ * the move runs (the team gets the "moves in about 5 minutes" notice); failed: the automatic move gave up and the
+ * hosting team moves it by hand. `since`: when the team paid (the move was asked); `expectedBy`: when it should be
+ * done, null when nobody can say (waiting for room, or a move by hand). Absent or null: no move (and every control
+ * plane before 2026-12-07). Optional and outside the notices list: mycel-ctl notices-set checks only format and the
+ * list, so no kit change is needed; an older server drops the key. */
+export const ServerMove = z.object({
+  state: z.enum(['waiting', 'moving', 'failed']),
+  since: IsoTime,
+  expectedBy: IsoTime.nullable(),
+})
+export type ServerMove = z.infer<typeof ServerMove>
 export const NoticesFile = z.object({
   format: z.literal(1),
   issuedAt: IsoTime,
   notices: z.array(Notice).max(MAX_NOTICES).refine((a) => new Set(a.map((n) => n.id)).size === a.length, 'notice ids must be unique'),
+  serverMove: ServerMove.nullish(),
 })
 export type NoticesFile = z.infer<typeof NoticesFile>
 

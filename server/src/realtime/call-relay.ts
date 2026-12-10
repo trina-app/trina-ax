@@ -80,6 +80,12 @@ export abstract class CallRelay<C extends WindowCall, R> {
 
   private key(userId: string, windowId: string) { return `${userId}\u0000${windowId}` }
 
+  /** Has this window an open WebSocket (not only the long-poll fallback)? A call only the socket carries (the turn's
+   * folder sync: routes/browser.ts leaves it out of a poll) is asked only then. */
+  socketOpen(userId: string, windowId: string): boolean {
+    return this.hub.isWindowOpen(userId, windowId)
+  }
+
   /** Is this window reachable right now (WebSocket open, or polling)? */
   windowAlive(userId: string, windowId: string): boolean {
     if (this.hub.isWindowOpen(userId, windowId)) return true
@@ -114,7 +120,12 @@ export abstract class CallRelay<C extends WindowCall, R> {
     if (o.signal?.aborted) return Promise.resolve(fail('the turn was stopped'))
     if (!this.windowAlive(o.userId, o.windowId)) return Promise.resolve(fail(this.frames.noWindow))
     return new Promise<R>((resolve) => {
-      const timer = setTimeout(() => settle(fail(o.timeoutError)), o.timeoutMs ?? this.o.callTimeoutMs)
+      // the wait ran out: the window drops the call too (a card still up there goes, and a late press runs nothing)
+      const timer = setTimeout(() => {
+        if (!this.pending.has(callId)) return
+        settle(fail(o.timeoutError))
+        this.hub.publishTo(o.userId, o.windowId, this.frames.cancelFrame(o.windowId, callId))
+      }, o.timeoutMs ?? this.o.callTimeoutMs)
       const acked = () => this.pending.get(callId)?.acked !== false
       const pick = o.pickUp
       const slow = pick?.onSlow ? setTimeout(() => { if (!acked()) { try { pick.onSlow!() } catch { /* a label only */ } } }, pick.slowMs) : null

@@ -173,7 +173,7 @@ const SHARED_DIRS = new Set(['/', '/bin', '/sbin', '/usr', '/usr/bin', '/usr/sbi
   '/usr/lib/x86_64-linux-gnu', '/usr/lib/aarch64-linux-gnu'])
 /**
  * The uids that stand for root when checking `bin`: 0, and the kernel's overflow uid only in the free-roam demo's
- * per-instance bwrap (demo-gate/linux), a user namespace that does not map root, where every file of root shows as the
+ * per-instance bwrap (the demo gate's Linux host), a user namespace that does not map root, where every file of root shows as the
  * overflow uid. All of these must hold, else 0 only:
  * - MYCEL_SANDBOX_ROOT_UNMAPPED names an absolute folder (the operator's, e.g. /opt/trina-demo) that root owns on the
  *   host: the operator vouches for it, since another unmapped account's files would show as the same uid;
@@ -335,6 +335,9 @@ export class Cdp {
   closed: Error | null = null
   /** called when the protocol breaks (a message over `maxMessage`): the render fails at once */
   onFatal: (e: HtmlPdfError) => void = () => {}
+  /** called when a message cannot be written (the browser has gone, or is going): the render waits for its exit and
+   * reports that. Unset, the protocol closes at once with "the browser closed" */
+  onWriteFailed: (() => void) | null = null
   /** `write` sends one message and gives the moment it has left the server (the pipe took it); `maxMessage`: the
    * largest message taken; a larger one closes the protocol with `tooLarge()` and nothing more is kept */
   constructor(private w: (s: string) => Promise<unknown>, private maxMessage: number, private tooLarge: () => HtmlPdfError) {}
@@ -374,7 +377,8 @@ export class Cdp {
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
       this.flushed = this.w(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0').catch(() => {
-        this.close(new HtmlPdfError('browser', 'the browser closed'))
+        if (this.onWriteFailed) this.onWriteFailed()
+        else this.close(new HtmlPdfError('browser', 'the browser closed'))
       })
     })
   }
@@ -627,11 +631,17 @@ export async function runBrowser<T>(work: string, o: BrowserRun, body: (cdp: Cdp
     failed.catch(() => {})
     const fail = (e: HtmlPdfError) => { if (!failure) { failure = e; c.close(e); finish() } }
     c.onFatal = fail
-    void (async () => {
-      try { for await (const ch of proc.stdout) c.read(Buffer.from(ch)) } catch { /* ended */ }
-      // the pipe ended: the exit (and its code, the error worth telling) usually follows at once
+    // a pipe ended (its output) or broke (a write to it failed): the exit, with its code and stderr (the error worth
+    // telling), usually follows at once, so wait for it before failing with less. A write fails first when the browser
+    // exits before reading; closing at once lost the exit's message
+    const gone = async () => {
       await Promise.race([proc.exited, wait(1000)])
       if (proc.exitCode === null && proc.signalCode === null) fail(new HtmlPdfError('browser', 'the browser closed its pipe'))
+    }
+    c.onWriteFailed = () => { void gone() }
+    void (async () => {
+      try { for await (const ch of proc.stdout) c.read(Buffer.from(ch)) } catch { /* ended */ }
+      await gone()
     })()
     void (async () => {
       const dec = new TextDecoder()

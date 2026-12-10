@@ -15,6 +15,11 @@ import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
 
+/** The person chose auto mode on or off themselves (users.auto_mode is set): no one-time question for them. */
+export function autoModeChosen(db: Database, userId: string): boolean {
+  try { return (db.query('SELECT auto_mode AS a FROM users WHERE id = ?').get(userId) as { a: number | null } | null)?.a !== null } catch { return false }
+}
+
 /** The team value as it works now: 'off' also while the team's "Always allow" switch is off. Fails closed. */
 export function autoModeTeam(db: Database): AutoModeTeam {
   try {

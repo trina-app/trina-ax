@@ -15,10 +15,10 @@
 import { z } from 'zod'
 import { UserId, Uuid7 } from '../ids'
 import { ApiErrorBody, ErrorCode, RelPath } from './common'
-import { BrowserCall, BrowserResult } from './browser'
+import { AppBrowserCall, AppBrowserResult } from './browser-app'
 import { LocalCall, LocalResult } from './local-apps'
 import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
-import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
+import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatQueue, PeopleMessage, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
 import { GoogleAppId } from './google-apps'
@@ -197,6 +197,9 @@ export const ConfirmDetail = z.object({
 })
 export type ConfirmDetail = z.infer<typeof ConfirmDetail>
 
+/** The template picker's free-form option (AskUserRequest.templates): "템플릿 없이", the free-form artifact tool */
+export const ASK_TEMPLATE_FREE = 'free'
+
 export const AskUserRequest = z.object({
   kind: z.literal('ask_user'),
   requestId: z.string(),
@@ -214,6 +217,17 @@ export const AskUserRequest = z.object({
     allowText: z.boolean().optional(),
   })).max(4).optional(),
   intro: z.string().optional(),
+  /** the AI asks which artifact template to use (docs/decisions/20261209-artifacts-template-picker.md): every option's
+   * value is a template id the server knows (or `free`, "템플릿 없이"), and the server adds each template's card here
+   * so the app shows a picker (name, kind, a small preview, its layouts) in place of plain buttons. Presentation only:
+   * the options stay what the answer binds to. A client that does not know this shows the options as before. */
+  templates: z.array(z.object({
+    id: z.string().max(60),
+    kind: z.enum(['slides', 'document', 'dashboard']),
+    name: z.string().max(120),
+    /** the template's layout names (slides and dashboards; a document's blocks are the same for every template) */
+    layouts: z.array(z.string().max(60)).max(40),
+  })).max(12).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people
@@ -286,6 +300,35 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
   /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older
    * server leaves it out and does not take that answer */
   allProfiles: z.literal(true).optional() })
+/** Where a pasted program runs: on the person's computer (the desktop app, after its own confirm there) or on the team
+ * server, in its own sandbox. */
+export const ProgramPlace = z.enum(['computer', 'server'])
+export type ProgramPlace = z.infer<typeof ProgramPlace>
+/** One program of a paste card (or one install line, `install`): its name, the exact command line with each secret shown as •••• (localCommandLines),
+ * and each secret as its own field. `filled`: the value was found in the person's own message in this chat and the
+ * server holds it for this card (never sent here); the person may type another. `caution`: no item parsed from the
+ * person's own recent messages is its exact twin (same command, arguments and setting names): the AI found or changed
+ * it. `computerOnly`: it can only run on a computer (docker). */
+export const ConnectProgramItem = z.object({
+  name: z.string(),
+  line: z.string(),
+  fields: z.array(z.object({ name: z.string(), filled: z.boolean() })).max(40),
+  caution: z.boolean(),
+  computerOnly: z.literal(true).optional(),
+  /** an install line (npm i -g, pip install, pipx install, uv tool install): `line` is the command that installs it into
+   * the person's own dev environment on the team server, for them alone ("Just me"), wherever the card's programs run.
+   * No fields. Older servers never send it. */
+  install: z.literal(true).optional(),
+})
+export type ConnectProgramItem = z.infer<typeof ConnectProgramItem>
+/** A paste card's programs, where they may run (the first is the default) and whether "Everyone" is offered (an owner or
+ * admin, on a server that runs programs; the role is read again when Connect is pressed). */
+export const ConnectProgram = z.object({
+  items: z.array(ConnectProgramItem).min(1).max(20),
+  places: z.array(ProgramPlace).min(1).max(2),
+  everyone: z.boolean(),
+})
+export type ConnectProgram = z.infer<typeof ConnectProgram>
 /** The AI filled in a connection for the person to finish (connect_service, docs/INTEGRATIONS.md "Connecting from a chat").
  * The card shows where a key or sign-in goes (`service.host`). The person pastes the key into the card or signs in; the
  * key goes from the card to POST /api/turns/:id/connect sealed in the browser ('integration.secret'), never through
@@ -295,7 +338,7 @@ export const ConnectServiceRequest = z.object({
   requestId: z.string(),
   /** google_app: Gmail, Google Calendar, Docs or Sheets (`googleApp`): their own on its page, and for an owner or admin
    * also for the team (`teamOffer`); older servers send only service and google_drive */
-  target: z.enum(['service', 'google_drive', 'google_app']),
+  target: z.enum(['service', 'google_drive', 'google_app', 'program']),
   /** the service as people call it ("Higgsfield"); "Google Drive" for google_drive, the app's name for google_app */
   name: z.string(),
   /** target google_app: which one */
@@ -338,6 +381,9 @@ export const ConnectServiceRequest = z.object({
   /** the service's address carries its key (shown here with the mark): the person pastes the full address into the
    * sealed field instead of a key; older servers omit it */
   addressKey: z.literal(true).optional(),
+  /** target 'program': programs the person pasted (a command, a config or an install line) to add as connectors
+   * (docs/decisions/20261206-paste-connect.md). Older servers never send it. */
+  program: ConnectProgram.optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })
@@ -347,8 +393,18 @@ export const ConnectServiceRequest = z.object({
 export const DevEnvSiteRequest = z.object({
   kind: z.literal('dev_env_site'),
   requestId: z.string(),
-  /** the host name, checked by the server (no address, no local name, not the team server) */
+  /** the host name, checked by the server (no address, no local name, not the team server); with `hosts`, the first */
   host: z.string(),
+  /** every host this card asks for, checked by the server, at most DEV_ENV_CARD_HOSTS; "only these sites" grants exactly
+   * these (docs/decisions/20261207-devenv-net-one-card.md). Older servers: absent (one host) */
+  hosts: z.array(z.string()).max(8).optional(),
+  /** how many more hosts the command was refused that this card does not list (only "all sites" covers them) */
+  more: z.number().int().min(0).optional(),
+  /** "Allow all sites" (the person's command internet: all sites): yes = offered; team_off = the team's policy is
+   * off (the card says so); absent = not offered (this server cannot, or the team's Always switch is off) */
+  full: z.enum(['yes', 'team_off']).optional(),
+  /** the team's Always switch is off: the card offers "this answer only" and no Always (as the office card) */
+  noAlways: z.literal(true).optional(),
   /** the command that needs it, secrets hidden */
   command: z.string().optional(),
   /** the person's own list of allowed sites is full (DEV_ENV_MAX_USER_SITES): the card offers no Always and says so,
@@ -400,12 +456,21 @@ export const ServerEvent = z.discriminatedUnion('type', [
      * my settings, quiet hours and mute already decided): the desktop app tells it and the room sound rings, unless the
      * chat is on screen. */
     notice: z.object({ messageId: Uuid7 }).optional() })),
+  /** my waiting messages in a chat changed (added, edited, removed, paused, sent): the queue as it is now. Only to me
+   * (every window and device of mine), never to anyone else. An older page ignores it (an unknown event). */
+  ev('chat.queue', z.object({ chatId: Uuid7, queue: ChatQueue })),
   /** the thread under an AI answer of a shared chat changed (docs/decisions/20261116-chat-answer-threads.md), to each
    * person who sees the chat and the answer now, as they see it: a reply came (`reply`), one was deleted (`replyId`), or
    * I read it on another device (`read`: only to me). `thread`: the summary under the answer for me (null: no replies
    * left). Replayed after a reconnect only while I still see the thread (realtime/hub.ts stillVisible). `notice`: this
    * reply gave me a notice (chat/threads.ts sendReply: 'mention' when it mentions me, else 'reply' in a thread I
    * follow), so the desktop app tells it as the Inbox and push do. Absent: no notice for me. */
+  /** a people message of a shared chat changed (docs/decisions/20261210-shared-chat-group-chat.md), to each person who
+   * sees the chat now, as they see it (its quote rendered for them): a new one (`created`), one edited or deleted (the
+   * message as it is now, a stub for a deleted one). No read count (docs/decisions/20261210-group-chat-no-read-count.md).
+   * Replayed after a reconnect only while I still see the chat (realtime/hub.ts stillVisible). `notice`: this message
+   * gave me a notice that may ring ('mention' when it mentions me), so the desktop app tells it. */
+  ev('chat.people', z.object({ chatId: Uuid7, change: z.enum(['created', 'edited', 'deleted']), message: PeopleMessage, notice: z.enum(['mention', 'message']).optional() })),
   ev('chat.thread', z.object({ chatId: Uuid7, rootId: Uuid7, change: z.enum(['reply', 'deleted', 'read']), reply: ChatThreadReply.optional(), replyId: Uuid7.optional(), thread: ChatThreadSummary.nullable(), notice: z.enum(['mention', 'reply']).optional() })),
   /** my list folders changed (made, renamed, reordered, deleted, a chat or room put in or taken out): read them again
    * (GET /api/nav-folders). Only to me, never to anyone else (docs/DECISIONS.md "List folders"). An older page ignores
@@ -425,7 +490,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
   ev('job.progress', z.object({ jobId: Uuid7, kind: JobKind, progress: z.number().min(0).max(1).nullable(), message: z.string().nullable() })),
   ev('job.done', z.object({ job: Job })),
   /** only to the window that sent the turn (windowId); the window must dedupe by callId */
-  ev('browser.call', z.object({ windowId: z.string(), call: BrowserCall })),
+  ev('browser.call', z.object({ windowId: z.string(), call: AppBrowserCall })),
   /** the turn stopped; abandon this call */
   ev('browser.cancel', z.object({ windowId: z.string(), callId: z.string() })),
   /** an app on the person's computer (local-apps.ts): one JSON-RPC message for the desktop app to pass to the program,
@@ -502,7 +567,7 @@ export const ClientFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ping'), t: z.number() }),
   /** the window received browser.call and started it (stops the server from re-sending after a reconnect) */
   z.object({ type: z.literal('browser.ack'), callId: z.string().min(1).max(100) }),
-  z.object({ type: z.literal('browser.result'), result: BrowserResult }),
+  z.object({ type: z.literal('browser.result'), result: AppBrowserResult }),
   /** the window received local.call and handed it to the desktop app (no re-send after a reconnect) */
   z.object({ type: z.literal('local.ack'), callId: z.string().min(1).max(100) }),
   z.object({ type: z.literal('local.result'), result: LocalResult }),
@@ -525,6 +590,9 @@ export const ClientFrame = z.discriminatedUnion('type', [
     filePath: z.string().min(1).max(LOOKING_PATH_MAX).optional(),
     /** a file link's page (/f/<id>) */
     linkId: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
+    /** the window is not visible now (another tab in front, minimized): it is not "viewing" the chat for the work
+     * card's who-is-here (server chat/people-messages.ts chatWatchers). Absent: visible (an older app). */
+    hidden: z.literal(true).optional(),
   }),
 ])
 export type ClientFrame = z.infer<typeof ClientFrame>

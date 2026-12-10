@@ -19,6 +19,9 @@ import (
 
 const devEnvRootDir = "dev-env-srt"
 
+// devEnvHelper: root/'s mycel-sandbox, which install-srt.sh copies to /opt/trina/devenv for the run units
+const devEnvHelper = "mycel-sandbox"
+
 var devEnvTimeout = 15 * time.Minute
 
 // devEnvOn: install-srt.sh's drop-in of the team server is there

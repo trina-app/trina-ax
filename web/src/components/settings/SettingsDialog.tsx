@@ -6,7 +6,7 @@
 // is 나, opened from the person's photo at the right of a tab's own top bar (MeButton.tsx;
 // docs/decisions/20261201-phone-activity-tab.md): it fills the screen above the tab bar, with ‹ back to where it was
 // opened from (no ✕), and opens on its list (no search box): the person's photo, name and title on top, which open the
-// profile (the list's own "프로필" row is left out there), then my status and away; then the sections in their groups (알림 in its own) and 로그아웃, in the phone list every
+// profile (the list's own "프로필" row is left out there), then my status; then the main sections, the folded 고급 group and 로그아웃, in the phone list every
 // settings list uses (phone/PhoneList.tsx: chevrons, the count as the row's value). A row pushes its section, so the
 // phone's own Back returns to the list (it replaced the list before, and Back left Settings); a section opened from a
 // link gets the list put under it (lib/backStack.ts). A section on a phone has the phone bar: ‹ (named after where it
@@ -21,27 +21,25 @@
 // its bar has a place for the section's one action (SettingsBar.tsx: Memory's "+"), and 로그아웃 asks first.
 // On a phone the list is headed "나" (not "설정": the photo that opens it is the person's) and starts with the team: its
 // logo and name, and for owners and admins 팀원 초대 and 관리자 (the computer's team menu); after the photo, the status
-// ("상태 설정") and "자리 비움으로 표시" (the computer's account menu). 활동 is a tab of its own, no row here.
+// ("상태 설정", the computer's account menu). 활동 is a tab of its own, no row here.
 import { isGuestMe } from '../../lib/guests'
 import { useGuestAiOff } from '../GuestView'
 import clsx from 'clsx'
-import { ArrowLeftRight, ChevronRight, LogOut, Search, Shield, Smile, UserPlus, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, ChevronRight, LogOut, Search, Shield, Smile, UserPlus, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { api, API, errorText } from '../../lib/api'
+import { api, API } from '../../lib/api'
 import { useGoBack } from '../../lib/back'
 import { useBackLabel, useKeptScroll, useListUnderPage } from '../../lib/backStack'
 import { browserSettingsBridge } from '../../lib/desktop'
 import { switchTeam, useTeamSwitchWay } from '../../lib/teamSwitch'
 import { connectorHref, CONNECTORS_HOME } from '../../lib/connectors'
-import { useLocale, useT } from '../../i18n'
+import { useT } from '../../i18n'
 import { SETTINGS_GROUPS, browserTabShown, chromeLinkHere, sectionMatches, settingsPageName, settingsTabs, type SettingsTab } from '../../pages/settingsTabs'
 import { useCachedRead } from '../../store/listCache'
-import { isAdmin, useMeStrict, useSession } from '../../store/session'
-import { toast } from '../../store/ui'
+import { isAdmin, useMeStrict } from '../../store/session'
 import { IconButton, Spinner, inputCls, menuOpener, useFocusTrap, useMediaQuery } from '../ui'
 import { Avatar } from '../Avatar'
-import { PresenceDot } from '../Presence'
 import { openStatusDialog, useMyStatusWords } from '../StatusMessage'
 import { openTeamInvite, TeamLogo } from '../TeamMenu'
 import { BottomTabs } from '../BottomTabs'
@@ -50,7 +48,7 @@ import { useLogout } from '../../lib/logout'
 import { PhonePushLine } from './PushNotifications'
 import { PhoneListGroup, PhoneListRow } from '../phone/PhoneList'
 import { PhonePageBar } from '../phone/PhonePageBar'
-import { SettingsBarSlot, SettingsHold } from './SettingsBar'
+import { SettingsBarSlot, SettingsHold, SettingsTeamPage } from './SettingsBar'
 import type { MessageKey } from '../../i18n'
 import { useFreeRoam } from '../../store/demo'
 import { mobileApp } from '../../lib/mobile'
@@ -61,6 +59,9 @@ const SettingsPane = lazy(() => import('../../pages/Settings'))
 const PHONE_TOP = new Set(['profile'])
 const OWN_CREDENTIALS_KEY = 'settings:ownCredentials'
 const readOwnCredentials = () => api.call(API.myCredentials).then((r) => r.allowed || r.items.length > 0)
+
+/** the open section is one of 고급's (so the group starts open) */
+const isAdvanced = (tabs: readonly SettingsTab[], tab: string | undefined) => !!tab && tabs.some((x) => x.id === tab && x.group === 'advanced')
 
 /** sections a phone shows as parts of 트리나에게 허용한 것 (the AI's sites), not as rows of their own */
 const PHONE_FOLDED = new Set(['browser', 'dev-env-sites'])
@@ -97,6 +98,8 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   })
   // a Google sign-in under way in Connectors: a stray click beside the dialog or Esc does not close it (its ✕ does)
   const [held, setHeld] = useState(false)
+  // a team connection's page: the line over it says the team set it up, not "Just for you"
+  const [teamPage, setTeamPage] = useState(false)
   const softClose = () => { if (!held) onClose() }
   useFocusTrap(ref, true, softClose, returnTo)
   // the page under the dialog is inert until it has closed, so the keyboard goes back once it is reachable again
@@ -127,6 +130,9 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   const q = query.trim().toLowerCase()
   const shown = tabs.filter((x) => sectionMatches(x, q, t))
   const groups = SETTINGS_GROUPS.map((g) => shown.filter((x) => x.group === g)).filter((g) => g.length)
+  // 고급 (advanced) folds: open by hand, or while one of its sections is the open one
+  const [advanced, setAdvanced] = useState<boolean | null>(null)
+  const advancedOpen = advanced ?? isAdvanced(tabs, tab)
   const waiting = (tab === 'providers' && own === null) || (tab === 'dev-env-sites' && sites === null)
   // phones: a section opened from a link gets the list under it, once it is the section that stays; the list and the
   // open section each keep their place for Back (lib/backStack.ts)
@@ -154,6 +160,8 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   if (tab === 'drive') return <Navigate to={connectorHref('google-drive')} replace />
   // AI connections are now AI providers (the same accounts, by provider)
   if (tab === 'credentials') return <Navigate to="/settings/providers" replace />
+  // 앱 받기 is part of 정보 now (one section: docs/decisions/20261210-remove-more-menu.md)
+  if (tab === 'apps') return <Navigate to={`/settings/about${location.search}`} replace />
   // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것, which opens at that part (pages/Settings.tsx
   // FoldedPartScroll). Also when the part itself is not there for this person (/settings/browser while "Allow all
   // websites" is off): the page that lists the sites they allowed, never the 나 list (QA TC-9547)
@@ -172,14 +180,14 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   const fold = phone && current === 'allowances' && !page ? { browser: tabs.some((x) => x.id === 'browser'), devEnvSites: tabs.some((x) => x.id === 'dev-env-sites') } : undefined
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 md:p-6 dark:bg-black/60" onMouseDown={softClose}>
+    <div className="fixed inset-0 z-50 flex animate-scrim-in items-center justify-center bg-black/40 md:p-6 dark:bg-black/60" onMouseDown={softClose}>
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="flex h-full w-full flex-col bg-surface text-ink shadow-xl outline-none [--sticky-bg:var(--c-surface)] max-md:bg-canvas max-md:[--sticky-bg:var(--c-canvas)] max-md:pt-[var(--safe-top)] md:h-[min(760px,100%)] md:max-w-[1040px] md:rounded-2xl md:dark:ring-1 md:dark:ring-line"
+        className="flex h-full w-full flex-col bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] max-md:bg-canvas max-md:[--sticky-bg:var(--c-canvas)] max-md:pt-[var(--safe-top)] md:h-[min(760px,100%)] md:max-w-[1040px] md:animate-pop-in md:rounded-2xl md:border md:border-line-soft"
         onMouseDown={(e) => e.stopPropagation()}
         data-testid="settings-dialog"
       >
@@ -225,26 +233,35 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
               </div>
             </div>
             {phone ? (
-              <PhoneSettingsList tabs={tabs} navRef={listRef} />
+              <PhoneSettingsList tabs={tabs} navRef={listRef} current={tab} />
             ) : (
               <nav aria-label={t('settings.title')} className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3" data-testid="settings-menu">
-                {groups.map((g, i) => (
-                  <div key={g[0]!.group} role="group" aria-labelledby={`settings-group-${g[0]!.group}`} className={clsx('space-y-0.5', i > 0 && 'mt-3')} data-testid={`settings-group-${g[0]!.group}`}>
-                    <p id={`settings-group-${g[0]!.group}`} className="px-3 pb-1 text-xs text-faint">{t(`settings.group.${g[0]!.group}`)}</p>
-                    {g.map((x) => (
-                      <NavLink
-                        key={x.id}
-                        to={`/settings/${x.id}`}
-                        replace
-                        className={({ isActive }) =>
-                          clsx('flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm hover:bg-hover focus-visible:-outline-offset-2', (isActive || (x.id === 'profile' && !tab) || x.id === tab) && 'bg-hover font-medium')
-                        }
-                      >
-                        <x.icon size={16} className="shrink-0 text-muted" aria-hidden /> {t(x.label)}
-                      </NavLink>
-                    ))}
-                  </div>
-                ))}
+                {groups.map((g) => {
+                  const link = (x: SettingsTab) => (
+                    <NavLink
+                      key={x.id}
+                      to={`/settings/${x.id}`}
+                      replace
+                      className={({ isActive }) =>
+                        clsx('flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm hover:bg-hover focus-visible:-outline-offset-2', (isActive || (x.id === 'profile' && !tab) || x.id === tab) && 'bg-hover font-medium')
+                      }
+                    >
+                      <x.icon size={16} className="shrink-0 text-muted" aria-hidden /> {t(x.label)}
+                    </NavLink>
+                  )
+                  // the main list has no heading; 고급 folds (open while a search is typed or one of its sections is open)
+                  if (g[0]!.group === 'main') return <div key="main" className="space-y-0.5" data-testid="settings-group-main">{g.map(link)}</div>
+                  const open = advancedOpen || !!q
+                  return (
+                    <div key="advanced" role="group" aria-labelledby="settings-group-advanced" className="mt-3 space-y-0.5 border-t border-line pt-3" data-testid="settings-group-advanced">
+                      <button id="settings-group-advanced" type="button" aria-expanded={open} onClick={() => setAdvanced(!open)} className="flex h-8 w-full items-center gap-1 rounded-lg px-3 text-xs text-faint hover:text-ink focus-visible:-outline-offset-2" data-testid="settings-advanced-toggle">
+                        {t('settings.group.advanced')}
+                        <ChevronDown size={14} className={clsx('transition-transform', !open && '-rotate-90')} aria-hidden />
+                      </button>
+                      {open && g.map(link)}
+                    </div>
+                  )
+                })}
                 {!shown.length && (
                   <p className="px-3 py-2 text-sm text-muted" data-testid="settings-no-match">
                     {t('settings.noMatch', { q: query.trim() })}
@@ -262,10 +279,12 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
                   {/* every section here is just for you (Admin says "Applies to everyone in <team>" the same way, admin/common.tsx) */}
                   {/* mb-3: a section's title row starts 12px higher (-mt-3) and would cover the line's descenders */}
                   {/* a phone: everything under 나 is just for you, so the line is not on every section */}
-                  <p className="mb-3 text-xs text-faint max-md:hidden" data-testid="page-scope">{t('scope.you')}</p>
+                  <p className="mb-3 text-xs text-faint max-md:hidden" data-testid="page-scope">{t(teamPage ? 'scope.teamSetUp' : 'scope.you')}</p>
                   <SettingsBarSlot.Provider value={phone && tab ? barSlot : null}>
                     <SettingsHold.Provider value={setHeld}>
-                      <SettingsPane tab={page ?? current} fold={fold} />
+                      <SettingsTeamPage.Provider value={setTeamPage}>
+                        <SettingsPane tab={page ?? current} fold={fold} />
+                      </SettingsTeamPage.Provider>
                     </SettingsHold.Provider>
                   </SettingsBarSlot.Provider>
                 </Suspense>
@@ -280,14 +299,17 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   )
 }
 
-/** The 나 list on a phone: the team (PhoneTeamGroup: 팀원 초대 and 관리자 for owners and admins), who is signed in (it
- * opens the profile), my status and away, the phone app's notifications when they are off, the sections in their groups (알림, the
- * notification settings, in its own), and 로그아웃. Every row pushes its page, so Back comes back here. */
-function PhoneSettingsList({ tabs, navRef }: { tabs: SettingsTab[]; navRef: React.Ref<HTMLElement> }) {
+/** The 나 list on a phone (the photo in each tab's top bar opens it, MeButton.tsx): the team (PhoneTeamGroup: 팀원 초대 and
+ * 관리자 for owners and admins), who is signed in (it opens the profile), my status, the phone app's notifications when they are off, the main sections and the folded 고급,
+ * and 로그아웃. Every row pushes its page, so Back comes back here. */
+function PhoneSettingsList({ tabs, navRef, current }: { tabs: SettingsTab[]; navRef: React.Ref<HTMLElement>; current?: string }) {
   const t = useT()
   const me = useMeStrict()
   const logout = useLogout()
-  const groups = SETTINGS_GROUPS.map((g) => tabs.filter((x) => x.group === g && !PHONE_TOP.has(x.id) && !PHONE_FOLDED.has(x.id))).filter((g) => g.length)
+  const main = tabs.filter((x) => x.group === 'main' && !PHONE_TOP.has(x.id) && !PHONE_FOLDED.has(x.id))
+  const advanced = tabs.filter((x) => x.group === 'advanced' && !PHONE_TOP.has(x.id) && !PHONE_FOLDED.has(x.id))
+  // 고급 folds, as on a computer (open while one of its sections was the last one open)
+  const [open, setOpen] = useState(() => isAdvanced(tabs, current))
   // a free-roam demo: no sign-out (QA TC-5623; AccountMenu.tsx says why)
   const freeRoam = useFreeRoam()
   // signing out goes at once, as the account menu's does: signing back in undoes it and nothing is lost
@@ -309,17 +331,24 @@ function PhoneSettingsList({ tabs, navRef }: { tabs: SettingsTab[]; navRef: Reac
           </Link>
         </li>
       </PhoneListGroup>
-      {/* my status and away (the computer's account menu) */}
+      {/* my status (the computer's account menu) */}
       <PhoneListGroup testId="settings-phone-top">
         <PhoneStatusRows />
       </PhoneListGroup>
       {/* the phone app with its notifications off in the phone's Settings: says so, with the way there */}
       <PhonePushLine />
-      {groups.map((g) => (
-        <PhoneListGroup key={g[0]!.group} title={t(`settings.group.${g[0]!.group}`)} labelId={`settings-group-${g[0]!.group}`} testId={`settings-group-${g[0]!.group}`}>
-          {g.map((x) => <PhoneListRow key={x.id} icon={<x.icon size={16} />} title={t(x.label)} to={`/settings/${x.id}`} testId={`settings-row-${x.id}`} />)}
+      {main.length > 0 && (
+        <PhoneListGroup testId="settings-group-main">
+          {main.map((x) => <PhoneListRow key={x.id} icon={<x.icon size={16} />} title={t(x.label)} to={`/settings/${x.id}`} testId={`settings-row-${x.id}`} />)}
         </PhoneListGroup>
-      ))}
+      )}
+      {advanced.length > 0 && (
+        <PhoneListGroup testId="settings-group-advanced">
+          <PhoneListRow title={t('settings.group.advanced')} onClick={() => setOpen(!open)} expanded={open}
+            end={<ChevronDown size={16} className={clsx('shrink-0 text-faint transition-transform', !open && '-rotate-90')} aria-hidden />} testId="settings-advanced-toggle" />
+          {open && advanced.map((x) => <PhoneListRow key={x.id} icon={<x.icon size={16} />} title={t(x.label)} to={`/settings/${x.id}`} testId={`settings-row-${x.id}`} />)}
+        </PhoneListGroup>
+      )}
       {/* signing out lives here (the phone has no account menu) */}
       {!freeRoam && (
         <PhoneListGroup>
@@ -355,31 +384,18 @@ function PhoneTeamGroup() {
   )
 }
 
-/** The 나 tab's status rows (the computer's account menu has the same): my status message ("상태 설정",
- * or what it says now) and "자리 비움으로 표시" / "접속 중으로 표시". */
+/** The 나 tab's status row (the computer's account menu has the same): my status message ("상태 설정", or what it
+ * says now). Away is gone from the screen (docs/decisions/20261209-simple-member-ui.md). */
 function PhoneStatusRows() {
   const t = useT()
-  const locale = useLocale()
-  const me = useMeStrict()
   const status = useMyStatusWords()
-  const away = !!me.user.prefs.away
-  const toggleAway = () => void useSession.getState().setAway(!away).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))
   return (
-    <>
-      <PhoneListRow
-        icon={status ? <span className="text-base leading-none">{status.emoji}</span> : <Smile size={16} />}
-        title={status ? status.words : t('status.set')}
-        onClick={() => openStatusDialog(null)}
-        chevron
-        testId="settings-status"
-      />
-      <PhoneListRow
-        icon={<span className="[--presence-bg:var(--c-canvas)]"><PresenceDot state={away ? 'online' : 'away'} size={10} /></span>}
-        title={away ? t('presence.setActive') : t('presence.setAway')}
-        onClick={toggleAway}
-        chevron={false}
-        testId="settings-away"
-      />
-    </>
+    <PhoneListRow
+      icon={status ? <span className="text-base leading-none">{status.emoji}</span> : <Smile size={16} />}
+      title={status ? status.words : t('status.set')}
+      onClick={() => openStatusDialog(null)}
+      chevron
+      testId="settings-status"
+    />
   )
 }

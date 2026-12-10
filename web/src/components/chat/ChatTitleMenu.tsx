@@ -31,23 +31,29 @@ import { useCopyChatLink } from './copyChatLink'
 import { moveLabel } from './ChatProject'
 import { useForkItems } from './forkItems'
 
-type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'forkParents'>>
+type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, compact, onPin, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean; onPin?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
+export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean
+  /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
+  linkInShare?: boolean; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
   const t = useT()
   const me = useMe()
   const forkItems = useForkItems(chat, { testId: 'chat', onFork, onDetach })
   const copyLink = useCopyChatLink()
   const phone = useMediaQuery('(max-width: 767.98px)')
-  const appHref = chat.id && !chat.deletedAt ? pageOpenInAppHref({ scheme: PRODUCT.linkScheme, origin: typeof location === 'undefined' ? '' : location.origin, path: `/c/${chat.id}`, platform: platform(), client: clientKind(), phone }) : null
+  // "Open in the app": my own chats only; a shared chat's menu is kept short (docs/decisions/
+  // 20261210-group-chat-polish.md); its project's menu and a room's still have it
+  const appHref = chat.id && !chat.deletedAt && !chat.shared ? pageOpenInAppHref({ scheme: PRODUCT.linkScheme, origin: typeof location === 'undefined' ? '' : location.origin, path: `/c/${chat.id}`, platform: platform(), client: clientKind(), phone }) : null
   // the one list's order (components/menus/entityMenu.tsx), as the row's "···"
   const items = orderMenu([
     ...(chat.id && onPin ? [menuItem(t, chat.pinnedAt ? 'unpin' : 'pin', { onSelect: onPin, testId: chat.pinnedAt ? 'chat-unpin' : 'chat-pin' })] : []),
-    // a chat shared with people is a conversation: "Mute this chat" / "Unmute this chat", as the row's "···"
-    // (chat/message-notices.ts); a project's shared chat tells nothing but a mention, so it has no Mute (docs/decisions/
-    // 20261126-project-chat-mention-only.md)
-    ...(chat.id && chat.shared && !chat.projectId && !chat.deletedAt && onMute ? [menuItem(t, chat.muted ? 'unmute' : 'mute', { onSelect: onMute, testId: chat.muted ? 'chat-unmute' : 'chat-mute' })] : []),
-    ...(chat.id ? [menuItem(t, 'copyLink', { onSelect: () => void copyLink({ id: chat.id!, shared: chat.shared, projectId: chat.projectId, confidential: chat.confidential, deletedAt: chat.deletedAt, sideRoomId: chat.sideRoomId }), testId: 'chat-copy-link' })] : []),
+    // a shared chat is a group chat: "Notifications" opens my level for it, all, mentions or off (docs/decisions/
+    // 20261210-shared-chat-group-chat.md; GroupChat.tsx ChatNotifyMenu), in place of Mute; also a project's chat
+    // (only where it is a group chat: shared with someone else, not a room's side chat: Chat.tsx groupView)
+    ...(chat.id && chat.shared && !chat.deletedAt && onNotify ? [menuItem(t, 'notify', { onSelect: onNotify, testId: 'chat-notify' })] : []),
+    // a room's side chat shared with people keeps its old "Mute this chat" / "Unmute this chat" (chat/message-notices.ts)
+    ...(chat.id && chat.shared && !chat.projectId && !chat.deletedAt && !onNotify && onMute ? [menuItem(t, chat.muted ? 'unmute' : 'mute', { onSelect: onMute, testId: chat.muted ? 'chat-unmute' : 'chat-mute' })] : []),
+    ...(chat.id && !linkInShare ? [menuItem(t, 'copyLink', { onSelect: () => void copyLink({ id: chat.id!, shared: chat.shared, projectId: chat.projectId, confidential: chat.confidential, deletedAt: chat.deletedAt, sideRoomId: chat.sideRoomId }), testId: 'chat-copy-link' })] : []),
     ...(appHref ? [menuItem(t, 'openInApp', { onSelect: () => { location.href = appHref }, testId: 'chat-open-in-app' })] : []),
     ...(onRename ? [menuItem(t, 'rename', { onSelect: onRename, testId: 'chat-rename' })] : []),
     ...(onMove ? [menuItem(t, 'move', { label: t(moveLabel(chat)), onSelect: onMove, testId: 'chat-project-move' })] : []),
@@ -55,8 +61,11 @@ export function ChatTitleMenu({ chat, title, compact, onPin, onMute, onRename, o
     // chat (components/chat/forkItems.tsx: only where the server forks it; a guest only in their own project's chat
     // while they have AI)
     ...forkItems,
+    // one of "Hide from my list" and "Leave" (docs/decisions/20261210-group-chat-polish.md): Hide, which everyone it
+    // reached may do; Leave is in the who-sees dialog (the line under the box: ChatShareDialog's footer), and here only
+    // where Hide is not offered
     ...(onHide && me && mayHideChat(chat, me.user.id) ? [menuItem(t, 'hide', { onSelect: onHide, testId: 'chat-hide' })] : []),
-    ...(onLeave && me && mayLeaveChat(chat, me.user.id) ? [menuItem(t, 'leave', { label: t('chat.leave'), onSelect: onLeave, testId: 'chat-leave' })] : []),
+    ...(onLeave && me && mayLeaveChat(chat, me.user.id) && !(onHide && mayHideChat(chat, me.user.id)) ? [menuItem(t, 'leave', { label: t('chat.leave'), onSelect: onLeave, testId: 'chat-leave' })] : []),
     ...(onDelete ? [menuItem(t, 'delete', { onSelect: onDelete, testId: 'chat-delete' })] : []),
   ])
   if (!items.length)

@@ -1,7 +1,7 @@
 // What people being added would see that they could not before (docs/DECISIONS.md "Share in one press", QA TC-3092),
-// shown in place while picking, like Google Drive's warning when you add someone from outside. One look for the chat
-// Share dialog (components/chat/ChatShareDialog.tsx) and the project members' share of a private chat
-// (components/chat/ShareChat.tsx).
+// shown in place while picking, like Google Drive's warning when you add someone from outside, in the chat Share dialog
+// (components/chat/ChatShareDialog.tsx). The project members' share of a private chat (components/chat/ShareChat.tsx)
+// shows none since docs/decisions/20261210-answer-share-just-sends.md.
 //
 // Only what is really at stake gets the yellow box: answers that may have used my memories or my personal accounts,
 // answers that used files they can't open, other places they can't open, team chat rooms they may not be in. Each is
@@ -79,6 +79,12 @@ export function shareFilesLine(t: T, c: ShareCheck | null): string | null {
   return c?.earlierFiles ? t('chat.share.earlierFiles', { n: c.earlierFiles }) : null
 }
 
+/** The chat has a synced folder: the people being added see it and its earlier versions too (owner decision,
+ * docs/decisions/20261205-folder-sync-solo.md). A plain line of its own, never folded into another. */
+export function shareSyncedLine(t: T, c: ShareCheck | null): string | null {
+  return c?.syncedFolder ? t('chat.share.syncedFolder') : null
+}
+
 /** A grey line of the dialog (checking, failed, unchecked, earlier files, a group's later members). */
 export function GreyLine({ text, testId }: { text: string; testId: string }) {
   return (
@@ -108,6 +114,7 @@ export function ShareWarning({ check, names, onShow, grey = null, compact = fals
   const answers = check.memoryAnswers + check.fileAnswers + check.accountAnswers
   const line = grey === false ? null : shareGreyLine(t, check, grey)
   const files = grey === false ? null : shareFilesLine(t, check)
+  const synced = grey === false ? null : shareSyncedLine(t, check)
   return (
     <>
       {lines.length > 0 && (
@@ -129,6 +136,7 @@ export function ShareWarning({ check, names, onShow, grey = null, compact = fals
       )}
       {line && <GreyLine text={line} testId={`${testId}-grey`} />}
       {files && <GreyLine text={files} testId={`${testId}-files`} />}
+      {synced && <GreyLine text={synced} testId={`${testId}-synced`} />}
     </>
   )
 }

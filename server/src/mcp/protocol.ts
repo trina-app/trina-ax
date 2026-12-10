@@ -15,6 +15,7 @@ import { safeText } from '../safe-ops/strings'
 import { cardEndShort, endOfText } from '../policy/refusal'
 import { KeyRefusal, KEYS_HIDDEN_NOTE } from '../integrations/connections/hide-args'
 import { ON_DEMAND_TOOLS } from '../engine/api-tools-defer'
+import { ENGINE_ONLY_TOOLS, TERMINAL_CHECK_TOOL } from '../engine/claude'
 
 const toolList = Object.entries(FILE_TOOLS).map(([name, t]) => {
   const schema = z.toJSONSchema(t.input as any, { target: 'draft-7' }) as any
@@ -60,7 +61,10 @@ export function makeHandler(files: FileService, db: Database, ctx: ToolCtx, extr
     // which agent made the call (docs/DECISIONS.md "Sub-agents"): the main AI or one of its sub-agents. Same person,
     // same checks; a sub-agent has its own read-before-write state, and the audit row says which one it was
     const toolUseId = toolUseIdOf(params)
-    const call = owner ?? await ctx.files.forCall(toolUseId, { signal: ctx.signal })
+    // (Auto mode's rule check is Claude Code's hook calling, never a model's tool call: no agent to wait for, and its
+    // tool does nothing with files; chat/terminal-auto.ts)
+    // (the audit row says it was the hook; chat/tools.ts add() keeps the name for Trina's own tool alone)
+    const call = owner ?? (ENGINE_ONLY_TOOLS.includes(name) && extra?.has(name) ? { files: ctx.files, agent: name === TERMINAL_CHECK_TOOL ? 'hook' : 'prompt', known: true } : await ctx.files.forCall(toolUseId, { signal: ctx.signal }))
     const audit = { run: (turnId: string | null, userId: string, tool: string, summary: string, ok: number) => insert.run(turnId, userId, tool, summary, ok, toolUseId, call.agent) }
     // the person as they are now (tab 2 "권한 회수": access that shrank applies from the next tool call): role and
     // groups are loaded again for every call, and a disabled or deleted account gets nothing

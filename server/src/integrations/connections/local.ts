@@ -6,7 +6,7 @@
 // never a setting's value; the desktop app asks once on the computer before it runs a command, and again when the
 // command changes.
 import type { Database } from 'bun:sqlite'
-import { LocalAppSpec, presetOf, windowsShare, type IntegrationKind, type LocalFailure, type LocalResult } from '@mycel/shared/api'
+import { LocalAppSpec, presetOf, runsOnOf, windowsShare, type IntegrationKind, type LocalFailure, type LocalResult } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 import { getTeamSettings } from '../../admin/settings'
 import { NetError, TIMEOUT_MS, type NetRequest, type NetResponse } from './net'
@@ -35,10 +35,24 @@ export function localSpecOf(row: Pick<Row, 'local_app'>): LocalAppSpec | null {
 }
 export const isLocal = (row: Pick<Row, 'local_app'>) => !!row.local_app
 
+/** A program on the team server (LocalAppSpec runsOn 'server'; docs/decisions/20261206-paste-connect.md): it runs in
+ * its own sandbox there (stdio-srt.ts), for its owner's turns (personal) or, added by an owner or admin, for the people
+ * its access rule names (team), from any window, in scheduled runs and sub-agents, like any MCP connection. Read from
+ * the stored JSON alone: a spec that does not parse is no server program (it is used by nobody, local.ts localSpecOf). */
+export function onServer(row: Pick<Row, 'local_app'>): boolean {
+  if (!row.local_app || !row.local_app.includes('"runsOn"')) return false
+  const spec = localSpecOf(row)
+  return !!spec && runsOnOf(spec) === 'server'
+}
+/** An app on its owner's computer (the desktop app runs it, through the relay to one desktop window): every local row
+ * that is not a program on the team server. */
+export const onComputer = (row: Pick<Row, 'local_app'>): boolean => !!row.local_app && !onServer(row)
+
 /** The kind the API shows: a local connection is 'local', whatever its stored `kind`. */
 export const kindOf = (row: Pick<Row, 'kind' | 'local_app'>): IntegrationKind => (row.local_app ? 'local' : row.kind)
 
-/** the team's "Apps on your computer" switch (TeamSettings.localApps; on unless an admin turned it off) */
+/** the team's "Programs as connectors" switch (TeamSettings.localApps, once "Apps on your computer"; on unless an admin
+ * turned it off): it covers programs on the computer and on the team server */
 export const localOn = (db: Database) => getTeamSettings(db).localApps !== false
 
 /** Where a local call goes: the desktop window of the turn or of the Settings check, and its turn (null: a check). */

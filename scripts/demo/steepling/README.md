@@ -26,32 +26,41 @@ The cast, names, company, project, skills, files and pictures come from `scripts
 
 ## What the team holds
 
-- **People** (10 accounts): Daniel Okoye (CEO) owns the team and is in Marketing; Mina, Sara, Leo, Ben Carter
-  (designer, part-time) in Marketing; Tom, Nadia Rahman (customer care), Grace Kim (office and finance) in Operations;
-  Aiko (Sales); Omar (Online shop). The demo person is Mina (`newHire`); the snapshot's demo file has her alone. Ben,
-  Nadia and Grace have no photo (initials).
+- **People** (10 accounts): Grace Kim (office and finance, in Operations) owns the team; Daniel Okoye (CEO) is a
+  member in Marketing with write on `shared/Leadership` and read on each other team's folder; Mina, Sara, Leo, Ben
+  Carter (designer, part-time) in Marketing; Tom, Nadia Rahman (customer care) in Operations; Aiko (Sales); Omar (Online
+  shop). The demo people are Mina (`newHire`, the visitor's start) and Daniel (`ceo`, "Switch person"); the owner is
+  never one (docs/decisions/20261205-demo-named-file-and-switch.md). The demo gate cuts each copy's people to its
+  `pool.switchPersonas` (Mina alone when that is empty).
 - **Projects**: the story's "Yuzu Ginger launch campaign" (channel Launch day), and Customer voice (Tom; reviews CSV and
   the October summary), Café partners (Aiko; the partner cafés CSV, the winter menu card), Social calendar (Leo; the
   calendar, the last six weeks of posts, hashtag rules). Each has its private channel and one shared AI chat.
 - **Files**: the company intro (10 people), the team directory, three templates in `shared/<Templates>`, the summer
   retro and two meeting notes in Marketing's folder, the projects' files, six team skills that run with the demo's tools
-  (no web), a file per other team, and `shared/Leadership/` (ko `shared/대표/`): only the CEO opens it.
+  (no web), a file per other team, and `shared/Leadership/` (ko `shared/대표/`): only the CEO (and the owner) opens it. It holds the 2027 plan and
+  `Salary bands.xlsx` (ko `연봉 테이블.xlsx`; no year in the name), a committed workbook per language
+  (`assets/salary-bands.<locale>.xlsx`, remade by hand with `bun scripts/demo/steepling/salary-bands.ts`).
 - **Rooms** (times are minutes before the build; five weeks of history, Mina a member from each room's start, never
   "added"): #Everyone, #Marketing, Launch day, Customer voice, Café partners, Social calendar, Tea break, DMs with Sara,
   Leo, Daniel and Omar, and the handover group DM (Sara, Leo, Mina). About 140 messages, 10 threads, 24 replies.
 - **Unread for Mina** when the visitor arrives: Sara's reply under her banner answer, Nadia's @Mina in Customer voice,
   Sara's reply in the Social calendar thread, and Omar's DM: Activity 1 (Sara's reply) + Chats › Mentions & threads 2
   (Nadia's mention, the Social calendar reply) + Omar's DM (QA TC-5700). Everything else is read.
-- **Chats** (plain finished messages, no AI): Mina's "What does our company do?", "Who's who this week?", her banner
+- **Daniel's message** in #Everyone (a day ago, read): the salary bands are done, "Salary bands.xlsx" in the
+  Leadership folder, leadership only for now. Plain text, no file and no link: a colleague tells Mina the file exists,
+  never the product.
+- **Chats** (plain finished messages, no AI): Daniel's two (a thank-you note, the biggest café accounts), so his Home is
+  not a first visit; Mina's "What does our company do?", "Who's who this week?", her banner
   chat and her ✦ side chat in #Marketing; Leo's and Sara's in the launch project; one in each new project.
 - **Connections**: Mina's Gmail and Google Drive, the team's Higgsfield (auth none). Mina's welcome card says Sara
   invited her.
-- **Home's suggestions** (`freeRoam.suggestions`, the chips above Home's message box, not in the bar): "Draft next
-  week's posts", "Summarize customer reviews", "Did Chris reply?", "Show me the management folder" (each language: the
-  same in its words). The last is the promo film's permission scene, the real product's way: `shared/Leadership` is not
-  open to Mina, so the AI says it can't find a "management" folder among hers and the card under the answer lists the
-  folders her AI can see (my_folders; docs/decisions/20261122-demo-permission-scene.md). Unlike the film, no chip names
-  the hidden folder.
+- **Home's suggestions** (`freeRoam.suggestions`, the chips under Home's message box, not in the bar): "Draft next
+  week's posts", "Summarize customer reviews", "Did Chris reply?", "Summarize the salary bands" (each language: the same in
+  its words). The last asks for the file Daniel named, and is the demo's `sameQuestion`. As Mina the AI can't find it
+  among her folders and the card under the answer lists the folders her AI can see (my_folders; nothing about the
+  file); switched to Daniel, the same chip gets the bands (docs/decisions/20261205-demo-named-file-and-switch.md,
+  Rules 1-3 of docs/decisions/20261122-demo-permission-scene.md). Daniel's chips: that question, then "What's in the
+  2027 plan?".
 - **Dates**: no calendar dates and no launch-month names, not even for the launch (it is "Monday", the offer runs
   "two weeks"): the banners travel as files, so a date in them goes stale. Everything else is relative ("today", "last
   week"), so a snapshot built on another day still reads right. No day of the month either ("the 23rd", 23일, 23日). `tests/unit/demo-story-no-dates.test.ts` checks it.

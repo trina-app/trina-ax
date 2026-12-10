@@ -103,7 +103,8 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
   const me = useMeStrict()
   const browser = browserSettingsBridge()
   const phone = useMediaQuery('(max-width: 767.98px)')
-  const chrome = chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam: useFreeRoam() })
+  const freeRoam = useFreeRoam()
+  const chrome = chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam })
   return (
     <>
       {tab === 'profile' && <Profile />}
@@ -126,9 +127,15 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
       {tab === 'ai-apps' && <AiApps key={`${me.user.id}:${me.session.id}`} />}
       {tab === 'dev-env-sites' && <DevEnvSites key={`${me.user.id}:${me.session.id}`} />}
       {tab === 'notifications' && <Notifications key={`${me.user.id}:${me.session.id}`} />}
-      {tab === 'apps' && <Apps />}
       {tab === 'providers' && <MyCredentials />}
-      {tab === 'about' && <About />}
+      {/* 앱 받기·정보: the apps to install, then about (one section: docs/decisions/20261210-remove-more-menu.md); a
+          free-roam demo installs nothing (lib/freeRoam.ts) */}
+      {tab === 'about' && (
+        <>
+          {!freeRoam && <Apps />}
+          <About />
+        </>
+      )}
       {tab === 'account-delete' && <AccountDeletion key={`${me.user.id}:${me.session.id}`} />}
     </>
   )
@@ -813,7 +820,7 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
-          {/* the authenticator and recovery codes, or "Set up" for an owner or admin who has none */}
+          {/* two-step verification of an owner or admin (the admin step-up): its methods, codes and trusted devices */}
           <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(own(s)))}
@@ -1150,7 +1157,8 @@ function About() {
     setParams((p) => { p.delete('report'); return p }, { replace: true })
   }, [askedReport, me, reportsOn, setParams])
   return (
-    <Section title={t('settings.about')} page>
+    // (under the apps in one section, so its heading shows on a phone too)
+    <Section title={t('settings.about')}>
       {app && <p className="text-sm" data-testid="about-app-version">{app.appBuild ? t('about.appVersionBuild', { version: app.appVersion, build: app.appBuild }) : t('about.appVersion', { version: app.appVersion })}</p>}
       {version && <p className={app ? 'mt-1 text-sm' : 'text-sm'} data-testid="about-version">{app ? t('about.serverVersion', { version }) : t('about.version', { version })}</p>}
       {/* "문제 신고" (docs/decisions/20261126-problem-reports.md): under the version line, where people look when something
@@ -1234,7 +1242,7 @@ function SendToComputer({ address }: { address: string | undefined }) {
   const t = useT()
   const { copy } = useCopy()
   const link = (() => {
-    try { return `${new URL(address ?? window.location.origin).origin}/settings/apps` } catch { return `${window.location.origin}/settings/apps` }
+    try { return `${new URL(address ?? window.location.origin).origin}/settings/about` } catch { return `${window.location.origin}/settings/about` }
   })()
   const send = async () => {
     // closed without sending: nothing more; no sheet, or one that failed: the link is copied instead

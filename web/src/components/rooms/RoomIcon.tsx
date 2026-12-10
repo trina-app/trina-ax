@@ -1,8 +1,7 @@
 // What stands for a room in a list or a header: the other person's picture in a DM, a "#" for a group's room, the
 // people mark for the everyone room, a lock for a named group room (a private channel,
 // docs/decisions/20261117-named-groups-private-channels.md) and two speech bubbles for an unnamed group chat. Decorative: the room's name is always
-// written beside it. `presence`: a DM's picture carries the other person's online dot (components/Presence.tsx; the
-// caller says the state in words after the name, PresenceText). A group chat has none, as in Slack. `faces`: in the
+// written beside it. No online dots (gone from the screen: docs/decisions/20261209-simple-member-ui.md). `faces`: in the
 // lists, where unnamed group chats sit among the direct messages (docs/decisions/20261116-sidebar-channels-dms.md), one
 // shows two of its people's faces in one picture's box (the shared FaceStack's `fit`) instead of the speech bubbles.
 import { Folder, Hash, Lock, MessagesSquare, Users } from 'lucide-react'
@@ -14,7 +13,6 @@ import { useAvatarOf, useFaceOf, usePeople, usePeopleList } from '../../store/pe
 import { useMe } from '../../store/session'
 import { Avatar } from '../Avatar'
 import { FaceStack } from '../FaceStack'
-import { PresenceFace } from '../Presence'
 import { StatusEmoji } from '../StatusMessage'
 
 /** The room's name as the app shows it (its own name; DMs: the other person; the everyone room: "전체"; an unnamed group
@@ -75,7 +73,7 @@ const GROUP_FACES = 2
  * (the 대화 panel's rows and the room header, lined up with the DMs' pictures). `glyph`: the tile's icon size (45% of the
  * tile unless set; the phone's 대화 tab gives a ListIcon's 18px in its 32px tile). `faces`: a group chat as its people's
  * faces; `selected` and `on` give their rings the row's colour (FaceStack). */
-export function RoomIcon({ room, size, glyph, tile, presence, faces, selected, on = 'canvas' }: { room: Room; size: number; glyph?: number; tile?: boolean; presence?: boolean; faces?: boolean; selected?: boolean; on?: 'canvas' | 'subtle' }) {
+export function RoomIcon({ room, size, glyph, tile, faces, selected, on = 'canvas' }: { room: Room; size: number; glyph?: number; tile?: boolean; faces?: boolean; selected?: boolean; on?: 'canvas' | 'subtle' }) {
   // the photo comes from the people directory: read it where a DM shows (the 대화 list), not only in a room
   usePeopleList()
   const peer = useAvatarOf(room.kind === 'dm' ? (room.peers[0] ?? null) : null)
@@ -86,7 +84,7 @@ export function RoomIcon({ room, size, glyph, tile, presence, faces, selected, o
     // in the box of one picture, so the name lines up with a 1:1's
     return <FaceStack people={people} count={people.length} fit={size} on={on} hoverRing selected={selected} testId="room-group" />
   }
-  if (room.kind === 'dm') return peer ? (presence ? <PresenceFace user={peer} size={size} /> : <Avatar user={peer} size={size} />) : <span aria-hidden className="shrink-0 rounded-full bg-hover" style={{ width: size, height: size }} />
+  if (room.kind === 'dm') return peer ? <Avatar user={peer} size={size} /> : <span aria-hidden className="shrink-0 rounded-full bg-hover" style={{ width: size, height: size }} />
   // a project's chat room: the folder in place of the lock (docs/decisions/20261120-project-is-room.md D5)
   const Icon = room.kind === 'all' ? Users : isProjectRoom(room) ? Folder : locked ? Lock : room.kind === 'group' ? MessagesSquare : Hash
   if (!tile)

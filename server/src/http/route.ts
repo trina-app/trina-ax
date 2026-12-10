@@ -86,14 +86,10 @@ export async function readBoundedText(req: Request, maxBytes: number): Promise<s
 
 /** Voice input: sound and video files only (uploads/file-type.ts) */
 const AUDIO_UPLOADS = new Set<Endpoint>([API.transcribe, API.transcribePiece])
-/** what a sign-in that still has to enter its second factor may call besides /api/me, logout and (a temporary-password
- * sign-in only) the forced password change */
-const MFA_STEP = new Set<Endpoint>([API.startMfaEnrolment, API.confirmMfaEnrolment, API.verifyMfa])
-
-/** a sign-in still at its code step: /api/me, logout, and the password change only when it is the forced one */
-const mfaPendingMay = (ep: Endpoint, auth: AuthInfo): boolean =>
-  !!ep.allowWhilePasswordChange && (ep !== API.changePassword || !!auth.session.tempLogin)
-
+/** Who may call it, and the admin step-up (auth/mfa.ts, docs/decisions/20261207-step-up-google-data-only.md): an
+ * endpoint tagged stepUp 'google-data' (the team's Google data connections) answers an owner's or admin's sign-in only
+ * after it passed a step-up (403, params.reason step_up_required: the web app opens the step-up dialog on a click, never
+ * for a background read), and so does one tagged 'method' (the person's own step-up methods changed with one already). Every other endpoint, and members and guests everywhere, are never asked. */
 export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (ep.auth === 'public') return
   if (!auth) fail('unauthorized')
@@ -105,12 +101,7 @@ export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (auth!.session.panel && !PANEL_ENDPOINTS.has(ep)) fail('forbidden')
   if ((ep.auth === 'admin' || ep.auth === 'admin-reauth') && role !== 'admin' && role !== 'owner') fail('forbidden')
   if ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && role !== 'owner') fail('forbidden')
-  // an owner's or admin's sign-in reaches nothing but its code step, /api/me and logout until a code is entered in it
-  // (auth/mfa.ts, CASA 3.3.1): the web app shows the code step when it reads this reason. The password change only as
-  // the forced change of a temporary-password sign-in (tempLogin): otherwise someone with only the leaked password
-  // could change it from the code step and end the real person's verified sign-ins (a lock-out the second factor is
-  // there to stop; deep review 2026-12-02 P2-1)
-  if (auth!.session.mfaPending && !MFA_STEP.has(ep) && !mfaPendingMay(ep, auth!)) fail('forbidden', undefined, { params: { reason: 'mfa_required' } })
+  if ((ep.stepUp === 'google-data' || ep.stepUp === 'method') && auth!.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
 }
 
 export class RouteKit {

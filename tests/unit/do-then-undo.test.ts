@@ -59,17 +59,17 @@ describe('the floor (chat/explicit-send.ts)', () => {
 describe('the create tier (connections/tools.ts createTool)', () => {
   const t = (name: string, o: { nonDestructive?: boolean; title?: string; schema?: unknown } = {}) => ({ name, title: o.title ?? null, ...(o.nonDestructive === false ? {} : { nonDestructive: true as const }), inputSchema: o.schema ?? { type: 'object', properties: { name: {}, code: {} } } })
   test('a tool that only makes something new, marked so by the service', () => {
-    for (const n of ['create_app', 'createDocument', 'new_page', 'add_note', 'repl_create_app', 'make_folder', 'generate_image', 'build_site']) expect([n, createTool({ google_app: null }, t(n), { name: 'x' })]).toEqual([n, true])
+    for (const n of ['create_app', 'createDocument', 'new_page', 'add_note', 'repl_create_app', 'make_folder', 'generate_image', 'build_site']) expect([n, createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t(n), { name: 'x' })]).toEqual([n, true])
   })
   test('asks: no destructiveHint false, another change word, a message, money, a recipient, a Google app, a name it cannot read', () => {
-    expect(createTool({ google_app: null }, t('create_app', { nonDestructive: false }), {})).toBe(false)
+    expect(createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t('create_app', { nonDestructive: false }), {})).toBe(false)
     for (const n of ['delete_app', 'update_page', 'create_and_send', 'create_or_update_page', 'create_message', 'create_post', 'create_comment', 'add_member', 'create_invoice', 'create_payment', 'add_to_order', 'create_event', 'create_share_link', 'send_new_page', 'publish_app', 'get_app'])
-      expect([n, createTool({ google_app: null }, t(n), {})]).toEqual([n, false])
-    expect(createTool({ google_app: null }, t('create_page', { schema: { type: 'object', properties: { to: {} } } }), {})).toBe(false)
-    expect(createTool({ google_app: null }, t('create_page'), { body: { recipients: ['a@b.example'] } })).toBe(false)
+      expect([n, createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t(n), {})]).toEqual([n, false])
+    expect(createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t('create_page', { schema: { type: 'object', properties: { to: {} } } }), {})).toBe(false)
+    expect(createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t('create_page'), { body: { recipients: ['a@b.example'] } })).toBe(false)
     expect(createTool({ google_app: 'docs' }, t('create_document'), {})).toBe(false)
-    expect(createTool({ google_app: null }, t('create​_app'), {})).toBe(false)
-    expect(createTool({ google_app: null }, t('create_app', { title: 'Create and publish app' }), {})).toBe(false)
+    expect(createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t('create​_app'), {})).toBe(false)
+    expect(createTool({ google_app: null, url: 'https://mcp.notion.com/mcp' }, t('create_app', { title: 'Create and publish app' }), {})).toBe(false)
   })
 })
 

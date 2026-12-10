@@ -64,7 +64,7 @@ export async function choose(root: Page | Locator, testId: string) {
  * unchanged until they drop the call. */
 export async function navRail(_page: Page, _on = true) {}
 
-/** Press a place on the computer's rail (lib/rail.ts RailItem: 'ai' | 'chats' | 'projects' | 'files' | 'activity'), the
+/** Press a place on the computer's rail (lib/rail.ts RailItem: 'ai' | 'files' | 'projects' | 'chats' | 'activity'), the
  * way a person does, and wait for it to be the lit one. */
 export async function openRail(page: Page, item: 'ai' | 'chats' | 'projects' | 'files' | 'activity') {
   const button = page.getByTestId(`rail-${item}`)

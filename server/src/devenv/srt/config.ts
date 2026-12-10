@@ -22,6 +22,10 @@ export const SRT_PATHS = {
    * deny lists and the resolved-address check stay in force; it widens only a settings file with strictAllowlist false */
   cliFull: `/opt/trina/srt/${SRT_VERSION}/full.mjs`,
   runWrap: '/opt/trina/devenv/run-wrap',
+  /** the mycel-sandbox helper that a run unit runs (a preview's port-forward and port-bridge, a connector's bridge
+   * forwarder): install-srt.sh copies root/mycel-sandbox here. Not root/ itself: the run template makes <base>/root
+   * inaccessible to a run (devenv-run.service.in InaccessiblePaths), so a unit cannot run the server's copy */
+  unitHelper: '/opt/trina/devenv/mycel-sandbox',
   systemdRun: '/usr/bin/systemd-run',
   systemctl: '/usr/bin/systemctl',
   /** the run template that install-srt.sh writes (scripts/dev-env/srt/devenv-run.service.in) */
@@ -133,6 +137,24 @@ export const srtSocketProblems = (tmp: string): string[] => srtSocketPaths(tmp).
 /** the logs of a run: in a shared chat the folder of its people and their view (chat-logs/<chat>/<key>: the logs of the
  * chat's jobs and dev servers, which a later command of the same people reads; another audience, another empty folder),
  * else the person's */
+/** The deny record of one foreground command (srt-full.mjs, docs/decisions/20261207-devenv-net-one-card.md): the hosts
+ * srt refused because they are on no list, next to the run's exit file. The settings hide it from the run itself. */
+export const denyRecordFile = (logs: string, runId: string) => path.join(logs, `${runId}.hosts`)
+/** The environment variable that asks full.mjs for the record (never an argv flag: an older full.mjs passes argv on) */
+export const DENY_RECORD_ENV = 'TRINA_SRT_DENY_RECORD'
+/** The record's contents: one host per line (at most 200), then `#count <n>` (absent: the run was killed). Junk lines
+ * are dropped; the hosts are checked again by the caller before any of them is shown. */
+export function parseDenyRecord(text: string): { hosts: string[]; total: number } {
+  const hosts: string[] = []
+  let total = -1
+  for (const raw of text.slice(0, 64 * 1024).split('\n')) {
+    const line = raw.trim().toLowerCase()
+    const m = /^#count (\d{1,7})$/.exec(line)
+    if (m) { total = Number(m[1]); continue }
+    if (line && line.length <= 253 && /^[a-z0-9_.:-]+$/.test(line) && !hosts.includes(line) && hosts.length < 200) hosts.push(line)
+  }
+  return { hosts, total: Math.max(total, hosts.length) }
+}
 export const runLogs = (base: string, o: RunOwnerPaths) => (o.sharedChat ? sharedLogs(base, o.sharedChat, o.logKey) : personLogs(base, o.userId))
 /** the logs folder of a shared chat's runs for one key (sharedLogKey); a run of a shared chat with no key is refused */
 export const sharedLogs = (base: string, chatId: string, key: string | null | undefined) => {
@@ -458,6 +480,8 @@ export function resolveRunCwd(root: string, rel: string): string | null {
  * other packages go into a venv of the folder (python3 -m venv .venv). */
 export const BOX_PYTHON_BIN = '/opt/trina/python/python-pptx/current/bin'
 /** Node libraries of a run (pptxgenjs, docx: scripts/dev-env/srt/node-libs.package-lock.json), on NODE_PATH */
+/** uv and uvx (the list's uv: install-srt.sh, install-srt-mac.sh), on a run's PATH after node and Python */
+export const BOX_UV_BIN = '/opt/trina/uv'
 export const BOX_NODE_LIBS = '/opt/trina/node-libs/current/node_modules'
 /** The document skills' folder in the server's read-only bin folder (devenv/doc-skills.ts) */
 export const DOC_SKILLS_DIR = 'doc-skills'
@@ -519,6 +543,13 @@ export const boxBrowser = (platform: DevPlatform = devPlatform(), file: string =
   try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile() ? file : null } catch { return null }
 }
 
+/** Where a person's own command-line programs install in a run's home (npm's global prefix, uv's tools): `npm i -g x`
+ * and `uv tool install x` there need no root and stay the person's (docs/decisions/20261206-paste-connect.md D8). */
+export const personalPrefix = (home: string) => path.join(home, '.local')
+/** The folder of those programs: the LAST entry of a run's PATH (runEnv), after the git wrapper, node, Python, uv and the
+ * system's folders, so a program installed there never runs in place of one of them. */
+export const personalBin = (home: string) => path.join(personalPrefix(home), 'bin')
+
 /** The whole environment of a run. Nothing comes from the server's own environment (srt passes its caller's
  * environment to the command). srt adds its proxy variables. */
 export function runEnv(i: EnvInput): Record<string, string> {
@@ -535,8 +566,10 @@ export function runEnv(i: EnvInput): Record<string, string> {
     // macOS: Trina's Python 3 (install-srt-mac.sh), git and make of the Command Line Tools directly (the /usr/bin stubs
     // run xcrun, which needs the developer folder that xcode-select names), Homebrew's programs when the Mac has them
     // (MAC_SYSTEM_READ_PATHS); /usr/local is not readable there
-    // the git wrapper first (git-guard.ts): every git call checks the repository's settings
-    PATH: mac ? `${devenvPaths(i.base).bin}:${node}:${boxPython ?? '/opt/trina/python3/bin'}:/Library/Developer/CommandLineTools/usr/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${devenvPaths(i.base).bin}:${node}:${boxPython ? `${boxPython}:` : ''}/usr/local/bin:/usr/bin:/bin`,
+    // the git wrapper first (git-guard.ts): every git call checks the repository's settings. The person's own programs
+    // (personalBin: npm i -g, uv tool install) come LAST, so nothing installed there can stand in for git, node, python
+    // or a system program (docs/decisions/20261206-paste-connect.md D8)
+    PATH: (mac ? `${devenvPaths(i.base).bin}:${node}:${boxPython ?? '/opt/trina/python3/bin'}:${BOX_UV_BIN}:/Library/Developer/CommandLineTools/usr/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${devenvPaths(i.base).bin}:${node}:${boxPython ? `${boxPython}:` : ''}${BOX_UV_BIN}:/usr/local/bin:/usr/bin:/bin`) + `:${personalBin(home)}`,
     ...(nodeLibs ? { NODE_PATH: nodeLibs } : {}),
     // Korean, Japanese and Chinese in what a command draws (ffmpeg drawtext, matplotlib, LibreOffice): QA TC-7043
     ...(fonts ? { FONTCONFIG_FILE: path.join(fonts, 'fonts.conf'), MATPLOTLIBRC: path.join(fonts, 'matplotlibrc') } : {}),
@@ -557,6 +590,14 @@ export function runEnv(i: EnvInput): Record<string, string> {
     CI: '1',
     SHELL: '/bin/bash',
     npm_config_cache: path.join(home, '.npm'),
+    // `npm i -g` and `uv tool install` (pip, pipx) install into the run's own home: their programs land in
+    // personalBin, the end of PATH. pip --user stays off (PYTHONNOUSERSITE, git-guard.ts; the box's Python is a venv)
+    npm_config_prefix: personalPrefix(home),
+    // uv copies from its cache instead of hard-linking: a file with two names is never opened to the run account by a
+    // later pass (mycel-ctl devenv-acl), so a tool installed in one run could not be read in the next (QA 2026-12-07)
+    UV_LINK_MODE: 'copy',
+    UV_TOOL_DIR: path.join(personalPrefix(home), 'share', 'uv', 'tools'),
+    UV_TOOL_BIN_DIR: personalBin(home),
     PIP_CACHE_DIR: path.join(home, '.cache', 'pip'),
     PLAYWRIGHT_BROWSERS_PATH: '0',
     // the browser that starts here, for the tools that read a path from the environment: the command that adds the
@@ -579,7 +620,7 @@ export interface ScopeLimits { cpus: number; memoryMiB: number; pids: number; ru
 /** The argv of one run on an older install (no run template yet): systemd-run makes the scope with the limits, run-wrap
  * sets rlimits and the OOM score and writes the exit code, srt runs the command. One argv, no shell. Remove with the
  * scope path when every server has the template. */
-export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean }): string[] {
+export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
   const m = o.limits.memoryMiB
   return [
     SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password',
@@ -592,8 +633,10 @@ export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; e
   ]
 }
 /** the command line of srt in a run (after run-wrap's `<exit-file> --`) */
-export function srtArgv(o: { settingsFile: string; command: string; full?: boolean }): string[] {
-  return [SRT_PATHS.node, o.full ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
+export function srtArgv(o: { settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
+  // full.mjs for Full internet, and for a run that asks for srt's deny record (it acts as cli.js with a strict list,
+  // keeps the record and takes TRINA_SRT_DENY_RECORD out of the command's environment)
+  return [SRT_PATHS.node, o.full || o.record ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
 }
 
 /** The run's cgroup values for `systemctl set-property --runtime` before the start of its unit. The template sets
@@ -619,7 +662,7 @@ export function unitArgs(o: { cwd: string; stdoutFile: string; stderrFile: strin
 }
 
 /** run-wrap and srt, also used with no systemd (MYCEL_DEV_ENV_SRT_DIRECT=1: the Docker attack test). */
-export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean }): string[] {
+export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
   return [SRT_PATHS.runWrap, o.exitFile, '--', ...srtArgv(o)]
 }
 
@@ -639,3 +682,149 @@ export function macArgv(o: { account: string; env: Record<string, string>; limit
 /** A dev slot account: a role account with a number (run-wrap-mac refuses any other: its kill -1 hits every process of
  * the account it runs as). */
 export const SLOT_ACCOUNT_RE = /^_[a-z][a-z0-9]{0,30}dev[0-9]{1,2}$/
+
+// ---------------- the connector profile (docs/AGENTS/plan/20261206-0834-paste-mcp-command-connect.md D6) ----------------
+// A program that a team connects as an MCP server (stdio) runs on the team server as a long-lived srt run of its own:
+// its only writable folder is its own home, it sees no team folder, no other home, no data/ or secrets/, and it has the
+// Full internet mode with the deny lists (the team's own host, other Trina hosts, private, CGNAT, link-local and metadata
+// addresses, this VM's public IPs). The team's dev-environment network switch is for the AI's commands and does not
+// apply here. srt/stdio.ts starts it.
+
+/** What one connector program may use: 768 MiB, 128 tasks, half a CPU. Memory counts the whole run: srt's node, the
+ * bridge's node and the program; an idle run with a probe program already used about 216 MiB on the Docker path (more
+ * on amd64), so the plan's 256 MiB killed a real `npx <server>` (npx's node and the server's node) mid-call
+ * (2026-12-06). The total of all programs stays at CONNECTOR_BUDGET_SHARE of the slice (stdio.ts connectorCap): a server
+ * too small for one program refuses it in words instead. Tasks are threads: srt's node, the bridge's
+ * node and the program's node have about 11 each before the program does anything, so the plan's 64 stopped a program
+ * that starts one more node (`npx` does) with pthread_create EAGAIN (Docker attack CN7, 2026-12-06). RuntimeMaxSec:
+ * the template's ceiling is the longest kind (8 h 10 min); a program that runs longer is started again at its next
+ * call. */
+export const CONNECTOR_LIMITS: ScopeLimits = { cpus: 0.5, memoryMiB: 768, pids: 128, runtimeMaxSec: 8 * 3600 }
+
+/** The folders of one connector program: home (HOME: the npx and uv caches and any login state stay between starts)
+ * and run (its output and exit files, which the server reads and the sandbox never sees). In devenv/, where the run
+ * template may write (ReadWritePaths) and mycel-ctl devenv-acl gives the run account these two kinds (connectors/<id>/
+ * home and run). The server account owns them, so Remove deletes them. */
+export const connectorPaths = (base: string, integrationId: string) => {
+  const root = path.join(devenvPaths(base).root, 'connectors', safeId(integrationId))
+  return { root, home: path.join(root, 'home'), run: path.join(root, 'run') }
+}
+/** TMPDIR of a connector run: short (srt makes its proxy sockets there, SUN_PATH_MAX), its own, removed when it ends */
+export const connectorTmp = (base: string, runId: string) => {
+  if (!RUN_ID_RE.test(runId)) throw new Error('a connector run needs its run id')
+  return path.join(devenvPaths(base).runTmp, runId)
+}
+
+export interface ConnectorSettingsInput {
+  base: string
+  id: string
+  teamRoot: string
+  integrationId: string
+  runId: string
+  /** host names of this Trina server and of other Trina servers */
+  denyHosts: readonly string[]
+  /** this VM's public IPs and other addresses to refuse */
+  denyAddrs: readonly string[]
+  /** server folders and files outside the base folder that stay hidden (SettingsInput.serverPaths) */
+  serverPaths?: readonly string[]
+  /** the source folders of connected folders (SettingsInput.connectedSources) */
+  connectedSources?: readonly string[]
+  platform?: DevPlatform
+}
+
+/** The srt settings of one connector run. Like srtSettings, complete for each run and checked before each spawn
+ * (connectorSettingsProblems). */
+export function connectorSettings(i: ConnectorSettingsInput) {
+  const platform = i.platform ?? devPlatform()
+  const host = hostLists(platform)
+  const { home } = connectorPaths(i.base, i.integrationId)
+  const tmp = connectorTmp(i.base, i.runId)
+  const deny = uniq([i.base, ...(inside(i.teamRoot, i.base) ? [] : [i.teamRoot]), ...(platform === 'linux' ? serverFilesOutsideBase(i.id) : []), ...host.denied,
+    ...(i.serverPaths ?? []).filter((p) => !inside(p, i.base)), ...hiddenUsers(i.teamRoot, '', platform), abs(i.teamRoot, PRODUCT.systemDir)])
+  const allowRead = uniq([home, tmp, ...host.read])
+  return {
+    filesystem: {
+      denyRead: uniq(deny.concat((i.connectedSources ?? []).filter((src) => !hiddenBy(deny, allowRead, src)))),
+      allowRead,
+      allowWrite: [home, tmp],
+      denyWrite: [] as string[],
+    },
+    network: {
+      // the registries, as a box run's list starts; every other public host name through full.mjs's callback
+      allowedDomains: mergeSites(DEV_ENV_DEFAULT_DOMAINS, [], []),
+      deniedDomains: [...new Set([...i.denyHosts.map((h) => h.toLowerCase()), ...DENIED_NAMES])],
+      deniedResolvedAddresses: [...new Set([...DENIED_RANGES, ...i.denyAddrs])],
+      // Linux: the run's own network namespace (the bridge listens there); macOS: one localhost, the slot's port only
+      allowLocalBinding: platform === 'linux',
+      // Full internet (owner decision 2026-12-06): full.mjs allows public host names; the deny lists come first
+      strictAllowlist: false,
+    },
+    mandatoryDenySearchDepth: 3,
+  }
+}
+
+/** Checks a connector run's settings against the design (empty = good): the base folder, the team folder, every
+ * personal folder and .system hidden; nothing readable but its home, its TMPDIR and the host's system paths; nothing
+ * writable but its home and TMPDIR; the denied ranges and names in place. */
+export function connectorSettingsProblems(s: ReturnType<typeof connectorSettings>, i: Pick<ConnectorSettingsInput, 'base' | 'teamRoot' | 'integrationId' | 'runId' | 'serverPaths' | 'connectedSources' | 'platform'>): string[] {
+  const out: string[] = []
+  const platform = i.platform ?? devPlatform()
+  const host = hostLists(platform)
+  const deny = s.filesystem.denyRead
+  const { home } = connectorPaths(i.base, i.integrationId)
+  const tmp = connectorTmp(i.base, i.runId)
+  if (!deny.includes(i.base)) out.push('the base folder is not hidden')
+  if (!deny.some((d) => inside(i.teamRoot, d))) out.push('the team folder is not hidden')
+  if (!deny.includes(path.join(i.teamRoot, PRODUCT.systemDir))) out.push('the system folder is not hidden')
+  for (const d of host.denied) if (!deny.includes(d)) out.push(`a host path is not hidden: ${d}`)
+  for (const d of host.denied) if (d !== '/' && !hiddenBy(deny, s.filesystem.allowRead, d)) out.push(`a host path is given back: ${d}`)
+  for (const sp of i.serverPaths ?? []) if (!hiddenBy(deny, s.filesystem.allowRead, sp)) out.push(`a server path is not hidden: ${sp}`)
+  for (const src of i.connectedSources ?? []) if (!hiddenBy(deny, s.filesystem.allowRead, src)) out.push(`a connected folder's source is not hidden: ${src}`)
+  for (const r of s.filesystem.allowRead) if (r !== home && r !== tmp && !host.read.includes(r)) out.push(`a path that a connector may not read: ${r}`)
+  for (const r of s.filesystem.allowRead) if (inside(r, i.teamRoot) || host.etcSecrets.some((e) => inside(r, e))) out.push(`a team folder or host secret is readable: ${r}`)
+  for (const w of s.filesystem.allowWrite) if (w !== home && w !== tmp) out.push(`a path that a connector may not write: ${w}`)
+  for (const sys of Object.values(SRT_PATHS)) if (inside(sys, i.base)) out.push(`${sys} is inside the base folder`)
+  if (platform === 'linux' && process.platform === 'linux') out.push(...srtSocketProblems(tmp))
+  const n = s.network
+  if (platform === 'darwin' && n.allowLocalBinding !== false) out.push('localhost is open (allowLocalBinding must be false on macOS)')
+  for (const r of DENIED_RANGES) if (!n.deniedResolvedAddresses.includes(r)) out.push(`a denied range is missing: ${r}`)
+  for (const d of DENIED_NAMES) if (!n.deniedDomains.includes(d)) out.push(`a denied name is missing: ${d}`)
+  for (const a of n.allowedDomains) {
+    const h = a.startsWith('*.') ? a.slice(2) : a
+    if (n.deniedDomains.some((d) => d === h || d.endsWith('.' + h))) out.push(`an allowed site covers a denied host: ${a}`)
+  }
+  return out
+}
+
+/** Environment names a connector's own values may never set: the runner sets them, and a pasted config must not move
+ * the sandbox's home, path, shell, loader or proxy (plan D1). Any letter case for the proxy names. */
+export const connectorEnvReserved = (name: string): boolean =>
+  ['HOME', 'TMPDIR', 'PATH', 'SHELL', 'NODE_OPTIONS', 'CLAUDE_CODE_TMPDIR'].includes(name) || /^(LD_|DYLD_)/.test(name) || /(^|_)PROXY$/i.test(name) || /^NO_PROXY$/i.test(name)
+
+/** The environment of a connector run, without the program's own values (those reach the program over the bridge's
+ * connection, never a file or an argv: srt/stdio.ts). Nothing of the server's own environment. */
+export function connectorEnv(i: { base: string; integrationId: string; runId: string; platform?: DevPlatform; nodeBin?: string; boxPython?: string | null }): Record<string, string> {
+  const { home } = connectorPaths(i.base, i.integrationId)
+  const tmp = connectorTmp(i.base, i.runId)
+  const mac = (i.platform ?? devPlatform()) === 'darwin'
+  const node = path.dirname(i.nodeBin ?? SRT_PATHS.node)
+  const boxPython = i.boxPython !== undefined ? i.boxPython : !mac && there(BOX_PYTHON_BIN) ? BOX_PYTHON_BIN : null
+  return {
+    // node, the box's Python, then uv and uvx (a pasted `uvx pkg` runs as it does in a run: BOX_UV_BIN). A connector has
+    // no git wrapper (no repository and no git-guard folder of its own), so nothing goes before node
+    PATH: mac ? `${node}:${boxPython ?? '/opt/trina/python3/bin'}:${BOX_UV_BIN}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${node}:${boxPython ? `${boxPython}:` : ''}${BOX_UV_BIN}:/usr/local/bin:/usr/bin:/bin`,
+    HOME: home,
+    TMPDIR: tmp,
+    CLAUDE_CODE_TMPDIR: tmp,
+    NODE_USE_ENV_PROXY: '1',
+    LANG: mac ? 'en_US.UTF-8' : 'C.UTF-8',
+    TERM: 'dumb',
+    SHELL: '/bin/bash',
+    npm_config_cache: path.join(home, '.npm'),
+    npm_config_update_notifier: 'false',
+    PIP_CACHE_DIR: path.join(home, '.cache', 'pip'),
+    UV_CACHE_DIR: path.join(home, '.cache', 'uv'),
+    UV_LINK_MODE: 'copy',
+    PLAYWRIGHT_BROWSERS_PATH: '0',
+  }
+}

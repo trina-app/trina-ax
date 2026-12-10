@@ -30,6 +30,7 @@ import { useSession } from '../../store/session'
 import { Button, inputCls } from '../ui'
 import { SecretWarning, useSecretHold } from './SecretWarning'
 import { ShareAskRows } from './ShareCard'
+import { TemplatePicker } from './TemplatePicker'
 import { Markdown } from '../LazyMarkdown'
 import { destinations, foldsField, isPayload, payloadLines } from '../../lib/cardPayload'
 import { gathers, joinLock, pressPlan, type CardLike } from '../../lib/cardBatch'
@@ -160,37 +161,52 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
     )
   }
 
-  // a dev-environment command needs a site that is not allowed: only the person who owns the turn gets this card
-  if (r.kind === 'dev_env_site')
+  // a dev-environment command needs sites that are not allowed: only the person who owns the turn gets this card. One
+  // card for every host of the command (docs/decisions/20261207-devenv-net-one-card.md): "Allow all sites" (the
+  // person's command internet: all sites) first where the server offers it, "only these sites" grants exactly the
+  // hosts listed, "this answer only" in place of both when the team's Always switch is off (noAlways)
+  if (r.kind === 'dev_env_site') {
+    const hosts = r.hosts?.length ? r.hosts : [r.host]
+    const title = hosts.length === 1 && !r.more ? t('devEnvSite.title', { host: hosts[0]! }) : t('devEnvSite.titleMany', { count: hosts.length + (r.more ?? 0) })
+    const pick = (decision: 'all' | 'always' | 'once' | 'deny') => () => void run({ kind: 'dev_env_site', decision })
+    const deny: Choice = { label: t('devEnvSite.deny'), onClick: pick('deny'), testId: 'dev-env-site-deny' }
+    const once: Choice = { label: t('devEnvSite.allowOnce'), onClick: pick('once'), testId: 'dev-env-site-once' }
+    const only: Choice = { label: t(hosts.length === 1 ? 'devEnvSite.allowOnly' : 'devEnvSite.allowOnlyMany'), onClick: pick('always'), testId: 'dev-env-site-always' }
+    const all: Choice = { label: t('devEnvSite.allowAll'), onClick: pick('all'), testId: 'dev-env-site-all' }
+    const choices = r.noAlways ? [once, deny] : [...(r.full === 'yes' ? [all] : []), r.listFull ? once : only, deny]
     return (
-      <div className="my-3 overflow-hidden rounded-2xl border border-warn/40" role="group" aria-label={t('devEnvSite.title', { host: r.host })} data-testid="dev-env-site-card">
+      <div className="my-3 overflow-hidden rounded-2xl border border-warn/40" role="group" aria-label={title} data-testid="dev-env-site-card">
         <div className="flex items-center gap-2 bg-warn-soft px-4 py-2.5 text-sm font-semibold text-warn">
-          <Globe size={16} aria-hidden /> <span className="min-w-0 break-all">{t('devEnvSite.title', { host: r.host })}</span>
+          <Globe size={16} aria-hidden /> <span className="min-w-0 break-all">{title}</span>
         </div>
         <div className="space-y-2 px-4 py-3 text-sm">
+          {(hosts.length > 1 || !!r.more) && (
+            <ul className="flex flex-wrap gap-1.5" data-testid="dev-env-site-hosts">
+              {hosts.map((x) => <li key={x} className="break-all rounded-md bg-subtle px-2 py-0.5 font-mono text-xs">{x}</li>)}
+              {/* the rest open only with "Allow all sites": said so only where the card offers it */}
+              {!!r.more && <li className="px-1 py-0.5 text-xs text-muted" data-testid="dev-env-site-more">{t(r.full === 'yes' && !r.noAlways ? 'devEnvSite.more' : 'devEnvSite.moreNotHere', { count: r.more })}</li>}
+            </ul>
+          )}
           {r.command && <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-subtle px-2 py-1 font-mono text-xs text-muted" data-testid="dev-env-site-command">{r.command}</pre>}
-          <p className="text-xs text-muted">{t('devEnvSite.body')}</p>
+          <p className="text-xs text-muted" data-testid="dev-env-site-body">{r.full === 'team_off' && !r.noAlways ? t(hosts.length === 1 ? 'devEnvSite.teamOff' : 'devEnvSite.teamOffMany') : r.full === 'yes' && !r.noAlways ? t('devEnvSite.bodyAll') : t('devEnvSite.bodyOnly')}</p>
+          {/* next to "Allow all sites", what the other yes keeps: the sites stay on her list */}
+          {r.full === 'yes' && !r.noAlways && !r.listFull && <p className="text-xs text-muted" data-testid="dev-env-site-keeps">{t('devEnvSite.onlyKeeps', { button: only.label })}</p>}
           {/* the person's own list is full: no Always, and where to make room */}
-          {r.listFull && <p className="text-xs text-muted" data-testid="dev-env-site-full">{t('devEnvSite.listFull')}</p>}
-          <ChoiceRow
-            className="pt-1"
-            busy={busy}
-            error={error}
-            choices={withAlways(
-              { label: t('devEnvSite.allowOnce'), onClick: () => void run({ kind: 'dev_env_site', decision: 'once' }), testId: 'dev-env-site-once' },
-              r.listFull ? null : { label: t('devEnvSite.allowAlways'), onClick: () => void run({ kind: 'dev_env_site', decision: 'always' }), testId: 'dev-env-site-always' },
-              { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'dev_env_site', decision: 'deny' }), testId: 'dev-env-site-deny' },
-            )}
-          />
+          {r.listFull && !r.noAlways && <p className="text-xs text-muted" data-testid="dev-env-site-full">{t('devEnvSite.listFull')}</p>}
+          <ChoiceRow className="pt-1" busy={busy} error={error} choices={choices} />
         </div>
       </div>
     )
+  }
 
   // a connect_service card is ConnectCard (Messages.tsx): its key never goes through /answer
   if (r.kind === 'connect_service') return null
 
   const options = r.options ?? []
   const fromServer = r.origin === 'server'
+  // which artifact template (AskUserRequest.templates, added by the server): the picker, one press answers
+  if (!fromServer && r.templates?.length && !r.multiple && !r.questions)
+    return <TemplatePicker r={r} busy={busy} picked={picked[0]} error={error} titleId={`${name}-q`} onPick={(v) => { setPicked([v]); void run({ kind: 'ask_user', provenance: TYPED, answer: v }) }} onSkip={() => void run({ kind: 'ask_user', provenance: TYPED, answer: null })} />
   // the AI asks several things at once (shared/src/ask-questions.ts): one short form, one send
   if (!fromServer && r.questions && r.questions.length > 1) return <AskForm r={r} questions={r.questions} run={run} busy={busy} error={error} inBox={!onAnswer && boxAnswers === r.requestId} />
   // the message box under the chat answers this question (lib/askAnswer.ts, docs/DECISIONS.md "The message box answers

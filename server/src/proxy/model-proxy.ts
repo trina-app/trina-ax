@@ -21,7 +21,7 @@ import net from 'node:net'
 import type { IncomingMessage } from 'node:http'
 import type { Database } from 'bun:sqlite'
 import { audit } from '../admin/audit'
-import { budgetBlock } from '../admin/budgets'
+import { runningBudgetBlock } from '../admin/budgets'
 import { codexConnectHandler, type ConnectOpts } from './connect'
 import { gatewayModelIds } from '../app-config'
 import type { CredentialBroker } from '../credentials/broker'
@@ -322,7 +322,8 @@ export function overBudget(db: Database, userId: string, turnId: string, tokenBu
     const c = (db.query('SELECT cost_usd FROM turns WHERE id = ?').get(turnId) as { cost_usd: number | null } | null)?.cost_usd ?? 0
     if (c >= tokenBudget) return 'turn budget reached'
   }
-  return budgetBlock(db, userId, 'en') ? 'budget reached' : null
+  // a running answer's request: the free-roam demo lets an answer that began under its limit finish (runningBudgetBlock)
+  return runningBudgetBlock(db, userId, turnId, 'en') ? 'budget reached' : null
 }
 
 /** Seconds of a Retry-After header (delta-seconds or an HTTP date); null when absent or unreadable. */
@@ -485,11 +486,11 @@ export async function startModelProxy(o: ProxyOpts): Promise<ModelProxy> {
       const outHeaders = new Headers()
       for (const [k, v] of up.headers) if (!DROP_RESPONSE.has(k.toLowerCase())) outHeaders.set(k, v)
 
-      // a free-roam demo (credentials/broker.ts freeRoam): its one connection is a stand-in that demo-gate swaps for the
-      // real one, so whatever the upstream answers says nothing about it; nothing is marked and the answer goes on as it
+      // a free-roam demo (credentials/broker.ts freeRoam): its one connection is a stand-in that the demo gate swaps for
+      // the real one, so whatever the upstream answers says nothing about it; nothing is marked and the answer goes on as it
       // came (the gate words its errors itself)
       const marks = !!broker && !broker.freeRoam
-      // ...but demo-gate's own stop (its daily cap or its pause: a 403 budget_exceeded, the shape this proxy gives) ends
+      // ...but the demo gate's own stop (its daily cap or its pause: a 403 budget_exceeded, the shape this proxy gives) ends
       // the turn on the budget path, like the demo limit
       if (up.status === 403 && broker?.freeRoam) {
         const text = await up.text()
@@ -497,7 +498,7 @@ export async function startModelProxy(o: ProxyOpts): Promise<ModelProxy> {
         try {
           const e = (JSON.parse(text) as { error?: { type?: unknown; message?: unknown; resume_at?: unknown } }).error
           gateStop = e?.type === 'budget_exceeded' || e?.message === 'budget_exceeded'
-          // the gate's AI account is resting until a time it knows (demo-gate/src/model.ts restError): only a sane ISO time
+          // the gate's AI account is resting until a time it knows (the gate's rest stop): only a sane ISO time
           const at = typeof e?.resume_at === 'string' && e.resume_at.length <= 40 ? Date.parse(e.resume_at) : NaN
           if (Number.isFinite(at)) until = new Date(at).toISOString()
         } catch {}

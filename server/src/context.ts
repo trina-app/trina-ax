@@ -29,6 +29,7 @@ import { engineSockets, socketPathMessage, tooLongSockets, type SocketPathProble
 import pkg from '../package.json'
 import { hostKind } from './system/deployment'
 import { hostMessages } from './system/messages-linux'
+import { setManageDefault } from './auth/manage-context'
 
 /** Release builds set the version at bundle time (scripts/build-bundle.ts: --define process.env.MYCEL_BUILD_VERSION). */
 export const SERVER_VERSION: string = process.env.MYCEL_BUILD_VERSION || pkg.version
@@ -220,5 +221,9 @@ export function createContext(o: ContextOptions): AppContext {
   // managed mode: the older single token file / company keys / Codex login become AI connections (once), the daily
   // ChatGPT refresh and expiry notices run (credentials/maintenance.ts)
   if (isManaged(config)) startCredentialMaintenance(ctx)
+  // management outside any request or turn (a scheduled run, a recovery): an owner or admin manages by their role, as in
+  // a request; the step-up guards only the team's Google data (docs/decisions/20261207-step-up-google-data-only.md)
+  ctx.files.manageDefault = () => true
+  setManageDefault(db, ctx.files.manageDefault)
   return ctx
 }

@@ -9,7 +9,7 @@ import { DESKTOP_BRIDGE_GLOBAL, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSIO
 import { translate, useLocaleStore } from '../../src/i18n'
 import { browserSettingsBridge, type BrowserSettingsBridge } from '../../src/lib/desktop'
 import { allowAllPermitted, BrowserSettings, BrowserSettingsView } from '../../src/pages/BrowserSettings'
-import { browserTabShown, sectionMatches, settingsTabs } from '../../src/pages/settingsTabs'
+import { browserTabShown, sectionMatches, SETTINGS_GROUPS, settingsTabs } from '../../src/pages/settingsTabs'
 import { BrowserPolicySwitch, WebAllowAllSwitch } from '../../src/pages/admin/TeamSettings'
 import { DialogHost } from '../../src/components/ui'
 import { useSession } from '../../src/store/session'
@@ -47,38 +47,47 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
 })
 
+// Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): the main list, then a folded 고급. One
+// 앱 받기·정보 section since docs/decisions/20261210-remove-more-menu.md
+const MAIN = ['profile', 'security', 'notifications', 'connectors', 'memory', 'usage', 'about']
+const ADVANCED = ['export', 'allowances', 'ai-apps']
 describe('where Settings > AI browser shows', () => {
   test('a normal browser or the PWA: no Browser tab (the value lives in the desktop app)', () => {
     expect(browserSettingsBridge()).toBeNull()
-    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual(['profile', 'security', 'usage', 'memory', 'export', 'allowances', 'connectors', 'ai-apps', 'notifications', 'apps', 'about'])
+    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual([...MAIN, ...ADVANCED])
   })
-  test('inside the desktop app: the Browser tab, after Security', () => {
+  test('inside the desktop app: the Browser tab, in 고급 after the allowances', () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = fakeBridge(true)
     expect(browserSettingsBridge()).not.toBeNull()
-    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual(['profile', 'security', 'browser', 'usage', 'memory', 'export', 'allowances', 'connectors', 'ai-apps', 'notifications', 'apps', 'about'])
+    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual([...MAIN, 'export', 'allowances', 'browser', 'ai-apps'])
   })
   test('a desktop app from before this addition (no browserSettings): no tab', () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = fakeBridge(false)
     expect(browserSettingsBridge()).toBeNull()
     expect(settingsTabs(false).some((x) => x.id === 'browser')).toBe(false)
   })
-  test('Dev environment sites: only when the dev environment on srt is on for the person, after AI apps', () => {
+  test('Dev environment sites: only when the dev environment on srt is on for the person, last in 고급 (kept: the person\'s own sites)', () => {
     expect(settingsTabs(false, false).some((x) => x.id === 'dev-env-sites')).toBe(false)
-    const ids = settingsTabs(false, false, true).map((x) => x.id)
-    // Connectors is in Settings for everyone since 2026-11-12
-    expect(ids).toContain('connectors')
-    expect(ids.indexOf('dev-env-sites')).toBe(ids.indexOf('ai-apps') + 1)
+    const tabs = settingsTabs(false, false, true)
+    expect(tabs.at(-1)).toMatchObject({ id: 'dev-env-sites', group: 'advanced' })
   })
-  test('Connectors leads the Connections group, then AI providers, after Account ends with what the AI remembers and what I allowed it, with or without the Browser tab', () => {
-    expect(settingsTabs(true, true).map((x) => x.id).slice(0, 10)).toEqual(['profile', 'security', 'browser', 'usage', 'memory', 'export', 'allowances', 'connectors', 'providers', 'ai-apps'])
-    expect(settingsTabs(false, true).map((x) => x.id).slice(0, 9)).toEqual(['profile', 'security', 'usage', 'memory', 'export', 'allowances', 'connectors', 'providers', 'ai-apps'])
+  test('AI providers: in the main list after Connectors, only while the member may have their own (or still has one)', () => {
+    expect(settingsTabs(false, true).filter((x) => x.group === 'main').map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
+    expect(settingsTabs(false, false).some((x) => x.id === 'providers')).toBe(false)
   })
-  test('the groups: Account, Connections, App (no AI group), each section in one of them', () => {
-    const by = (g: string) => settingsTabs(true, true).filter((x) => x.group === g).map((x) => x.id)
-    expect(by('account')).toEqual(['profile', 'security', 'browser', 'usage', 'memory', 'export', 'allowances'])
-    expect(by('ai')).toEqual([])
-    expect(by('connections')).toEqual(['connectors', 'providers', 'ai-apps'])
-    expect(by('app')).toEqual(['notifications', 'apps', 'about'])
+  test('two groups: the main list (8 sections) and 고급 (export, allowances, browser, AI apps, dev environment sites)', () => {
+    expect(SETTINGS_GROUPS).toEqual(['main', 'advanced'])
+    const by = (g: string) => settingsTabs(true, true, true).filter((x) => x.group === g).map((x) => x.id)
+    expect(by('main')).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
+    expect(by('advanced')).toEqual(['export', 'allowances', 'browser', 'ai-apps', 'dev-env-sites'])
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(translate(l, 'settings.group.advanced')).not.toBe('settings.group.advanced')
+    // 스킬 is no section: the 트리나 list's row (docs/decisions/20261210-remove-more-menu.md)
+    expect(settingsTabs(false).some((x) => x.id === 'skills')).toBe(false)
+    expect(translate('ko', 'settings.group.advanced')).toBe('고급')
+  })
+  test('a guest: their account, notices, usage and AI sign-in, the app; nothing of 고급 (no export, allowances, browser or AI apps)', () => {
+    expect(settingsTabs(true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'providers', 'usage', 'about'])
+    expect(settingsTabs(true, true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'about'])
   })
 })
 
@@ -309,6 +318,31 @@ describe('turning it on: the risk sentence first, then the server value with its
     clearSites: async () => settings(),
   })
 
+  test('a narrow desktop window (the section folded into 트리나에게 허용한 것): the row for Claude Code, Codex and Claude is there, and Try again turns it on again', async () => {
+    signedIn()
+    const sets: boolean[] = []
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { ...fakeBridge(true), chromeLocal: { get: async () => ({ on: true, busy: false, apps: null, checkFailed: true }), set: async (on: boolean) => { sets.push(on); return { on, busy: false, apps: [{ app: 'claude', state: 'added' }] } } } }
+    const m = await mount(<MemoryRouter><BrowserSettings bridge={browserSettingsBridge()} part /></MemoryRouter>)
+    await m.until(() => m.find('chrome-local-retry'), 'the row with Try again')
+    expect(m.get('chrome-local-apps').textContent).toBe(translate('en', 'settings.chrome.localCheckFailed'))
+    await m.click('chrome-local-retry')
+    await m.until(() => sets.length > 0, 'the set')
+    expect(sets).toEqual([true])
+    await m.until(() => m.get('chrome-local-apps').textContent === translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code' }), 'added')
+    await m.unmount()
+  })
+  test('a narrow desktop window with no Chrome, Edge or Brave: the row says it works once one is installed, as the wide page does', async () => {
+    signedIn()
+    const bridge = (ps: unknown[]) => ({ ...fakeBridge(true), chromeProfiles: { list: async () => ps }, chromeLocal: { get: async () => ({ on: true, busy: false, apps: [{ app: 'claude', state: 'added' }] }), set: async () => null } })
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = bridge([])
+    const none = await mount(<MemoryRouter><BrowserSettings bridge={browserSettingsBridge()} part /></MemoryRouter>)
+    await none.until(() => none.find('chrome-local-apps')?.textContent === translate('en', 'settings.chrome.localAddedNoBrowser', { apps: 'Claude Code' }), 'the no-browser line')
+    await none.unmount()
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = bridge([{ browser: 'chrome', dir: 'Default', name: 'Work', installed: true }])
+    const one = await mount(<MemoryRouter><BrowserSettings bridge={browserSettingsBridge()} part /></MemoryRouter>)
+    await one.until(() => one.find('chrome-local-apps')?.textContent === translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code' }), 'the plain line')
+    await one.unmount()
+  })
   test('outside the desktop app: the page\'s confirm shows the risk sentence; cancel sends nothing, confirm sends the version', async () => {
     signedIn()
     routes = { 'PUT /api/me/web-access': () => json(200, { allowAll: true }) }

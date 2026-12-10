@@ -8,8 +8,12 @@ import { HttpError } from '../../server/src/http/errors'
 import { makeEnv } from '../lib/env'
 import { addCred, testCredCtx } from '../lib/credentials'
 import { createCredential } from '../../server/src/credentials/service'
+import { setSetting } from '../../server/src/admin/settings'
+import { SHARED_SUBSCRIPTIONS_KEY } from '../../server/src/credentials/policy'
 
 const env = makeEnv('a-cred-move')
+// a move makes a team subscription: the team shares subscriptions (off for new teams, docs/decisions/20261206-api-key-first-default.md)
+setSetting(env.db, SHARED_SUBSCRIPTIONS_KEY, true)
 let duringCheck: (() => void) | null = null
 const { cc, notices } = testCredCtx(env.db, path.join(env.fx.data, 'secrets'), {
   upstreams: { anthropic: 'http://127.0.0.1:9', openai: 'http://127.0.0.1:9/v1' },

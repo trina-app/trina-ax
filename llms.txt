@@ -7,7 +7,7 @@ Paid plans are hosted in AWS Seoul, Virginia or Singapore. Self-hosted software 
 Latest release: https://github.com/trina-app/trina-ax/releases/latest
 Update feed: https://updates.trina.app (Linux server and office Mac).
 
-Fresh teams allow shared subscriptions by default; saved choices persist. Eligible personal connections take priority; connection-level consent still applies. Software settings are not provider permission. Use only authorized accounts/plans.
+Fresh teams start with a company API key: shared subscriptions stay off until the owner or an admin turns them on; teams made before 0.39.0 keep their saved choice. Eligible personal connections take priority; connection-level consent still applies. Software settings are not provider permission. Use only authorized accounts/plans.
 Files/chats are stored on the server, but selected context goes to model providers. Server operators can read stored data. Revoked access does not retract earlier answers.
 
 - [Team guide](docs/for-teams.md)

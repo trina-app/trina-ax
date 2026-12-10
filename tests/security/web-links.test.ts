@@ -223,9 +223,9 @@ describe('a prompt-injected page', () => {
       { say: 'done' },
     )].join('\n'), (c) => {
       asked.push(c)
-      return c.question.includes("wasn't in this chat") ? 'allow' : 'deny'
+      return c.question.includes('wants to open this page') ? 'allow' : 'deny'
     })
-    const kinds = asked.map((c) => c.question.includes('sends it on to another one') ? 'redirect' : c.question.includes('contains something the AI sent earlier') ? 'echo' : c.question.includes("wasn't in this chat") ? 'unseen' : 'other')
+    const kinds = asked.map((c) => (c.question.includes('leads to another one') || c.question.includes('sends it on to another one')) ? 'redirect' : c.question.includes('contains something the AI sent earlier') ? 'echo' : c.question.includes('wants to open this page') ? 'unseen' : 'other')
     expect(kinds).toEqual(['echo', 'redirect', 'unseen', 'echo', 'redirect'])
     // the echo cards offer no "allow this site"
     for (const c of asked.filter((x) => x.question.includes('contains something the AI sent earlier'))) expect(c.options).not.toContain('site')

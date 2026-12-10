@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_LOCALE } from '@mycel/shared/api'
 import { localizeStep, PRODUCT } from '@mycel/shared'
-import { browserLocale, DICTS, format, koRo, LOCALES, pickLocale, placeholdersOf, translate } from '../../src/i18n'
+import { browserLocale, DICTS, format, joinPageLocale, koRo, LOCALES, pickLocale, placeholdersOf, translate } from '../../src/i18n'
 import { ko } from '../../src/i18n/ko'
 
 const placeholders = (s: string) => placeholdersOf(s)
@@ -309,5 +309,22 @@ describe('browserLocale (first-run setup starts in the browser language)', () =>
     expect(browserLocale(['fr-FR', 'id-ID', 'en'])).toBe('id')
     expect(browserLocale(['fr-FR'])).toBeNull()
     expect(browserLocale(undefined)).toBeNull()
+  })
+})
+
+describe('joinPageLocale (launch walk P8: a join page speaks the language the person reads)', () => {
+  test('the invite language when the browser reads it, at any place in its list', () => {
+    expect(joinPageLocale('ko', ['en-US', 'ko-KR'])).toBe('ko')
+    expect(joinPageLocale('en', ['ko-KR', 'en'])).toBe('en')
+  })
+  test('else the browser\'s first language we have: a Korean reader of an English team reads Korean', () => {
+    expect(joinPageLocale('en', ['ko-KR'])).toBe('ko')
+    expect(joinPageLocale('en', ['fr-FR', 'ja-JP'])).toBe('ja')
+  })
+  test('else the invite language; nothing at all without either', () => {
+    expect(joinPageLocale('ko', ['fr-FR'])).toBe('ko')
+    expect(joinPageLocale(undefined, ['de-DE'])).toBeNull()
+    expect(joinPageLocale(undefined, ['zh-CN'])).toBe('zh')
+    expect(joinPageLocale(null, undefined)).toBeNull()
   })
 })

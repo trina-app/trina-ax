@@ -23,11 +23,14 @@ func TestUpdateRunsInstallSrtWhenSrtIsOn(t *testing.T) {
 		srt    bool
 		fail   bool
 		calls  int
+		// only a new root/mycel-sandbox (install-srt.sh keeps its run-unit copy in /opt/trina/devenv: QA 2026-12-06)
+		helper bool
 	}{
-		{"srt on, new srt files", "MYCEL_DEV_ENV=1\nMYCEL_DEV_ENV_RUNNER=srt\n", true, false, 1},
-		{"srt on, install-srt fails", "MYCEL_DEV_ENV_RUNNER=srt\n", true, true, 1},
-		{"srt off (no drop-in)", "", true, false, 0},
-		{"srt on, no srt files in the release", "MYCEL_DEV_ENV_RUNNER=srt\n", false, false, 0},
+		{"srt on, new srt files", "MYCEL_DEV_ENV=1\nMYCEL_DEV_ENV_RUNNER=srt\n", true, false, 1, false},
+		{"srt on, install-srt fails", "MYCEL_DEV_ENV_RUNNER=srt\n", true, true, 1, false},
+		{"srt off (no drop-in)", "", true, false, 0, false},
+		{"srt on, no srt files in the release", "MYCEL_DEV_ENV_RUNNER=srt\n", false, false, 0, false},
+		{"srt on, only a new helper", "MYCEL_DEV_ENV_RUNNER=srt\n", false, false, 1, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tb := syncTestBase(t)
@@ -40,13 +43,20 @@ func TestUpdateRunsInstallSrtWhenSrtIsOn(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "srt.calls")
 			pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 			dir := signedBundle(t, "0.2.0", priv, "new launcher")
+			script := "printf '%s|%s\\n' \"$*\" \"$(readlink '" + tb.base + "/app/current')\" >> '" + marker + "'\n"
+			if c.fail {
+				script += "echo 'install-srt: STOP: no network'; exit 1\n"
+			}
 			if c.srt {
 				must(t, os.MkdirAll(filepath.Join(dir, "root", devEnvRootDir), 0o755))
-				script := "printf '%s|%s\\n' \"$*\" \"$(readlink '" + tb.base + "/app/current')\" >> '" + marker + "'\n"
-				if c.fail {
-					script += "echo 'install-srt: STOP: no network'; exit 1\n"
-				}
 				must(t, os.WriteFile(filepath.Join(dir, "root", devEnvRootDir, "install-srt.sh"), []byte(script), 0o644))
+				must(t, bundle.WriteManifest(dir, "0.2.0", priv))
+			}
+			if c.helper {
+				// the server already has this install-srt.sh (an earlier version); the release brings a new helper only
+				must(t, os.MkdirAll(filepath.Join(tb.base, "root", devEnvRootDir), 0o755))
+				must(t, os.WriteFile(filepath.Join(tb.base, "root", devEnvRootDir, "install-srt.sh"), []byte(script), 0o644))
+				must(t, os.WriteFile(filepath.Join(dir, "root", devEnvHelper), []byte("new helper"), 0o755))
 				must(t, bundle.WriteManifest(dir, "0.2.0", priv))
 			}
 			arch := filepath.Join(t.TempDir(), "0.2.0-linux-"+runtime.GOARCH+".tar.zst")

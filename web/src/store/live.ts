@@ -22,6 +22,7 @@ import { useChats } from './chats'
 import { useDeckBuilds } from './deckBuilds'
 import { demoAnswerEnded } from './demo'
 import { useChatThreads } from './chatThreads'
+import { usePeopleMessages } from './peopleMessages'
 import { useAiAccess } from './aiAccess'
 import { useEngines } from './engines'
 import { transferredHere, useHandover } from './handover'
@@ -30,6 +31,7 @@ import { usePeople } from './people'
 import { usePresence } from './presence'
 import { useTyping } from './typing'
 import { useRooms } from './rooms'
+import { useSendQueue } from './sendQueue'
 import { chatMessageSound, chatThreadSound, roomMessageSound, startRoomSound, stopRoomSound } from './roomSound'
 import { useSession } from './session'
 import { isGuestMe } from '../lib/guests'
@@ -125,6 +127,16 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
     case 'turn.request.closed':
     case 'artifact.updated':
       useChats.getState().handleEvent(ev)
+      return
+    case 'chat.queue':
+      // my messages waiting in a chat changed, on this device or another (store/sendQueue.ts): the server's queue now
+      useSendQueue.getState().apply(ev.data.chatId, ev.data.queue)
+      return
+    case 'chat.people':
+      // a people message of a shared chat (store/peopleMessages.ts): a new one, an edit, a delete, my "read by N"; one
+      // that gave me a notice rings as a room's message does (store/roomSound.ts), never an edit or a delete
+      usePeopleMessages.getState().handleEvent(ev.data)
+      if (ev.data.change === 'created' && ev.data.notice) chatMessageSound(ev.data.chatId, { messageId: ev.data.message.id }, meta.replay)
       return
     case 'chat.thread':
       // a thread under an AI answer of a shared chat (store/chatThreads.ts): its replies and the line under the answer;
@@ -225,6 +237,11 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         // app re-reads the policy from the team server itself when the setting is read (it never takes it from here)
         void useSession.getState().refreshMe()
         void browserSettingsBridge()?.get().catch(() => null)
+        return
+      }
+      if (ev.data.code === 'team_chat_changed') {
+        // an admin showed or hid the team's chat rooms: the rail, the tabs and the room entry points follow (GET /api/me)
+        void useSession.getState().refreshMe()
         return
       }
       if (ev.data.code === 'auto_mode_changed') {
@@ -371,9 +388,9 @@ export function resetLiveRestartForTests() { restartedAt = 0 }
 
 /** The live link refused this sign-in (4401, or 4428: a step left): ask the server who this is first, never "session
  * expired" on a guess. A sign-in that really ended answers 401 and load() shows the sign-in page. One that has a step
- * left (an owner's or admin's code, server/src/auth/mfa.ts; a forced password change) answers /api/me and the app shows
+ * left (a forced password change) answers /api/me and the app shows
  * that step. A server that now runs another version than this page started with may have a step this page does not
- * know: the page loads again (lib/pageVersion.ts). After 4428 a sign-in /api/me takes as complete (the code was entered
+ * know: the page loads again (lib/pageVersion.ts). After 4428 a sign-in /api/me takes as complete (the step was done
  * meanwhile) is never signed out: the link opens again. Only a 4401 for a complete sign-in on the same version is signed
  * out here as "expired". */
 export async function afterLinkSignedOut(code?: number): Promise<void> {
@@ -382,7 +399,7 @@ export async function afterLinkSignedOut(code?: number): Promise<void> {
   if (now.kind !== 'signed-in') return
   const version = now.me.server?.version
   if (pageServerChanged(version) && reloadForServer(version!, keepUnsentAsDrafts)) return
-  if (now.me.user.mustChangePassword || (now.me.session.mfa && !now.me.session.mfa.verified)) return
+  if (now.me.user.mustChangePassword) return
   if (code === WsClose.signInStep) {
     const at = Date.now()
     if (at - restartedAt >= 60_000) { restartedAt = at; liveRestart.run() }
@@ -428,6 +445,8 @@ export function startLive() {
       activity?.connected()
       // ...and knows nothing of what it shows (lib/lookingAt.ts): the current screen once more
       lookingConnected()
+      // a change of my waiting messages may have been missed while the link was down: read them again
+      useSendQueue.getState().refreshAll()
       serverHello(serverVersion)
     },
   })

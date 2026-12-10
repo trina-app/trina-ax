@@ -1,7 +1,9 @@
 // QA TC-348: the hosting service's copies of what is the team's (admin.js credentials-escrow-out, archive --upload,
 // cloud-backup upload) left nothing in the team's activity log and told nobody. Now each leaves one audit line (actor
-// none = the hosting service), and the key copy and the full export also give each owner an Inbox notice (shown
-// always). The daily offsite backup gives no notice: one line per upload run.
+// none = the hosting service), and the full export also gives each owner an Inbox notice (shown always). The key copy
+// and the daily offsite backup give no notice: the control plane copies the key of every hosted team on day one, and a
+// brand-new team found an unread, alarming notice (launch QA 2026-12-07, docs/decisions/20261207-key-escrow-no-bell.md).
+// Migration 143 hides key notices made before that.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -71,7 +73,7 @@ async function inbox(userId: string) {
 }
 
 describe('hosting copies are in the activity log, and the owners are told', () => {
-  test('credentials-escrow-out: no key = nothing copied, nothing logged; a key copy = one line and one notice per owner', async () => {
+  test('credentials-escrow-out: no key = nothing copied, nothing logged; a key copy = one line, no notice', async () => {
     const id = await newAgeIdentity()
     const none = await run(['credentials-escrow-out', '--recipient', id.recipient])
     expect([none.code, JSON.parse(none.out)]).toEqual([0, { absent: true }])
@@ -87,21 +89,38 @@ describe('hosting copies are in the activity log, and the owners are told', () =
     expect(rows).toHaveLength(1)
     expect(rows[0]!.actor_id).toBeNull()
     expect(JSON.parse(rows[0]!.detail)).toEqual({ keyVersion: 1 })
-    // the owner only: an admin or a member did not hold the team
-    const n = await inbox('olga')
-    expect(n).toHaveLength(1)
-    expect(n[0]).toMatchObject({ code: 'hosting.key_copied', sourceId: 'credentials-key-v1', readAt: null, link: null, outcome: null })
-    expect(await inbox('adam')).toEqual([])
-    expect(await inbox('mina')).toEqual([])
-    // never the key in the log line or the notice
-    expect(JSON.stringify([rows, n])).not.toContain(Buffer.alloc(32, 7).toString('base64'))
-    // the same key again (a retried job): a second line, still one notice; a new key after a rekey: told again
+    // never the key in the log line
+    expect(JSON.stringify(rows)).not.toContain(Buffer.alloc(32, 7).toString('base64'))
+    // routine hosting setup: nobody gets a notice, also not again (a retried job) or after a rekey
     expect((await run(['credentials-escrow-out', '--recipient', id.recipient])).code).toBe(0)
-    expect(auditRows('hosting.key_escrow')).toHaveLength(2)
-    expect(await inbox('olga')).toHaveLength(1)
     fs.writeFileSync(path.join(secrets, 'credentials.key.2'), Buffer.alloc(32, 8).toString('base64') + '\n', { mode: 0o600 })
     expect((await run(['credentials-escrow-out', '--recipient', id.recipient])).code).toBe(0)
-    expect((await inbox('olga')).map((x) => x.sourceId).sort()).toEqual(['credentials-key-v1', 'credentials-key-v2'])
+    expect(auditRows('hosting.key_escrow').map((x) => JSON.parse(x.detail).keyVersion)).toEqual([1, 1, 2])
+    for (const u of ['olga', 'adam', 'mina']) expect(await inbox(u)).toEqual([])
+  })
+
+  test('migration 143: a key notice made before this build is no longer listed or counted; other hosting notices stay', async () => {
+    const db = openDb(dbFile)
+    try {
+      db.query(`INSERT INTO hosting_notices (id, user_id, event_type, source_id, created_at) VALUES
+        ('old-key', 'olga', 'hosting.key_copied', 'credentials-key-v1', ?), ('old-export', 'olga', 'hosting.exported', 'old-audit-row', ?)`).run(new Date().toISOString(), new Date().toISOString())
+    } finally { db.close() }
+    const unread = async () => {
+      const ctx = createContext({ config: loadAppConfig({ argv: ['--config', cfgFile], env: { MYCEL_MODE: 'dev' } }), db: openDb(dbFile), log: silentLogger })
+      ctx.onClose(() => ctx.db.close())
+      try { return notificationsOf(ctx).list('olga', {}).unreadCount } finally { await ctx.close() }
+    }
+    const before = await unread()
+    expect((await inbox('olga')).map((n) => n.code).sort()).toEqual(['hosting.exported', 'hosting.key_copied'])
+    const m = openDb(dbFile)
+    try { m.exec(fs.readFileSync(path.resolve(import.meta.dir, '../../server/migrations/143_a_hosting_key_notice_quiet.sql'), 'utf8')) } finally { m.close() }
+    expect((await inbox('olga')).map((n) => n.code).sort()).toEqual(['hosting.exported'])
+    expect(await unread()).toBe(before - 1)
+    const db2 = openDb(dbFile)
+    try {
+      expect(db2.query("SELECT suppressed FROM hosting_notices WHERE id = 'old-key'").get()).toEqual({ suppressed: 1 })
+      db2.query("DELETE FROM hosting_notices WHERE id IN ('old-key', 'old-export')").run()
+    } finally { db2.close() }
   })
 
   test('archive --upload: one line with size and hash, one notice to the owner; never the passphrase', async () => {

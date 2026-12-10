@@ -8,6 +8,7 @@ import { cdp, type Target } from './cdp'
 import { aiTabId } from './ids'
 import { runOfTab } from './runs'
 import { applyFetch, checkDocumentSource, onRequestPaused } from './guard'
+import { markRunTab, markTab, stripMark } from './title-mark'
 import type { SiteRules } from './sites'
 
 export interface ConsoleEntry { level: string; text: string; host: string }
@@ -22,10 +23,18 @@ export interface TabState {
   host: string
   /** the page script's isolated world in the current document */
   world?: number
+  /** the world of the title mark's script (title-mark.ts) */
+  markWorld?: { frame: string; id: number }
   /** the AI ran javascript_tool in this document: its requests to sites nobody allowed fail (guard.ts) */
   scripted: boolean
   /** what the last call on this tab allowed (the guards use it between calls) */
   rules: SiteRules
+  /** the run whose calls use this tab: its recorded secrets are checked in every request (guard.ts, taint.ts) */
+  runId?: string
+  /** a request of this call that the secret guard stopped: what the AI is told (guard.ts) */
+  secretBlock?: string
+  /** what the AI typed or set in this document lately (tools.ts): a secret typed in small pieces still adds up */
+  typed: string
   loading: boolean
   /** navigate with force: a "Leave site?" question is answered Leave */
   forceLeave: boolean
@@ -111,7 +120,8 @@ export const POPUP_CLOSED = 'The page opened a new window after the AI ran a scr
 export async function tabInfo(tabId: number): Promise<{ url: string; title: string }> {
   const t = (await chrome.debugger.getTargets()).find((x) => x.tabId === tabId && x.type === 'page')
   if (!t) throw new ToolError(`Tab ${aiTabId(tabId)} is gone. Call tabs_context for the open tabs.`)
-  return { url: t.url, title: t.title }
+  // the title without the AI's mark (title-mark.ts): the AI reads the page's own title
+  return { url: t.url, title: stripMark(t.title) }
 }
 
 /** Address of each tab (one target list for all). */
@@ -132,7 +142,7 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
   }
   st = {
     tabId, target: { tabId }, attached: false, mainFrameId: '', host: '', scripted: false, rules, loading: false, forceLeave: false,
-    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [],
+    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [], typed: '',
   }
   states.set(tabId, st)
   try {
@@ -358,6 +368,8 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       if (!params.frame?.parentId) {
         st.mainFrameId = params.frame.id
         st.world = undefined
+        st.markWorld = undefined
+        st.typed = ''
         st.navs++
         // a new document: the AI's script (and its timers) did not survive the navigation
         if (st.scripted) {
@@ -390,12 +402,15 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
     case 'Page.domContentEventFired':
       st.domReady = true
       for (const w of [...st.readyWaiters]) w()
+      // a new document in a run's tab carries the mark again (title-mark.ts)
+      void runOfTab(st.tabId).then((r) => { if (r && st.attached) return markRunTab(st, !!r.personal) }).catch(() => {})
       break
     case 'Runtime.executionContextDestroyed':
       if (params.executionContextId === st.world) st.world = undefined
       break
     case 'Runtime.executionContextsCleared':
       st.world = undefined
+      st.markWorld = undefined
       break
     case 'Runtime.consoleAPICalled':
       pushConsole(st, {
@@ -518,8 +533,12 @@ export function installTabListeners() {
   // a tab dragged out of its run's group is the AI's no more
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (change.groupId === undefined || !states.has(tabId)) return
-    void runOfTab(tabId).then((r) => {
-      if (!r) void detach(tabId) // navigates a scripted tab to about:blank first
+    void runOfTab(tabId).then(async (r) => {
+      if (r) return
+      // its real title back first (title-mark.ts), while the debugger is still on
+      const st = states.get(tabId)
+      if (st) await markTab(st, null)
+      void detach(tabId) // navigates a scripted tab to about:blank first
     })
   })
 }

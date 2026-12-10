@@ -13,7 +13,8 @@ import { openDb } from '../../server/src/db'
 import { silentLogger } from '../../server/src/log'
 import { resolveLayout } from '../../server/src/system/layout'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
-import { configureStorageGuard } from '../../server/src/system/storage'
+import { configureStorageGuard, GRACE_KEY, setTeamDataMark, storageRoom, storageState, TEAM_DATA_KEY } from '../../server/src/system/storage'
+import { setNoticesForTests } from '../../server/src/system/managed'
 import { DiskSpaceUnknown } from '../../server/src/system/disk-stat'
 import { M } from '../../server/src/system/messages'
 import { engineStatusMessages, hostMessages, ML } from '../../server/src/system/messages-linux'
@@ -381,9 +382,34 @@ describe('diagnostics of an installed Linux server', () => {
       expect((await status()).team).toBe('warn')
       used = 79.8 * GiB // the real disk is near full
       expect((await status()).team).toBe('fail')
+      // the team's data over the plan (a grace period runs) and the real disk at 96%: still a failure, the one signal
+      // of a physically full disk the control plane's operator alert gets (resources.diskUsed is the team's data)
+      used = 77 * GiB
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 6 * GiB, diskUsedBytes: 77 * GiB })
+      storageRoom(0)
+      expect(storageState().graceEndsAt).toBeString()
+      expect((await status()).team).toBe('fail')
+      used = 40 * GiB // under 95% of the real disk: the grace period's warning
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 6 * GiB, diskUsedBytes: 40 * GiB })
+      expect((await status()).team).toBe('warn')
+      ctx.db.query("DELETE FROM settings WHERE key IN (?, ?)").run(TEAM_DATA_KEY, GRACE_KEY)
       setPlanForTests(plan(100)) // a disk grow failed
       used = 11 * GiB
       expect(await status()).toMatchObject({ team: 'ok', plan: 'warn' })
+      // the hosting service says it is moving the server (notices.json serverMove): a step still ahead, never a warning
+      const iso = (min: number) => new Date(Date.now() + min * 60_000).toISOString()
+      const move = (state: 'waiting' | 'moving' | 'failed', expectedBy: string | null) =>
+        setNoticesForTests({ format: 1, issuedAt: iso(0), notices: [], serverMove: { state, since: iso(-3), expectedBy } })
+      const row = async () => (await o.diagnostics('ko')).checks.find((x) => x.id === 'disk.plan')!
+      for (const st of ['waiting', 'moving'] as const) {
+        move(st, iso(12))
+        expect(await row()).toMatchObject({ status: 'unknown', pending: 'scheduled' })
+        expect((await row()).detail).toContain('결제가 끝났어요. 더 큰 서버로 옮기는 중이에요')
+      }
+      move('failed', iso(-1))
+      expect(await row()).toMatchObject({ status: 'warn' })
+      expect((await row()).pending).toBeUndefined()
+      setNoticesForTests(undefined)
       fs.mkdirSync(path.dirname(lastError), { recursive: true })
       fs.writeFileSync(lastError, JSON.stringify({ at: new Date().toISOString(), message: 'no room', reason: 'plan_space' }))
       expect((await status()).backups).toBe('warn')
@@ -393,6 +419,7 @@ describe('diagnostics of an installed Linux server', () => {
       fs.rmSync(lastError, { force: true })
       statfs.mockRestore()
       setPlanForTests(undefined)
+      setNoticesForTests(undefined)
       configureStorageGuard(null)
     }
   })

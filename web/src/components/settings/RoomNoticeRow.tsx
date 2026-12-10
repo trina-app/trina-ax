@@ -11,7 +11,7 @@ import type { InboxNotification } from '@mycel/shared/api'
 import { listTime } from '../../lib/format'
 import { badgeText, plainLine } from '../../lib/rooms'
 import { useLocale, useT } from '../../i18n'
-import { useAvatarOf } from '../../store/people'
+import { useAvatarOf, usePeopleList } from '../../store/people'
 import { useRooms } from '../../store/rooms'
 import { Avatar } from '../Avatar'
 import { AiFace } from '../rooms/AiFace'
@@ -104,8 +104,14 @@ export function RoomRowFile({ name }: { name: string }) {
   )
 }
 
+/** A line that starts with the mention itself ("@Mina Lee …") gets no second "@" in front of it (demo QA 12-07: "@ @이미나") */
+export const startsWithMention = (line: string) => line.trimStart().startsWith('@')
+
 /** The newest writer's photo (the AI's mark for an answer of the AI). */
 export function Face({ room }: { room: RoomOf }) {
+  // the photo's version comes from the directory: read it the first time a row needs it, as useFaceOf does (Activity
+  // opened first showed everyone's initials: demo QA 12-07)
+  usePeopleList()
   const user = useAvatarOf(room.fromId && room.from ? { id: room.fromId, name: room.from } : null)
   if (room.ai) return <AiFace size={36} className="mt-0.5" />
   return user ? <Avatar user={user} size={36} className="mt-0.5" /> : <span aria-hidden className="mt-0.5 size-9 shrink-0 rounded-full bg-hover" />

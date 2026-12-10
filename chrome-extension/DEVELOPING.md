@@ -49,13 +49,25 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   only in `chrome.storage.local`. A copied address or code is useless without the verifier.
 - **Connection.** One WebSocket to `<team>/api/chrome/ws`; the token goes in the first frame. A ping every 20 s keeps
   the worker awake; an alarm reconnects within a minute after Chrome put it to sleep. Close code 4401 (the link was
-  revoked in Settings) forgets the token.
+  revoked in Settings) forgets the token. One attempt at a time: a worker that wakes calls `connect()` from several
+  events at once, and only the current socket's close changes anything. A downloaded update is applied
+  (`runtime.reload()`) once no task is going on (no call, no run with a call in its last ten minutes), since the ping
+  keeps the worker from stopping. `pair.html#wake`:
+  the desktop app opened a closed profile for the AI; the page minimises its window or closes itself
+  (docs/decisions/20261207-browser-profile-opens-itself.md).
 - **Tasks.** Every call names its run (a chat or a scheduled run). Each run gets its own background window (never
   focused) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 8 runs have a
   window at once: a new run takes the window of a finished run (the server's `run.end`) at once, else of the run idle
   longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
   ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
   stops that task.
+- **Title mark.** A tab the AI acts on says so in its title, `[<brand>] <title>` (brand: the first word of
+  `PRODUCT.shortName`; never a profile name since 0.16.10, `docs/decisions/20261210-chrome-title-mark-plain.md`), so
+  Chrome's Window menu on a Mac shows the AI's windows. A script in an isolated world keeps it while the site rewrites
+  its title; a panel run's tabs get their real title back when it ends (or 11 minutes after their last call). The wake
+  window (`pair.html#wake`) is marked too. Tool results, history search and the panel's page strip it, the
+  `[<brand>|<name>] ` form of 0.15.0–0.16.9 too (`src/title-mark.ts`; plan
+  `docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md`).
 - **What a page can tell.** The extension adds as little as it can to what a site sees (a bot check reads it): no page
   script is injected into the page's own world (the page script runs in an isolated world, and nothing is added to the
   document before the page's own scripts), the DevTools Runtime domain is never enabled (console lines come from Log), the
@@ -78,6 +90,19 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   typed into like any other (what the person gave; a result names the field's kind and length, never its value:
   docs/decisions/20261130-browser-like-claude.md). The extension runs a fixed list of DevTools Protocol methods (`src/cdp-methods.ts`, checked by a test):
   never cookies or site storage.
+- **Secrets stay on their site** (`src/secrets.ts`, `src/taint.ts`; plan
+  `docs/AGENTS/plan/20261206-0832-chrome-secret-taint-guard.md`). Secret-looking values in what the AI is given (page
+  text and outlines, script results, network bodies, the page behind a screenshot, and a page's outline and text before
+  the AI's script runs there) are recorded
+  per run with the site that showed them, in memory and `chrome.storage.session` (never a log; a notice shows a masked
+  prefix). A tool input that would take one to another site (navigate's address, javascript_tool code, typed text,
+  form_input, with what was typed into the document before; a paste after a copy on the secret's site) is refused
+  before anything runs, and before any site question. The check covers every run's secrets. While secrets are on record, every request of the AI's tabs (frames, workers,
+  pages the AI never scripted, between calls too) is paused and its URL and body checked, and one that carries a secret
+  to another site fails. Found as is, URL-encoded, base64, hex, in either case and split over query, form or JSON values.
+  Same site (registrable domain) is fine, and the secret's own unscripted page sends what it likes. No question ever,
+  also with "Allow all sites": the AI's result says it was blocked, and the popup shows a notice with "Allow these two
+  sites" (that secret, from its site to that site, for this browser session).
 - **Stop.** The popup lists the tasks working now, each with Stop. Closing Chrome's "started debugging this browser"
   bar stops all of them. A stopped task's window closes (its tabs' debugger goes with it, so the bar goes once no other
   task holds a tab), and the server is told (`run.stopped`, for a chat's run only when its hello said `runStops`): that
@@ -132,6 +157,13 @@ What the guards cannot cover from an extension (`chrome.debugger` sees one tab's
   - Navigation-time beacons sent while the page unloads may leave before the next guard check.
   - A tab or window the scripted page opens is closed as soon as Chrome reports it (`tabs.onCreated`); its first
     request can already be on its way by then.
+- The secret guard knows a secret only once the AI was given it (as text, a screenshot, or the page its script runs in),
+  and only values that look like keys or tokens. Each request is checked on its own: a secret a page sends in many
+  small pieces over several requests, or encrypts first, is not caught. Headers, WebSocket frames of pages the AI never
+  scripted, popup windows and service workers of such pages, and a tab after its debugger let go (a minute without
+  calls) are not watched; a secret only reaches such a page through an input the guard already checked (same site or
+  an allowed pair). A paste is checked against the site the AI last copied on; a drag between pages is not. A body the
+  extension cannot read (a file or a stream) does not go to another site while secrets are on record.
 - A page's own popup window (window.open with features) cannot join a tab group: it stays the person's window and the
   AI cannot use it. While the AI's script lives in the opener, such windows are closed at once.
 - When Chrome takes the debugger away (the person closes the "debugging" bar, or opens DevTools on the tab), a scripted

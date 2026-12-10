@@ -115,6 +115,84 @@
   - PR 3 (web): the folder's Version history, restore the folder to a point, start the history again; the "project
     history" line in Admin › System.
   - Later: GitHub mode, solo chats and chats shared by name.
+- **Desktop app (PR 2, branch feat/folder-sync-desktop, 2026-12-03):** `desktop/src/main/sync/`, hooks in
+  `desktop/src/main/terminal.ts`, the turn-start call in `server/src/chat/folder-sync-turn.ts`.
+  - **Moments, never a timer:** at turn start (the server sends BrowserCall tool `folder_sync` to an app of pane
+    version 4, `TERMINAL_BRIDGE_VERSION_SYNC`, when the chat's project has a synced folder; it waits 10 s, then the AI
+    is told "not synced"); before each terminal_run, before the Run question and the rule match (send, then receive;
+    `needsCombine`: receive, then send again once; text conflicts: nothing is typed, the result says "combine first"
+    and points at `chat:sync/`); after the run returns; when that tab is back at its prompt (no child process of its
+    shell). Not on terminal_read or terminal_stop. A waking server is waited for up to 60 s (8 s at turn start).
+    "Text conflicts" are every text conflict of the chat that still waits, not only one this sync's send made: the
+    changes list names them (`SyncChangesList.waiting`, 2026-12-06) and the app keeps them in the folder's state, so a
+    conflict the turn-start sync made holds the run right after it and the pane shows the waiting line, never "Synced
+    just now" (Linux app QA of 0.40.0: a team-side edit in Files).
+  - **Only a folder the person chose** (`folder().chosen`), never the home fallback. Refused: a drive root, the home
+    folder, the apps' data, the app's own user data, or a folder that holds one of those.
+  - **Asks** (`docs/ASKS.md`): `desktop.sync.first` (Send / Not now; both sides hold files: Combine / Use the team's
+    files / Not now, each its own button; "Use the team's files" moves the computer's files to "<name> (before
+    linking)"; not asked while something runs in or around the folder), `desktop.sync.deletes` (more than 50 files or
+    20 %), `desktop.sync.pulled-code`. The turn-start sync never asks. The team folder is named in words ("Projects ›
+    Spring promo"), never its path.
+  - **Reading:** the walk never follows a link, skips hard links, walks a folder only when its real path is the path
+    walked; the exclusion table both ways; each file from one handle (`O_NOFOLLOW`, then the handle's device and inode
+    must be the walk's). Windows: Node has no `O_NOFOLLOW` or `FILE_FLAG_OPEN_REPARSE_POINT`; the walk's lstat refuses
+    reparse points and the handle's device and file id must be the walk's.
+  - **Safe writes (H3):** lstat of every parent from the root (a real folder, the root's device), a temp file made
+    with O_EXCL in the parent, the parents checked again by device and inode, then the rename; a link or folder at the
+    target is never replaced. A failed check writes nothing and lists the path on the pane. Deletes go to the system
+    trash after the same checks, else to the app's own folder (30 days); never a hard delete.
+  - **Never over a local edit:** a received file whose local hash differs from the manifest goes beside it as
+    "name (Team version <date>).ext". A received delete of a locally changed file keeps it as "name (Your version
+    <date>).ext", so a restore's delete is never undone by the next send.
+  - **Received code (C1, decision 12):** any received byte change to a non-media file (magic bytes: SVG, HTML, XML and
+    unknown content are code) that is not an exact echo of the last hash this computer sent for that path sets the
+    flag; also a received delete, the first link's receive, "Combine", "Use the team's files", a conflict copy, and any
+    entry in `SyncChangesList.restores` (PR 3). A file with the exec bit is code, never media; media are never written
+    with the bit. Written to disk before the files, with a receive journal. **Per folder by real path**
+    (`desktop/src/main/sync/flags.ts`, review of #1028 H3), not per chat state: every terminal_run, from any chat or
+    project (a subfolder chat, the home-folder fallback), checks every flag whose folder is inside or above its start
+    folder or a `cd` target (a `cd` that cannot be told counts every folder). While one applies: the run asks, no Always
+    is offered, and the Run question shows "The team changed … since your last run." and the editor line. Cleared only
+    by a click on a run that a rule or the read-only set would have let through without the flag, started in the
+    flagged folder (H2); a click on a run that is asked anyway clears nothing; never while code or deletes are held for
+    that folder by any sync state. From the flag check until the line is typed, a receive into the folders the run
+    reaches holds its code and deletes (M4); the flag is written before that hold check.
+  - **Hold (C2):** while a terminal tab that started in the folder, under it or in a folder that holds it has any
+    process under its shell, at any depth (prompt helpers such as gitstatusd do not count, their children do; the
+    process table cannot be read: counted as running), or an AI run waits to be typed there, received code and received
+    deletes wait in the app's own folder and the pane says so; media are written at once. They are done at the next
+    moment with nothing running, and the flag is set again then. Editors are not covered: the received-code Run
+    question says an editor may run a received config file.
+  - **Media:** media over 1 MB, files over 5 MB and the pictures of a folder with more than 200 go as upload sessions
+    with their base hash; on other computers they are listed on the pane ("Get them"), never downloaded by themselves.
+  - **What people see:** the pane's line: line 1 is the status ("Synced 2 min ago" / "2분 전 동기화됨") and the single
+    most urgent item; the rest (not sent yet, waiting, read only, media with "Get them" right after it, left-out folders,
+    paths not written, ...) behind "Details"; "Choose folder" when the folder is gone or refused. One word everywhere:
+    sync / 동기화. The run's step "Got 3 changes from the team · sent 5" for everyone in the chat, or, when files wait
+    for the AI's combine, "Dion and a teammate both changed index.html. Trina combines them." (the other person is not
+    named: the server's list has no authors per file). Never git words.
+  - **The Chrome extension is not touched:** `folder_sync` and the sync counts live in `shared/src/api/browser-app.ts`
+    (`AppBrowserCall`, `AppBrowserResult`), used by the server's relay, `ws.ts`, `desktop-bridge.ts` and the desktop
+    app; `shared/src/api/browser.ts`, which the extension bundles, is unchanged, so no Web Store release is needed. The
+    long-poll fallback (`GET /api/browser/calls`, browser.ts's contract) does not offer `folder_sync`.
+  - **With the server changes of #1036 and #1048 (2026-12-05):** every zip entry and every delete carries `bases`
+    (the team file's sha256 this computer last had). A delete the team does not take (`notDeleted`) leaves the
+    manifest, so the receive brings the team's file back and the delete is not sent again; the pane says so. `full`
+    in changes and the refusals `storage_full`, `too_many_roots` and `nested_root` have their own pane lines. A list
+    counted from the start (`since: null`, also after the team's history started again) is a fresh start: a file whose
+    team version is this computer's base is not written (a local edit or delete is sent), a file the team no longer has
+    stays on this computer only (`localOnly`: never sent as new, never deleted), and a differing local edit keeps the
+    team's version beside it. A synced folder that is gone or is now a link is not synced at all (`missing`), so it is
+    never sent as every file deleted.
+- **Combine counts only after the read (batch 2026-12-05):** a text conflict is combined only when the team file was
+  written after that chat's turn read it at `chat:sync/<id>/<path>` (`sync_pending.read_json`, migration 708). A team
+  file changed with no such read (an edit in Files, another chat's AI) closes the row as a conflict copy at once
+  (`closePendingAsCopy`, why `edited`). Every main-AI turn of a chat with waiting conflicts is told to combine them
+  first (`chat/prompt.ts` folderSyncLines).
+- **Known limit:** the person's own Claude Code or Codex CLI, using the trina-chrome tools on their computer, can run
+  commands in a synced folder without the received-code flag (decision 12): the flag is checked only by the desktop
+  app's own terminal runs. Their own tool's permission prompts apply there.
 - **Left out on purpose:** `systemd-run --scope` for the memory limit. A server that runs as a system service cannot
   start a scope without privileges, so the runner watches the resident memory instead.
 - **Tests:** `tests/unit/b-sync-git.test.ts` (the runner's environment, hooks, network, attributes on git below 2.43,

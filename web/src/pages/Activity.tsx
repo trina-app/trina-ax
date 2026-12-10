@@ -1,22 +1,22 @@
-// Activity (what used to be the Inbox, in Settings › Notifications): a page of its own, read like Slack's Activity. The
-// title and its tabs (All · DMs · Mentions · Threads, a dot on a tab with something unread); under them "Unreads" (one
-// switch with the computer's list, remembered: lib/unreadsOnly.ts) and a
-// search that narrow what is loaded; the notices grouped under their day (Today, Yesterday, a date), newest first. A row
-// is the writer's photo (a bell for a notice of the app's own), who and the time, the line, and underneath where it was
-// (a DM, #room › Thread) or what it is about. The unread count sits on the right. The whole row opens the place and reads
-// it; a notice with nowhere to open keeps its "Mark as read". The preferences stay in Settings › Notifications (the gear).
-// It is the one Activity (docs/decisions/20261126-one-activity.md): mentions, thread replies and the app's own notices
-// together; an old link to 대화's 멘션·스레드 (`?in=chats`) opens it, its tab kept. "Nothing here" is never said while older pages are left:
-// a tab, "Unreads" or a search that shows nothing of what is loaded reads the next pages by itself (AUTO_PAGES of them,
-// once for that choice), then says "not in the latest N" with "Load more". A read again (a new notice, the rooms
-// changing) is one request: the newest rows, with the older ones already loaded kept after them. "Mark all as read" (at
-// the end of the tools, while the tab has something unread) reads the whole tab on the server in one call, the rows not
-// loaded yet too (POST /api/notifications/read, the same tab rule: activityTabHas).
+// 알림 (활동 before, and the Inbox in Settings › Notifications before that; docs/decisions/20261209-simple-member-ui-2.md):
+// a page of its own, read like Drive's Activity page. The title and its two tabs (전체 · 나를 부른 것, a dot on 나를 부른
+// 것 while something there is unread; no 안 읽음 switch); under them a search that narrows what is loaded; the notices
+// grouped under their day (오늘, 어제, a date), newest first. A row is the writer's photo (a bell for a notice of the
+// app's own), who and the time, the line, and underneath where it was (a DM, #room › Thread) or what it is about. The
+// unread count sits on the right. The whole row opens the place and reads it; a notice with nowhere to open keeps its
+// "Mark as read". The preferences stay in Settings › Notifications (the gear). An old link to a removed tab (`?tab=dms`,
+// `threads`) opens 전체, `?tab=mentions` 나를 부른 것; an old link to 대화's 멘션·스레드 (`?in=chats`) opens it too.
+// "Nothing here" is never said while older pages are left: a tab or a search that shows nothing of what is loaded reads
+// the next pages by itself (AUTO_PAGES of them, once for that choice), then says "not in the latest N" with "Load more".
+// A read again (a new notice, the rooms changing) is one request: the newest rows, with the older ones already loaded
+// kept after them. "Mark all as read" (at the end of the tools, while the tab has something unread) reads the whole tab
+// on the server in one call, the rows not loaded yet too (POST /api/notifications/read, the same tab rule:
+// activityTabHas).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { AtSign, Bell, BellRing, Check, CheckCheck, CircleUserRound, Folder, Hash, Inbox, Lock, MessageCircle, MessagesSquare, Search, Settings, X } from 'lucide-react'
+import { AtSign, Bell, Check, CheckCheck, CircleUserRound, Folder, Hash, Inbox, Lock, MessageCircle, MessagesSquare, Search, Settings, X } from 'lucide-react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
-import { activityTabHas, type ActivityTab, type InboxNotification } from '@mycel/shared/api'
+import { activityTabHas, type InboxNotification } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
 import { koreanKeep } from '../lib/koreanWords'
 import { intlTag, localDay } from '../lib/format'
@@ -24,7 +24,7 @@ import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
 import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey, useActivityUnread } from '../store/inbox'
 import { optimisticPending } from '../lib/optimistic'
-import { foldable, foldSame } from '../lib/activityKinds'
+import { byDay, callsCount, chipOfParam, foldable, foldSame, rowTime, type ActivityChip } from '../lib/activityKinds'
 import { ME_HINT_SEEN_KEY } from '../lib/localData'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { accessChanged, notificationsChanged, reloadAsked } from '../store/live'
@@ -32,11 +32,10 @@ import { peekCached, rememberCached, useListCache } from '../store/listCache'
 import { FEED_KEY, type KeptFeed } from '../components/panels/ActivityPanel'
 import { useRooms } from '../store/rooms'
 import { unreadRooms } from '../components/rail/railBadges'
-import { useUnreadsOnly } from '../lib/unreadsOnly'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
-import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, type RoomNotice } from '../components/settings/RoomNoticeRow'
-import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
+import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, startsWithMention, type RoomNotice } from '../components/settings/RoomNoticeRow'
+import { chatRowOf, chatThreadRowLine, isChatConversationRow, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
 import { AccessRequestExtras } from '../components/AccessRequestNotice'
@@ -47,32 +46,29 @@ import { requestableName } from '../lib/googleApps'
 import { Tooltip } from '../components/Tooltip'
 import { rowName } from '../components/list/List'
 import { Avatar } from '../components/Avatar'
-import { useAvatarOf } from '../store/people'
+import { useAvatarOf, usePeopleList } from '../store/people'
 
-/** a reply in a thread under a shared AI chat's answer: a conversation row, as a room thread's */
-export const isChatThreadRow = (item: InboxNotification): boolean => item.code === 'chat.thread_reply'
+/** a reply in a thread under a shared AI chat's answer, or a mention of me in a shared chat: a conversation row, as a
+ * room thread's */
+export const isChatThreadRow = (item: InboxNotification): boolean => isChatConversationRow(item)
 
 type T = ReturnType<typeof useT>
-type Filter = ActivityTab
-/** `short`: the word on a phone, where the four share the width */
-const FILTERS: { id: Filter; label: MessageKey; short?: MessageKey; icon?: typeof Bell }[] = [
+type Filter = ActivityChip
+const FILTERS: { id: Filter; label: MessageKey; icon?: typeof Bell }[] = [
   { id: 'all', label: 'feed.tab.all' },
-  { id: 'dms', label: 'feed.tab.dms', short: 'feed.tab.dmsShort', icon: MessageCircle },
-  { id: 'mentions', label: 'feed.tab.mentions', icon: AtSign },
-  { id: 'threads', label: 'feed.tab.threads', icon: MessagesSquare },
+  { id: 'calls', label: 'feed.tab.calls', icon: AtSign },
 ]
 /** A tab. The tab list scrolls sideways, which cuts anything drawn outside it: the focus ring is drawn inside the tab.
- * A phone: the four share the width equally, 44px tall, words only (no icons), never scrolling sideways. */
+ * A phone: the two share the width equally, 44px tall, words only (no icons), never scrolling sideways. */
 export const tabCls = 'inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-sm transition focus-visible:-outline-offset-2 max-md:h-11 max-md:min-w-0 max-md:justify-center max-md:px-1'
-const isFilter = (s: string | null): s is Filter => FILTERS.some((f) => f.id === s)
-/** while nothing loaded shows, this many older pages (30 rows each) are read by themselves, once per tab, Unreads and
- * search text: 300 rows with the first page, then "Load more" */
+/** while nothing loaded shows, this many older pages (30 rows each) are read by themselves, once per tab and search
+ * text: 300 rows with the first page, then "Load more" */
 const AUTO_PAGES = 9
 
 /** Which tabs a notice shows under (shared: the server marks a tab read by the same rule) */
 export const inFilter = activityTabHas
 
-const at = (item: InboxNotification) => item.room?.at ?? item.createdAt
+const at = rowTime
 
 /** The day heading: Today, Yesterday, or the weekday and date ("Tuesday, November 3"; the year when not this year). */
 function dayLabel(iso: string, t: T, locale: ReturnType<typeof useLocale>, now = new Date()): string {
@@ -173,19 +169,16 @@ function ActivityOpened({ id }: { id: string | null }) {
 }
 
 /** what the page keeps between visits */
-type KeptPage = { items: InboxNotification[]; cursor: string | null; serverUnread: number }
+type KeptPage = { items: InboxNotification[]; cursor: string | null; serverUnread: number; serverCalls?: number }
 
 function ActivityPage() {
   const t = useT(), locale = useLocale()
   const [params, setParams] = useSearchParams()
   const filters = FILTERS
-  const asked = params.get('tab')
-  const filter: Filter = isFilter(asked) && filters.some((f) => f.id === asked) ? asked : 'all'
+  const filter: Filter = chipOfParam(params.get('tab')) ?? 'all'
   const shows = (item: InboxNotification, f: Filter) => inFilter(item, f)
   const title = t('inbox.title')
   const setFilter = (f: Filter) => setParams((p) => { const n = new URLSearchParams(p); if (f === 'all') n.delete('tab'); else n.set('tab', f); return n }, { replace: true })
-  // one switch with the computer's list, remembered in this browser (lib/unreadsOnly.ts)
-  const unreadOnly = useUnreadsOnly((s) => s.on)
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   // the list as this window last showed it (store/listCache.ts): a visit after the first shows it at once and reads
@@ -197,7 +190,9 @@ function ActivityPage() {
   const [error, setError] = useState<string | null>(null)
   // the server's unread count with the last read
   const [serverUnread, setServerUnread] = useState(kept?.serverUnread ?? 0)
-  useEffect(() => { rememberCached<KeptPage>(feedKey, items ? { items, cursor, serverUnread } : undefined) }, [feedKey, items, cursor, serverUnread])
+  // and of 나를 부른 것's
+  const [serverCalls, setServerCalls] = useState(kept?.serverCalls ?? 0)
+  useEffect(() => { rememberCached<KeptPage>(feedKey, items ? { items, cursor, serverUnread, serverCalls } : undefined) }, [feedKey, items, cursor, serverUnread, serverCalls])
   // the older page on its way (its cursor), and how many reads have ended: the reading of older pages looks again
   // after each, so a read that lands meanwhile never leaves it waiting
   const [paging, setPaging] = useState<string | null>(null)
@@ -227,6 +222,7 @@ function ActivityPage() {
         setList(keepPendingReads([...new Map([...(itemsRef.current ?? []), ...inbox.items].map((item) => [item.id, item])).values()], itemsRef.current))
         setEnd(inbox.nextCursor)
         setServerUnread(inbox.unreadCount)
+        setServerCalls(callsCount(inbox))
         setError(null)
       } catch (e) { if (generation === life.current && cursorRef.current === after) setError(errorText(e, locale, t('error.network'))) }
       finally {
@@ -249,6 +245,7 @@ function ActivityPage() {
       setList(keepPendingReads([...fresh, ...older], previous))
       setEnd(older.length ? cursorRef.current : inbox.nextCursor)
       setServerUnread(inbox.unreadCount)
+      setServerCalls(callsCount(inbox))
       setError(null)
     } catch (e) { if (generation === life.current && seq === sequence.current) setError(errorText(e, locale, t('error.network'))) }
     finally { if (generation === life.current) setEnded((n) => n + 1) }
@@ -297,14 +294,14 @@ function ActivityPage() {
       return `${who} ${where} ${line}`
     }
     // a chat thread's row: who and the chat's title (its line is a sentence around them)
-    if (isChatThreadRow(item) && item.chatThread && !item.chatThread.gone) return `${item.chatThread.name ?? ''} ${item.chatThread.title ?? ''}`
+    if (isChatThreadRow(item)) { const r = chatRowOf(item); if (!r.gone) return `${r.name ?? ''} ${r.title ?? ''} ${r.preview ?? ''}` }
     const text = noticeText(item, t, locale)
     return typeof text === 'string' ? text : ''
   }
 
   const unreadIn = (f: Filter) => !!items?.some((x) => !x.readAt && shows(x, f))
-  // the server's unread count: All has something unread beyond the loaded rows too
-  const canMarkAll = unreadIn(filter) || (filter === 'all' && serverUnread > 0)
+  // the server's unread counts: a tab has something unread beyond the loaded rows too
+  const canMarkAll = unreadIn(filter) || (filter === 'all' ? serverUnread : serverCalls) > 0
   const [marking, setMarking] = useState(false)
   /** every unread notice of the tab, on the server (the rows not loaded yet too): shown read at once, then read again
    * with the counts (the rail's, the tab dots; the rooms' badges follow their room.read events) */
@@ -314,12 +311,13 @@ function ActivityPage() {
     setMarking(true)
     // shown read at once; a failure puts the rows back with a toast (store/inbox.ts)
     const marked = new Set(itemsRef.current?.filter((x) => !x.readAt && shows(x, tab)).map((x) => x.id))
-    const was = serverUnread
+    const was = { unread: serverUnread, calls: serverCalls }
     const r = await markAllNoticesRead(tab, (readAt) => {
       if (generation !== life.current) return
       setList(itemsRef.current?.map((x) => (marked.has(x.id) && !x.readAt === !!readAt ? { ...x, readAt } : x)) ?? null)
-      // All read: nothing is left beyond the loaded rows either (the button goes)
-      if (tab === 'all') setServerUnread(readAt ? 0 : was)
+      // the tab read: nothing of it is left beyond the loaded rows either (the button goes)
+      if (tab === 'all') setServerUnread(readAt ? 0 : was.unread)
+      setServerCalls(readAt ? 0 : was.calls)
     })
     if (r.ok && generation === life.current) setError(null)
     // the server says so to every window too; this one reads again now
@@ -328,24 +326,17 @@ function ActivityPage() {
   }
   const q = query.trim().toLocaleLowerCase()
   const visible = useMemo(() => (items ?? [])
-    .filter((x) => shows(x, filter) && (!unreadOnly || !x.readAt) && (!q || wordsOf(x).toLocaleLowerCase().includes(q)))
+    .filter((x) => shows(x, filter) && (!q || wordsOf(x).toLocaleLowerCase().includes(q)))
     .sort((a, b) => at(b).localeCompare(at(a))),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [items, filter, unreadOnly, q, rooms, locale])
-  const groups = useMemo(() => {
-    const out: { day: string; label: string; items: InboxNotification[] }[] = []
-    for (const item of visible) {
-      const day = localDay(new Date(at(item)))
-      const last = out[out.length - 1]
-      if (last?.day === day) last.items.push(item)
-      else out.push({ day, label: dayLabel(at(item), t, locale), items: [item] })
-    }
-    return out
+  [items, filter, q, rooms, locale])
+  // under their day, as Drive's Activity (lib/activityKinds.ts byDay)
+  const groups = useMemo(() => byDay(visible, at, (iso) => localDay(new Date(iso))).map((g) => ({ ...g, label: dayLabel(at(g.items[0]!), t, locale) })),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, locale])
+  [visible, locale])
   // nothing loaded shows here and older pages are left: read them by themselves, one after another, at most AUTO_PAGES
-  // for this choice of tab, Unreads and search (a read again keeps the rows, so it starts no new run)
-  const choice = `${filter}|${unreadOnly}|${q}`
+  // for this choice of tab and search (a read again keeps the rows, so it starts no new run)
+  const choice = `${filter}|${q}`
   const auto = useRef({ choice, pages: 0 })
   if (auto.current.choice !== choice) auto.current = { choice, pages: 0 }
   const empty = !!items && !visible.length && !!cursor && !error
@@ -359,9 +350,8 @@ function ActivityPage() {
   // waiting on an older page (asked by itself or with "Load more"), or about to ask: a skeleton, never "nothing here"
   const waiting = empty && (!!paging || seeking)
 
-  const toolBtn = 'inline-flex h-9 items-center gap-1.5 rounded-lg border border-field-border bg-surface px-3 text-sm font-medium text-ink hover:bg-hover max-md:h-11 max-md:rounded-full max-md:border-transparent'
   // a phone: the tabs share the width; the search is in the top bar (phone/PhoneBarAction.tsx), its field opens here;
-  // "Unreads" is a filled pill, every control 44px
+  // every control 44px
   const phone = useMediaQuery('(max-width: 767.98px)')
   const openSearch = () => { setSearching(true); requestAnimationFrame(() => searchRef.current?.focus()) }
   return (
@@ -381,9 +371,9 @@ function ActivityPage() {
           {/* a phone: the tabs share the width with a small gap and keep clear of the screen's edges (QA audit 12-02 #71:
               "Threads" and its underline ran to the right edge) */}
           <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
-            {filters.map(({ id, label, short, icon: Icon }) => {
+            {filters.map(({ id, label, icon: Icon }) => {
               const on = filter === id
-              const word = phone && short ? t(short) : t(label)
+              const word = t(label)
               return (
                 <button key={id} type="button" role="tab" aria-selected={on} onClick={() => setFilter(id)}
                   className={clsx(tabCls, on ? 'border-ink font-semibold text-ink' : 'border-transparent text-muted hover:text-ink')}
@@ -394,7 +384,7 @@ function ActivityPage() {
                     <span className="col-start-1 row-start-1 truncate">{word}</span>
                     <span aria-hidden className="invisible col-start-1 row-start-1 truncate font-semibold">{word}</span>
                   </span>
-                  {unreadIn(id) && <span className="size-1.5 rounded-full bg-accent" data-testid={`activity-tab-${id}-unread`}><span className="sr-only">{t('notifications.unreadMark')}</span></span>}
+                  {id !== 'all' && unreadIn(id) && <span className="size-1.5 rounded-full bg-accent" data-testid={`activity-tab-${id}-unread`}><span className="sr-only">{t('notifications.unreadMark')}</span></span>}
                 </button>
               )
             })}
@@ -403,11 +393,8 @@ function ActivityPage() {
       </div>
 
       <div className={clsx(pageColumn, 'flex-1 px-4 pb-6 sm:px-6')}>
-        {/* the tools: unread only, and a search of what is loaded */}
+        {/* the tools: a search of what is loaded */}
         <div className="flex flex-wrap items-center gap-2 py-3" data-testid="activity-tools">
-          <button type="button" aria-pressed={unreadOnly} onClick={() => useUnreadsOnly.getState().set(!unreadOnly)} className={clsx(toolBtn, unreadOnly ? 'border-accent bg-accent-soft text-accent-text max-md:bg-accent-soft' : 'max-md:bg-subtle')} data-testid="activity-unreads">
-            <BellRing size={15} aria-hidden /> {t('feed.unreads')}
-          </button>
           {searching
             ? <div className="relative min-w-0 flex-1 sm:max-w-xs">
                 <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
@@ -445,9 +432,7 @@ function ActivityPage() {
         {((!items && !error) || waiting) && <Skeleton lines={4} />}
         {/* "nothing here" only when no older page is left */}
         {items && !visible.length && !cursor && (
-          // DMs: a DM's own messages (with files or without) are in Chats, never a row here (server rooms/inbox.ts
-          // LISTED_SQL): the tab says where they are (QA TC-f2-b02)
-          <EmptyState screen icon={<Inbox size={28} />} title={filter === 'dms' && !unreadOnly && !q ? t('feed.dmsEmpty') : items.some((x) => shows(x, 'all')) && (filter !== 'all' || unreadOnly || q) ? t('feed.emptyFiltered') : t('notifications.empty')}>
+          <EmptyState screen icon={<Inbox size={28} />} title={q && items.length ? t('feed.emptyFiltered') : filter === 'calls' ? t('feed.callsEmpty') : t('notifications.empty')}>
             {/* 대화 has unread conversations (its tab's count, components/rail/railBadges.ts): "nothing here" points there */}
             {unreadRooms(rooms) > 0 && <Link to={TAB_ROOT.chats} className="font-medium text-accent-text hover:underline" data-testid="activity-new-in-chats">{t('feed.newInChats')}</Link>}
           </EmptyState>
@@ -554,7 +539,7 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
           iso={item.room.at ?? item.createdAt}
           unread={unread}
           line={<><span className={clsx('line-clamp-2', koreanKeep(line))} data-testid="notification-room-line">
-            {mark && <><span aria-hidden className="mr-1 font-semibold text-accent-text">@</span><span className="sr-only">{mark}: </span></>}
+            {mark && <>{!startsWithMention(line) && <span aria-hidden className="mr-1 font-semibold text-accent-text" data-testid="notification-room-at">@</span>}<span className="sr-only">{mark}: </span></>}
             <bdi>{line}</bdi>
           </span>{file && <RoomRowFile name={file} />}</>}
           context={<><PlaceIcon size={13} aria-hidden className="shrink-0" /><bdi className="truncate" data-testid="notification-room-where">{mark ? t('feed.mentionIn', { where }) : where}</bdi></>}
@@ -572,20 +557,21 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
  * chat. Opens the thread (/c/<chat>/t/<answer>); one I no longer see says so and opens nothing. */
 function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () => void }) {
   const t = useT()
-  const th = item.chatThread
+  const th = chatRowOf(item)
   const unread = !item.readAt
   const link = noticeLink(item)
-  const user = useAvatarOf(th?.byId && th.name ? { id: th.byId, name: th.name } : null)
+  usePeopleList() // the photo's version (components/settings/RoomNoticeRow.tsx Face)
+  const user = useAvatarOf(th.byId && th.name ? { id: th.byId, name: th.name } : null)
   const body = <RowBody
     face={user ? <Avatar user={user} size={36} className="mt-0.5" /> : <span aria-hidden className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-hover text-muted"><MessagesSquare size={16} /></span>}
-    who={<bdi data-testid="notification-chat-thread-who">{th?.name ?? aiName(t)}</bdi>}
+    who={<bdi data-testid="notification-chat-thread-who">{th.name ?? aiName(t)}</bdi>}
     iso={item.createdAt}
     unread={unread}
     line={<span className="line-clamp-2" data-testid="notification-text">
-      {th?.mention && !th.gone && <span aria-hidden className="mr-1 font-semibold text-accent-text">@</span>}
+      {th.mention && !th.gone && <span aria-hidden className="mr-1 font-semibold text-accent-text">@</span>}
       {chatThreadRowLine(item, t)}
     </span>}
-    context={th?.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
+    context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
   />
   if (!link) return (
     <li data-testid="notification-item" data-unread={unread ? '' : undefined}>

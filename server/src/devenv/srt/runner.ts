@@ -44,13 +44,15 @@ import { activePeople } from '../../team-files/service'
 import { ownSharedFolders, shareReaders } from '../../files/share-readers'
 import { startingRun } from './alive'
 import { projectZoneFolders } from '../../policy/zone'
+import { onTeamChange, setBoundFiles } from '../../policy/pinned'
+import { PRODUCT } from '@mycel/shared'
 import { othersSkillRoots } from '../../skills/script-copies'
 import type { Principal } from '../../policy/access'
 import { folderView, runSkillFolders, sharedFolderView, sharedPathAccess, sharedReadable, viewAccess, viewHash, type FolderView, type RunWrites } from './access'
 import { writeBoxBrowser } from './box-browser'
 import { writeDocSkills } from '../doc-skills'
 import { sweepAfterRun } from './browser-profiles'
-import { RUN_ID_RE, SRT_PATHS, boxBrowser, realGit, runGuard, chatHome, chatLogs, chatWork, sharedLogs, sharedWork, sharedWorkKey, runTmp, devPlatform, type DevPlatform, devenvPaths, boxFontsDir, BOX_FONTS_CONF, BOX_MATPLOTLIBRC, BOX_MATPLOTLIBRC_MAC, isFull, personLogs, resolveRunCwd, runHome, runLogs, runEnv, runIdOfUnit, settingsProblems, srtSettings, unitName } from './config'
+import { RUN_ID_RE, SRT_PATHS, boxBrowser, realGit, runGuard, chatHome, chatLogs, chatWork, sharedLogs, sharedWork, sharedWorkKey, runTmp, devPlatform, type DevPlatform, devenvPaths, boxFontsDir, BOX_FONTS_CONF, BOX_MATPLOTLIBRC, BOX_MATPLOTLIBRC_MAC, isFull, denyRecordFile, DENY_RECORD_ENV, parseDenyRecord, personLogs, resolveRunCwd, runHome, runLogs, runEnv, runIdOfUnit, settingsProblems, srtSettings, unitName } from './config'
 import { formatOnce, netNarrowed, netSnapshot, parseOnce, parseSnapshot, personNet, type NetSnapshot } from '../sites'
 import { effectiveLimits, loadPlan, NO_PLAN_MAX_RUNNING, type DevEnvPlan, type PlanState } from './plan'
 import { holdPlaceholders, holdSkillFolders, isSkillPlaceholder } from './placeholders'
@@ -59,10 +61,11 @@ import { gitWrapperSource } from './git-guard'
 import { othersLive, sweepHooks, sweepRoots, visibleOf } from './hook-sweep'
 import { entryGuard, entryPins, hideDeniedNames, lockedTops, lockFolders, makeGuardDir, writePins } from './mounts'
 import { _resetQueue, cancelTicket, endOrphanTickets, grantTicket, heldCommands, noteServed, pickNext, servedNow, startOrder, ticketIds, withoutTickets } from './queue'
-import { directSystem, systemdSystem, type Forwarder, type SrtSystem } from './system'
+import { directSystem, runsAsOwnAccount, systemdSystem, type Forwarder, type ForwardError, type SrtSystem } from './system'
 import { macConfig, macSystem } from './system-mac'
 import { END_NOTE, endRow, type EndReason } from './end'
 import { forgetCopiedIn, readCopiedIn, type CopiedGroup } from './copied-in'
+import { connectorCap, connectorMemoryBase, liveConnectorRuns, sweepConnectorRuns, type ConnectorContext } from './stdio'
 
 export const MAX_WAITING_PER_PERSON = 3
 export const MAX_WAITING_SERVER = 10
@@ -200,7 +203,7 @@ const lastPreview = new Map<string, number>()
 /** The folders each live run may write, by run id (hook-sweep.ts othersLive): kept until its sweep after it ended. */
 const liveSweeps = new Map<string, { userId: string; roots: string[]; rowId?: string }>()
 
-function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; loggedDown = ''; _resetQueue() }
+function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; fwdCheck = null; fwdCheckRun = null; loggedDown = ''; accessViews.clear(); accessPending.clear(); boundFiles.clear(); setBoundFiles(null); _resetQueue() }
 
 let planCache: { at: number; state: PlanState } | null = null
 let selfTest: { at: number; problem: string } | null = null
@@ -248,6 +251,25 @@ export async function srtProblem(c = srtConfig()): Promise<string> {
   return selfTest.problem
 }
 
+let fwdCheck: { at: number; problem: string } | null = null
+let fwdCheckRun: Promise<string> | null = null
+/** Can this server run a program on the team server or a preview ('' = yes, else why not, for the log)? srtProblem,
+ * then the forwarder's helper as a run unit (SrtSystem.forwardProblem: QA 2026-12-06, the helper in a folder the run
+ * template hides). Cached like the self-test: a minute after a problem, ten after a pass. */
+export async function connectorProblem(c = srtConfig()): Promise<string> {
+  const p = await srtProblem(c)
+  if (p) return p
+  if (!c.system.forwardProblem) return ''
+  if (!fwdCheck || Date.now() - fwdCheck.at > (fwdCheck.problem ? 60_000 : 10 * 60_000)) {
+    if (!fwdCheckRun) {
+      fwdCheckRun = Promise.resolve().then(() => c.system.forwardProblem!()).catch((e) => String(e))
+        .then((problem) => { fwdCheck = { at: Date.now(), problem }; fwdCheckRun = null; return problem })
+    }
+    if (!fwdCheck) return await fwdCheckRun
+  }
+  return fwdCheck.problem
+}
+
 /** the last answer of devEnvDownReason ('' = working): logged once per new reason, and kept while a check is late */
 let loggedDown = ''
 /**
@@ -256,7 +278,21 @@ let loggedDown = ''
  * start can be slow: a check that takes longer than `waitMs` is "not known yet" and the answer before it stands (none
  * yet: working, as before this check; the tool then says what is wrong). A new reason is logged once.
  */
+/** fs.protected_hardlinks off: a run's account may give a second name to a file of another account it can see by
+ * name (only its own with it on). The ACL passes never open a file with more than one name, but the kernel's limit is
+ * the first wall (security review of #1187). Said once in the log. */
+let hardlinksChecked = false
+export function hardlinksWarning(read: () => string = () => fs.readFileSync('/proc/sys/fs/protected_hardlinks', 'utf8')): string {
+  let v = ''
+  try { v = read().trim() } catch { return '' }
+  return v === '1' ? '' : `fs.protected_hardlinks is ${v || 'unknown'} here (1 is the default): the dev environment's run account may link files of other accounts it can see; set it to 1 (sysctl -w fs.protected_hardlinks=1, and in /etc/sysctl.d)`
+}
 export async function devEnvDownReason(log?: { warn(m: string, d?: object): void }, waitMs = 3_000): Promise<string> {
+  if (!hardlinksChecked && runPlatform() === 'linux' && runsAsOwnAccount()) {
+    hardlinksChecked = true
+    const w = hardlinksWarning()
+    if (w) log?.warn('devenv: ' + w)
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), waitMs) })
   const got = await Promise.race([srtProblem().catch((e) => String(e)), late]).finally(() => clearTimeout(timer))
@@ -642,7 +678,9 @@ export function dropRowRun(r: Pick<RunRow, 'shared_key' | 'chat_id' | 'user_id' 
   dropSharedRun(srtConfig(), { userId: r.user_id, chatId: r.chat_id, shared: NOBODY }, runId)
 }
 
-interface RunSpec { runId: string; space: Space; cwd: string; command: string; network: 'open' | 'offline'; offline?: boolean; once: readonly string[]; limits: { cpus: number; memoryMiB: number; pids: number }; runtimeMaxSec: number; stdoutFile: string; stderrFile: string; stage?: string }
+interface RunSpec { runId: string; space: Space; cwd: string; command: string; network: 'open' | 'offline'; offline?: boolean; once: readonly string[]; limits: { cpus: number; memoryMiB: number; pids: number }; runtimeMaxSec: number; stdoutFile: string; stderrFile: string; stage?: string
+  /** a foreground command: ask full.mjs for srt's deny record (only with the lists, not Full) */
+  record?: boolean }
 
 function prepare(c: SrtConfig, space: Pick<Space, 'userId' | 'chatId' | 'shared' | 'root' | 'logKey'>, runId: string, teamRoot: string) {
   const p = devenvPaths(c.base)
@@ -679,6 +717,26 @@ export function serverPaths(ctx: Pick<AppContext, 'config' | 'engineConfig'>): s
 export function connectedSources(ctx: Pick<AppContext, 'db'>): string[] {
   const rows = ctx.db.query('SELECT source FROM connected_folders').all() as { source: string }[]
   return [...new Set(rows.map((r) => r.source).filter((p) => path.isAbsolute(p)).map((p) => path.resolve(p)))]
+}
+
+/** What a connector program (a program on the team server as a connector, stdio.ts) is started with on this server:
+ * its folders, the system, and the deny lists of the box runs (the team's own hosts, this machine's public addresses,
+ * MYCEL_DEV_ENV_DENY_ADDRS). `hide`: the connection's redactor, the only way its stderr is read. */
+export async function connectorContextFor(ctx: AppContext, hide: (s: string) => string): Promise<ConnectorContext> {
+  const c = srtConfig()
+  return {
+    base: c.base, id: c.id, teamRoot: ctx.files.fx.root, system: c.system, platform: runPlatform(),
+    denyHosts: teamHosts(ctx), denyAddrs: [...listEnv(process.env.MYCEL_DEV_ENV_DENY_ADDRS), ...await publicIps()],
+    serverPaths: serverPaths(ctx), connectedSources: connectedSources(ctx), hide,
+  }
+}
+
+/** How many connector programs may run at once on this server now (stdio.ts connectorCap: a quarter of the devenv
+ * slice's memory, of the container's on the direct path, else of the machine's). */
+export function connectorCapNow(perProgramMiB?: number): number {
+  const c = srtConfig()
+  const direct = !systemOverride && process.env.MYCEL_DEV_ENV_SRT_DIRECT === '1'
+  return connectorCap({ memoryBytes: connectorMemoryBase({ id: c.id, direct }), perProgramMiB, direct })
 }
 
 /** Can this server run Full internet? full.mjs is installed (install-srt.sh). Without it Full internet acts as off:
@@ -794,6 +852,12 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
   let unsweep = () => {}
   try {
     const { settings, work, pins, places, hash, net } = await settingsFor(ctx, c, s.space, s.runId, s.network, s.once, s.stage)
+    // the deny record of a foreground command with the lists (srt-full.mjs): next to the exit file, hidden from the run
+    const record = s.record && !isFull(settings) && settings.network.allowedDomains.length && fullAvailable() ? denyRecordFile(p.personLogs, s.runId) : null
+    if (record) { rm(record); settings.filesystem.denyRead.push(record); settings.filesystem.denyWrite.push(record) }
+    // the files among the pinned entries are bound by their own path: the server writes them in place while this run
+    // lives (a dev server serves what the AI saves after it started)
+    bindFiles(s.runId, pins)
     // the pinned entries and the folders to lock, in the run's own guard folder (made new, read-only in the run, removed
     // when it ends: never the TMPDIR, which an earlier run of the person can swap for a link), done by the command's
     // first line
@@ -823,24 +887,131 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
     unsweep = () => liveSweeps.delete(s.runId)
     const settingsFile = path.join(p.run, `${s.runId}.json`)
     fs.writeFileSync(settingsFile, JSON.stringify(settings), { mode: 0o600, flag: 'wx' })
+    // what the server makes in this run's folders while it lives is opened to it at once (accessRefresh)
+    watchAccess(ctx, c, s.runId, settings.filesystem)
     const exitFile = path.join(p.personLogs, `${s.runId}.exit`)
     // srt's write denies in the cwd stay in force while other runs share it (placeholders.ts)
     release = holdPlaceholders(cwd)
     const sp = await c.system.spawn({
-    runId: s.runId, id: c.id, cwd, env: runEnv({ base: c.base, userId: s.space.userId, teamRoot: ctx.files.fx.root, work, platform: runPlatform(), sharedChat: runOwner(s.space).sharedChat, runId: s.runId, projectFolder: runOwner(s.space, s.runId, ctx.files.fx.root).projectFolder, logKey: runOwner(s.space).logKey, kit: runKit() }),
+    runId: s.runId, id: c.id, cwd, env: { ...runEnv({ base: c.base, userId: s.space.userId, teamRoot: ctx.files.fx.root, work, platform: runPlatform(), sharedChat: runOwner(s.space).sharedChat, runId: s.runId, projectFolder: runOwner(s.space, s.runId, ctx.files.fx.root).projectFolder, logKey: runOwner(s.space).logKey, kit: runKit() }), ...(record ? { [DENY_RECORD_ENV]: record } : {}) },
     limits: { cpus: s.limits.cpus, memoryMiB: s.limits.memoryMiB, pids: s.limits.pids, runtimeMaxSec: s.runtimeMaxSec }, exitFile, settingsFile, command: guard ? `${guard}\n${command}` : command,
-    stdoutFile: s.stdoutFile, stderrFile: s.stderrFile, full: isFull(settings), writable: settings.filesystem.allowWrite, ...(s.stage ? { readable: [s.stage] } : {}),
+    stdoutFile: s.stdoutFile, stderrFile: s.stderrFile, full: isFull(settings), ...(record ? { record: true } : {}), writable: settings.filesystem.allowWrite, ...(s.stage ? { readable: [s.stage] } : {}),
     ...(runPlatform() === 'darwin' && reach.length ? { reach: reach.map((t) => ({ runId: t.runId, port: t.port })) } : {}),
     })
     const bridges = bridged.length ? startBridges(ctx, c, s.runId, bridged) : null
     return { ...sp, exited: sp.exited.finally(() => {
-      release(); releaseSkills(); dropGuard(); bridges?.stop(); sweepAfter()
+      release(); releaseSkills(); dropGuard(); bridges?.stop(); sweepAfter(); accessViews.delete(s.runId); unbindFiles(s.runId)
       // a killed browser's profile in a private chat's TMPDIR (a shared chat's TMPDIR goes as a whole)
       const tmp = runTmp(c.base, own)
       // (runs tracked again after a restart whose row has ended no longer count; if that cannot be read, nothing is removed)
       if (!s.space.shared) try { pruneLive(ctx); sweepAfterRun(tmp, runHome(c.base, own), s.runId, s.space.userId, liveSweeps) } catch { /* a later run's end */ }
     }), hash, net }
-  } catch (e) { release(); releaseSkills(); dropGuard(); unsweep(); throw e }
+  } catch (e) { release(); releaseSkills(); dropGuard(); unsweep(); accessViews.delete(s.runId); unbindFiles(s.runId); throw e }
+}
+
+// ---------------- what the server makes while a run lives (the run account's access) ----------------
+// A run of the run account (axrun) reads the team folders through ACLs that root sets before it starts. A file the
+// server makes while it lives gets no usable entry for it: an explicit 0600 cuts the folder's default entry by the
+// mask, and a file renamed in from a work folder has none. QA 2026-12-07: a dev server in a shared project chat
+// answered 404 for the index.html the AI had just saved. So every name the server makes, moves in or chmods in a team
+// folder (policy/pinned.ts onTeamChange) that a live run sees is opened to the run account at once, by the same policy
+// as at a run's start (SrtSystem.refreshAccess: root's pass of a run of /bin/true that names only those paths).
+
+/** The files each live run has bound by their own path (`dev:ino`: a shared chat's entries given one by one, which srt
+ * binds; srt/mounts.ts entryPins). A bind keeps the inode it was made on, so the server writes these in place instead of
+ * replacing them by a rename (policy/pinned.ts placeIn): a dev server serves what the AI saved after it started (QA
+ * 2026-12-07: hello-v1 after hello-v2 was saved). */
+/** run id -> (bound path -> `dev:ino`): the in-place write needs both, the path the run bound and the inode (an inode
+ * moved to another place is not the run's file there: security review of #1191) */
+const boundFiles = new Map<string, Map<string, string>>()
+export function bindFiles(runId: string, pins: Record<string, string>): void {
+  const files = new Map<string, string>()
+  for (const [abs, id] of Object.entries(pins)) { try { if (fs.lstatSync(abs).isFile()) files.set(path.resolve(abs), id) } catch { /* gone: nothing bound */ } }
+  if (!files.size) return
+  boundFiles.set(runId, files)
+  setBoundFiles((abs, dev, ino) => {
+    const at = path.resolve(abs), k = `${dev}:${ino}`
+    for (const f of boundFiles.values()) if (f.get(at) === k) return true
+    return false
+  })
+}
+export function unbindFiles(runId: string): void {
+  boundFiles.delete(runId)
+  if (!boundFiles.size) setBoundFiles(null)
+}
+
+/** each live run's folders, from its settings: what it reads or writes, and what is hidden inside them */
+const accessViews = new Map<string, { roots: string[]; hidden: string[] }>()
+const accessPending = new Set<string>()
+let accessTimer: ReturnType<typeof setTimeout> | null = null
+/** a pass is running: at most one at a time; what comes meanwhile goes into the next one (security review of #1187) */
+let accessInFlight = false
+let accessUnsub: (() => void) | null = null
+let accessLogged = ''
+/** at most this many paths in one pass; more and none is opened now: the next run's start opens them (its own pass).
+ * Never their folders instead: a walk of a project's or an area's folder by the team rule would take a live run's write
+ * on its own project (security review of #1187) */
+export const ACCESS_MAX_PATHS = 64
+const ACCESS_DELAY_MS = 200
+
+const under = (p: string, root: string) => p === root || p.startsWith(root.endsWith('/') ? root : `${root}/`)
+
+/** Does a live run see `abs` (inside a folder it reads or writes, not inside one hidden in it)? */
+export function accessSeen(abs: string, views: Iterable<{ roots: string[]; hidden: string[] }> = accessViews.values()): boolean {
+  for (const v of views) {
+    const root = v.roots.find((r) => under(abs, r))
+    if (root && !v.hidden.some((h) => under(abs, h) && h.length > root.length)) return true
+  }
+  return false
+}
+
+/** A path an access pass may name: below a person's, project's or group's folder, or below a folder at the top of the
+ * team folder; never the team folder, an area, a person's, project's or group's folder itself (their own entries are
+ * set by a run's start and end: a pass by the team rule there would take a live run's write), never .system. */
+export function accessPathOk(teamRoot: string, abs: string): boolean {
+  const rel = path.relative(teamRoot, abs)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
+  const segs = rel.split(path.sep)
+  if (segs[0] === PRODUCT.systemDir || segs.length < 2) return false
+  return !(['users', 'projects', 'groups'].includes(segs[0]!) && segs.length < 3)
+}
+
+/** The paths for one pass: each once, none inside another (the pass walks a folder whole). */
+export function accessBatch(paths: Iterable<string>): string[] {
+  const out: string[] = []
+  for (const p of [...new Set(paths)].sort()) if (!out.some((o) => under(p, o))) out.push(p)
+  return out
+}
+
+function watchAccess(ctx: AppContext, c: SrtConfig, runId: string, fsSettings: { allowRead?: string[]; allowWrite?: string[]; denyRead?: string[] }) {
+  if (!c.system.refreshAccess) return
+  accessViews.set(runId, { roots: [...(fsSettings.allowWrite ?? []), ...(fsSettings.allowRead ?? [])], hidden: [...(fsSettings.denyRead ?? [])] })
+  const teamRoot = ctx.files.fx.root
+  const note = (why: string) => {
+    if (why && why !== accessLogged) ctx.log?.warn?.('devenv: a file the server made is not open to the live runs yet (their next start opens it)', { reason: why.slice(0, 300) })
+    accessLogged = why
+  }
+  const schedule = () => { if (!accessTimer && !accessInFlight && accessPending.size) accessTimer = setTimeout(() => { void flush() }, ACCESS_DELAY_MS) }
+  const flush = async () => {
+    accessTimer = null
+    const paths = accessBatch(accessPending); accessPending.clear()
+    if (paths.length > ACCESS_MAX_PATHS) { note(`${paths.length} new names at once (more than ${ACCESS_MAX_PATHS})`); return }
+    if (!paths.length) return
+    accessInFlight = true
+    try {
+      note(await (srtConfig().system.refreshAccess?.(paths) ?? Promise.resolve('')).catch((e: Error) => e.message))
+    } finally { accessInFlight = false; schedule() }
+  }
+  accessUnsub ??= onTeamChange((abs) => {
+    if (!accessViews.size || !accessPathOk(teamRoot, abs) || !accessSeen(abs)) return
+    accessPending.add(abs)
+    schedule()
+  })
+}
+
+/** Tests: wait for the passes queued so far */
+export async function _accessSettled(): Promise<void> {
+  while (accessTimer || accessPending.size || accessInFlight) await Bun.sleep(ACCESS_DELAY_MS / 2)
 }
 
 // ---------------- a chat's own dev servers on localhost ----------------
@@ -1014,6 +1185,11 @@ function readTail(file: string, max: number): string {
 const lastLine = (tail: string) => tail.trimEnd().split('\n').pop() ?? ''
 
 /** the exit code that run-wrap wrote, or null */
+/** The deny record of a run (srt-full.mjs), or null when there is none (an older full.mjs, Full, no network) */
+export function readDenyRecord(file: string): { hosts: string[]; total: number } | null {
+  try { const r = parseDenyRecord(readHead(file, 64 * 1024).text); return r.hosts.length ? r : null } catch { return null }
+}
+
 export function readExit(file: string): number | null {
   const t = readHead(file, 16).text.trim()
   if (!/^\d{1,3}$/.test(t)) return null
@@ -1096,7 +1272,7 @@ export async function runCommand(ctx: AppContext, o: { space: Space; cwd: string
     o = { ...o, space }
     const runId = newRunId()
     const p = prepare(c, o.space, runId, ctx.files.fx.root)
-    const out = path.join(p.personLogs, `cmd-${runId}.out`), err = path.join(p.personLogs, `cmd-${runId}.err`), exitFile = path.join(p.personLogs, `${runId}.exit`)
+    const out = path.join(p.personLogs, `cmd-${runId}.out`), err = path.join(p.personLogs, `cmd-${runId}.err`), exitFile = path.join(p.personLogs, `${runId}.exit`), hostsFile = denyRecordFile(p.personLogs, runId)
     const started = Date.now()
     // the lists show this text to other people: the command with secrets hidden, as in a job's row
     const a: Active = { runId, space: o.space, kind: 'command', command: (o.shown ?? o.command).slice(0, 300), startedAt: new Date(started).toISOString(), pid: 0, stopReason: null }
@@ -1105,7 +1281,7 @@ export async function runCommand(ctx: AppContext, o: { space: Space; cwd: string
     try {
       const sp = await spawnRun(ctx, c, {
         runId, space: o.space, cwd: o.cwd, command: o.command, network: o.offline ? 'offline' : lim.l.network, ...(o.offline ? { offline: true } : {}), once: o.offline ? [] : o.once ?? [],
-        limits: lim.l, runtimeMaxSec: Math.ceil(o.timeoutMs / 1000) + 30, stdoutFile: out, stderrFile: err, ...(o.stage ? { stage: o.stage } : {}),
+        limits: lim.l, runtimeMaxSec: Math.ceil(o.timeoutMs / 1000) + 30, stdoutFile: out, stderrFile: err, ...(o.stage ? { stage: o.stage } : {}), record: !o.offline,
       })
       a.pid = sp.pid
       a.access = accessHashFrom(ctx, o.space.userId, sp.hash)
@@ -1124,12 +1300,13 @@ export async function runCommand(ctx: AppContext, o: { space: Space; cwd: string
       const code = readExit(exitFile)
       const so = readEnds(out, OUT_READ / 2, OUT_READ / 2, o.redact), se = readEnds(err, OUT_READ / 2, OUT_READ / 2, o.redact)
       const signal = a.stopReason === 'timeout' ? 'timeout' : a.stopReason === 'setting' ? 'setting' : a.stopReason ? 'stopped' : oom ? 'oom' : ''
-      return { ok: true as const, value: { ev: 'exit' as const, code: code ?? ended.code ?? 137, signal, stdout: so.text, stderr: se.text, truncated: so.cut || se.cut, ms: Date.now() - started } }
+      const blocked = readDenyRecord(hostsFile)
+      return { ok: true as const, value: { ev: 'exit' as const, code: code ?? ended.code ?? 137, signal, stdout: so.text, stderr: se.text, truncated: so.cut || se.cut, ms: Date.now() - started, ...(blocked ? { blocked } : {}) } }
     } catch (e) {
       return { ok: false as const, message: (e as Error).message.slice(0, 300) }
     } finally {
       active.delete(runId)
-      rm(out); rm(err); rm(exitFile); rm(path.join(p.run, `${runId}.json`))
+      rm(out); rm(err); rm(exitFile); rm(hostsFile); rm(path.join(p.run, `${runId}.json`))
       dropSharedRun(c, o.space, runId)
     }
   })
@@ -1522,6 +1699,10 @@ export async function reconcile(ctx: AppContext): Promise<void> {
   try { for (const f of fs.readdirSync(devenvPaths(c.base).run)) if (PREVIEW_SOCK_RE.test(f) && ![...forwarders.keys()].some((k) => f === sockName(k))) rm(path.join(devenvPaths(c.base).run, f)) } catch {}
   const known = new Set((ctx.db.query("SELECT unit FROM dev_env_runs WHERE ended_at IS NULL AND unit != ''").all() as { unit: string }[]).map((r) => r.unit))
   for (const a of active.values()) known.add(unitName(a.runId))
+  // connector programs (stdio.ts): what an earlier server left is stopped and its files go; this process's stay
+  const conns = liveConnectorRuns()
+  for (const r of conns) known.add(unitName(r))
+  await sweepConnectorRuns(c.base, c.system, conns).catch((e: Error) => ctx.log?.warn?.('devenv: connector runs could not be swept', { error: e.message }))
   for (const u of await c.system.units()) {
     if (known.has(u)) continue
     const runId = runIdOf(u)
@@ -1652,11 +1833,13 @@ export async function previewSocket(ctx: AppContext, o: { rowId: string; runId: 
   if (!previewAllowed(ctx, o)) return { ok: false, message: 'the dev server is not running' }
   lastPreview.set(o.runId, Date.now())
   const f = await forwarderFor(c, o.runId, o.port)
+  // the server's own setup (the helper cannot run as a run unit): in the log, where whoever runs the server looks
+  if ('error' in f && 'server' in f && f.server) ctx.log.warn('devenv: the preview forwarder cannot run on this server', { error: f.error })
   return 'error' in f ? { ok: false, message: f.error } : { ok: true, socket: f.socket }
 }
 
 /** The forwarder of a run's port (one per run and port; it ends with the run or this process). */
-async function forwarderFor(c: SrtConfig, runId: string, port: number): Promise<Forwarder | { error: string }> {
+async function forwarderFor(c: SrtConfig, runId: string, port: number): Promise<Forwarder | ForwardError> {
   if (!c.system.forward) return { error: 'this server has no preview (no systemd scopes)' }
   const key = `${runId}:${port}`
   let start = forwarders.get(key)

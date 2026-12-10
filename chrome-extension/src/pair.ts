@@ -3,7 +3,8 @@
 // native helper (Chrome starts it for our extension ids only), gets a one-time code for the team on the app's screen,
 // spends it with the verifier as the in-profile Connect does, tells the app (its notice with Undo) and closes itself.
 // No click. The nonce leaves the address at once; the verifier never leaves this page. The same page shows the
-// in-profile Connect's result (`#linked`, `#full`, `#failed`: pairing.ts) with a close button.
+// in-profile Connect's result (`#linked`, `#full`, `#failed`: pairing.ts) with a close button, and `#wake`: the app
+// opened this profile for the AI (it steps aside: wakePage).
 import { CHROME_NATIVE_HOST, ChromeNativeReply, ChromePairNonce } from '../../shared/src/chrome-native'
 import { pkcePair } from './ids'
 import { t, uiLanguage, useLocale } from './i18n'
@@ -11,6 +12,7 @@ import { FAILURE_TEXT, nativeFailure, type PairFailure } from './pair-errors'
 import { profileEmail, redeem, teamOrigin } from './pairing'
 import { loadLink, rememberedLocale } from './state'
 import type { PopupStatus } from './worker'
+import { TITLE_MARK } from './title-mark'
 
 const app = document.getElementById('app')!
 
@@ -85,6 +87,8 @@ async function start() {
   // standalone (docs/decisions/20261201-chrome-standalone-local-mcp.md): the local program opened this profile to use it
   // with the person's own AI apps on this computer; nothing to send anywhere, the helper only has to answer
   if (result === 'local') return localPage()
+  // the desktop app opened this profile because the AI needs it (docs/decisions/20261207-browser-profile-opens-itself.md)
+  if (result === 'wake') return wakePage()
   const nonce = new URLSearchParams(location.hash.replace(/^#/, '')).get('nonce')
   // out of the address (history, a copied link) before anything else
   history.replaceState(null, '', location.pathname)
@@ -110,6 +114,24 @@ async function start() {
   // the team and its address in plain sight: the person sees where this browser now answers
   show(t('pairAppDone', [`${r.team} (${new URL(origin).host})`]), t('pairAppDoneBody', [String(link?.label || r.label)]))
   await closeSoon()
+}
+
+/** The desktop app opened this closed profile so the AI can use it: the worker connects by itself (this message wakes it
+ * at once) and this page steps aside. A tab among the person's own tabs, or a window next to another of this profile's
+ * windows, closes; alone, its window is minimised (a profile with no window at all stops running its extension). */
+async function wakePage() {
+  history.replaceState(null, '', location.pathname)
+  show(t('wakeTitle'), t('wakeBody'))
+  void chrome.runtime.sendMessage({ type: 'status' }).catch(() => {})
+  // the wake window as Chrome's Window menu lists it: "[Trina] Kept open for the AI" (title-mark.ts)
+  document.title = `${TITLE_MARK}${t('wakeTab')}`
+  const tab = await chrome.tabs.getCurrent().catch(() => undefined)
+  const me = await chrome.windows.getCurrent().catch(() => null)
+  if (tab?.id === undefined || me?.id === undefined) return
+  const mine = await chrome.tabs.query({ windowId: me.id }).catch(() => [])
+  const others = (await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])).filter((w) => w.id !== me.id)
+  if (mine.length > 1 || others.length) return void chrome.tabs.remove(tab.id).catch(() => {})
+  await chrome.windows.update(me.id, { state: 'minimized' }).catch(() => {})
 }
 
 async function localPage() {

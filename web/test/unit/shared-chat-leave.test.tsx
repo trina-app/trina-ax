@@ -79,7 +79,7 @@ describe('"Leave this chat" in the menus', () => {
     out.ids = useChatMenuItems(c, { testId: 'row', more: createRef<HTMLButtonElement>() }).map((x) => x.testId ?? '')
     return null
   }
-  test('someone it was shared with by name: Hide and Leave; through a group only: Hide; its creator: neither', async () => {
+  test('someone it was shared with by name: Hide and Leave in the row (the title menu: Hide); through a group only: Hide; its creator: neither', async () => {
     const out0: { ids?: string[] } = {}
     const g = await mount(<MemoryRouter><Row c={sharedChat('bob', false)} out={out0} /></MemoryRouter>)
     expect(out0.ids?.includes('row-hide')).toBe(true)
@@ -94,7 +94,9 @@ describe('"Leave this chat" in the menus', () => {
       const m = await mount(<MemoryRouter><ChatTitleMenu chat={sharedChat(by)} title="Plan" onPin={() => {}} onHide={() => {}} onLeave={() => {}} /></MemoryRouter>)
       await m.click(m.container.querySelector('[data-testid="chat-menu"]') as unknown as FakeElement)
       const ids = (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
-      expect(ids.includes('chat-leave')).toBe(want)
+      // the title menu: Hide only; Leave is in the who-sees dialog (docs/decisions/20261210-group-chat-polish.md)
+      expect(ids.includes('chat-leave')).toBe(false)
+      expect(ids.includes('chat-hide')).toBe(want)
       await m.unmount()
     }
   })

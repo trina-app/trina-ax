@@ -52,6 +52,7 @@ const KNOWN: Record<string, string> = {
   'pages/Welcome.tsx': "the computer's file link (a phone: the device rows)",
   'pages/admin/Plugins.tsx': 'a .trinaplugin only (iOS: the Files browser at once)',
   'pages/admin/TeamSettings.tsx': "the computer's logo button (a phone: the device rows)",
+  'pages/admin/Brand.tsx': "the computer's brand logo button (a phone: the device rows)",
 }
 
 test('every file input of the web app is one of the known places', () => {

@@ -12,6 +12,8 @@ let owner: Client, mia: Client
 beforeAll(async () => {
   h = await harness('b-ai-access-limited', { engine: { authMode: 'managed' } })
   owner = await withOwner(h)
+  // team subscriptions here: the team shares them (off for new teams, docs/decisions/20261206-api-key-first-default.md)
+  await owner.call('PATCH', '/api/admin/credential-settings', { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true })
   mia = (await addMember(h, owner, { username: 'mia' })).client
 })
 afterAll(async () => { await h?.close() })

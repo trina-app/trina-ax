@@ -100,7 +100,7 @@ export default function TeamSettingsPage() {
     if (r && ('updateWindow' in changed || 'timeZone' in changed)) void office.reload()
     // people who follow the team default (maybe this admin) now see the new language: refresh the own view at once,
     // and the chat retention that the chat delete, chat trash and member delete dialogs name (read from /api/me)
-    if (r && (changed.defaultLocale || changed.speechProvider || changed.chatTrashRetentionDays !== undefined || changed.trashRetentionDays !== undefined || changed.projectCreators !== undefined)) await api.call(API.me).then(signedIn, () => {})
+    if (r && (changed.defaultLocale || changed.speechProvider || changed.chatTrashRetentionDays !== undefined || changed.trashRetentionDays !== undefined || changed.projectCreators !== undefined || changed.teamChat !== undefined)) await api.call(API.me).then(signedIn, () => {})
   }
   // what is not saved yet (text fields and switches alike), and what blocks Save: the save bar says both
   const unsaved = !!f && !!state.data && Object.entries(f).some(([k, v]) => state.data![k as keyof TeamSettings] !== v)
@@ -230,6 +230,9 @@ export default function TeamSettingsPage() {
                               <LanguageSelect id="ts-locale" describedBy="ts-locale-desc" className="md:w-64" value={f.defaultLocale} onChange={(v) => setF({ ...f, defaultLocale: v })} testId="team-default-locale" />
                             } />}
                           <TeamIconRow />
+                          {/* the team's chat rooms on screen (docs/decisions/20261209-simple-member-ui.md): off keeps them in
+                              More only; nothing is deleted. Its first value came from the rooms' last 30 days of talk */}
+                          <SwitchRow id="ts-team-chat" testId="team-chat" value={f.teamChat !== 'hidden'} onChange={(v) => setF({ ...f, teamChat: v ? 'shown' : 'hidden' })} title={t('teamSettings.teamChat')} desc={t('teamSettings.row.teamChatDesc')} />
                         </SettingsSection>
                         <SettingsSection title={t('teamSettings.section.time')} id="ts-time" testId="team-settings-time">
                           {phone ? (
@@ -665,9 +668,9 @@ export function PersonalIntegrationsSwitch({ value, onChange }: { value: boolean
   return <SwitchRow id="ts-personal-integrations" testId="team-personal-integrations" value={value} onChange={onChange} title={t('teamSettings.personalIntegrations')} desc={t('teamSettings.row.personalIntegrationsDesc')} more={t('teamSettings.personalIntegrationsHint')} />
 }
 
-/** "Apps on your computer" (default on; docs/decisions/20261118-local-app-connectors.md): members may connect a program on
- * their own computer (Aside, ego lite ...) that the desktop app runs for the AI. Off: none can be added, the ones there
- * are not used. */
+/** "Programs as connectors" (once "Apps on your computer"; default on; docs/decisions/20261118-local-app-connectors.md,
+ * 20261206-paste-connect.md): one switch for programs on the person's own computer (Aside, ego lite ...) that the desktop
+ * app runs for the AI, and programs on the team server. Off: none can be added, the ones there are not used. */
 export function LocalAppsSwitch({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   const t = useT()
   return <SwitchRow id="ts-local-apps" testId="team-local-apps" value={value} onChange={onChange} title={t('teamSettings.localApps')} desc={t('teamSettings.row.localAppsDesc')} more={t('teamSettings.localAppsHint')} />

@@ -2,10 +2,11 @@
 // docs/decisions/20261122-always-allow-holds-everywhere.md B3, and only for good since 20261123-one-always-allow.md).
 // Like Claude Code's "don't ask again for this domain", for one person: later addresses on the same registrable domain
 // (eTLD+1 by the Public Suffix List with its private section) open without a card in every chat they ask in, outside
-// the link budget. It never widens to another person, and never covers what the
-// other rules guard: no name lookup before the decision, an office-network answer is still refused after the lookup,
-// an address with a long random-looking part still asks (highlighted), a long query or an unknown exit address still
-// asks, and a confidential chat never uses it. Sub-agents of the same answer share the chat's sites.
+// the link budget. It covers every address of the site, one with a long random-looking part, a long name or a user name
+// too (docs/decisions/20261207-loosen-web-gates.md; on a site nobody allowed those ask, highlighted). It never widens to
+// another person, and never covers what the other rules guard: no name lookup before the decision, an office-network
+// answer is still refused after the lookup, an unknown exit address still asks, a long query asks where nobody can be
+// asked, and a confidential chat never uses it. Sub-agents of the same answer share the chat's sites.
 // Every DNS lookup is a stub (node:dns/promises lookup replaced for this file): nothing resolves or opens a real name.
 import dnsP from 'node:dns/promises'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -106,8 +107,9 @@ describe('the card and the allowance', () => {
     const asked: Asked[] = []
     expect(await gate(chat, 'https://www.example.co.kr/first', person('site', asked))).toBe('confirmed')
     expect(asked).toHaveLength(1)
-    expect(asked[0]!.options!.map((o) => o.value)).toEqual(['allow', 'site', 'deny'])
-    expect(asked[0]!.options![1]!.label).toBe('Always allow this site (example.co.kr)')
+    expect(asked[0]!.options!.map((o) => o.value)).toEqual(['site', 'allow', 'deny'])
+    // (first: one answer per site, like Claude Code's prompt; docs/decisions/20261210-asks-person-already-asked.md)
+    expect(asked[0]!.options![0]!.label).toBe('Always allow this site (example.co.kr)')
     // what "always" covers is the one line under the buttons, not a paragraph of the question (re-QA 12-03 #18)
     expect(asked[0]!.extra).toMatchObject({ buttons: true, note: 'Always allow: other pages on example.co.kr open without asking in all your chats. Remove it in Settings › Allowed for Trina.' })
     expect(sites(chat)).toEqual([{ user_id: 'alice', site: 'example.co.kr' }])
@@ -141,7 +143,7 @@ describe('the card and the allowance', () => {
     const chat = await chatOf()
     const asked: Asked[] = []
     await gate(chat, 'https://www.예시.한국/소개', person('site', asked))
-    expect(asked[0]!.options![1]!.label).toContain('xn--vv4b11d.xn--3e0b707e (예시.한국)')
+    expect(asked[0]!.options![0]!.label).toContain('xn--vv4b11d.xn--3e0b707e (예시.한국)')
     expect(await gate(chat, 'https://xn--vv4b11d.xn--3e0b707e/other', quiet())).toBe('site')
     // a Korean path is words, not a random-looking string
     expect(await gate(chat, 'https://예시.한국/%ED%95%9C%EA%B5%AD%EC%96%B4/%EC%95%88%EB%82%B4', quiet())).toBe('site')
@@ -176,19 +178,24 @@ describe('the card and the allowance', () => {
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM chat_allowed_sites').get()).toEqual({ n: 0 })
   })
 
-  test('a long random-looking part still asks, highlighted; an unknown exit address still asks; a long plain query is covered in a watched turn', async () => {
+  test('a long random-looking part: covered on the allowed site, asks highlighted on another; an unknown exit address still asks; a long plain query is covered in a watched turn', async () => {
     const chat = await chatOf()
     await gate(chat, 'https://leaky.example/start', person('site'))
     const asked: Asked[] = []
-    const secret = 'https://leaky.example/r/c2fsyxj5ltk4nzy1ndmy'
+    // allowed: every address of the site, like Claude Code once a domain is allowed (20261207-loosen-web-gates.md)
+    expect(await gate(chat, 'https://leaky.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, asked))).toBe('site')
+    expect(await gate(chat, 'https://c2fsyxj5ltk4nzy1ndmy.leaky.example/', person(null, asked))).toBe('site')
+    expect(asked).toHaveLength(0)
+    // not allowed: the card, the part highlighted
+    const secret = 'https://unallowed-leaky.example/r/c2fsyxj5ltk4nzy1ndmy'
     await expect(gate(chat, secret, person(null, asked))).rejects.toThrow(/did not allow/)
-    expect(asked[0]!.question).toContain('long strings that are hard to read')
+    expect(asked[0]!.question).toContain('Part of this address is long and hard to read (highlighted).')
     expect(asked[0]!.extra!.details![0]).toMatchObject({ text: secret, marks: ['c2fsyxj5ltk4nzy1ndmy'] })
     // also in the host name
-    await expect(gate(chat, 'https://c2fsyxj5ltk4nzy1ndmy.leaky.example/', person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://c2fsyxj5ltk4nzy1ndmy.unallowed-leaky.example/', person(null, asked))).rejects.toThrow(/did not allow/)
     // the marked block shows the address decoded, but never a direction or control character it decodes to
-    await expect(gate(chat, 'https://leaky.example/%E2%80%AEfdp/c2fsyxj5ltk4nzy1ndmy', person(null, asked))).rejects.toThrow(/did not allow/)
-    expect(asked.at(-1)!.extra!.details![0]!.text).toBe('https://leaky.example/�fdp/c2fsyxj5ltk4nzy1ndmy')
+    await expect(gate(chat, 'https://unallowed-leaky.example/%E2%80%AEfdp/c2fsyxj5ltk4nzy1ndmy', person(null, asked))).rejects.toThrow(/did not allow/)
+    expect(asked.at(-1)!.extra!.details![0]!.text).toBe('https://unallowed-leaky.example/�fdp/c2fsyxj5ltk4nzy1ndmy')
     // a query over 200 characters with no random-looking part: the site allowance covers it in a turn the person
     // watches (docs/decisions/20261120-url-gate-camelcase-params.md), never where nobody can be asked
     const n = asked.length
@@ -196,51 +203,77 @@ describe('the card and the allowance', () => {
     expect(await gate(chat, long, person(null, asked))).toBe('site')
     expect(asked).toHaveLength(n)
     await expect(gate(chat, long, { ...quiet(), unattended: true })).rejects.toThrow(/long query part/)
-    await expect(gate(chat, 'https://leaky.example/plain', person(null, asked), { egressKnown: false })).rejects.toThrow(/did not allow/)
-    expect(asked.at(-1)!.options).toBeUndefined()
+    // (an unknown exit address: the allowance of a site name counts too, docs/decisions/20261210-asks-person-already-asked.md)
+    expect(await gate(chat, 'https://leaky.example/plain', person(null, asked), { egressKnown: false })).toBe('site')
     expect(await gate(chat, 'https://leaky.example/plain', quiet())).toBe('site')
   })
 
-  test('a long name before the site still asks, highlighted, however it is cut (names have no case); a user name or password is never covered', async () => {
+  test('a long name before the site or a user name: covered on the allowed site; on another it asks, highlighted, however it is cut (names have no case)', async () => {
     const chat = await chatOf()
     await gate(chat, 'https://names.example/start', person('site'))
     // short names before the site, as real sites have them, are the site
     for (const u of ['https://www.names.example/a', 'https://m.blog.names.example/a', 'https://us-east-1.docs.names.example/', 'https://names.example./b'])
       expect(await gate(chat, u, quiet())).toBe('site')
     // data in the name: letters only (no digits, no case to tell it by), or cut into short labels / pieces
-    for (const name of ['qwhsjdkeuqpzmxnvbalskdjf', 'a1b2c3d4e5.f6a7b8c9d0', 'a1b2c3d4-e5f6a7b8-c9d0', 'c2fsyxj5ltk4nzy1ndmy']) {
+    const names = ['qwhsjdkeuqpzmxnvbalskdjf', 'a1b2c3d4e5.f6a7b8c9d0', 'a1b2c3d4-e5f6a7b8-c9d0', 'c2fsyxj5ltk4nzy1ndmy']
+    // allowed: covered, no card (20261207-loosen-web-gates.md)
+    for (const name of names) expect(await gate(chat, `https://${name}.names.example/`, quiet())).toBe('site')
+    // not allowed: the card
+    for (const name of names) {
       const asked: Asked[] = []
-      await expect(gate(chat, `https://${name}.names.example/`, person(null, asked))).rejects.toThrow(/did not allow/)
+      await expect(gate(chat, `https://${name}.other-names.example/`, person(null, asked))).rejects.toThrow(/did not allow/)
       expect(asked).toHaveLength(1)
       expect(asked[0]!.question).toContain('The part before the site name is long (highlighted)')
-      expect(asked[0]!.question).not.toContain('long strings that are hard to read')
-      expect(asked[0]!.extra!.details![0]).toMatchObject({ text: `https://${name}.names.example/`, marks: [name] })
-      // no site choice on such a card (an AI's first try to send data out raises it): open once or not
-      expect(asked[0]!.options).toBeUndefined()
+      expect(asked[0]!.question).not.toContain('Part of this address')
+      expect(asked[0]!.extra!.details![0]).toMatchObject({ text: `https://${name}.other-names.example/`, marks: [name] })
+      // the site first on such a card too (docs/decisions/20261210-asks-person-already-asked.md): the marked part is shown
+      expect(asked[0]!.options!.map((o) => o.value)).toEqual(['site', 'allow', 'deny'])
     }
     // a random-looking path part as well: both lines, the name first
     const both: Asked[] = []
-    await expect(gate(chat, 'https://qwhsjdkeuqpzmxnvbalskdjf.names.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, both))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://qwhsjdkeuqpzmxnvbalskdjf.other-names.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, both))).rejects.toThrow(/did not allow/)
     expect(both[0]!.extra!.details![0]!.marks).toEqual(['qwhsjdkeuqpzmxnvbalskdjf', 'c2fsyxj5ltk4nzy1ndmy'])
-    expect(both[0]!.question).toContain('long strings that are hard to read')
-    // a user name or password (the in-app browser takes one; web_fetch refuses it before the gate)
+    expect(both[0]!.question).toContain('Part of this address is long and hard to read')
+    // a user name or password (the in-app browser takes one; web_fetch refuses it before the gate): covered on the
+    // allowed site, a card on another (its site offered first)
+    expect(await gate(chat, 'https://hunter2@names.example/a', quiet())).toBe('site')
+    expect(await gate(chat, 'https://u:hunter2@www.names.example/a', quiet())).toBe('site')
     const asked: Asked[] = []
-    await expect(gate(chat, 'https://hunter2@names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
-    await expect(gate(chat, 'https://u:hunter2@www.names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://hunter2@other-names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://u:hunter2@www.other-names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
-    expect(asked.map((a) => a.options)).toEqual([undefined, undefined])
+    expect(asked.map((a) => a.options!.map((o) => o.value))).toEqual([['site', 'allow', 'deny'], ['site', 'allow', 'deny']])
   })
 
-  test('a card whose address looks like it carries data never offers the site; picking "open" there opens that address only', async () => {
+  test('a browser profile\'s own site list covers a marked address on its sites; another site still gets the address card', async () => {
+    const chat = await chatOf()
+    const marked = 'https://profiled.example/r/c2fsyxj5ltk4nzy1ndmy'
+    const profile = { label: 'Work', keepsSites: true, sites: ['profiled.example'], siteCard: true }
+    // allowed in the profile (docs/decisions/20261207-loosen-web-gates.md): no card, a subdomain too
+    const none: Asked[] = []
+    expect(await gateUrl(h.ctx.db, chat, marked, person(null, none), { turnId: 't-site', userId: 'alice', profile })).toBe('site')
+    expect(await gateUrl(h.ctx.db, chat, 'https://c2fsyxj5ltk4nzy1ndmy.profiled.example/', person(null, none), { turnId: 't-site', userId: 'alice', profile })).toBe('site')
+    expect(none).toHaveLength(0)
+    // not in the profile's list: the address card, highlighted, as before
+    const asked: Asked[] = []
+    await expect(gateUrl(h.ctx.db, chat, 'https://unprofiled.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, asked), { turnId: 't-site', userId: 'alice', profile })).rejects.toThrow(/did not allow/)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.extra!.details![0]!.marks).toEqual(['c2fsyxj5ltk4nzy1ndmy'])
+    // the same profile without the site: the card
+    await expect(gateUrl(h.ctx.db, chat, marked, person(null, asked), { turnId: 't-site', userId: 'alice', profile: { ...profile, sites: [] } })).rejects.toThrow(/did not allow/)
+    expect(asked).toHaveLength(2)
+  })
+
+  test('a card whose address looks like it carries data offers the site too; picking "open" there opens that address only', async () => {
     const chat = await chatOf()
     const asked: Asked[] = []
     expect(await gate(chat, 'https://fresh.example/r/c2fsyxj5ltk4nzy1ndmy', person('allow', asked))).toBe('confirmed')
-    expect(asked[0]!.options).toBeUndefined()
+    expect(asked[0]!.options!.map((o) => o.value)).toEqual(['site', 'allow', 'deny'])
     expect(asked[0]!.question).not.toContain('If you always allow the site')
     expect(sites(chat)).toEqual([])
-    // the next plain address of the site offers it
+    // the next address of the site offers it again
     expect(await gate(chat, 'https://fresh.example/about', person('site', asked))).toBe('confirmed')
-    expect(asked[1]!.options!.map((o) => o.value)).toEqual(['allow', 'site', 'deny'])
+    expect(asked[1]!.options!.map((o) => o.value)).toEqual(['site', 'allow', 'deny'])
     expect(sites(chat)).toEqual([{ user_id: 'alice', site: 'fresh.example' }])
   })
 
@@ -318,7 +351,7 @@ describe('sub-agents of the answer share the chat\'s sites', () => {
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)
     const req = card.data.request as { requestId: string; options?: { value: string }[] }
     // a real turn in the person's own chat also offers "Allow all websites" (tests/unit/web-allow-all.test.ts)
-    expect(req.options!.map((o) => o.value)).toEqual(['allow', 'site', 'all_sites', 'deny'])
+    expect(req.options!.map((o) => o.value)).toEqual(['site', 'allow', 'all_sites', 'deny'])
     await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: req.requestId, answer: 'site' } })
     await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
     expect(alice.frames.filter((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toHaveLength(1)

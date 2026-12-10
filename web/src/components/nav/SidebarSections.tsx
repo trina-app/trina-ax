@@ -319,11 +319,15 @@ export function SectionMenu({ section, className, buttonClassName, open }: { sec
 }
 
 /** An empty section's line: how to fill it, and the button that does (a phone has no drag, so its words differ). */
-/** `addOnPhone` false: no button below 768px (the section's "⋯" has Add chats; the Trina history keeps an empty section to one line) */
-export function SectionEmpty({ section, className, addOnPhone = true }: { section: NavFolder; className?: string; addOnPhone?: boolean }) {
+/** `addOnPhone` false: no button below 768px (the section's "⋯" has Add chats; the Trina history keeps an empty section to one line).
+ * `quiet`: in a list panel on a computer with a mouse an empty section is its header alone (its "⋯" has the same Add);
+ * the line shows while the keyboard is in the section, so Tab still reaches its button. Not on hover: the line would push
+ * every section under it down while the pointer moves over the list (docs/decisions/20261209-ui-polish-t3-chrome.md). A
+ * touch screen and a phone always show it */
+export function SectionEmpty({ section, className, addOnPhone = true, quiet = false }: { section: NavFolder; className?: string; addOnPhone?: boolean; quiet?: boolean }) {
   const t = useT()
   return (
-    <div className={clsx('flex flex-col items-start gap-1 px-3 py-1.5', className)} data-testid="section-empty">
+    <div className={clsx('flex flex-col items-start gap-1 px-3 py-1.5', quiet && 'md:pointer-fine:hidden md:pointer-fine:group-has-[:focus-visible]/section:flex', className)} data-testid="section-empty">
       <p className="text-meta text-muted">
         <span className="max-md:hidden pointer-coarse:hidden">{t(WORDS[section.kind].emptyComputer)}</span>
         <span className="md:pointer-fine:hidden">{t('sidebarSections.emptyPhone')}</span>

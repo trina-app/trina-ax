@@ -1,20 +1,16 @@
 // "프로젝트 멤버와 공유" (shared/src/api/chats.ts shareChat; docs/DECISIONS.md "Shared project chats", "An existing chat
-// shared"): the creator of a private chat in a team project that shares its chats makes it a shared chat, after a
-// one-time check of what it contains. In a shared chat every read some of the project cannot see waits for the read
-// card first (chat/turn.ts confirmSharedRead); a private chat's earlier turns had no such card, so their visible answers
-// may carry content from narrower places (finance, the person's own folder, personal connections, Drive, the in-app
-// browser, rooms) and from personal memories. Other people's turns start a fresh engine session fed only the visible
-// transcript (chat/turn.ts, chat/shared.ts stashWrittenBy), so the visible messages are what gets disclosed: the same
-// informed decision as "대화방에 보내기" (chat/answer-share.ts, its provenance line), with its code.
+// shared"; docs/decisions/20261210-answer-share-just-sends.md): the creator of a private chat in a team project that
+// shares its chats makes it a shared chat. The creator's press is the approval, as for "대화방에 보내기": no refusal for
+// old room answers hidden from a member and no warning about the sources the chat used. In a shared chat every later
+// read some of the project cannot see waits for the read card first (chat/turn.ts confirmSharedRead). Other people's
+// turns start a fresh engine session fed only the visible transcript (chat/turn.ts, chat/shared.ts stashWrittenBy).
 //
-// The check is the Share dialog's (chat/audience-check.ts, docs/DECISIONS.md "Share in one press"): answer by answer,
-// every branch, what the project's people would see that they could not before (my memories, files they can't open,
-// my personal accounts, other places named only where the creator may look, rooms it read without saying which), and
-// what nobody could check (a grey line, no warning). Something at stake (or the menu's `ask`): "confirm" with those
-// counts and an opaque key over the audience, the sources, the answer ids of every warning and every message of every
-// branch; sent back while nothing changed, it shares. Every request takes from the room-send budget first, as
-// "대화방에 보내기" does: the check is no free probe of who may read what.
+// `ask` (the title menu): one plain question first, since sharing cannot be undone ("share so N people can see it?"),
+// with an opaque key over the project and its audience; sent back while they are the same, it shares. Every request
+// takes from the room-send budget first, as "대화방에 보내기" does.
 //
+// What the chat used is still worked out (chat/audience-check.ts) for the record of who each earlier answer was shown
+// to (shared_answer_reads): someone who sees the chat later sees them only when they may read every place it used.
 // Sharing sets chats.shared_at; forgets the chat's engine session (a resumed private session keeps the memories of its
 // instructions and tool results the transcript does not have; the creator's next turn starts from the visible
 // transcript like anyone's); marks the chat's earlier turns as checked (chat/shared.ts unshareUncheckedChats unshares a
@@ -38,7 +34,7 @@ import { canSeeProject } from './projects'
 import { isInternalChat } from './internal-chats'
 import { chatAudienceOf, chatView, projectCanShare, type ChatAccess } from './shared'
 import { confirmMac, useOf, type BranchUse } from './answer-share'
-import { atStake, checkAudience, findingsState } from './audience-check'
+import { checkAudience } from './audience-check'
 import { sourceKey, sourceOf, type ReadSource } from './read-scope'
 import type { ReadGroup } from './shared-answers'
 import { tr } from './i18n'
@@ -115,38 +111,27 @@ export async function shareChat(ctx: AppContext, rt: ChatRuntime, userId: string
   // from the room-send budget first (429): asking who could not read what is no free probe
   roomsOf(ctx).takeSendToken(userId)
 
-  // The check takes a moment (file hashes): the state it was made for is read again after it, synchronously with the
-  // update, and a change meanwhile (the chat moved to another project, someone joined or left, a new message) means
-  // checking again (at most three times)
+  // What the chat used takes a moment to work out (file hashes): the state it was made for is read again after it,
+  // synchronously with the update, and a change meanwhile (the chat moved to another project, someone joined or left,
+  // a new message) means working it out again (at most three times)
   for (let round = 0; round < 3; round++) {
     const before = stateOf(ctx, rt, userId, a.row.id, locale)
     const { project, audience, messages } = before
-    // what the project's people would see that they could not before (chat/audience-check.ts: the Share dialog's check,
-    // with a guest's skills/ reads too)
+    // the question is about who will see it: a yes to "share with 3 people?" is no yes once 30 would see it
+    const key = confirmMac(ctx, { kind: 'chat.share', v: 3, userId, chatId: a.row.id, projectId: project.id, audience })
+    // `ask` (the title menu): the one question first (sharing cannot be undone); a key that is sent must be this state's
+    if ((body.ask || body.confirmKey !== undefined) && body.confirmKey !== key) {
+      return { status: 'confirm', audience: audience.length, confirmKey: key, ...(body.confirmKey !== undefined ? { reason: 'changed' as const } : {}) }
+    }
+    // what the project's people could not see before (chat/audience-check.ts), for the record below only: nothing of
+    // it refuses or asks (the press is the approval)
     const f = await checkAudience(ctx, userId, a.row.id, audience, { sharedAt: null })
     // (from here on nothing waits: the state read now is the one shared)
     const now = stateOf(ctx, rt, userId, a.row.id, locale)
     if (now.project.id !== project.id || !sameList(now.audience, audience) || !sameList(now.messages, messages)) continue
-    const key = confirmMac(ctx, { kind: 'chat.share', v: 2, userId, chatId: a.row.id, projectId: project.id, audience, ...findingsState(f), messages })
-    // a member who would see a room it read but for old answers hidden from them: never shown it, confirmed or not
-    if (audience.length && f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-    const applies = audience.length > 0 && atStake({ ...f, devAnswers: [] })
-    // `ask` (the title menu): the question comes first even when nothing applies; the key then shares. A key that is
-    // sent must be this state's, whatever applies: a yes to "share with 3 people?" is no yes once 30 would see it
-    if ((applies || body.ask || body.confirmKey !== undefined) && body.confirmKey !== key) {
-      return {
-        status: 'confirm', audience: audience.length, confirmKey: key,
-        check: {
-          added: audience.length, memoryAnswers: f.memoryAnswers.length, fileAnswers: f.fileAnswers.length, accountAnswers: f.accountAnswers.length,
-          // (the project members' share keeps dev environment answers with the unchecked ones, and their x below)
-          places: f.places, otherPlaces: f.otherPlaces, roomsUnseen: f.roomsUnseen, unchecked: f.unchecked.length + f.devAnswers.length,
-        },
-        ...(body.confirmKey !== undefined ? { reason: 'changed' as const } : {}),
-      }
-    }
     const use = f.use
     const memories = f.memoryAnswers.length > 0
-    const notAll = f.unchecked.length > 0 || f.devAnswers.length > 0 || f.accountAnswers.length > 0 || f.roomsUnseen || memories
+    const notAll = f.unchecked.length > 0 || f.devAnswers.length > 0 || f.accountAnswers.length > 0 || f.roomsUnseen || f.hidden || memories
     // shared, with nothing in between: stateOf just checked the chat and its project again (no turn queued or running),
     // and nothing can start a turn before the update (a turn of the private chat would run without the read card)
     const at = new Date().toISOString()

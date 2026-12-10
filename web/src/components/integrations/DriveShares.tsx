@@ -27,7 +27,6 @@ import { DialogSignInActions, GoogleAccountBlock } from './GoogleAccount'
 import { googleLink } from './googleLink'
 import { useWaitLimit } from '../../lib/signInWait'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
-import { GoogleMfaNote } from './GoogleMfaNote'
 
 const NOBODY: IntegrationAccess = { everyone: false, groups: [], users: [] }
 
@@ -175,13 +174,17 @@ export function DriveAdminSettings({ onStatus }: { onStatus: (s: DriveAdminStatu
 /** Connect (Google sign-in, confirm the account), then name, folders and who may use it; or change an existing share,
  * or sign in again for one (`reconnect`). Also opened from the welcome steps' Tools step (onboarding/ToolsStep.tsx). */
 export function DriveShareDialog({ share, reconnect, groups, users, onClose, onSaved }: {
-  share?: DriveShare; reconnect?: boolean; groups: Parameters<typeof AccessPicker>[0]['groups']; users: Parameters<typeof AccessPicker>[0]['users']
+  /** the share to change, or (reconnect) to sign in again: a new sign-in needs only its id and name (the Welcome and
+   * the chat's card have the status read's summary, never the gated share list) */
+  share?: Pick<DriveShare, 'id' | 'name'> & Partial<Pick<DriveShare, 'folders' | 'wholeDrive' | 'access'>>; reconnect?: boolean; groups: Parameters<typeof AccessPicker>[0]['groups']; users: Parameters<typeof AccessPicker>[0]['users']
   onClose: () => void; onSaved: () => void
 }) {
   const t = useT()
   const me = useMeStrict()
   const f = useShareFlow()
-  const [made, setMade] = useState<DriveShare | null>(reconnect ? null : share ?? null)
+  // a share to change (Admin) is the whole share; a reconnect may have only the status read's id and name
+  const full = share && 'account' in share && 'createdAt' in share ? share as DriveShare : null
+  const [made, setMade] = useState<DriveShare | null>(reconnect ? null : full)
   const [name, setName] = useState(share?.name ?? t('driveShare.defaultName'))
   const [chosen, setChosen] = useState<DriveShareFolder[]>(share?.folders ?? [])
   const [whole, setWhole] = useState(share?.wholeDrive ?? false)
@@ -228,7 +231,6 @@ export function DriveShareDialog({ share, reconnect, groups, users, onClose, onS
       <div className="space-y-4" data-testid="drive-share-dialog" data-step={step}>
         {step === 'connect' && <>
           <p className="text-sm text-muted">{t('driveShare.intro')}</p>
-          {!f.inProgress && <GoogleMfaNote />}
           {isNew && <Field label={t('driveShare.name')}><input className={inputCls} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} data-testid="drive-share-name" /></Field>}
           {!f.inProgress && <Button variant="primary" busy={f.busy} onClick={() => void f.start(share?.id)} data-testid="drive-share-google">{t('drive.openGoogle')}</Button>}
           {f.flow && f.flow.state !== 'ready' && f.inProgress && (

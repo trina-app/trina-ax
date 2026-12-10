@@ -56,15 +56,14 @@ En un ordenador, **Trina** en la barra de la izquierda abre su lista de chats de
 |---|---|
 | **Esperando su respuesta** | Solo aparece mientras un chat espera su respuesta, y lo abre |
 | **Fijado** | Los chats que ha fijado |
-| **Historial de Trina** | Todos sus demás chats, del más reciente al más antiguo. Un chat de un proyecto muestra el nombre del proyecto al final de su fila |
+| **Historial de Trina** | Todos sus demás chats, por fecha, del más reciente al más antiguo. Un chat de un proyecto muestra el nombre del proyecto al final de su fila |
 
 Una pequeña marca indica quién ve un chat: un candado antes del título si es un chat de un proyecto del equipo que solo ve usted, y el
 icono de personas si es un chat compartido. Un chat compartido en el que otras personas escribieron muestra en su lugar sus caras al final de la fila (hasta 3, 2 en
 un teléfono); pase el puntero por encima para ver sus nombres. Esto es igual en su historial, en la página de un proyecto y en la búsqueda.
 
 **Trina** en la barra también abre el chat que espera mientras muestra **?**. Los chats que eliminó están en **Historial eliminado**, en
-el menú **⋯** junto a **Historial de Trina**. El botón de filtro arriba de la lista puede mostrar solo algunos chats, por ejemplo los
-que están respondiendo o esperan su respuesta. Sus proyectos tienen su propio lugar: **Proyectos** en la barra.
+el menú **⋯** junto a **Historial de Trina**. Sus proyectos tienen su propio lugar: **Proyectos** en la barra.
 
 En un teléfono, la pestaña **Trina** se abre en Inicio. **☰** arriba abre su historial: **Buscar**, **Programadas**, **Habilidades
 del equipo**, luego **Historial de Trina** (primero sus chats fijados y después del más reciente al más antiguo, por fecha), y **Establecer su estado** y
@@ -226,8 +225,8 @@ Para traer a alguien de fuera del equipo, elija **Invitar a un invitado** al añ
 
 El botón **✦** arriba de una conversación abre al lado un chat lateral con Trina. Solo usted ve este chat, y la IA
 responde con lo que usted puede abrir. Cuando vale la pena compartir una respuesta, **Enviar** debajo de ella la pone en la conversación como mensaje suyo
-(**Enviar al hilo** si preguntó sobre un mensaje). Si algunas personas de la conversación no pueden abrir un archivo que usó la respuesta,
-la app se lo dice antes y espera su confirmación.
+(**Enviar al hilo** si preguntó sobre un mensaje). Se envía al instante, y el aviso ofrece **Deshacer**. Un archivo enlazado
+sigue siendo un enlace: quien no puede abrirlo sigue sin poder abrirlo.
 
 Con un hilo abierto, **✦** abre el chat lateral junto al hilo y los dos siguen en pantalla (en una ventana pequeña la
 conversación les deja el sitio). El cuadro del chat lateral dice entonces **Viendo este hilo**: su pregunta trata de ese hilo y la
@@ -272,7 +271,7 @@ La lista de Chats tiene el mismo orden en un ordenador y en un teléfono: **Fija
 
 Cada departamento (un grupo en **Administración › Grupos**) tiene su propio canal. Cuando el departamento tiene una
 carpeta que usted puede abrir, arriba en su canal aparece un botón de carpeta con el nombre del departamento: abre esa
-carpeta en Archivos.
+carpeta en Drive.
 
 - **Un archivo que envía allí va a la carpeta Adjuntos del chat de la carpeta del departamento**, así que los archivos
   del departamento están en un solo lugar. Junto al archivo, el chat dice dónde quedó, por ejemplo "Ventas › Adjuntos
@@ -281,9 +280,9 @@ carpeta en Archivos.
   departamento pueden abrir la carpeta, cuando alguien del canal no puede abrir Adjuntos del chat o cuando usted solo
   puede ver la carpeta. El canal tiene entonces también **Archivos**, que muestra esos archivos.
 - **Eliminar un mensaje elimina solo el mensaje.** Un archivo en la carpeta del departamento se queda allí, y la
-  confirmación dice dónde; elimínelo en Archivos si quiere que desaparezca.
+  confirmación dice dónde; elimínelo en Drive si quiere que desaparezca.
 - Los administradores pueden abrir todas las carpetas del equipo, así que también pueden abrir estos archivos en
-  Archivos aunque no estén en el departamento. No ven la conversación.
+  Drive aunque no estén en el departamento. No ven la conversación.
 - Quienes entran después en el departamento pueden abrir todos los archivos que ya están en su Adjuntos del chat, pero
   no los mensajes anteriores, como en un proyecto.
 - Cuando la carpeta del departamento está dentro de un proyecto, los archivos enviados en el canal se quedan en la
@@ -329,7 +328,7 @@ Empiece un chat desde la página del proyecto, o lleve un chat a él con **Mover
 - Sus proyectos están en **Proyectos**, en la barra de la izquierda y en la pestaña **Proyectos** del teléfono: **Proyectos del equipo**
   (otras personas también los ven) y **Mis proyectos** (solo usted). El nombre de un proyecto abre su página. Un chat que abre desde un proyecto
   vuelve a ese proyecto; sus chats también están en **Historial de Trina** en su lista de Trina. La carpeta del equipo y su papelera están
-  en **Archivos**.
+  en **Drive**.
 - Un proyecto tiene miembros. En la página del proyecto, **Miembros** muestra quiénes son, y **Añadir personas** comparte un proyecto
   que es solo suyo. Antes de guardar, le avisa de que podrán ver y editar sus archivos e instrucciones, de que sus
   chats hasta ahora siguen siendo suyos y de que el proyecto no podrá volver a ser solo suyo. En algunos equipos solo el propietario y los administradores comparten
@@ -346,7 +345,7 @@ Empiece un chat desde la página del proyecto, o lleve un chat a él con **Mover
 - **Mover a la papelera** en el menú de un proyecto del equipo lo pone en la papelera con sus archivos. Sus miembros conservan su tarjeta, marcada
   **en la papelera**: su página dice quién lo movió allí y cuándo, y que un administrador o quien lo creó puede restaurarlo. Nadie
   abre sus archivos, chats ni instrucciones hasta entonces. Un administrador o quien lo creó lo restaura en su página o en
-  **Archivos › Papelera**, donde aparece como una sola fila con el nombre del proyecto. **Eliminar definitivamente** es solo para administradores.
+  **Drive › Papelera**, donde aparece como una sola fila con el nombre del proyecto. **Eliminar definitivamente** es solo para administradores.
 - Las instrucciones que no escribió usted por completo cuentan como contenido externo. La IA pregunta antes de recordar nada después de leerlas.
 - **Los chats de un proyecto del equipo se comparten con sus miembros.** Una pequeña etiqueta después de **+** en el cuadro de mensaje del proyecto indica
   quién verá el chat que va a empezar (por ejemplo **👥 3 personas**). Púlsela para que ese chat sea solo suyo (**🔒 Solo
@@ -393,9 +392,9 @@ archivos son los del proyecto: una sola lista de personas y un solo lugar para l
   el nombre de la conversación arriba y luego **Gestionar personas** (para quien puede cambiar las personas del proyecto).
   **Silenciar** deja la conversación en silencio; **Salir del proyecto** sale del proyecto y de su conversación.
 - **Un archivo que envía allí va a la carpeta Adjuntos del chat del proyecto**, donde las personas del proyecto lo
-  encuentran en Archivos. Quien solo puede ver el proyecto puede escribir mensajes, pero no añadir archivos.
+  encuentran en Drive. Quien solo puede ver el proyecto puede escribir mensajes, pero no añadir archivos.
 - **Eliminar un mensaje elimina solo el mensaje.** Su archivo se queda en Adjuntos del chat del proyecto; elimínelo en
-  Archivos si quiere que desaparezca.
+  Drive si quiere que desaparezca.
 - Trina en el chat lateral de la conversación guarda los documentos nuevos en la carpeta del proyecto, y los chats de IA del
   proyecto pueden leer la conversación. Ambos los ven las mismas personas, así que no se pregunta quién puede verlo.
 - El chat lateral **✦** de la conversación es solo suyo. Cuando está vacío, lo dice y enlaza a la página del proyecto, donde las
@@ -433,9 +432,9 @@ nuevo para los dos, con su propia conversación. El mensaje directo queda como e
 
 ## Encontrar cualquier cosa
 
-Pulse ⌘K (Ctrl+K en Windows) o elija **Buscar** bajo **Preguntar a Trina** para encontrar chats, mensajes de sus conversaciones, proyectos, archivos, habilidades, tareas programadas y conexiones MCP. [Más información sobre la búsqueda y la configuración](settings-and-search.md).
+Pulse ⌘K (Ctrl+K en Windows) o elija **Buscar** bajo **Preguntar a Trina** para encontrar chats, mensajes de sus conversaciones, proyectos, archivos, habilidades y tareas programadas. [Más información sobre la búsqueda y la configuración](settings-and-search.md).
 
-**Archivos que envió.** Escriba "Archivos que envió" en Buscar, o ábralo desde un aviso, para ver los archivos que envió en sus conversaciones, los más grandes primero, con el espacio que ocupan. Eliminar uno elimina el mensaje con el que se envió, para todos en la conversación.
+**Archivos que envió.** Abra **Configuración › Uso** y, en **Almacenamiento**, elija **Ordenar los archivos que envió** para ver los archivos que envió en sus conversaciones, los más grandes primero, con el espacio que ocupan. El aviso de un administrador que pide liberar espacio y el mensaje de que el almacenamiento del equipo está lleno también lo abren. Eliminar uno elimina el mensaje con el que se envió, para todos en la conversación.
 
 ## Chats eliminados
 

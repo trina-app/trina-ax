@@ -7,7 +7,8 @@
 //   Mina at Steepling, a made-up company." with "About 8 questions left" (lib/freeRoam.ts demoQuestionsLeft, in
 //   questions right to the end: "Almost out of questions" at 0), a small "Gmail, Drive, Higgsfield: practice only" button
 //   whose tap or click opens the whole sentence (a tooltip never shows on a touch screen: QA 2026-11-22 F3), and one
-//   quiet "Start free" link at the end. One line on a computer; on a 390 px phone three short rows, 56 px at most (QA
+//   quiet "Start free" link at the end. When the visitor's copy has a second person (the CEO), a small "Switch person"
+//   text button opens FreeRoamSwitchSheet (docs/decisions/20261205-demo-named-file-and-switch.md). One line on a computer; on a 390 px phone three short rows, 56 px at most (QA
 //   2026-11-22 F9: it was 120 to 145 px tall with the chips).
 // - FreeRoamChips: Home's 2-4 suggestions under the message box (pages/Home.tsx, free roam, not in a project); a tap
 //   SENDS one as a new chat, as the scripted demo's questions do (DemoQuestions). Nowhere else (owner, 2026-11-22).
@@ -18,21 +19,23 @@
 //   (POST /__demo/resume; its start page when that fails).
 // - FreeRoamUnavailable: a page a visitor cannot use here (the admin pages, the dev environment): one line and Back to
 //   Home.
-import { APP } from '../../lib/provenance'
+import { APP, clearDraft } from '../../lib/provenance'
 import clsx from 'clsx'
-import { CirclePause, ExternalLink, Loader2 } from 'lucide-react'
+import { Check, CirclePause, ExternalLink, Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { DemoInfo } from '@mycel/shared/api'
 import { useLocale, useT, type MessageKey } from '../../i18n'
-import { demoQuestionsLeft, failedAnswerOf, failedChatFor, formatRestTime, freeRoamSuggestions, isFreeRoam, resumeFreeRoam } from '../../lib/freeRoam'
+import { demoQuestionsLeft, failedAnswerOf, failedChatFor, formatRestTime, freeRoamSuggestions, isFreeRoam, resumeFreeRoam, submitFreeRoamSwitch } from '../../lib/freeRoam'
 import { useChats } from '../../store/chats'
-import { useDemo } from '../../store/demo'
+import { forgetTabKeys, useDemo } from '../../store/demo'
+import { whenOverlaysSettled } from '../../lib/backCloses'
 import { useMe } from '../../store/session'
 import { CalmNotice } from '../LoadError'
 import { Button, LinkButton, Modal } from '../ui'
 
-/** the demo's one person (the gate signs the visitor in as them) */
+const ROLE: Record<DemoInfo['personas'][number]['key'], MessageKey> = { newHire: 'demo.persona.newHire', lead: 'demo.persona.lead', ceo: 'demo.persona.ceo' }
+/** the demo's person the visitor is now (the gate signs them in as the new hire, and switches on request) */
 const personOf = (info: DemoInfo) => (info.current ? info.personas.find((p) => p.key === info.current) : undefined) ?? info.personas[0]
 
 export function FreeRoamBar({ info }: { info: DemoInfo }) {
@@ -53,10 +56,14 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
   }, [restUntil])
   const resting = !out && !!restUntil && Date.parse(restUntil) > now
   const person = personOf(info)
+  const switchFailed = useDemo((s) => s.switchFailed)
+  const [switching, setSwitching] = useState(false)
+  // only when the gate gave this copy a second person (the gate cuts each copy's people to its pool.switchPersonas)
+  const canSwitch = info.personas.filter((p) => p.name).length > 1
   return (
     // `relative`: the practice sentence opens under the bar on a phone, across its width. A computer: one line (who you
     // are · the count · practice ……… Start free). A 390 px phone: three short rows, 56 px at most (who you are; the count
-    // ……… Start free; practice), measured in all six languages (test/e2e/demo-free-roam.spec.ts): two rows cannot hold
+    // ……… Switch person, Start free; practice; each link's hit area is 44 px tall, a ::before reaching over its row), measured in all six languages (test/e2e/demo-free-roam.spec.ts): two rows cannot hold
     // the four in es and id, and ", a made-up company" is never cut
     <div role="note" className="relative flex flex-wrap items-center gap-x-3 bg-accent-soft px-3 py-1 text-xs leading-4 text-accent-text" data-testid="free-roam-bar">
       {/* never cut: ", a made-up company" is what keeps the demo from misleading anyone */}
@@ -74,6 +81,19 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
           {left > 0 ? t('demo.free.left', { n: left }) : t('demo.free.almostOut')}
         </span>
       )}
+      {switchFailed && (
+        <span role="alert" className="whitespace-nowrap text-danger" data-testid="free-roam-switch-failed">{t('demo.free.switchFailed')}</span>
+      )}
+      {canSwitch && (
+        <button
+          type="button"
+          onClick={() => setSwitching(true)}
+          className="rounded whitespace-nowrap font-medium underline underline-offset-2 outline-none peer max-md:relative max-md:before:absolute max-md:before:-inset-y-3.5 max-md:before:-inset-x-1 max-md:before:content-[''] max-md:ml-auto hover:text-ink focus-visible:ring-2 focus-visible:ring-accent"
+          data-testid="free-roam-switch"
+        >
+          {t('demo.free.switch')}
+        </button>
+      )}
       <PracticeLabel />
       {/* one quiet text link at the end (owner, QA 2026-11-22 F8): the end of the line on a computer, of the count's row
           on a phone; a new tab, so the visitor's copy stays open. Out: the limit dialog and the line under the box have
@@ -83,14 +103,66 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
           href={info.signupUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded font-medium whitespace-nowrap underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent"
+          className="ml-auto peer-enabled:max-md:ml-0 inline-flex shrink-0 items-center gap-1 rounded font-medium max-md:relative max-md:before:absolute max-md:before:-inset-y-3.5 max-md:before:-inset-x-1 max-md:before:content-[''] whitespace-nowrap underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent"
           data-testid="free-roam-bar-start-free"
         >
           {t('demo.free.limit.start')}
           <ExternalLink size={12} aria-hidden />
         </a>
       )}
+      {switching && <FreeRoamSwitchSheet info={info} onClose={() => setSwitching(false)} />}
     </div>
+  )
+}
+
+/** "Switch person": the copy's people (name · team), the current one checked; a pick asks demo-gate to sign that person
+ * in on the visitor's own copy (a form POST, lib/freeRoam.ts submitFreeRoamSwitch) and the page loads again as them.
+ * Its own sheet, not the guided demo's PersonaSheet: no dev-mode, network or "made-up people" notes here. */
+export function FreeRoamSwitchSheet({ info, onClose, submit = submitFreeRoamSwitch }: { info: DemoInfo; onClose: () => void; submit?: (who: string) => void }) {
+  const t = useT()
+  const dismissFailed = useDemo((s) => s.dismissSwitchFailed)
+  const [busy, setBusy] = useState<string | null>(null)
+  const current = personOf(info)?.key
+  const pick = (key: string) => {
+    if (busy) return
+    if (key === current) return onClose()
+    setBusy(key)
+    dismissFailed()
+    // the tab's own places (the phone's tab stacks, the rail, the notice last opened) are this person's: without this
+    // the next page opened Mina's chat as Daniel ("You need access") before the demo was read
+    forgetTabKeys()
+    // the sheet's own history entry (a phone's Back closes it, lib/backCloses.ts) goes first: a form sent from on top of
+    // it came back on the page under it, Mina's chat, as Daniel
+    onClose()
+    whenOverlaysSettled(() => submit(key))
+  }
+  return (
+    <Modal open onClose={onClose} title={t('demo.free.switchTitle')} width={400}>
+      <ul className="space-y-2" data-testid="free-roam-switch-sheet">
+        {info.personas.filter((p) => p.name).map((p) => {
+          const here = p.key === current
+          return (
+            <li key={p.key}>
+              <button
+                type="button"
+                disabled={!!busy}
+                aria-current={here || undefined}
+                onClick={() => pick(p.key)}
+                className={clsx('flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition hover:bg-hover disabled:cursor-default', here ? 'border-accent bg-accent-soft' : 'border-line')}
+                data-testid="free-roam-switch-person"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-ink">{p.name}</span>
+                  {/* "New hire · Marketing", "CEO": who they are, the words the guided demo uses */}
+                  <span className="block text-xs text-muted">{t(ROLE[p.key])}{p.key === 'newHire' && p.team ? ` · ${p.team}` : ''}</span>
+                </span>
+                {busy === p.key ? <Loader2 size={16} className="shrink-0 animate-spin" aria-hidden /> : here && <Check size={16} className="shrink-0 text-accent-text" aria-hidden />}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </Modal>
   )
 }
 
@@ -128,7 +200,7 @@ function PracticeLabel() {
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className="rounded text-left text-muted underline decoration-dotted underline-offset-2 outline-none hover:text-accent-text focus-visible:ring-2 focus-visible:ring-accent"
+        className="rounded text-left text-muted underline decoration-dotted max-md:relative max-md:before:absolute max-md:before:-inset-y-3.5 max-md:before:-inset-x-1 max-md:before:content-[''] underline-offset-2 outline-none hover:text-accent-text focus-visible:ring-2 focus-visible:ring-accent"
         data-testid="free-roam-practice"
       >
         {t('demo.free.practice')}
@@ -148,6 +220,9 @@ function PracticeLabel() {
 }
 
 /** Send a suggestion as a new chat, then open it; `sending`: the one on its way (the others dim, it spins). */
+/** Home's new-chat box (NewChatComposer's draft 'new') emptied: its text and what the app put in it */
+export const clearHomeDraft = (userId: string) => clearDraft(userId, 'new')
+
 function useAskAsNewChat() {
   const me = useMe()
   const navigate = useNavigate()
@@ -171,6 +246,9 @@ function useAskAsNewChat() {
       }
       // a demo's own question, sent as it is: not typed (lib/provenance.ts)
       const r = await send({ chatId: null, content: text, provenance: APP, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
+      // the suggestion went instead of what was in Home's box (a skill's "/social-posts" put there by Team skills' Use):
+      // that draft is not kept for the next visit to Home (demo QA 12-07)
+      clearHomeDraft(me.user.id)
       navigate(`/c/${r.chatId}`)
     } catch {
       // the chat's own error line says why (a refusal at the limit opens the limit dialog: store/demo.ts)

@@ -73,12 +73,9 @@ export const UsersResponse = z.object({
   /** The people who connected a Google account to sign in with (Sign in with Google, server/src/auth/google-login.ts):
    * Admin › Members shows "Google" beside them. Never the Google account or its address. Absent from older servers. */
   google: z.array(UserId).optional(),
-  /** The active owners and admins who have not set up two-step sign-in yet (server/src/auth/mfa.ts): they are asked at
-   * their next sign-in. Admin › Members shows them with a reminder to send. Absent where no second factor is asked (a
-   * demo server) and from older servers. */
-  mfaMissing: z.array(UserId).optional(),
-  /** The owner only: the people who have an authenticator app set up (server/src/auth/mfa.ts), for "Reset two-step
-   * sign-in" beside them (resetUserMfa). Absent for admins and from older servers. */
+  /** The owner only: the people who have a two-step verification method (an authenticator app, or Google's 2-Step
+   * Verification that Google vouched for: server/src/auth/mfa.ts), for "Reset two-step verification" beside them
+   * (resetUserMfa: their methods, trusted devices and sign-ins end). Absent for admins and from older servers. */
   mfaOn: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
@@ -104,16 +101,6 @@ export const GoogleDomainsCheck = z.object({ lockedOut: z.number().int().min(0) 
  * the transfer (handover.ts HandoverState.connections; the confirm starts with all of them ticked); omitted = none. */
 /** an owner resets someone's authenticator app (server/src/auth/mfa.ts): their password again (or a Google check) */
 export const ResetUserMfaBody = z.object({ ...ReauthFields })
-/** Two-step sign-in for owners and admins (server/src/auth/mfa.ts mfaPolicy): `on` the owner requires it of every owner
- * and admin (off by default: then only people who set up an authenticator themselves are asked); `forced` the server
- * requires it whatever the setting (MYCEL_ADMIN_MFA=required). */
-export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean(),
-  /** required of every owner and admin because the team connected Google for the whole team (a Drive shared with the
-   * team, a team Gmail, Calendar, Docs or Sheets, with stored tokens; a person's own Google connection does not
-   * count); `on` is what applies again when the last of those goes. Absent from older servers. */
-  google: z.boolean().optional() })
-export type AdminMfaSetting = z.infer<typeof AdminMfaSetting>
-export const SetAdminMfaBody = z.object({ ...ReauthFields, on: z.boolean() })
 export const TransferOwnershipBody = z.object({ userId: UserId, ...ReauthFields, end: z.array(HandoverConnectionRef).max(100).default([]) })
 /** `ended`: what became of each connection asked to be ended (handover.ts EndedConnection). Older servers answer
  * `{ ok: true }` only. A transfer that lost a race (the owner changed meanwhile) is 409 with params.reason
@@ -212,6 +199,14 @@ export const UpdateGroupBody = z.object({ name: z.string().trim().min(1).max(100
  * group (or the group goes). Nothing is saved.
  */
 export const OriginCheckBody = z.object({ changes: z.array(z.object({ userId: UserId, groupId: z.string().min(1).max(64) })).max(5000) })
+/** A folder as Admin › Folder permissions and the Share dialog get it: entities.ts's Folder, and for a chat's synced
+ * folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md) `managedByChat`: its rules follow
+ * the chat's people and cannot be changed here (409 managed_by_chat); `title` is the chat's title as it is now. Absent:
+ * not managed by a chat, or an older server. Kept out of entities.ts on purpose: the Chrome extension bundles that file
+ * (chrome-extension/inputs.ts fingerprints it), and this field never reaches an extension. */
+export const ManagedFolder = Folder.extend({ managedByChat: z.object({ chatId: Uuid7, title: z.string() }).optional() })
+export type ManagedFolder = z.infer<typeof ManagedFolder>
+
 /** The one-time Admin notice after the folder access conversion (docs/DECISIONS.md "Folder access adds up like Google
  * Drive (P2)"): the folders that now list their people by name, and how many were added by name on each. null: nothing
  * to say (nobody was named, or an owner or admin dismissed it). */
@@ -758,8 +753,6 @@ export const ADMIN = {
   updateUser: endpoint({ method: 'PATCH', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', body: UpdateUserBody, response: User, summary: 'Role, groups, disable (ends their sessions). Only the owner changes admins. An e-mail another account here already has is refused (409 conflict, reason email_in_use): one e-mail signs in one account.' }),
   deleteUser: endpoint({ method: 'DELETE', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', query: DeleteUserQuery, body: DeleteUserBody, response: empty, status: 204, summary: 'The owner removes anyone but themselves; an admin removes a member only (never the owner, an admin or themselves), with their password again in the body. Sessions end now, chats and memories are purged after the chat retention period; the personal folder goes to the owner or is deleted.' }),
   resetUserMfa: endpoint({ method: 'POST', path: '/api/admin/users/:id/mfa-reset', auth: 'owner-reauth', owner: 'A', body: ResetUserMfaBody, response: Ok, summary: 'Owner: remove a person\'s authenticator app and recovery codes (a lost phone, or one this server can no longer check) and end their sign-ins; they add a new one at their next sign-in. Password re-entry; audited.' }),
-  adminMfa: endpoint({ method: 'GET', path: '/api/admin/admin-mfa', auth: 'owner', owner: 'A', response: AdminMfaSetting, summary: 'Owner: whether two-step sign-in is required of every owner and admin (the team setting, and whether the server forces it).' }),
-  setAdminMfa: endpoint({ method: 'PUT', path: '/api/admin/admin-mfa', auth: 'owner-reauth', owner: 'A', body: SetAdminMfaBody, response: AdminMfaSetting, summary: 'Owner: require two-step sign-in of every owner and admin, or not (off: only people who set up an authenticator are asked). Password re-entry; audited.' }),
   resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 48 hours; audited.' }),
   createResetLink: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-link', auth: 'admin', owner: 'A', response: ResetLinkResult, summary: 'One-time password reset link (24 h) to hand over; ends their sessions when used; audited.' }),
   // Sign in with Google (server/src/auth/google-login.ts): the same rules as the other actions on people
@@ -777,7 +770,7 @@ export const ADMIN = {
   renewGuestLink: endpoint({ method: 'POST', path: '/api/guest-invites/:id/renew', auth: 'user', owner: 'A', status: 201, response: CreatedInvite, summary: 'A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel.' }),
   revokeInvite: endpoint({ method: 'DELETE', path: '/api/admin/invites/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Revoke an unused invite.' }),
 
-  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(AdminGroup) }), summary: 'Groups with members and their folders.' }),
+  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(AdminGroup), /** an owner's or admin's sign-in without its step-up (server/src/auth/mfa.ts): only their own groups, no folders; admin screens open the step-up instead of using it */ limited: z.literal(true).optional() }), summary: 'Groups with members and their folders.' }),
   createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: AdminGroup, summary: 'New group.' }),
   updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
   deleteGroup: endpoint({ method: 'DELETE', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a group (its folder rules go too).' }),
@@ -785,9 +778,9 @@ export const ADMIN = {
   dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),
   originCheck: endpoint({ method: 'POST', path: '/api/admin/groups/origin-check', auth: 'admin', owner: 'A', body: OriginCheckBody, response: OriginCheckResponse, summary: 'Before a group change: the people named by the folder access conversion who keep access by name after it. Nothing is saved.' }),
 
-  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Folder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
-  createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: Folder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
-  putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: Folder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
+  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', response: z.object({ items: z.array(ManagedFolder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
+  createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: ManagedFolder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
+  putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: ManagedFolder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
   deleteFolder: endpoint({ method: 'DELETE', path: '/api/admin/folders/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Remove all rules of a folder (the folder on disk stays).' }),
   previewRules: endpoint({ method: 'POST', path: '/api/admin/folder-rules/preview', auth: 'admin', owner: 'A', body: PreviewBody, response: PreviewResponse, summary: '"Who sees what" for proposed rules, before saving.' }),
   explainFolderAccess: endpoint({ method: 'GET', path: '/api/admin/access/folder', auth: 'admin', owner: 'A', query: FolderAccessQuery, response: FolderAccessResponse, summary: 'One team folder: every active person\'s access, the folder and rule it comes from, and counts. Not for users/.' }),

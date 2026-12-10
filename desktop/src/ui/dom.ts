@@ -149,28 +149,39 @@ export interface MycelUi {
   term: {
     state(): Promise<TermState | null>
     onState(cb: (s: TermState) => void): () => void
-    onData(cb: (p: { id: string; data: string }) => void): () => void
-    /** what the tab printed so far (kept by the main process) */
-    replay(id: string): Promise<string>
-    newTab(): void
-    select(id: string): void
-    close(id: string): void
-    input(id: string, data: string): void
-    resize(id: string, cols: number, rows: number): void
-    /** Ctrl+` and ✕: open or close the dock */
-    toggle(): void
+    /** the card was placed or moved with this question: a press counts only a moment later */
+    onMoment(cb: (id: string) => void): () => void
     /** the app's folder dialog: the folder linked to this chat's project on this computer */
     chooseFolder(): void
     copy(text: string): void
-    clipboard(): Promise<string>
-    /** the drag edge: start / move (the pointer on the screen) / end / reset (default size) / key (x: pixels larger) */
-    drag(phase: 'start' | 'move' | 'end' | 'reset' | 'key', x?: number, y?: number): void
-    /** the place menu: under the page, on the right, in its own window */
-    placeMenu(): void
-    /** the person's answer to the AI's command line (Run / Don't run) */
-    /** `shown`: the exact line the bar showed; `always`: the rules the bar showed under Always allow, exactly */
+    /** the person's answer to the AI's question (Run / Don't run); `shown`: the exact line the card showed; `always`:
+     * the rules the card showed for Always allow, exactly */
     answer(id: string, yes: boolean, shown: string, always?: string[]): void
-    removeRule(id: string): void
+    /** Escape on the card: Don't run, taken once the question has been on the screen a moment (moves of the card do
+     * not hold it back as they hold the buttons) */
+    escape(id: string, shown: string): void
+    /** the folder question: one of its folders, the system's picker, or a new folder under ~/Trina */
+    folderChoice(id: string, shown: string, choice: string): void
+    folderPick(id: string, shown: string): void
+    folderNew(id: string, shown: string): void
+    /** the run card's "자동 모드로 바꾸기": the mode sheet in front of the card */
+    autoMode(id: string, shown: string): void
+    /** the card's content height (its place over the page follows it) */
+    size(height: number): void
+    panelClose(): void
+    openChat(chatId: string): void
+    /** the folder panel: Stop a program the AI left running; answer the first link's question; unlink the folder */
+    stop(id: string): void
+    linkAnswer(choice: string): void
+    unlink(): void
+    /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */
+    syncMedia(): void
+    /** GitHub mode's repository list: Use this repository ("owner/name", one the card showed) */
+    pickRepo(id: string, shown: string, full: string): void
+    /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
+    useGitHub(): void
+    /** GitHub mode: an admin's "Switch back to normal sync" (asks on the card first) */
+    resetGitHub(): void
   }
 }
 

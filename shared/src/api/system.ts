@@ -31,6 +31,11 @@ export const DiagnosticCheck = z.object({
   status: CheckStatus,
   /** what to do about it, in the user's language */
   detail: z.string().nullable(),
+  /** Not a problem, a step that is still ahead (status is then `unknown`, so it counts toward no overall status, no
+   * "Needs attention" and no "to fix" count). setup: nothing is set up yet and the first step is an admin's (a team
+   * that has not connected an AI); scheduled: the server does it by itself soon (the next update brings the system
+   * packages to this version's list). Absent: an ordinary check (and on older servers). */
+  pending: z.enum(['setup', 'scheduled']).optional(),
 })
 export type DiagnosticCheck = z.infer<typeof DiagnosticCheck>
 export const Diagnostics = z.object({
@@ -283,8 +288,9 @@ export const StorageBreakdown = z.object({
   team: Bytes, history: Bytes, trash: Bytes, backups: Bytes, models: Bytes, data: Bytes, app: Bytes, other: Bytes })
 export type StorageBreakdown = z.infer<typeof StorageBreakdown>
 export const StorageStatus = z.object({
-  /** statfs of the team folder's disk. When the plan is smaller than the disk: total = the plan's bytes, used = statfs,
-   * free = what is left of the plan's bytes (0 when over) */
+  /** With a plan: total = the plan's bytes, used = the team's data (not the software on the disk, server/src/system/
+   * storage.ts; statfs until the first measurement), free = what is left of it, at most the real disk's free space.
+   * Without a plan: statfs of the team folder's disk */
   totalBytes: Bytes, usedBytes: Bytes, freeBytes: Bytes,
   /** used / (used + available), or used / the plan's bytes (100 at most), 0–100 */
   percent: z.number().min(0).max(100),
@@ -351,7 +357,29 @@ export const ManagedNotice = z.object({
   dismissible: z.boolean(),
 })
 export type ManagedNotice = z.infer<typeof ManagedNotice>
-export const ManagedNotices = z.object({ items: z.array(ManagedNotice) })
+/** The hosting service is moving the team server to a bigger one (notices.json `serverMove`, written by the control
+ * plane; shared/src/cloud-protocol/files.ts ServerMove). The apps use it to say why the connection drops during the move
+ * (web/src/lib/serverMove.ts), the server to leave out the "disk smaller than the plan" warning
+ * (server/src/system/disk-plan.ts). */
+export const ServerMoveInfo = z.object({
+  state: z.enum(['waiting', 'moving', 'failed']),
+  since: IsoTime,
+  expectedBy: IsoTime.nullable(),
+})
+export type ServerMoveInfo = z.infer<typeof ServerMoveInfo>
+/** a move past its expected end by this much is late */
+export const SERVER_MOVE_LATE_MS = 2 * 3_600_000
+/** a move with no expected end (waiting for room, a move by hand) is late this long after it was asked */
+export const SERVER_MOVE_NO_ETA_LATE_MS = 24 * 3_600_000
+/** The move is still on its way (waiting or moving, not late): the one rule of the server and the apps. */
+export function serverMoveUnderway(m: ServerMoveInfo | null | undefined, now: number): boolean {
+  if (!m || m.state === 'failed') return false
+  const by = m.expectedBy === null ? NaN : Date.parse(m.expectedBy)
+  const lateAt = Number.isFinite(by) ? by + SERVER_MOVE_LATE_MS : Date.parse(m.since) + SERVER_MOVE_NO_ETA_LATE_MS
+  return !(Number.isFinite(lateAt) && now > lateAt)
+}
+/** serverMove: absent on a self-hosted server and on servers before 2026-12-07; null when no move is known */
+export const ManagedNotices = z.object({ items: z.array(ManagedNotice), serverMove: ServerMoveInfo.nullable().optional() })
 export type ManagedNotices = z.infer<typeof ManagedNotices>
 
 export const SYSTEM = {

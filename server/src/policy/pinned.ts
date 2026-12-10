@@ -36,6 +36,18 @@ const C = fs.constants
 /** The refusal of a path that has a link on the way now (it had none when it was checked). */
 export const LINKED = 'path changed while it was being used (symbolic link)'
 
+/** Who hears of a name the server made, moved in or chmod'ed in a team folder (its absolute path). The dev environment's
+ * run account reads the team folders through ACLs; a file the server makes while a run lives (an explicit 0600 cuts
+ * the run's entry by the mask; a file renamed in from a work folder has no entry at all) is opened to that run at once
+ * (devenv/srt/runner.ts accessRefresh: QA 2026-12-07, a dev server got 404 for the index.html the AI had just saved).
+ * A listener never throws into a write; it only notes the path. */
+const teamChanges = new Set<(abs: string) => void>()
+export function onTeamChange(fn: (abs: string) => void): () => void { teamChanges.add(fn); return () => { teamChanges.delete(fn) } }
+function told(abs: string): void {
+  if (!teamChanges.size || !teamPathOf(abs)?.segs.length) return
+  for (const f of teamChanges) { try { f(abs) } catch { /* a listener never stops a write */ } }
+}
+
 /** registered team roots (as callers name them) -> their real path (the start of every walk: the root itself is the
  * server's, never a person's) */
 const roots = new Map<string, string>()
@@ -241,6 +253,11 @@ function plain<T>(root: string, dirs: readonly string[], fn: () => T): T {
 /** fs.openSync, never through a link: O_NOFOLLOW is always added (the last name), and below a team root no folder on
  * the way may be a link either. */
 function openImpl(abs: string, flags: number, perm?: number): number {
+  const fd = openImplRaw(abs, flags, perm)
+  if (flags & C.O_CREAT) told(abs)
+  return fd
+}
+function openImplRaw(abs: string, flags: number, perm?: number): number {
   const t = teamPathOf(abs)
   const f = flags | C.O_NOFOLLOW
   if (!t || t.segs.length === 0) return fs.openSync(abs, f, perm)
@@ -310,6 +327,10 @@ export function readdirPinned(abs: string): string[] {
 
 /** fs.mkdirSync(abs, { mode }) (one folder; EEXIST as usual), made in its parent reached without a link. */
 export function mkdirPinned(abs: string, perm = 0o700): void {
+  mkdirPinnedRaw(abs, perm)
+  told(abs)
+}
+function mkdirPinnedRaw(abs: string, perm: number): void {
   const t = teamPathOf(abs)
   if (!t || t.segs.length === 0) { fs.mkdirSync(abs, { mode: perm }); return }
   const m = platform()
@@ -336,6 +357,17 @@ export function mkdirsPinned(abs: string, perm = 0o700): void {
 
 /** fs.renameSync(from, to): both parents reached without a link (a rename never follows its last names). */
 function renameImpl(from: string, to: string): void {
+  const inFromOutside = !teamPathOf(from) && !!teamPathOf(to)?.segs.length
+  if (inFromOutside) refuseLinkedIn(from)
+  renameImplRaw(from, to)
+  if (inFromOutside) {
+    let st: fs.Stats | null = null
+    try { st = lstatPinned(to) } catch { /* gone */ }
+    if (st?.isFile() && st.nlink > 1) { try { renameImplRaw(to, from) } catch { /* left */ } throw linkedIn() }
+  }
+  told(to)
+}
+function renameImplRaw(from: string, to: string): void {
   const a = teamPathOf(from), b = teamPathOf(to)
   if ((!a && !b) || a?.segs.length === 0 || b?.segs.length === 0) { fs.renameSync(from, to); return }
   const m = platform()
@@ -492,6 +524,8 @@ function chmodImpl(abs: string, perm: number): void {
   if (!teamPathOf(abs)) { fs.chmodSync(abs, perm); return }
   const fd = openPinned(abs, C.O_RDONLY | (C.O_NONBLOCK ?? 0))
   try { fs.fchmodSync(fd, perm) } finally { fs.closeSync(fd) }
+  // chmod sets an ACL's mask from the group bits: 0600 shuts the run account out
+  told(abs)
 }
 
 /** fs.readFileSync(abs) of a team path: opened without a link at any step (O_NONBLOCK: a FIFO never blocks), read from
@@ -916,7 +950,14 @@ function backend(): Backend {
 
 /** The backend, through the test replacements of pinnedSeam when a test set one (never in the server). */
 function be(): Backend {
-  const b = backend()
+  const b0 = backend()
+  // a name made or moved in through a held folder: told after it is there (onTeamChange)
+  const b: Backend = !teamChanges.size ? b0 : {
+    ...b0,
+    openat: (d, name, flags, mode) => { const fd = b0.openat(d, name, flags, mode); if (d && (flags & C.O_CREAT)) told(path.join(d.abs, name)); return fd },
+    mkdirat: (d, name, mode) => { b0.mkdirat(d, name, mode); told(path.join(d.abs, name)) },
+    renameat: (sd, sname, dd, dname, how) => { const ok = b0.renameat(sd, sname, dd, dname, how); if (ok && dd) told(path.join(dd.abs, dname)); return ok },
+  }
   const renamed = pinnedSeam.renameSync !== renameImpl, opened = pinnedSeam.openSync !== openImpl
   if (!renamed && !opened) return b
   const named = (d: Dir | null, name: string) => (d ? path.join(d.abs, name) : name)
@@ -1052,6 +1093,50 @@ function removeIfSame(d: Dir, name: string, st: fs.Stats) {
  * writing". `noReplace`: an existing name is EEXIST. The temp file is gone afterwards, whatever happened (except an
  * old file that could not be swapped back: it stays at the temp name rather than be deleted).
  */
+/** Files a live run of the dev environment has bound by their own path (a shared chat's run: srt binds each entry of a
+ * folder given entry by entry, devenv/srt/mounts.ts hideDeniedNames). A bind holds the inode it was made on, so a file
+ * replaced by a rename stays the old one in that run: a dev server served hello-v1 after the AI saved hello-v2 (QA
+ * 2026-12-07). Such a file is written in place instead (placeIn), only at the very path the run bound AND with the very
+ * inode: an inode moved elsewhere (a member moves the file into her own folder, or to the trash and back to another
+ * place) is replaced by a rename there, so nothing saved at its new place reaches the run (security review of #1191).
+ * Set by devenv/srt/runner.ts; null: none. */
+let boundInPlace: ((abs: string, dev: number, ino: number) => boolean) | null = null
+export function setBoundFiles(fn: ((abs: string, dev: number, ino: number) => boolean) | null): void { boundInPlace = fn }
+/** Tests: a failure after the file was cut to nothing (ENOSPC, EIO): the save must still end whole */
+let inPlaceFault: (() => void) | null = null
+export function __setInPlaceFault(fn: (() => void) | null): void { inPlaceFault = fn }
+
+/** Write the bytes of `tmp` over the file `name` in `d`, in its own inode (it is `cur`, checked again through the opened
+ * file), then remove `tmp`. True when done. False when it could not (the inode changed, a write failed): `tmp` is still
+ * there, whole, and the caller replaces by a rename as for any file, so the new bytes are never lost (a failure after
+ * the truncate leaves the target short, which the rename then replaces). A reader may see a short file while this runs
+ * (as with an editor's save); the version before it was kept by the caller (saveVersion) as for a replace. */
+function writeOver(b: Backend, d: Dir, tmp: string, name: string, cur: fs.Stats): boolean {
+  let to = -1, from = -1
+  try {
+    to = b.openat(d, name, C.O_WRONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
+    const st = fs.fstatSync(to)
+    if (!st.isFile() || st.nlink > 1 || st.ino !== cur.ino || st.dev !== cur.dev || !d.here()) return false
+    from = b.openat(d, tmp, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
+    const size = fs.fstatSync(from).size
+    fs.ftruncateSync(to, 0)
+    inPlaceFault?.()
+    const buf = Buffer.allocUnsafe(Math.min(4 * 1024 * 1024, Math.max(1, size)))
+    for (let pos = 0; pos < size;) {
+      const n = fs.readSync(from, buf, 0, Math.min(buf.length, size - pos), pos)
+      if (n <= 0) return false
+      for (let w = 0; w < n;) w += fs.writeSync(to, buf, w, n - w, pos + w)
+      pos += n
+    }
+    fs.fsyncSync(to)
+  } catch { return false } finally {
+    if (from >= 0) try { fs.closeSync(from) } catch { /* closed */ }
+    if (to >= 0) try { fs.closeSync(to) } catch { /* closed */ }
+  }
+  unlinkQuiet(d, tmp)
+  return true
+}
+
 export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: { noReplace?: boolean; keepTemp?: boolean } = {}): void {
   checkName(name); checkName(tmp)
   const b = be()
@@ -1062,6 +1147,9 @@ export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: {
     const cur = b.lstatAt(d, name)
     if (cur && (!cur.isFile() || cur.nlink > 1)) throw new Denied('target is not a regular file')
     if (cur && o.noReplace) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
+    // a file a live run has bound by its own path (this path, this inode): written in its own inode, or that run keeps
+    // the old content; when that cannot be done the rename below replaces it as for any file
+    if (cur && boundInPlace?.(path.join(d.abs, name), cur.dev, cur.ino) && writeOver(b, d, tmp, name, cur)) return
     if (cur && b.renameat(d, tmp, d, name, 'exchange')) {
       tmpHoldsOld = true
       const was = b.lstatAt(d, tmp)
@@ -1101,6 +1189,7 @@ export function chmodIn(d: Dir, name: string, mode: number): void {
   if (pinnedSeam.chmodSync !== chmodImpl) { pinnedSeam.chmodSync(path.join(d.abs, name), mode); return }
   const fd = be().openat(d, name, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
   try { fs.fchmodSync(fd, mode) } finally { fs.closeSync(fd) }
+  told(path.join(d.abs, name))
 }
 
 /** Whether `abs` is inside the team folder `root` (then it is reached through held folders, never by its path). */
@@ -1167,6 +1256,7 @@ export function moveIn(sd: Dir, sname: string, dd: Dir, dname: string, o: { noRe
 export function renameInto(src: string, d: Dir, name: string): void {
   checkName(name)
   const b = be()
+  refuseLinkedIn(src)
   hook('move', d, name)
   d.check()
   if (!b.renameat(null, src, d, name, 'noreplace')) {
@@ -1175,7 +1265,20 @@ export function renameInto(src: string, d: Dir, name: string): void {
     b.renameat(null, src, d, name, 'replace')
   }
   if (!d.here()) { try { b.renameat(d, name, null, src, 'noreplace') } catch { /* left */ } throw new Denied(CHANGED) }
+  // a second name made between the look and the rename: back where it came from, and copied instead
+  const st = b.lstatAt(d, name)
+  if (st && st.isFile() && st.nlink > 1) { try { b.renameat(d, name, null, src, 'noreplace') } catch { /* left */ } throw linkedIn() }
 }
+
+/** A regular file with more than one name never comes into the team folder by a rename from outside it: its other name
+ * (a run's work folder or home) would keep reaching the team file's inode wherever the file is moved later (a private
+ * folder, skills/; security review of #1187). EXDEV: every caller copies then (team-files/place.ts, copy-off-loop.ts). */
+function refuseLinkedIn(src: string): void {
+  let st: fs.Stats
+  try { st = fs.lstatSync(src) } catch { return }
+  if (st.isFile() && st.nlink > 1) throw linkedIn()
+}
+const linkedIn = () => new SysError('EXDEV', os.constants.errno.EXDEV, 'rename (a file with more than one name is copied in)')
 
 /** Rename `name` in `d` out to the server's own path `dst` (back to where an upload came from). */
 export function renameOut(d: Dir, name: string, dst: string): void {

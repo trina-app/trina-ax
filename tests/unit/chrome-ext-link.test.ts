@@ -1,0 +1,156 @@
+/// <reference path="../../chrome-extension/src/chrome.d.ts" />
+// The extension's live connection (chrome-extension/src/link.ts), the owner's flapping profile on 2026-12-07: a worker
+// that wakes calls connect() from its top level and from the event that woke it at once; that opened two sockets with
+// one token, the server replaced the first, and the first one's close stopped the second one's pings (the worker then
+// slept and the link dropped, again and again). Now: one socket per attempt, an old socket's close changes nothing, and
+// a link renewed while connected (the server closes the old token's socket) keeps its new token.
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+
+const local = new Map<string, unknown>()
+const store = (m: Map<string, unknown>) => ({
+  get: async (k: string | string[]) => Object.fromEntries((Array.isArray(k) ? k : [k]).filter((x) => m.has(x)).map((x) => [x, m.get(x)])),
+  set: async (o: Record<string, unknown>) => { for (const [k, v] of Object.entries(o)) m.set(k, v) },
+  remove: async (k: string | string[]) => { for (const x of Array.isArray(k) ? k : [k]) m.delete(x) },
+})
+const ev = () => ({ addListener: () => {} })
+// set in beforeAll and put back in afterAll: other files in the same process (their own chrome, their runs.ts state) run
+// before or after this one in any order
+const realChrome = (globalThis as unknown as { chrome?: unknown }).chrome
+const fakeChrome = {
+  storage: { local: store(local), session: store(new Map()) },
+  permissions: { contains: async () => false, remove: async () => true, onAdded: ev(), onRemoved: ev() },
+  tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
+  windows: { get: async () => null, getAll: async () => [], remove: async () => {}, onRemoved: ev() },
+  tabGroups: { query: async () => [], onRemoved: ev() },
+  debugger: { getTargets: async () => [], detach: async () => {}, onEvent: ev(), onDetach: ev() },
+  runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.13.0' }), onMessage: ev(), onConnect: ev() },
+  action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {}, setPopup: async () => {} },
+  sidePanel: { setPanelBehavior: async () => {} },
+}
+
+/** a WebSocket the test plays the server of */
+class FakeSocket {
+  static all: FakeSocket[] = []
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSING = 2
+  static readonly CLOSED = 3
+  readyState = 0
+  sent: { type: string; token?: string }[] = []
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
+  onerror: (() => void) | null = null
+  constructor(readonly url: string) { FakeSocket.all.push(this) }
+  send(s: string) { this.sent.push(JSON.parse(s)) }
+  close(code = 1000) { this.end(code) }
+  /** the server's side */
+  open() { this.readyState = 1; this.onopen?.() }
+  hello(pingMs = 30) { this.onmessage?.({ data: JSON.stringify({ type: 'hello', linkId: 'l1', user: { name: 'A', username: 'a' }, team: { name: 'T' }, teamHosts: [], pingIntervalMs: pingMs, serverTime: Date.now() }) }) }
+  end(code: number) { if (this.readyState === 3) return; this.readyState = 3; queueMicrotask(() => this.onclose?.({ code })) }
+  pings() { return this.sent.filter((f) => f.type === 'ping').length }
+}
+// only while this file runs: other files in the same process use the real WebSocket
+const realWebSocket = globalThis.WebSocket
+
+const LINK = { origin: 'http://localhost:9', token: 'T'.repeat(43), linkId: 'l1', user: { name: 'A', username: 'a' }, team: { name: 'T' }, teamHosts: [] }
+let link: typeof import('../../chrome-extension/src/link')
+let state: typeof import('../../chrome-extension/src/state')
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
+beforeAll(async () => {
+  ;(globalThis as unknown as { chrome: unknown }).chrome = fakeChrome
+  ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeSocket
+  link = await import('../../chrome-extension/src/link')
+  state = await import('../../chrome-extension/src/state')
+})
+afterAll(async () => {
+  await link.forgetLocally()
+  globalThis.WebSocket = realWebSocket
+  ;(globalThis as unknown as { chrome: unknown }).chrome = realChrome
+})
+beforeEach(async () => {
+  await link.forgetLocally()
+  local.clear()
+  local.set('link', { ...LINK })
+  state.live.link = null
+  FakeSocket.all = []
+})
+
+describe('one socket at a time', () => {
+  test('connect() from the top level and from the wake event at once (the link not read yet): one socket', async () => {
+    await Promise.all([link.connect(), link.connect(), link.connect()])
+    expect(FakeSocket.all.length).toBe(1)
+    const s = FakeSocket.all[0]!
+    s.open()
+    expect(s.sent).toEqual([expect.objectContaining({ type: 'auth', token: LINK.token })])
+    s.hello()
+    expect(state.live.online).toBe(true)
+    // open: another wake opens nothing
+    await link.connect()
+    expect(FakeSocket.all.length).toBe(1)
+    await tick(80)
+    expect(s.pings()).toBeGreaterThanOrEqual(2)
+  })
+
+  test('an old socket closing late never stops the current one\'s pings or marks it offline', async () => {
+    await link.connect()
+    const a = FakeSocket.all[0]!
+    a.open(); a.hello()
+    // a new link (the pair page): the old socket closes, a new one opens
+    local.set('link', { ...LINK, token: 'N'.repeat(43) })
+    a.onclose = ((h) => (e: { code: number }) => setTimeout(() => h?.(e), 30))(a.onclose)
+    await link.linked()
+    const b = FakeSocket.all[1]!
+    b.open(); b.hello()
+    expect(b.sent[0]).toMatchObject({ type: 'auth', token: 'N'.repeat(43) })
+    // a's close arrives after b's hello
+    await tick(60)
+    expect(state.live.online).toBe(true)
+    const before = b.pings()
+    await tick(80)
+    expect(b.pings()).toBeGreaterThan(before)
+    expect(FakeSocket.all.length).toBe(2)
+  })
+})
+
+describe('closes', () => {
+  test('4401 after the link was renewed (the server dropped the old token\'s socket): the new token stays and connects', async () => {
+    await link.connect()
+    const a = FakeSocket.all[0]!
+    a.open(); a.hello()
+    // the pair page kept the renewed link, then the server closed the old socket as revoked
+    local.set('link', { ...LINK, token: 'R'.repeat(43) })
+    a.end(4401)
+    await tick(20)
+    expect(local.get('link')).toMatchObject({ token: 'R'.repeat(43) })
+    expect(FakeSocket.all.length).toBe(2)
+    FakeSocket.all[1]!.open()
+    expect(FakeSocket.all[1]!.sent[0]).toMatchObject({ type: 'auth', token: 'R'.repeat(43) })
+  })
+
+  test('an update waits for the tasks: a run between two calls counts as going on until its idle limit or its end', async () => {
+    const runs = await import('../../chrome-extension/src/runs')
+    expect(await runs.tasksActive(new Set())).toBe(false)
+    // a call running now
+    expect(await runs.tasksActive(new Set(['r1']))).toBe(true)
+    // the AI between two steps: no call runs, the run is open
+    const r = await runs.runFor('r1', 'Task')
+    expect(await runs.tasksActive(new Set())).toBe(true)
+    // ten minutes without a call: over, as the sweep sees it
+    expect(await runs.tasksActive(new Set(), r.lastCall + runs.RUN_IDLE_MS)).toBe(false)
+    // ended (Stop, the server's run.end with close)
+    await runs.endRun('r1')
+    expect(await runs.tasksActive(new Set())).toBe(false)
+  })
+
+  test('4401 for the token it holds: forgotten, as before', async () => {
+    await link.connect()
+    const a = FakeSocket.all[0]!
+    a.open(); a.hello()
+    a.end(4401)
+    await tick(20)
+    expect(local.has('link')).toBe(false)
+    expect(state.live.link).toBeNull()
+    expect(FakeSocket.all.length).toBe(1)
+  })
+})

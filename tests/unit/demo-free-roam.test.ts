@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, ApiClient, CSRF_HEADER, DEMO_GATE_KEY_HEADER } from '../../shared/src/api'
-import { buildSnapshot, gateLikeConfig, gitHead, hygieneProblems, SIGN_IN_TABLES, SNAPSHOT_MODEL, type Manifest } from '../../scripts/demo/free-roam/build-snapshot'
+import { buildSnapshot, gateLikeConfig, gitHead, hygieneProblems, SIGN_IN_TABLES, SNAPSHOT_MODEL, storyNow, type Manifest } from '../../scripts/demo/free-roam/build-snapshot'
 import { LEAK_PROMPTS, PUBLIC_PAGES, askLeakPrompts, maskAllowed, readSealed, scan, scanPublicPages, sealedIn } from '../../scripts/demo/free-roam/canary'
 import { HIGGSFIELD_TOOLS } from '../../server/src/demo/fakes/higgsfield'
 import { HIGGSFIELD_PICTURE, steepling } from '../../scripts/demo/steepling/make'
@@ -60,11 +60,14 @@ describe('the snapshot of Steepling (en)', () => {
       expect(chats.length).toBe(steepling('en').company.chats.length)
       for (const c of chats) expect({ role: c.role, same: c.chat_id === c.id }).toEqual({ role: 'assistant', same: true })
       for (const c of chats) expect(db.query('SELECT 1 FROM messages WHERE parent_id = ?').get(c.active_leaf_id!)).toBeNull()
-      // Mina's notice of Sara's reply under her answer, at the story's time, unread (QA TC-5614)
-      const notice = db.query("SELECT n.created_at, n.read_at, n.mention_id FROM chat_thread_notices n JOIN users u ON u.id = n.user_id WHERE u.username = 'mina'").get() as { created_at: string; read_at: string | null; mention_id: string | null } | null
-      expect(notice?.read_at).toBeNull()
-      expect(notice?.mention_id).not.toBeNull()
+      // Mina's notice of Sara's people message naming her after her answer, at the story's time, unread and ringing
+      // (QA TC-5614; threads are read-only since the group chat, so the story's replies are people messages)
+      const notice = db.query("SELECT n.created_at, n.read_at, n.mention, n.quiet, m.created_at AS sent FROM chat_people_notices n JOIN users u ON u.id = n.user_id JOIN chat_people_messages m ON m.id = n.source_id WHERE u.username = 'mina'").get() as { created_at: string; read_at: string | null; mention: number; quiet: number; sent: string } | null
+      expect(notice).toMatchObject({ read_at: null, mention: 1, quiet: 0 })
+      expect(notice!.created_at).toBe(notice!.sent)
       expect(Date.parse(notice!.created_at)).toBeLessThan(Date.parse(manifest.createdAt) - 60 * 60_000)
+      // the people messages carry the story's times, never the build's
+      expect((db.query('SELECT count(*) n FROM chat_people_messages WHERE created_at > ?').get(manifest.createdAt) as { n: number }).n).toBe(0)
       // job titles and .example e-mails (QA TC-5619); the launch project's own chat room (QA TC-5620, now the project room)
       for (const u of db.query('SELECT u.username, u.email FROM users u').all() as { username: string; email: string | null }[]) expect(u.email ?? '', u.username).toMatch(/@[a-z]+\.example$/)
       // each project with a channel has its own chat room, named after it (the channels stay group chats)
@@ -99,7 +102,7 @@ describe('the snapshot of Steepling (en)', () => {
       // never the build's (QA TC-5935)
       const profileAt = fs.statSync(path.join(L.team, 'skills', 'company-profile.json')).mtimeMs
       expect(profileAt).toBeLessThan(hourBefore)
-      expect(Math.abs(profileAt - (Date.parse(manifest.createdAt) - 30 * 1440 * 60_000))).toBeLessThan(10 * 60_000)
+      expect(Math.abs(profileAt - (storyNow('en', Date.parse(manifest.createdAt)) - 30 * 1440 * 60_000))).toBeLessThan(10 * 60_000)
       const profileJson = JSON.parse(fs.readFileSync(path.join(L.team, 'skills', 'company-profile.json'), 'utf8')) as { updatedAt?: string }
       expect(Math.abs(Date.parse(profileJson.updatedAt ?? '') - profileAt)).toBeLessThan(1000)
       // a file in a room message is an attachment or a named link, never a bare download address (QA TC-5884)
@@ -129,10 +132,11 @@ describe('the snapshot of Steepling (en)', () => {
       expect(saved.map((t) => t.name)).toEqual(HIGGSFIELD_TOOLS.map((t) => t.name))
       expect(saved.every((t) => typeof t.inputSchema === 'object')).toBe(true)
     } finally { hf.close() }
-    // a free-roam demo file: one person, the suggestions, the fakes' folder; the file list off, the AI through the gate
+    // a free-roam demo file: the new hire and the CEO to switch to (the gate cuts each copy's people), the suggestions, the
+    // fakes' folder; the file list off, the AI through the gate
     const demo = JSON.parse(fs.readFileSync(L.demo, 'utf8'))
     expect(demo).toMatchObject({ kind: 'freeRoam', fakes: { content: 'fakes' }, signupUrl: 'https://demo.trina.app/__demo/go/start-free' })
-    expect(demo.personas.map((p: { username: string }) => p.username)).toEqual(['mina'])
+    expect(demo.personas.map((p: { username: string }) => p.username)).toEqual(['mina', 'daniel'])
     expect(demo.freeRoam.suggestions.length).toBe(4)
     expect(JSON.parse(fs.readFileSync(L.config, 'utf8'))).toMatchObject({ engine: { authMode: 'managed' }, fileList: { enabled: false }, dataDir: '../data', teamRoot: '../team' })
     // a snapshot that was not scrubbed is told apart
@@ -140,6 +144,16 @@ describe('the snapshot of Steepling (en)', () => {
     cloneBase(base(), dirty)
     fs.writeFileSync(path.join(dirty, 'data', 'setup-token'), 'x')
     expect(hygieneProblems(dirty).join('\n')).toContain('setup-token')
+    // a demo person who is the owner (a builder mistake) is told apart too: the gate could sign a visitor in as them
+    const owned = path.join(tmp, 'owned')
+    cloneBase(base(), owned)
+    const odb = new Database(path.join(owned, 'data', 'app.db'), { readonly: true })
+    const owner = (odb.query("SELECT username FROM users WHERE role = 'owner'").get() as { username: string }).username
+    odb.close()
+    const df = JSON.parse(fs.readFileSync(baseLayout(owned).demo, 'utf8'))
+    df.personas[1].username = owner
+    fs.writeFileSync(baseLayout(owned).demo, JSON.stringify(df))
+    expect(hygieneProblems(owned).join('\n')).toContain(`(${owner}) is not an active member (owner)`)
   })
 
   test('a clone boots and Mina signs in (the gate\'s way: only MYCEL_CONFIG and MYCEL_DEMO point at it)', async () => {

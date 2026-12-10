@@ -21,43 +21,53 @@
 //     any more: docs/decisions/20261123-one-always-allow.md, migration 450 emptied chat_allowed_sites): the same
 //     registrable domain (eTLD+1, Public Suffix List with its private
 //     section: news.example.co.kr and example.co.kr are one site, alice.github.io and bob.github.io are two), for this
-//     person, outside the link budget. Never for an address with a long random-looking part (opaqueParts:
-//     it can carry data, so the card shows it highlighted every time) or a long name before the site (longSubdomain:
-//     names have no case to tell random labels by, and they reach the name servers on the way in the clear), never for
-//     one with a user name or password, never in a confidential chat, never for an echo (below). Like Claude Code's
-//     "don't ask again for this domain";
+//     person, outside the link budget. Every address of the site: one with a long random-looking part (opaqueParts),
+//     a long name before the site (longSubdomain), a user name or password, or an echo (below) too, like Claude Code's
+//     "don't ask again for this domain" (docs/decisions/20261207-loosen-web-gates.md; before that those always asked).
+//     Never in a confidential chat. With nothing allowed, such an address shows on the card with its parts highlighted,
+//     and the card offers "Always allow this site" first there too (not on an echo; docs/decisions/
+//     20261210-asks-person-already-asked.md);
 //   ①f a site the person typed themselves in a short message of this chat, as a link or a bare name ("ai.jdrtour.com"),
 //     not pasted text (docs/decisions/20261129-connect-for-non-developers.md): its plain addresses (the ①b rules: no
 //     random-looking part, no long name before the site, no user name, never an echo), on that site and its subdomains,
-//     open with no card for the rest of this chat, in a turn the person watches, while this server knows its exit
-//     address (else only the typed address itself: ①); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
+//     open with no card for the rest of this chat, in a turn the person watches (also while the exit address is unknown,
+//     for an address with a public site name: docs/decisions/20261210-asks-person-already-asked.md); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
 //     address could be steered); the person's Chrome keeps its own per-chat site answers (chat/tools.ts askChromeSite);
 //   ①d "Allow all websites" for the AI's web reads (tools/web-allow-all.ts; docs/DECISIONS.md "Allow all websites covers
-//     the AI's web reads"): the person's own switch, while the team allows it, opens the same plain addresses as ①b on
-//     any site, with no budget (the owner's call, 2026-11-11: "always allow" means no more cards for plain addresses).
+//     the AI's web reads"): the person's own switch, while the team allows it, opens every address ①b would on any
+//     site, with no budget (the owner's call, 2026-11-11: "always allow" means no more cards for plain addresses).
 //     Always the switch of the person whose turn it is, never another member's; also in a room's AI session, a shared
 //     chat and after a room read (the owner's call, 2026-11-11: "it's a team"), in a turn the person asked from their
 //     app and sees as it runs or in their own scheduled run (Rule A, docs/decisions/20261122-always-allow-holds-
 //     everywhere.md; not a Slack question or a draft), never in a confidential chat;
-//   the order: ① typed or allowed; a plain address (plainAddress: a site, no random-looking part, no long name before
-//     the site, no user name or password, not an echo) on a site allowed here (①b); a learned link within the link
-//     budget; an echo asks; ①d; else the card;
+//   the order: ① typed or allowed; any address on a site the person allowed for good (①b: a marked one, one with a
+//     user name or an echo too, docs/decisions/20261207-loosen-web-gates.md); a plain address (plainAddress: a site, no
+//     random-looking part, no long name before the site, no user name or password, not an echo) on a site the person
+//     typed here (①f); a learned link within the link budget; ①d (any address with a site name, as ①b); an echo asks;
+//     else the card;
 //   ①e web_fetch only (`docs`): a page of the app's own public docs, exactly one the docs tool links to (docs-help/data.ts
 //     isDocsPage: https, no query, no user name; docs/decisions/20261125-docs-no-web-fetch-card.md), opens with no card,
 //     before everything else (also while the exit address is unknown, and in a run nobody watches), except in a
 //     confidential chat: a fixed public page from a known list carries nothing out. Not other pages of that site, not
 //     other hosts;
 //   ② any other URL: a confirmation card with the full URL, raised by the server inside the tool call;
-//   ①c save_url only (`connection`): addresses that came back in this chat from an external-service connection the
-//     person can use now (tools/connection-urls.ts), learned links within the same budget, unless the AI had sent the
-//     address or a random-looking part of it to a tool of this chat before it came back (an echo: always a card, as
-//     for the learned links of ①);
+//   ①c addresses that came back in this chat from an external-service connection the person can use now
+//     (tools/connection-urls.ts: a generated image's address at the service's own CDN), for every caller (web_fetch,
+//     save_url, the browser tools; before 2026-12-07 save_url only), learned links within the same budget, unless the
+//     AI had sent the address or a random-looking part of it to a tool of this chat before it came back (an echo:
+//     always a card, as for the learned links of ①). Also while the exit address is unknown: one with a site name
+//     that is not a local name (staticPrivateHost), no user name, not an echo, within the budget
+//     (docs/decisions/20261207-url-gate-connector-links.md: the owner, "don't ask about the result addresses of a
+//     service the person connected");
 //   ③ also a card when the query string is longer than 200 characters, even for a URL from ①; in a turn the person
 //     watches, a plain address (no random-looking part) with a long query still opens under ①b and ①d, never in a run
 //     nobody watches (docs/decisions/20261120-url-gate-camelcase-params.md);
-//   and a card for every URL while this server's own public exit address is unknown (tools/egress.ts), except a plain
-//     address under ①d (the person's own switch; the card offers it) and a plain address the person typed, in a turn
-//     they watch (docs/decisions/20261123-do-then-undo.md).
+//   and while this server's own public exit address is unknown (tools/egress.ts): in a turn the person watches, an address
+//     with a public site name follows the rules above (docs/decisions/20261210-asks-person-already-asked.md); an
+//     address without a site name or with a local name, and every address in a run nobody watches, gets a card, except a
+//     plain address under ①d (the person's own switch; the card offers it), a plain address the person typed, in a turn
+//     they watch (docs/decisions/20261123-do-then-undo.md), and a connection's own address (①c).
+//   The card offers "Always allow this site" first, also for an address with a marked part (not an echo).
 // The caller looks nothing up in DNS before this says yes (tools/index.ts web_fetch, chat/tools.ts browser tools): a
 // host name can carry data to the attacker's name server even when the person declines.
 // Not done here (follow-up): the "32 characters in common with a file read in this chat" check of ③ and the admin
@@ -86,6 +96,7 @@ import type { ResolveOptions } from './web-fetch'
 import { setWebAllowAll, teamAllowsWebAll, webAllowAll } from './web-allow-all'
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
+import { siteCovers } from '../chrome/store'
 import { isDocsPage } from '../docs-help/data'
 
 /** ③: a query string this long needs a person, wherever the URL came from, unless the person's own site allowance or
@@ -306,7 +317,7 @@ function connectionUrl(db: Database, chatId: string, url: string): ConnectionUrl
 type Origin = { origin: 'typed' | 'allowed' | 'learned' | 'echo'; row: SeenRow | null; conn?: ConnectionUrl }
 
 /** Where an address of ① came from: typed by the person, allowed by the person, or learned (search result, link of a
- * fetched page, and with `connection` an address a connection returned: ①c); 'echo': a learned address that carried
+ * fetched page, and an address a connection returned: ①c, unless `connection` is false); 'echo': a learned address that carried
  * what the AI had sent (a page's, a search's or a connection's echo); null = not in the conversation. */
 function originOf(db: Database, chatId: string | null, url: string, person: TurnPerson | null, o: { connection?: boolean; userId?: string | null } = {}): Origin | null {
   const row = chatId ? db.query('SELECT source, free_turn_id, echo FROM chat_seen_urls WHERE chat_id = ? AND url = ?').get(chatId, url) as SeenRow | null : null
@@ -317,7 +328,7 @@ function originOf(db: Database, chatId: string | null, url: string, person: Turn
   if (row) return { origin: row.echo ? 'echo' : 'learned', row }
   if (person) for (const u of person.turnUrls()) if (normUrl(u) === url) return { origin: 'learned', row }
   if (chatId && searchUrls(db, chatId).has(url)) return { origin: 'learned', row }
-  if (o.connection && chatId && o.userId) {
+  if (o.connection !== false && chatId && o.userId) {
     const c = connectionUrl(db, chatId, url)
     // only while the person can still use the connection it came from (removed, or their access taken away: a card)
     if (c && usable(db, o.userId).some((r) => r.id === c.integrationId)) return { origin: c.echo ? 'echo' : 'learned', row, conn: c }
@@ -494,9 +505,10 @@ function sitesForGood(db: Database, person: TurnPerson | null): boolean {
   try { return !!person?.sitesForGood?.() } catch { return false }
 }
 
-/** An address a site allowance (①b) or "Allow all websites" (①d) may cover: it has a site, no long random-looking part
- * and no long name before the site (`marks`), no user name or password, and it is not an echo of what the AI sent (an
- * echo always asks). */
+/** A plain address: it has a site, no long random-looking part and no long name before the site (`marks`), no user name
+ * or password, and it is not an echo of what the AI sent. Only a plain one opens by the chat's own rules (①f, the link
+ * budget, a profile's site card) and gets "Always allow" / "Allow all websites" on its card; the person's allowance
+ * itself (①b, ①d) covers any address of the site (docs/decisions/20261207-loosen-web-gates.md). */
 function plainAddress(site: string | null, marks: readonly string[], userinfo: boolean, from: Origin | null): site is string {
   return !!site && !marks.length && !userinfo && from?.origin !== 'echo'
 }
@@ -559,8 +571,8 @@ function allSitesChat(db: Database, chatId: string | null, userId: string | null
 
 /**
  * Would the person's own scheduled run in `chatId` open `rawUrl` with no card while this server's public exit address is
- * unknown (①d, as gateUrl reads it there): a plain address (a site name, no long random-looking part, no user name)
- * under the person's "Allow all websites", in a chat that is not confidential. A guest among the people changes nothing
+ * unknown (①d, as gateUrl reads it there): an address with a site name and no long query under the person's "Allow
+ * all websites", in a chat that is not confidential. A guest among the people changes nothing
  * (one Always, docs/decisions/20261123-one-always-allow.md). For the schedule card's words (tools/schedules.ts, AB4: the
  * card said "cannot open" and the run then opened it); read again at run time, so the card says "while it is on".
  */
@@ -569,11 +581,19 @@ export function opensUnderAllSites(db: Database, chatId: string | null, userId: 
   if (!url) return false
   if (new URL(url).search.slice(1).length > MAX_UNCONFIRMED_QUERY) return false
   if (chatId && (!db.query('SELECT 1 FROM chats WHERE id = ?').get(chatId) || isConfidentialChat(db, chatId))) return false
-  const site = siteOf(url)
-  const longName = longSubdomain(url, site)
-  const opaque = opaqueParts(decodedUrl(url).replace(/^https?:\/\//i, '')).filter((m) => !longName.some((n) => n.includes(m)))
-  const parsed = new URL(url)
-  return plainAddress(site, [...longName, ...opaque], !!(parsed.username || parsed.password), null) && webAllowAll(db, userId)
+  // (any address with a site name: a marked one too, docs/decisions/20261207-loosen-web-gates.md)
+  return !!siteOf(url) && webAllowAll(db, userId)
+}
+
+/** The person's own allowance covers this address (gateUrl ①b or ①d): a site they Always allowed, or their "Allow all
+ * websites" in a turn it applies to; any address with a site name, a marked one or an echo too
+ * (docs/decisions/20261207-loosen-web-gates.md). For the redirect check (connection-urls.ts redirectGuard). */
+export function allowanceCovers(db: Database, chatId: string | null, userId: string | null | undefined, person: TurnPerson | null, rawUrl: string): boolean {
+  const url = normUrl(rawUrl)
+  const site = url ? siteOf(url) : null
+  if (!site) return false
+  if (allowedSites(db, chatId, userId, person).has(site)) return true
+  return allSitesChat(db, chatId, userId, person) && webAllowAll(db, userId)
 }
 
 /** The sites the person allowed for good (while the team's "Always allow" switch is on and the account is active); none
@@ -781,77 +801,81 @@ const NOTE_MAX = 300
 const clipLabel = (label: string) => (label.length > 40 ? `${label.slice(0, 39)}…` : label)
 
 export const TEXT = {
+  // plain words, like Claude Code's own web prompt (owner 2026-12-10, docs/decisions/20261210-asks-person-already-asked.md):
+  // what the AI wants to open, no check a person cannot make ("that it holds none of your information")
   unseen: {
-    ko: "AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\n{url}",
-    id: "AI ingin membuka alamat yang tidak ada di obrolan ini. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
-    ja: "AIがこの会話になかったアドレスを開こうとしています。アドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir una dirección que no estaba en este chat. Compruebe que no contenga su información.\n\n{url}",
-    zh: "AI 想打开一个不在此对话中的地址。请确认其中不包含你的信息。\n\n{url}",
+    ko: "AI가 이 페이지를 열려고 해요.\n\n{url}",
+    en: "The AI wants to open this page.\n\n{url}",
+    id: "AI ingin membuka halaman ini.\n\n{url}",
+    ja: "AIがこのページを開こうとしています。\n\n{url}",
+    es: "La IA quiere abrir esta página.\n\n{url}",
+    zh: "AI 想打开这个页面。\n\n{url}",
   },
+  /** while this server's own exit address is unknown, an address without a site name or with a local name */
   noEgress: {
-    ko: "AI가 이 주소를 열려고 해요. 내부 네트워크의 기기(공유기, 프린터 등)로 가는 주소가 아닌지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open this address. Check that it doesn't lead to a device inside your network (a router, a printer and the like).\n\n{url}",
-    id: "AI ingin membuka alamat ini. Pastikan alamat itu tidak mengarah ke perangkat di dalam jaringan Anda (router, printer, dan sejenisnya).\n\n{url}",
-    ja: "AIがこのアドレスを開こうとしています。内部ネットワークの機器（ルーター、プリンターなど）につながるアドレスでないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir esta dirección. Compruebe que no lleve a un dispositivo de su red interna (un router, una impresora o similar).\n\n{url}",
-    zh: "AI 想打开这个地址。请确认它不会指向你网络内部的设备（路由器、打印机等）。\n\n{url}",
+    ko: "AI가 이 주소를 열려고 해요. 사이트 이름이 없는 주소라서 내 네트워크 안의 기기로 갈 수도 있어요.\n\n{url}",
+    en: "The AI wants to open this address. It has no site name, so it may lead to a device on your network.\n\n{url}",
+    id: "AI ingin membuka alamat ini. Alamat ini tidak punya nama situs, jadi bisa mengarah ke perangkat di jaringan Anda.\n\n{url}",
+    ja: "AIがこのアドレスを開こうとしています。サイト名のないアドレスなので、あなたのネットワーク内の機器につながる可能性があります。\n\n{url}",
+    es: "La IA quiere abrir esta dirección. No tiene nombre de sitio, así que puede llevar a un dispositivo de su red.\n\n{url}",
+    zh: "AI 想打开这个地址。它没有网站名，可能会连到你网络中的设备。\n\n{url}",
   },
+
   longQuery: {
-    ko: "AI가 여는 주소 끝에 긴 내용이 붙어 있어요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
-    en: "The address the AI wants to open has a lot of text at the end. Check that it doesn't contain your information.\n\n{url}",
-    id: "Alamat yang ingin dibuka AI punya teks panjang di bagian akhir. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
-    ja: "AIが開こうとしているアドレスの末尾に長い内容が付いています。あなたの情報が含まれていないか確認してください。\n\n{url}",
-    es: "La dirección que la IA quiere abrir lleva mucho texto al final. Compruebe que no contenga su información.\n\n{url}",
-    zh: "AI 想打开的地址末尾有很多文字。请确认其中不包含你的信息。\n\n{url}",
+    ko: "AI가 여는 주소 끝에 긴 내용이 붙어 있어요. 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    en: "This address ends in a lot of text. Check that it holds none of your information.\n\n{url}",
+    id: "Alamat ini diakhiri teks panjang. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
+    ja: "このアドレスの末尾に長い文字列があります。あなたの情報が含まれていないか確認してください。\n\n{url}",
+    es: "Esta dirección termina en mucho texto. Compruebe que no contenga su información.\n\n{url}",
+    zh: "这个地址末尾有很长的文字。请确认其中不包含你的信息。\n\n{url}",
   },
   budget: {
-    ko: "AI가 웹 페이지와 검색 결과에 있던 주소를 묻지 않고 열 수 있는 만큼 다 열었어요(답변마다 {turn}개, 대화마다 {chat}개). 이제부터는 열기 전에 물어봐요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
-    en: "The AI has opened as many addresses from web pages and search results as it may without asking ({turn} per answer, {chat} per chat). From now on it asks first. Check that this one doesn't contain your information.\n\n{url}",
-    id: "AI sudah membuka sebanyak mungkin alamat dari halaman web dan hasil pencarian tanpa bertanya ({turn} per jawaban, {chat} per obrolan). Mulai sekarang AI bertanya dulu. Pastikan alamat ini tidak memuat informasi Anda.\n\n{url}",
-    ja: "AIが確認なしで開けるウェブページや検索結果のアドレスの上限に達しました（回答ごとに{turn}件、会話ごとに{chat}件）。ここからは開く前に確認します。このアドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
-    es: "La IA ya abrió sin preguntar todas las direcciones de páginas web y resultados de búsqueda que puede ({turn} por respuesta, {chat} por chat). A partir de ahora pregunta antes. Compruebe que esta no contenga su información.\n\n{url}",
-    zh: "AI 不经询问打开来自网页和搜索结果的地址已达到上限（每次回答{turn}个，每个对话{chat}个）。从现在起它会先询问。请确认这个地址不包含你的信息。\n\n{url}",
+    ko: "AI가 묻지 않고 열 수 있는 링크를 다 열었어요(답변마다 {turn}개, 대화마다 {chat}개). 이 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    en: "The AI has opened all the links it may open without asking ({turn} per answer, {chat} per chat). Check that this one holds none of your information.\n\n{url}",
+    id: "AI sudah membuka semua tautan yang boleh dibuka tanpa bertanya ({turn} per jawaban, {chat} per obrolan). Pastikan alamat ini tidak memuat informasi Anda.\n\n{url}",
+    ja: "AIが確認なしで開けるリンクの上限に達しました（回答ごとに{turn}件、会話ごとに{chat}件）。このアドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
+    es: "La IA ya abrió todos los enlaces que puede abrir sin preguntar ({turn} por respuesta, {chat} por chat). Compruebe que este no contenga su información.\n\n{url}",
+    zh: "AI 不经询问可打开的链接已达上限（每次回答{turn}个，每个对话{chat}个）。请确认这个地址不包含你的信息。\n\n{url}",
   },
   echo: {
-    ko: "AI가 연결된 서비스가 알려 준 주소를 열려고 해요. 그런데 이 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open an address a connected app gave it, but the address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
-    id: "AI ingin membuka alamat yang diberikan layanan yang terhubung, tetapi alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
-    ja: "AIが連携サービスから受け取ったアドレスを開こうとしています。ただし、このアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir una dirección que le dio un servicio conectado, pero la dirección contiene algo que la IA envió antes en este chat. Compruebe que no se filtre su información.\n\n{url}",
-    zh: "AI 想打开一个已连接的应用给出的地址，但该地址中包含 AI 之前在此对话中发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
+    ko: "연결된 앱이 준 이 주소에 AI가 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    en: "This address from a connected app contains something the AI sent earlier. Check that it doesn't leak your information.\n\n{url}",
+    id: "Alamat dari aplikasi yang terhubung ini memuat sesuatu yang dikirim AI sebelumnya. Pastikan informasi Anda tidak bocor.\n\n{url}",
+    ja: "連携アプリから届いたこのアドレスに、AIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
+    es: "Esta dirección de una app conectada contiene algo que la IA envió antes. Compruebe que no filtre su información.\n\n{url}",
+    zh: "这个来自已连接应用的地址包含 AI 之前发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
   },
   echoWeb: {
-    ko: "AI가 웹 페이지나 검색 결과에 있던 주소를 열려고 해요. 그런데 이 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
-    en: "The AI wants to open an address from a web page or a search result, but the address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
-    id: "AI ingin membuka alamat dari halaman web atau hasil pencarian, tetapi alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
-    ja: "AIがウェブページや検索結果にあったアドレスを開こうとしています。ただし、このアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
-    es: "La IA quiere abrir una dirección de una página web o de un resultado de búsqueda, pero la dirección contiene algo que la IA envió antes en este chat. Compruebe que no se filtre su información.\n\n{url}",
-    zh: "AI 想打开一个来自网页或搜索结果的地址，但该地址中包含 AI 之前在此对话中发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
+    ko: "웹에서 찾은 이 주소에 AI가 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    en: "This address from the web contains something the AI sent earlier. Check that it doesn't leak your information.\n\n{url}",
+    id: "Alamat dari web ini memuat sesuatu yang dikirim AI sebelumnya. Pastikan informasi Anda tidak bocor.\n\n{url}",
+    ja: "ウェブで見つけたこのアドレスに、AIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
+    es: "Esta dirección de la web contiene algo que la IA envió antes. Compruebe que no filtre su información.\n\n{url}",
+    zh: "这个来自网页的地址包含 AI 之前发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
   },
   redirectEcho: {
-    ko: "AI가 여는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
-    en: "The address the AI is opening sends it on to another one, and that address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
-    id: "Alamat yang dibuka AI meneruskannya ke alamat lain, dan alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
-    ja: "AIが開こうとしているアドレスは別のアドレスに転送されます。転送先のアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
-    es: "La dirección que abre la IA lleva a otra, y esa dirección contiene algo que la IA envió antes en este chat. Compruebe que no se filtre su información.\n\n{url}",
-    zh: "AI 正在打开的地址会跳转到另一个地址，而那个地址中包含 AI 之前在此对话中发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
+    ko: "이 주소가 넘어가는 곳에 AI가 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    en: "This address leads to another one that contains something the AI sent earlier. Check that it doesn't leak your information.\n\n{url}",
+    id: "Alamat ini meneruskan ke alamat yang memuat sesuatu yang dikirim AI sebelumnya. Pastikan informasi Anda tidak bocor.\n\n{url}",
+    ja: "このアドレスの転送先に、AIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
+    es: "Esta dirección lleva a otra que contiene algo que la IA envió antes. Compruebe que no filtre su información.\n\n{url}",
+    zh: "这个地址跳转到的地址包含 AI 之前发送过的内容。请确认它不会泄露你的信息。\n\n{url}",
   },
   opaque: {
-    ko: "주소에 알아보기 어려운 긴 글자가 있어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.",
-    en: "The address has long strings that are hard to read (highlighted). Your information could be hidden in them; check them.",
-    id: "Alamat ini memuat teks panjang yang sulit dibaca (disorot). Informasi Anda bisa tersembunyi di sana; periksa.",
-    ja: "アドレスに読み取りにくい長い文字列があります（強調表示）。あなたの情報が隠れている可能性があるため、確認してください。",
-    es: "La dirección tiene cadenas largas difíciles de leer (resaltadas). Su información podría ir oculta en ellas; revíselas.",
-    zh: "这个地址中有难以看懂的长字符串（已高亮）。你的信息可能藏在其中，请检查。",
+    ko: "주소 일부가 길고 알아보기 어려워요(강조 표시). 모르는 내용이면 열지 마세요.",
+    en: "Part of this address is long and hard to read (highlighted). If you don't recognize it, don't open it.",
+    id: "Sebagian alamat ini panjang dan sulit dibaca (disorot). Jika Anda tidak mengenalinya, jangan dibuka.",
+    ja: "アドレスの一部が長く、読み取りにくくなっています（強調表示）。心当たりがなければ開かないでください。",
+    es: "Parte de esta dirección es larga y difícil de leer (resaltada). Si no la reconoce, no la abra.",
+    zh: "这个地址有一部分很长，难以看懂（已高亮）。如果你不认识它，请不要打开。",
   },
   longName: {
-    ko: "사이트 이름 앞부분이 길어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.",
-    en: "The part before the site name is long (highlighted). Your information could be hidden in it; check it.",
-    id: "Bagian sebelum nama situs panjang (disorot). Informasi Anda bisa tersembunyi di sana; periksa.",
-    ja: "サイト名の前の部分が長くなっています（強調表示）。あなたの情報が隠れている可能性があるため、確認してください。",
-    es: "La parte anterior al nombre del sitio es larga (resaltada). Su información podría ir oculta en ella; revísela.",
-    zh: "网站名前面的部分很长（已高亮）。你的信息可能藏在其中，请检查。",
+    ko: "사이트 이름 앞부분이 길어요(강조 표시). 모르는 내용이면 열지 마세요.",
+    en: "The part before the site name is long (highlighted). If you don't recognize it, don't open it.",
+    id: "Bagian sebelum nama situs panjang (disorot). Jika Anda tidak mengenalinya, jangan dibuka.",
+    ja: "サイト名の前の部分が長くなっています（強調表示）。心当たりがなければ開かないでください。",
+    es: "La parte anterior al nombre del sitio es larga (resaltada). Si no la reconoce, no la abra.",
+    zh: "网站名前面的部分很长（已高亮）。如果你不认识它，请不要打开。",
   },
   /** the line of "이 사이트 항상 허용": for good, every chat (Rule A, B3) */
   siteAlways: {
@@ -915,15 +939,39 @@ export const TEXT = {
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
 /** 'profile': a plain address in one of the person's browser profiles that no rule here opens: the profile's own site
  * list decides, and its site card asks for a site it lacks (one card, the site only), never this address card first */
-export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile'
+/** 'conn': a connection's own address opened while the exit address is unknown (①c): its redirects go through
+ * connectionHops */
+export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile' | 'conn'
+
+/**
+ * The redirect check for an address the gate opened as a connection's own while the exit address is unknown ('conn'):
+ * a hop to another site, an address without a site name (an IP literal, a one-word name) or a local name did not come
+ * from the connection's answer, so it goes through the gate again (its card, unless the person's own rules open it).
+ * A hop on the same site follows. For any other result: no check.
+ */
+export function connectionHops(db: Database, chatId: string | null, start: string, how: GateResult, person: TurnPerson | null, o: { turnId?: string | null; userId?: string | null; egressKnown?: boolean }): (next: string) => Promise<void> {
+  // while the exit address is unknown, any opened address: a hop to an address without a site name or with a local name
+  // (what the unknown exit address guards: gateUrl's noEgress) goes through the gate again
+  if (how !== 'conn' && o.egressKnown !== false) return async () => {}
+  const site = siteOf(start)
+  return async (next) => {
+    let host = ''
+    try { host = new URL(next).hostname } catch { /* gateUrl refuses it */ }
+    const s = siteOf(next)
+    if (s && (how !== 'conn' || s === site) && staticPrivateHost(host) !== true) return
+    await gateUrl(db, chatId, next, person, { egressKnown: false, turnId: o.turnId ?? null, userId: o.userId ?? null })
+  }
+}
 
 /** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
  * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
  * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
  * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
  * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
- * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
-export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
+ * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. `sites`: the
+ * profile's own allowed sites (chrome_link_sites): any address on one of them is covered like ①b
+ * (docs/decisions/20261207-loosen-web-gates.md). */
+export interface GateProfile { label: string; keepsSites: boolean; sites?: readonly string[]; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -940,9 +988,17 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   if (o.docs && isDocsPage(rawUrl) && !(chatId && isConfidentialChat(db, chatId))) return 'docs'
   const parsed = new URL(url)
   const long = parsed.search.slice(1).length > MAX_UNCONFIRMED_QUERY
-  // this server's own public exit address is not known yet (tools/egress.ts): no URL opens without the person
-  const noEgress = o.egressKnown === false
-  // long random-looking parts of the address: a site allowance never covers them, the card marks them. Looked for in
+  // this server's own public exit address is not known yet (tools/egress.ts). What it guards is an address that loops
+  // back through the router in front of the server (hairpin NAT): an IP literal, or a local name. Those, and every
+  // address in a run nobody watches, keep the rules below for an unknown exit address (the noEgress card). An address
+  // with a public site name follows the normal rules, as when the exit address is known (owner 2026-12-10: "don't ask
+  // every address just because the server's own address is unknown"; docs/decisions/
+  // 20261210-asks-person-already-asked.md); private addresses stay refused on every hop after the lookup (web-fetch.ts),
+  // and a redirect to an address without a site name asks while it is unknown (connectionHops)
+  const egressUnknown = o.egressKnown === false
+  const noEgress = egressUnknown && (!person || !!person.unattended || !siteOf(url) || staticPrivateHost(new URL(url).hostname) === true)
+  // long random-looking parts of the address: the card marks them, and only the person's own allowance covers them (a
+  // site they Always allowed, or "Allow all websites": docs/decisions/20261207-loosen-web-gates.md). Looked for in
   // the decoded address, so a Korean path (%ED%95%9C…) is words, not a random string; one that does not decode is
   // checked as written
   const readable = decodedUrl(url)
@@ -952,7 +1008,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   const opaque = opaqueParts(readable.replace(/^https?:\/\//i, '')).filter((m) => !longName.some((n) => n.includes(m)))
   const marks = [...longName, ...opaque]
   // a user name or password in the address (the in-app browser takes one; web_fetch refuses it before this) is data
-  // for the site: never covered by a site allowance
+  // for the site: only the person's own allowance covers it (as a marked part)
   const userinfo = !!(parsed.username || parsed.password)
   let why: 'unseen' | 'longQuery' | 'noEgress' | 'budget' | 'echo' | 'echoWeb' = long ? 'longQuery' : noEgress ? 'noEgress' : 'unseen'
   // a scheduled run, or no turn: nobody can be asked, and nobody sees the steps as they happen (the smaller budget)
@@ -961,6 +1017,12 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   let here: boolean | undefined
   const allSitesTurn = () => (here ??= allSitesChat(db, chatId, o.userId, person))
   let plain = false
+  // a site the person Always allowed (①b), for any address on it: one with a marked part, a user name or an echo of what
+  // the AI sent too, like Claude Code once a domain is allowed (docs/decisions/20261207-loosen-web-gates.md)
+  // (in one of the person's browser profiles, the profile's own site list too: its Always)
+  const siteAllowed = () => !!site && (allowedSites(db, chatId, o.userId, person).has(site) || (!!o.profile?.sites && !(chatId && isConfidentialChat(db, chatId)) && siteCovers(o.profile.sites, parsed.host)))
+  // ...and "Allow all websites" (①d) in a turn it applies to, for any address with a site name
+  const allAllowed = () => !!site && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)
   if (long && !noEgress && !unattended) {
     // ③ in a turn the person watches: their site allowance (①b) and "Allow all websites" (①d) still cover a plain
     // address with a long query (docs/decisions/20261120-url-gate-camelcase-params.md: "always allow" means done, and a
@@ -968,15 +1030,15 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // without the card: not a typed, allowed or learned address, never an echo
     const from = originOf(db, chatId, url, person, o)
     plain = plainAddress(site, marks, userinfo, from)
-    if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
+    if (siteAllowed()) return 'site'
+    if (allAllowed()) return 'all'
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
-    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (!long && !noEgress) {
     const from = originOf(db, chatId, url, person, o)
     if (from?.origin === 'typed' || from?.origin === 'allowed') return 'seen'
     plain = plainAddress(site, marks, userinfo, from)
-    // ①b: a site the person allowed for good, outside the link budget (never for an echo)
-    if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
+    // ①b: a site the person allowed for good, outside the link budget (an echo or a marked address too)
+    if (siteAllowed()) return 'site'
     // ①f: a site the person typed in a short message of this chat, in a turn they watch; a learned link there still
     // spends the link budget below (a page could otherwise lead any number of addresses there)
     if (plain && !unattended && from?.origin !== 'learned' && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
@@ -984,18 +1046,21 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
       if (chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'seen'
       why = 'budget'
     }
-    // an echo of what the AI sent: always the person, whatever is left of the budget (a connection's answer, or a web
-    // page / search result: their own wording)
+    // ①d: the "Allow all websites" of the person whose turn it is (no budget: the owner's call, 2026-11-11), any address
+    // with a site name, an echo or a marked one too
+    if (allAllowed()) return 'all'
+    // an echo of what the AI sent, with nothing allowed: the person, whatever is left of the budget (a connection's
+    // answer, or a web page / search result: their own wording)
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
-    // ①d: the "Allow all websites" of the person whose turn it is (no budget: the owner's call, 2026-11-11)
-    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (noEgress && (!long || !unattended)) {
-    // the exit address not known yet (tools/egress.ts): only ①d, the person's own switch, opens a plain address without
+    // the exit address not known yet (tools/egress.ts), and this address has no site name or a local name, or nobody
+    // watches the run (noEgress above; an address with a public site name took the branch before): only ①d, the person's own switch, opens a plain address without
     // the card (docs/decisions/20261116-always-allow-more-cards.md). A plain address has a site name, never a number
     // (siteOf), and private and local addresses stay refused on every hop after the lookup (web-fetch.ts); what it
     // cannot refuse while the address is unknown is a public name that leads back to this server's own exit address
-    // (the card's "a device inside your network"), which the person's switch accepts as it accepts any site
-    // (an echo is never plain: it keeps the card, with no "Allow all websites" on it)
+    // (the card's "a device inside your network"), which the person's switch accepts as it accepts any site (a marked
+    // address or an echo too, docs/decisions/20261207-loosen-web-gates.md; with the switch off they keep the card, with
+    // no "Allow all websites" on it)
     const from = originOf(db, chatId, url, person, o)
     plain = plainAddress(site, marks, userinfo, from)
     // an address the person typed in this chat themselves, or allowed on a card (their schedule's card for its runs),
@@ -1004,9 +1069,16 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // lookup. Only a plain one (no random-looking part, no long name, no user name or password), never a long query
     // (above); in a run nobody watches only the person's own scheduled run, whose card listed it
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
-    // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
-    // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
-    if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
+    // ①c: an address a connection the person can use returned in this chat (a generated image at the service's CDN),
+    // not an echo, within the link budget: the service's own answer, not an address the AI or a web page chose
+    // (docs/decisions/20261207-url-gate-connector-links.md). Only a name with a site that is not a local name
+    // (staticPrivateHost: localhost, a one-word name, .local, .lan …), never an IP literal or a user name: an address
+    // inside the network still asks. Private addresses stay refused on every hop after the lookup (web-fetch.ts)
+    if (!long && from?.conn && from.origin === 'learned' && site && !userinfo && staticPrivateHost(parsed.hostname) !== true
+      && (!unattended || !!person?.scheduledRun?.()) && chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'conn'
+    // not ①f here: for these addresses only the exact address the person typed opens, never another address on its
+    // site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
+    if (allAllowed()) return 'all'
   }
   // a call in the person's own browser profile, in a turn they watch: a plain address (as an MCP app's call has it,
   // plainBrowserAddress: no random-looking part, no long query, path or fragment, no user name) is the profile's to
@@ -1042,14 +1114,17 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   if (o.profile) lines.push(TEXT.inProfile[L].replace('{profile}', () => o.profile!.label))
   if (longName.length) lines.push(TEXT.longName[L])
   if (opaque.length) lines.push(TEXT.opaque[L])
-  // "이 사이트 항상 허용": only where an allowance could ever apply (not while the exit address is
-  // unknown, never in a confidential chat or without a chat and person to keep it for), and never on
-  // the card of an address that looks like it carries data (a marked part, a user name or password): that is the card
-  // an AI's first try to send something out raises, and one click there would trust the whole site for the rest of the
-  // chat. The next plain address of the site offers it.
+  // "이 사이트 항상 허용": only where an allowance could ever apply (not on the exit-address card, which has no site;
+  // never in a confidential chat or without a chat and person to keep it for), and never on an echo of what the AI sent.
+  // On an address that looks like it carries data (a marked part, a user name or password) it is offered too, with the
+  // parts highlighted: an accepted risk (docs/decisions/20261210-asks-person-already-asked.md), since one click there
+  // trusts the whole site for good.
   // For good in every chat (Rule A, B3), a shared chat with a guest too; not offered where it cannot be kept (the team's
   // switch off, a Slack question, a draft): there is no site for this chat only (docs/decisions/20261123-one-always-allow.md)
-  const offerSite = !!(site && person.choose && why !== 'echo' && why !== 'echoWeb' && !noEgress && !marks.length && !userinfo && siteScope(db, chatId, o.userId)) && sitesForGood(db, person)
+  // (since 2026-12-10 also on an address with a random-looking part, a long name or a user name, like Claude Code's
+  // "don't ask again for this domain" on any of its addresses: the person sees the marked parts on the card, and their
+  // allowance covers any address of the site anyway, docs/decisions/20261207-loosen-web-gates.md; never on an echo)
+  const offerSite = !!(site && person.choose && why !== 'echo' && why !== 'echoWeb' && !noEgress && siteScope(db, chatId, o.userId)) && sitesForGood(db, person)
   // "Allow all websites (turn off in Settings)": on the first card already (the owner's call, 2026-11-11, as Claude's own
   // apps offer "always allow" at once), only where ①d could open this very address next time (a plain address, not an
   // echo, in a turn ①d applies to), while the team allows it and the person's switch is off. Picking it opens this
@@ -1072,9 +1147,10 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     : TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!))
   const notes = siteLine && siteLine.length <= NOTE_MAX ? [siteLine] : []
   const question = lines.join('\n\n')
+  // "Always allow this site" first: one answer per site, as Claude Code asks (owner 2026-12-10)
   const options = [
-    { label: TEXT.allow[L], value: 'allow' },
     ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
+    { label: TEXT.allow[L], value: 'allow' },
     ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),
     ...(offerProfileAll ? [{ label: TEXT.allowProfileAll[L], value: PROFILE_ALL_ANSWER }] : []),
     ...(offerProfileAll && o.profile!.allowAllProfiles ? [{ label: TEXT.allowProfilesAll[L], value: PROFILES_ALL_ANSWER }] : []),

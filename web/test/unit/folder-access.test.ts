@@ -125,6 +125,21 @@ describe('the owner and admins\' chip says the count apart (docs/DECISIONS.md "W
     const es = (key: MessageKey, p?: Params) => translate('es', key, p)
     expect(byRoleLine(es, 2)).toContain('verla')
   })
+  test('a chat\'s synced folder: the same total for a member and an admin, in every language (post-merge QA)', () => {
+    const chat = { path: 'shared/PM Solo', access: 'write' as const, people: 7, everyone: false }
+    const member = chipOf('ask', { audience: chat, apart: true, chat: true })!
+    const admin = chipOf('ask', { audience: { ...chat, split: { direct: 2, byRole: 5 } }, apart: true, chat: true })!
+    expect(admin).toEqual(member)
+    expect(admin).toEqual({ kind: 'people', n: 7, chat: true })
+    for (const lang of ['en', 'ko', 'ja', 'es', 'zh', 'id'] as const) {
+      const t = (key: MessageKey, p?: Params) => translate(lang, key, p)
+      expect(chipText(t, admin), lang).toBe(t('folderAccess.peopleChat', { n: 7 }))
+      expect(chipLabel(t, admin), lang).toBe(chipText(t, member))
+      expect(chipText(t, admin), lang).toContain('7')
+    }
+    expect(chipText(en, admin)).toBe('7 people see it (people in the chat and admins)')
+    expect(chipText(ko, admin)).toBe('7명이 봐요 (채팅에 있는 사람과 관리자)')
+  })
   test('a member (no split): the total, the owner and admins included, and no role part or number', () => {
     const c = chipOf('ask', { audience: { path: 'groups/m', access: 'write', people: 5, everyone: false }, apart: true })!
     expect(chipText(ko, c)).toBe('5명이 봐요')

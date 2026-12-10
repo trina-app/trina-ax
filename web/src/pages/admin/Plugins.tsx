@@ -366,10 +366,7 @@ function DiscoverCard({ c, review, onOpen }: { c: CatalogPlugin; review: (id: st
   const todo = !c.installedVersion || c.updateAvailable
   return (
     <PluginCard id={c.id} testId="plugin-catalog" kinds={c.kinds} name={c.name} official onOpen={onOpen} line={c.description}
-      foot={<>
-        <span>{t('plugins.publisher', { name: c.publisher.name })}</span>
-        {c.recommended && <span data-testid="plugin-recommended"><Badge tone="accent">{t('plugins.recommended')}</Badge></span>}
-      </>}
+      foot={<span>{t('plugins.publisher', { name: c.publisher.name })}</span>}
       actions={!todo ? (
         <Tooltip label={t('plugins.discover.added', { name: c.name })}>
           <span className="flex size-8 items-center justify-center text-ok" role="img" aria-label={t('plugins.discover.added', { name: c.name })} data-testid="plugin-added">
@@ -429,12 +426,10 @@ function PluginDetail({ p, c, fileInstall, reload, put, review, onBack }: { p: I
             {p && <InstalledMenu p={p} a={a} onRemoved={c ? undefined : onBack} />}
           </div>
         </div>
-        {(p || c?.recommended) && (
+        {p && (
           <div className="mt-4 flex flex-wrap items-center gap-2" data-testid="plugin-detail-state">
-            {p && <Badge tone={p.status === 'enabled' ? 'ok' : p.status === 'disabled' ? 'neutral' : 'warn'}>{statusText(t, p)}</Badge>}
-            {p && <TrustBadge trust={p.trust} verifiedBy={p.verifiedBy} />}
-            {!p && c?.recommended && <span data-testid="plugin-recommended"><Badge tone="accent">{t('plugins.recommended')}</Badge></span>}
-            {!p && c?.recommended && <span className="text-xs text-muted">{t('plugins.recommendedHint')}</span>}
+            <Badge tone={p.status === 'enabled' ? 'ok' : p.status === 'disabled' ? 'neutral' : 'warn'}>{statusText(t, p)}</Badge>
+            <TrustBadge trust={p.trust} verifiedBy={p.verifiedBy} />
           </div>
         )}
         {p?.unsupported && <p className="mt-3 text-sm text-warn" data-testid="plugin-unsupported">{t(`plugins.unsupported.${p.unsupported}` as MessageKey)}</p>}

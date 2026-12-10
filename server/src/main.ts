@@ -12,6 +12,7 @@ import { TAILNET_RELOAD_MS, tailnetListener } from './http/tailnet-listener'
 import { createContext, SERVER_VERSION, socketPathProblems, type AppContext } from './context'
 import { SchemaTooNewError, openDb } from './db'
 import { getTeamSettings, syncFollowingLocales } from './admin/settings'
+import { ensureTeamChat } from './admin/team-chat'
 import { reportTeamNameAtStart } from './system/cloud-team-name'
 import { createLogger, type Logger } from './log'
 import { ERROR_REPORT_ENV, errorReportsFrom, reportLogLine, reportServerCrashes, setErrorReports } from './system/error-reports'
@@ -35,6 +36,7 @@ import { startModelPrefetch } from './jobs/model-prefetch'
 import { settleHostedFallback } from './admin/engine-choice'
 import { repointDeckLinks } from './auth/team-links'
 import { adminMfaEnvWarning } from './auth/mfa'
+import { stepUpOffNotice } from './auth/step-up-off'
 import { envSetupTokens, refreshSetupToken, userCount } from './auth/accounts'
 import { retireLegacyDefaultSkills } from './onboarding/retired-skills'
 import { MIGRATE_DB_ENV, migrateBeforeStart, runMigrateChild } from './system/migrate-start'
@@ -190,12 +192,16 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   for (const k of cfg.obsoleteKeys ?? []) log.warn(`config file: "${k}" is obsolete and ignored (${OBSOLETE_KEYS[k]})`, { file: cfg.configFile })
   // a value of MYCEL_ADMIN_MFA other than "required" (auth/mfa.ts): said once, the server starts anyway
   { const w = adminMfaEnvWarning(); if (w) log.warn(w) }
+  // MYCEL_ADMIN_STEP_UP: honoured (and what it stops) or ignored (and why); auth/step-up-off.ts
+  { const n = stepUpOffNotice(cfg); if (n) log.warn(n) }
   const dbFile = path.join(cfg.dataDir, 'app.db')
   // a database with data and pending migrations (after an update): copy + migrations can take minutes on a large one,
   // so they run in a child process while /api/health answers "migrating" (system/migrate-start.ts, QA TC-278)
   await migrateBeforeStart({ cfg, file: dbFile, version: SERVER_VERSION, log, entry: import.meta.path, peerIp })
   const db = openDb(dbFile, { log }) // log: a warning per migration renamed after this DB ran it
   syncFollowingLocales(db) // people without their own language see the current team default (a restored DB may differ)
+  // the team's chat rooms on screen or hidden (admin/team-chat.ts): written once, from the last 30 days of talk
+  try { const v = ensureTeamChat(db); if (v) log.info(`team chat set to "${v}" from the rooms' recent use`) } catch (e) { log.error('could not set the team chat default', { err: e }) }
   // which backup was put back, when and by whom: in the activity log and Admin › System (QA TC-208)
   try { recordRestore(db, restored) } catch (e) { log.error('could not log the restore', { err: e }) }
   // the hosting service's speech key belongs to its hosted servers only (a hosted team's backup restored here keeps none)

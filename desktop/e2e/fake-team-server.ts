@@ -15,11 +15,13 @@
 // {allowAll} (Me.team.browserAllowAll: the team's "members can turn on 'Allow all websites'", settings.spec.ts).
 // Ports are in component E's range (19150–19159).
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { readZipFile, storedZip } from '../src/main/sync/zip'
 import type { ServerWebSocket } from 'bun'
 import { uuidv7 } from '@mycel/shared'
-import { BrowserResult, ClientFrame, type BrowserCall, type Me } from '@mycel/shared/api'
+import { AppBrowserResult as BrowserResult, ClientFrame, type AppBrowserCall as BrowserCall, type Me } from '@mycel/shared/api'
 
 const HERE = import.meta.dir
 const WORK = join(HERE, '.work')
@@ -70,8 +72,13 @@ interface Team {
   meHits: number
   meUnavailable?: boolean
   anonymousMeGate?: { wait: Promise<void>; release: () => void; hits: number }
+  /** Me.team.autoMode (Auto mode's team value; absent: off) and Me.user.autoModeSet (auto-question.spec.ts) */
+  autoMode?: 'allowed' | 'default'
+  autoModeSet?: boolean
+  /** PUT /api/ai-allowances/auto-mode bodies the app sent */
+  autoPuts: { on: boolean }[]
 }
-const team = (name: string, port: number, direct?: Team['direct']): Team => ({ name, port, direct, sockets: new Map(), results: new Map(), acks: new Map(), waiters: new Map(), seq: 0, skewMs: 0, bridged: new Set(), lanFailures: [], downloadHits: [], meHits: 0 })
+const team = (name: string, port: number, direct?: Team['direct']): Team => ({ name, port, direct, sockets: new Map(), results: new Map(), acks: new Map(), waiters: new Map(), seq: 0, skewMs: 0, bridged: new Set(), lanFailures: [], downloadHits: [], meHits: 0, autoPuts: [] })
 const TEAMS = [team('Acme', 19151), team('Beta', 19152), team('Lan', 19156, { port: 19154, announce: good.fingerprint }), team('Bad', 19157, { port: 19155, announce: good.fingerprint })]
 
 let lanControl: (t: Team, up: boolean) => Promise<void> = async () => {}
@@ -82,6 +89,84 @@ const terminalOut = new Map<string, Buffer>()
 const outWindows = new Map<string, string>()
 /** chats (by id) that are in the project "Demo" besides proj-* (POST /test/project-chat) */
 const projectChats = new Set<string>()
+/** chats with a title of their own (POST /test/chat-title): the title and whether it is a real name (Chat.titleNamed) */
+const chatTitles = new Map<string, { title: string; titleNamed?: true }>()
+
+/** A small folder sync for folder-sync.spec.ts (the real routes: server/src/routes/sync.ts), off until POST
+ * /test/sync-on: other tests see an older server (404). One synced folder "projects/Demo"; each send or team change is
+ * one point; `changes` lists what changed after a point. */
+const syncFake = {
+  on: false,
+  files: new Map<string, Buffer>(),
+  /** points, oldest first: what each changed */
+  points: [] as { id: string; changed: Set<string>; deleted: Set<string> }[],
+  sends: [] as { base: string | null; files: string[]; deletes: string[] }[],
+  /** media and left-out folders the changes list names (POST /test/sync-extra) */
+  extra: { media: [] as { path: string; size: number; sha256: string; version: number }[], leftOut: [] as string[] },
+  /** the team folder the link names (POST /test/sync-folder; a private chat's is users/<id>/<sync>/<title>) */
+  folder: 'projects/Demo',
+  /** the changes list waits until released (POST /test/sync-hold, /test/sync-release), as a private chat's folder waits
+   * on the real server behind the person's running commands (server/src/devenv/track.ts inProjectQueue) */
+  hold: null as null | { wait: Promise<void>; release: () => void },
+}
+const syncHead = () => syncFake.points.at(-1)?.id ?? null
+function syncPoint(changed: string[], deleted: string[]) {
+  syncFake.points.push({ id: createHash('sha1').update(String(syncFake.points.length) + randomBytes(4).toString('hex')).digest('hex'), changed: new Set(changed), deleted: new Set(deleted) })
+}
+async function syncRoute(req: Request, url: URL): Promise<Response | null> {
+  const p = url.pathname
+  if (p === '/test/sync-on' && req.method === 'POST') { syncFake.on = true; return json({ ok: true }) }
+  if (p === '/test/sync-hold' && req.method === 'POST') { let release = () => {}; const wait = new Promise<void>((ok) => { release = ok }); syncFake.hold = { wait, release }; return json({ ok: true }) }
+  if (p === '/test/sync-release' && req.method === 'POST') { syncFake.hold?.release(); syncFake.hold = null; return json({ ok: true }) }
+  if (p === '/test/sync-folder' && req.method === 'POST') { syncFake.folder = ((await req.json()) as { folder: string }).folder; return json({ ok: true }) }
+  if (p === '/test/sync-off' && req.method === 'POST') { syncFake.on = false; syncFake.folder = 'projects/Demo'; syncFake.hold?.release(); syncFake.hold = null; syncFake.files.clear(); syncFake.points = []; syncFake.sends = []; syncFake.extra = { media: [], leftOut: [] }; return json({ ok: true }) }
+  if (p === '/test/sync-put' && req.method === 'POST') {
+    const b = (await req.json()) as { path: string; text?: string; delete?: true }
+    if (b.delete) { syncFake.files.delete(b.path); syncPoint([], [b.path]) } else { syncFake.files.set(b.path, Buffer.from(b.text ?? '')); syncPoint([b.path], []) }
+    return json({ ok: true })
+  }
+  if (p === '/test/sync-extra' && req.method === 'POST') { const b = (await req.json()) as { media?: { path: string; size: number }[]; leftOut?: string[] }; syncFake.extra = { media: (b.media ?? []).map((m) => ({ ...m, sha256: createHash('sha256').update(m.path).digest('hex'), version: 1 })), leftOut: b.leftOut ?? [] }; return json({ ok: true }) }
+  if (p === '/test/sync-state') return json({ files: Object.fromEntries([...syncFake.files].map(([k, v]) => [k, v.toString()])), sends: syncFake.sends })
+  if (p.startsWith('/api/sync/') && p.endsWith('/changes') && syncFake.hold) await syncFake.hold.wait
+  if (!syncFake.on || !p.startsWith('/api/sync/')) return null
+  if (p === '/api/sync/link' && req.method === 'POST') {
+    if (req.headers.get('x-mycel-csrf') !== '1') return json({ error: { code: 'forbidden' } }, 403)
+    return json({ syncId: '0193c0de-0000-7000-8000-00000000d5e0', mode: 'trina', folder: syncFake.folder, head: syncHead(), canSend: true, leftOut: [] })
+  }
+  if (p.endsWith('/changes')) {
+    const since = url.searchParams.get('since')
+    const from = since ? syncFake.points.findIndex((x) => x.id === since) + 1 : 0
+    const changed = new Set<string>(), deleted = new Set<string>()
+    for (const pt of syncFake.points.slice(from)) {
+      for (const c of pt.changed) { changed.add(c); deleted.delete(c) }
+      for (const d of pt.deleted) { deleted.add(d); changed.delete(d) }
+    }
+    const files = [...changed].filter((f) => syncFake.files.has(f))
+    const list = { head: syncHead(), since: since ?? null, files: files.map((f) => ({ path: f, size: syncFake.files.get(f)!.length, sha256: createHash('sha256').update(syncFake.files.get(f)!).digest('hex'), exec: false })), deletes: [...deleted], media: syncFake.extra.media, leftOut: syncFake.extra.leftOut }
+    const zip = storedZip([{ name: 'changes.json', data: Buffer.from(JSON.stringify(list)), exec: false }, ...files.map((f) => ({ name: `files/${f}`, data: syncFake.files.get(f)!, exec: false }))])
+    return new Response(new Uint8Array(zip), { headers: { 'content-type': 'application/zip' } })
+  }
+  if (p.endsWith('/send') && req.method === 'POST') {
+    const form = await req.formData()
+    const meta = JSON.parse(String(form.get('meta'))) as { base: string | null; deletes: string[] }
+    if (meta.base !== syncHead()) return json({ head: syncHead(), applied: [], conflicts: [], keptBoth: [], refused: [], needsCombine: { head: syncHead(), paths: [] } })
+    const file = form.get('file') as File | null
+    const sent: string[] = []
+    if (file && file.size) {
+      const dir = join(tmpdir(), `fake-sync-${randomBytes(4).toString('hex')}`)
+      mkdirSync(dir, { recursive: true })
+      const zf = join(dir, 'send.zip')
+      writeFileSync(zf, Buffer.from(await file.arrayBuffer()))
+      for (const e of readZipFile(zf, { max: () => 5 * 1024 * 1024, maxEntries: 5000 })) { syncFake.files.set(e.name, e.data); sent.push(e.name) }
+      rmSync(dir, { recursive: true, force: true })
+    }
+    for (const d of meta.deletes) syncFake.files.delete(d)
+    syncPoint(sent, meta.deletes)
+    syncFake.sends.push({ base: meta.base, files: sent, deletes: meta.deletes })
+    return json({ head: syncHead(), applied: [...sent, ...meta.deletes], conflicts: [], keptBoth: [], refused: [] })
+  }
+  return null
+}
 const uploadHits: { ticket: string; session: boolean }[] = []
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -118,9 +203,9 @@ const sessionUser = (req: Request): string => /^u-([a-z0-9-]{1,40})\./.exec(sess
 
 function me(t: Team, user = 'owner'): Me {
   return {
-    user: { id: user, username: user, name: user === 'owner' ? 'Owner' : user, email: null, role: 'owner', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs: {} as Me['user']['prefs'] },
+    user: { id: user, username: user, name: user === 'owner' ? 'Owner' : user, email: null, role: 'owner', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs: {} as Me['user']['prefs'], ...(t.autoModeSet ? { autoModeSet: true as const } : {}) },
     groups: [],
-    team: { name: `${t.name} Team`, defaultLocale: 'ko', ...(t.browserAllowAll === undefined ? {} : { browserAllowAll: t.browserAllowAll }) },
+    team: { name: `${t.name} Team`, defaultLocale: 'ko', ...(t.browserAllowAll === undefined ? {} : { browserAllowAll: t.browserAllowAll }), ...(t.autoMode ? { autoMode: t.autoMode } : {}) },
     session: { id: uuidv7(), client: 'desktop', expiresAt: new Date(Date.now() + 86400_000).toISOString() },
     server: { version: '0.0.0-test', dev: true },
   }
@@ -168,7 +253,8 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   // the terminal pane asks for the chat's project (terminal.spec.ts): a chat named proj-* is in the project "Demo"
   if (p.startsWith('/api/chats/')) {
     const id = decodeURIComponent(p.slice('/api/chats/'.length))
-    return json({ id, title: id, projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
+    const titled = chatTitles.get(id)
+    return json({ id, title: titled ? titled.title : id.startsWith('untitled-') ? '' : id, ...(titled?.titleNamed ? { titleNamed: true } : {}), projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
   }
   if (p === '/api/projects/0193c0de-0000-7000-8000-00000000d3e0') return json({ id: '0193c0de-0000-7000-8000-00000000d3e0', name: 'Demo' })
   if (p === '/api/me') {
@@ -188,6 +274,22 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     return json({ ok: true, meHits: t.meHits })
   }
   if (p === '/test/me-hits') return json({ meHits: t.meHits })
+  // Auto mode's team value and whether the person chose (auto-question.spec.ts); the app saves a choice with the PUT
+  if (p === '/test/auto' && req.method === 'POST') {
+    const b = (await req.json()) as { team?: 'allowed' | 'default' | null; set?: boolean }
+    t.autoMode = b.team ?? undefined
+    t.autoModeSet = !!b.set
+    t.autoPuts = []
+    return json({ ok: true })
+  }
+  if (p === '/test/auto-puts') return json({ puts: t.autoPuts })
+  if (p === '/api/ai-allowances/auto-mode' && req.method === 'PUT') {
+    if (!sessionCookie(req)) return json({ error: { code: 'unauthorized', message: 'sign in' } }, 401)
+    const b = (await req.json()) as { on?: boolean }
+    t.autoPuts.push({ on: b.on === true })
+    t.autoModeSet = true
+    return json({ ok: true })
+  }
   if (p === '/api/connect-info') {
     if (!t.direct) return json({ error: { code: 'not_found', message: 'no direct connection' } }, 404)
     return json({ teamId: `team-${t.name.toLowerCase()}`, lanCertSha256: t.direct.announce, lanPort: t.direct.port, lanHosts: ['127.0.0.1'] })
@@ -247,6 +349,13 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     const bytes = Buffer.from(await req.arrayBuffer())
     terminalOut.set(ticket, bytes)
     return json({ size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+  }
+  const synced = await syncRoute(req, url)
+  if (synced) return synced
+  if (p === '/test/chat-title' && req.method === 'POST') {
+    const b = (await req.json()) as { id: string; title: string; titleNamed?: boolean }
+    chatTitles.set(b.id, { title: b.title, ...(b.titleNamed ? { titleNamed: true as const } : {}) })
+    return json({ ok: true })
   }
   if (p === '/test/project-chat' && req.method === 'POST') {
     projectChats.add(((await req.json()) as { id: string }).id)
@@ -362,7 +471,7 @@ const page = (title: string, body: string) =>
 Bun.serve({
   port: 19153,
   hostname: '127.0.0.1',
-  fetch(req) {
+  fetch(req, server) {
     const url = new URL(req.url)
     const p = url.pathname
     hits.set(p, (hits.get(p) ?? 0) + 1)
@@ -479,6 +588,19 @@ z.addEventListener('drop', (e) => { e.preventDefault(); window.dropped = e.dataT
         'Intranet probe',
         `<p id="out">pending</p><script>fetch('http://nas.lan:19153/data.json').then(() => (document.getElementById('out').textContent = 'reached'), () => (document.getElementById('out').textContent = 'blocked'))</script>`,
       )
+    }
+    // a site that never answers, and one that sends its headers and half a page and then never ends the body (as
+    // www.ecredible.co.kr/athn/login.do did on 2026-12-07): the in-app browser's open gives up on both (pane-open-timeout.spec.ts)
+    if (p === '/never') {
+      server.timeout(req, 0)
+      return new Promise<Response>(() => {})
+    }
+    // a whole page with one picture that never comes: ready to read at DOMContentLoaded, its load event never fires
+    if (p === '/slow-part') return page('Slow part', `<h1 id="ready">Ready to read</h1><img alt="" src="/never">`)
+    if (p === '/stall') {
+      server.timeout(req, 0)
+      const head = new TextEncoder().encode(`<!doctype html><html><head><meta charset="utf-8"><title>Half a page</title></head><body><h1 id="half">Half a page</h1><!-- ${'x'.repeat(2048)} -->`)
+      return new Response(new ReadableStream({ start(c) { c.enqueue(head) } }), { headers: { 'content-type': 'text/html; charset=utf-8' } })
     }
     if (p === '/redirect-private') return new Response(null, { status: 302, headers: { location: 'http://nas.lan:19153/index.html' } })
     if (p === '/redirect-team') return new Response(null, { status: 302, headers: { location: 'http://acme.localhost:19151/' } })

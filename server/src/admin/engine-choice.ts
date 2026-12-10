@@ -7,14 +7,14 @@
 // off, e.g. office mode; on for hosted servers, settleHostedFallback, else off until an admin turns it on): the other of
 // Claude Code and Codex answers a turn whose engine has no working AI connection of the person (credentials/access.ts
 // connectionRoute) or, for Claude, hits its limit (chat/turn.ts limitFallback).
-import { Effort, MemberEngineChoice, UserPrefs, type EngineId, type EngineStatus, type Locale } from '@mycel/shared/api'
+import { Effort, MemberEngineChoice, nearestEffort, UserPrefs, type EngineId, type EngineStatus, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { fail } from '../http/errors'
 import { codexBetaAllowed, codexIsBeta, safeModel, type EngineConfs } from '../chat/engines'
 import { allowedCredentialKinds, anthropicGateway, isManaged } from '../app-config'
 import { isHosted } from '../system/deployment'
 import { audit } from './audit'
-import { resolveCredential } from '../credentials/resolve'
+import { credEngineOf, resolveCredential } from '../credentials/resolve'
 import { tr } from '../chat/i18n'
 import { enginesEnabled, getSetting, getTeamSettings, setSetting } from './settings'
 import { CLAUDE_MODELS, ENGINE_LABELS, codexModels, engineEnv, engineStatusCache } from './engines'
@@ -163,11 +163,11 @@ export function turnEngine(ctx: Ctx, p: Person, chat: { engine: string; model: s
     return base
   }
   const effort = body.effort !== undefined ? body.effort ?? null : base.effort ?? null
-  if (body.engine === undefined && body.model === undefined) return { ...base, effort }
+  if (body.engine === undefined && body.model === undefined) return { ...base, effort: clampEffort(base.engine, effort) }
   const engine = body.engine ?? base.engine
   if (!engineOn(ctx, engine)) engineOff(ctx, locale, p, engine)
   const model = body.model !== undefined ? body.model ?? null : engine === base.engine ? base.model : null
-  return { engine, model, effort, ...(base.substitutedFrom && engine === base.engine ? { substitutedFrom: base.substitutedFrom } : {}) }
+  return { engine, model, effort: clampEffort(engine, effort), ...(base.substitutedFrom && engine === base.engine ? { substitutedFrom: base.substitutedFrom } : {}) }
 }
 
 /** A new chat's engine and model (POST /api/chats). */
@@ -184,7 +184,7 @@ export function newChatEngine(ctx: Ctx, p: Person, body: { engine?: EngineId; mo
   const engine = body.engine ?? mine.engine
   const model = body.model !== undefined ? body.model ?? null : body.engine !== undefined && body.engine !== mine.engine ? null : mine.model
   const effort = body.effort !== undefined ? body.effort ?? null : mine.effort ?? null
-  return { engine, model, effort }
+  return { engine, model, effort: clampEffort(engine, effort) }
 }
 
 /** PATCH /api/chats/:id engine / model: refused for people who may not pick (unless unchanged) and for an engine that is off. */
@@ -238,8 +238,9 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   // how this person's connection is paid, for the model hints (a subscription's limits or an API key's cost)
   const billing = new Map<EngineId, 'limit' | 'cost'>()
   const ready = await readyEngines(choosableEngines(ctx, p), problems, async (id) => {
-    if (managed && id !== 'api') {
-      const r = resolveCredential(ctx.db, { userId: p.id, engine: id, allowedKinds: allowed })
+    const cred = credEngineOf(id)
+    if (managed && cred) {
+      const r = resolveCredential(ctx.db, { userId: p.id, engine: cred, allowedKinds: allowed })
       if (!r.ok) return 'not_logged_in'
       billing.set(id, r.kind === 'anthropic-api-key' || r.kind === 'openai-api-key' ? 'cost' : 'limit')
       return 'ok'
@@ -252,7 +253,19 @@ export async function chatEnginesFor(ctx: AppContext, p: Person, problems: Engin
   billing.set('api', 'cost')
   const effortOn = (id: EngineId) => id === 'codex' || id === 'claude-code'
   return { canChoose, defaultEngine: def.engine, defaultModel: def.model, defaultEffort: def.effort ?? null,
-    engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(billing.has(id) ? { billing: billing.get(id)! } : {}) })) }
+    engines: ready.map((id) => ({ id, ...of(id), effort: effortOn(id), ...(effortOn(id) ? { efforts: engineEfforts(id) } : {}), ...(billing.has(id) ? { billing: billing.get(id)! } : {}) })) }
+}
+
+/** A level kept for an engine: the nearest it takes; an engine with no levels (the API engine) keeps none. */
+export function clampEffort(engine: EngineId, e: Effort | null | undefined): Effort | null {
+  if (!e) return null
+  return nearestEffort(e, engineEfforts(engine))
+}
+
+/** The effort levels an engine takes (docs/decisions/20261208-engine-picker-t3-style.md): Claude Code and Codex Low,
+ * Medium, High (Extra high and Max burn a shared subscription's limits: 20261126-model-effort-choice); the API engine none. */
+export function engineEfforts(id: EngineId): Effort[] {
+  return id === 'api' ? [] : ['quick', 'normal', 'thorough']
 }
 
 /** Own default engine / model (PATCH /api/me prefs): only for people who may pick; null clears it. */

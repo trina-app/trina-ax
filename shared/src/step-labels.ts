@@ -12,6 +12,8 @@ import { parsePlace } from './places'
 import { maskSecrets } from './secrets'
 import { trustedServiceName } from './service-catalog'
 import { keyInputSuffix } from './step-key-input'
+import { commandLike, shellDescription, shellKind, type ShellKind } from './shell-words'
+export { shellDescription, shellKind, type ShellKind } from './shell-words'
 import { BROWSER_STEP_FALLBACK, BROWSER_STEP_VERB } from './browser-step-words'
 
 export { BROWSER_STEP_FALLBACK, BROWSER_STEP_VERB }
@@ -68,6 +70,7 @@ export const FILE_STEP_VERB: Record<string, T> = {
   promo_video: t('홍보 영상 만들기', 'Make promo video', 'Buat video promosi', "プロモーション動画を作成", "Crear vídeo promocional", "制作宣传视频"),
   promo_video_versions: t('홍보 영상 버전 보기', 'View promo video versions', 'Lihat versi video promosi', 'プロモーション動画のバージョンを見る', 'Ver versiones del vídeo promocional', '查看宣传视频版本'),
   save_promo_video: t('홍보 영상 파일로 저장', 'Save promo video as a file', 'Simpan video promosi sebagai berkas', "プロモーション動画をファイルに保存", "Guardar el vídeo promocional como archivo", "将宣传视频保存为文件"),
+  artifact_doc: t('아티팩트 만들기', 'Make artifact', 'Buat artefak', 'アーティファクトを作成', 'Crear artefacto', '制作工件'),
   intro_deck: t('회사 소개서 만들기', 'Make company profile', 'Buat profil perusahaan', "会社紹介資料を作成", "Crear presentación corporativa", "制作公司介绍"),
   box_shell: t('개발 환경 명령', 'Dev environment command', 'Perintah lingkungan pengembangan', "開発環境のコマンド", "Comando del entorno de desarrollo", "开发环境命令"),
   ask_user: t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问"),
@@ -371,6 +374,41 @@ function caseClassLetter(body: string): string | null {
   return chars.every((c) => c.toLocaleLowerCase() === chars[0]!.toLocaleLowerCase()) ? chars[0]! : null
 }
 
+/** Where a pattern's wildcard stood while its words are read (gapWords turns it into "…" or a space). */
+const GAP = '\u0001'
+/** Where an anchor or a flag stood ("^", "$", "\b", "(?i)"): nothing in words, and no neighbour of a wildcard. */
+const MARK = '\u0002'
+/**
+ * The wildcards of a pattern's words (GAP) said in words: a wildcard against a letter or a digit, with a letter, a digit
+ * or the end of the name on its other side, is part of the name, so it shows as "…" ("*alary*" -> "…alary…": the AI
+ * leaves out the first letter to find "Salary" and "salary" alike, and "alary" alone read as a typo on demo.trina.app,
+ * 12-06); any other wildcard is a space ("*salary*.xlsx" -> "…salary .xlsx", "A형.{0,40}(원|단가)" -> "A형 (원, 단가)").
+ * The end of a name: the end of the words, or a group's opening "(" or a "|" before it, a ")" or a "|" after it;
+ * anchors and flags (MARK) are looked past and then become spaces.
+ */
+function gapWords(text: string): string {
+  const chars = [...text]
+  const word = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
+  let out = ''
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i]!
+    if (c !== GAP) { out += c === MARK ? ' ' : c; continue }
+    let j = i
+    while (chars[j + 1] === GAP) j++
+    let b = i - 1
+    while (chars[b] === MARK) b--
+    let a = j + 1
+    while (chars[a] === MARK) a++
+    const before = chars[b]
+    const after = chars[a]
+    const startEdge = before === undefined || before === '(' || before === '|'
+    const endEdge = after === undefined || after === ')' || after === '|'
+    out += (word(before) || word(after)) && (startEdge || word(before)) && (endEdge || word(after)) ? '…' : ' '
+    i = j
+  }
+  return out
+}
+
 /**
  * A pattern's character classes in words: a one-letter class is its letter, any other class a gap (a wildcard). The
  * letter starts a word as written first ("*[Bb]ooth*" -> "*Booth*") and goes on in the word's case ("[Bb][Oo][Oo][Tt][Hh]"
@@ -384,7 +422,7 @@ function classWords(pattern: string, cls: RegExp): string {
     out += pattern.slice(at, m.index)
     at = m.index! + m[0].length
     const letter = !m[2] && caseClassLetter(m[1] ?? '')
-    if (!letter) { out += ' '; continue }
+    if (!letter) { out += GAP; continue }
     const [p1 = '', p2 = ''] = [...out].reverse()
     const isUpper = (c: string) => /\p{Lu}/u.test(c)
     out += !/\p{L}/u.test(p1) ? letter : isUpper(p1) && isUpper(p2) ? letter.toLocaleUpperCase() : letter.toLocaleLowerCase()
@@ -394,21 +432,24 @@ function classWords(pattern: string, cls: RegExp): string {
 
 /** A glob step in words (QA b3s TC-b3s-8: the step showed the pattern itself, 매출 with two wildcard folders): the folder it looks in (its path
  * and the pattern's folders before the first wildcard), then the kind of file by its extension (".xlsx") or the name it
- * looks for without the wildcards ("배너"); no wildcard characters. A pattern with no wildcard is a name and shows as one. */
+ * looks for, a wildcard inside it as "…" ("*배너*" -> "…배너…", gapWords); no wildcard characters. A pattern with no
+ * wildcard is a name and shows as one. */
 export function globLabel(verb: string, pattern: unknown, folder: unknown): string {
-  const p = String(pattern ?? '').trim()
+  // (a regular expression's flags, "(?i)", are no part of a name: a glob has none, and the AI sometimes writes them)
+  const p = String(pattern ?? '').replace(/[\u0001\u0002]/g, ' ').replace(/\(\?[a-z]+\)/gi, '').trim()
   const wild = /[*?[\]{}]/
   if (!wild.test(p)) return `${verb} "${clip(p, 60)}"${folder ? ` · ${clip(folder, 50)}` : ''}`
   const segs = p.split('/').filter(Boolean)
   const fixed: string[] = []
   for (const x of segs) { if (wild.test(x)) break; fixed.push(x) }
   const place = [String(folder ?? '').replace(/\/+$/, ''), ...fixed].filter(Boolean).join('/')
-  const last = segs.length > fixed.length ? segs.at(-1)! : ''
+  // the name it looks for: the last segment with a letter or a digit ("**/*salary*/**": files in folders named so)
+  const last = segs.slice(fixed.length).findLast((x) => /[\p{L}\p{N}]/u.test(x)) ?? ''
   // "*.xlsx", "*.{png,jpg}": the kinds; else the name's own letters ("*배너*" -> 배너)
   const exts = /^\*+\.(?:\{([\w,]+)\}|(\w+))$/.exec(last)
   // ("*{견적,단가}*": the names it looks for, a comma and a space between them)
   const what = exts ? (exts[1] ?? exts[2]!).split(',').filter(Boolean).slice(0, 3).map((e) => `.${e}`).join(', ')
-    : classWords(last, /\[([^\]]*)\]()/g).replace(/[*?[\]{}]/g, ' ').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
+    : gapWords(classWords(last, /\[([^\]]*)\]()/g).replace(/[*?]/g, GAP).replace(/[[\]{}]/g, ' ')).replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
   const term = exts ? what : oneSearchTerm(what, /\{[^}]*,[^}]*\}/.test(last))
   const quoted = term && !exts ? `"${clip(term, 40)}"` : term
   // the place last, as every other path line ("파일 찾기 \"단가표\" · 전사 공유"), so the screen says it in words
@@ -416,22 +457,28 @@ export function globLabel(verb: string, pattern: unknown, folder: unknown): stri
   return [quoted ? `${verb} ${quoted}` : verb, place ? clip(place, 60) : ''].filter(Boolean).join(' · ')
 }
 
-/** A search pattern in words (QA TC-b4s: "A형.{0,40}(원|단가|가격)"): a regular expression's alternatives as "a, b", its
- * wildcards, anchors, escapes and repeat counts left out; a plain text as it is. */
+/** A search pattern in words (QA TC-b4s: "A형.{0,40}(원|단가|가격)"): a regular expression's alternatives as "a, b", a
+ * wildcard inside a name as "…" (gapWords), other wildcards, anchors, flags, escapes and repeat counts left out; a plain
+ * text as it is. */
 export function searchPatternWords(pattern: unknown): string {
   const p = String(pattern ?? '')
   if (!/[|\\.^$*+?()[\]{}]/.test(p)) return p
   // (a one-letter class with no repeat is that letter: "[Bb]ooth" -> "Booth", QA TC-9641; any other class a gap)
-  const s = classWords(p, /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
-    .replace(/\\[pP]\{[^}]*\}/g, ' ')
-    .replace(/\\[bBsSdDwWnrt]/g, ' ')
+  // (a wildcard is GAP until gapWords says it: "…" inside a name, else a space)
+  const rep = String.raw`(?:[*+?]|\{\d*,?\d*\})?\??`
+  const words = classWords(p.replace(/[\u0001\u0002]/g, ' '), /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
+    .replace(new RegExp(String.raw`\\[pP]\{[^}]*\}` + rep, 'g'), GAP)
+    .replace(new RegExp(String.raw`\\[dDwWS]` + rep, 'g'), GAP)
+    .replace(/\\[bB]/g, MARK)
+    .replace(/\\[snrt]/g, ' ')
     .replace(/\\(.)/g, '$1')
-    .replace(/\.(?:[*+?]|\{\d*,?\d*\})\??/g, ' ')
+    .replace(/\.(?:[*+?]|\{\d*,?\d*\})\??/g, GAP)
     .replace(/\{\d*,?\d*\}\??/g, '')
-    .replace(/\(\?[a-z]+\)/gi, ' ')
+    .replace(/\(\?[a-z]+\)/gi, MARK)
     .replace(/\(\?[:=!<]+/g, '(')
-    .replace(/[\^$]/g, ' ')
+    .replace(/[\^$]/g, MARK)
     .replace(/[*+?]+/g, ' ')
+  const s = gapWords(words)
     .replace(/\s*\|\s*/g, ', ')
     .replace(/\(\s*,?\s*/g, ' (').replace(/\s*,?\s*\)/g, ')')
     .replace(/\.(?=\s|$|\))/g, ' ')
@@ -469,6 +516,20 @@ function uploadNames(files: unknown): string {
   return ` · ${clip(names.slice(0, 3).join(', '), 90)}${names.length > 3 ? ` +${names.length - 3}` : ''}`
 }
 
+/** Claude Code's own tool names, in the steps of answers saved before docs/decisions/20261209-remove-local-claude-code.md
+ * (kept so those answers still read plainly): each takes the verb of our tool that does the same, so its line reads
+ * "Read · src/app.ts", never the tool's bare name. Bash and the to-do list have words of their own (CLI_BASH_VERB; the
+ * server shows TodoWrite as the answer's checklist). */
+export const CLI_TOOL_VERB: Readonly<Record<string, string>> = { Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Grep: 'grep', Glob: 'glob', LS: 'list', WebFetch: 'web_fetch' }
+export const CLI_BASH_VERB: T = t('명령 실행', 'Run', 'Jalankan', "実行", "Ejecutar", "运行")
+/** Claude Code's AskUserQuestion: its step line (the question card sits under it) */
+export const CLI_ASK_VERB: T = t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问")
+/** a path for a line: its end kept (the file's name is what matters), the start cut ("…/src/app.ts") */
+const clipPath = (s: unknown, n = 90) => {
+  const v = String(s ?? '').replace(/\s+/g, ' ').trim()
+  return v.length > n ? '…' + v.slice(v.length - n + 1) : v
+}
+
 /** Short human label of a tool step ('Search "invoice" · finance/'). Never the raw input. */
 export function stepLabel(tool: string, input: unknown, locale: Locale, browserTools: ReadonlySet<string>): string {
   const a = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
@@ -477,6 +538,24 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     const url = typeof a.url === 'string' ? ` · ${clip(a.url, 60)}` : ''
     if (tool === 'file_upload') return verb + uploadNames(a.files)
     return verb + url
+  }
+  if (tool === 'AskUserQuestion') {
+    const q = Array.isArray(a.questions) && a.questions[0] && typeof (a.questions[0] as { header?: unknown }).header === 'string' ? (a.questions[0] as { header: string }).header : ''
+    return `${CLI_ASK_VERB[locale]}${q ? ` · ${clip(q, 60)}` : ''}`
+  }
+  // Claude Code's own tool names (older answers): our verbs, the path's end kept
+  const cli = CLI_TOOL_VERB[tool]
+  if (cli || tool === 'Bash') {
+    const v = tool === 'Bash' ? CLI_BASH_VERB[locale] : FILE_STEP_VERB[cli!]![locale]
+    switch (tool) {
+      case 'Bash': { const c = String(a.command ?? '').split('\n')[0]!.trim(); return c ? `${v} · ${clip(c, 120)}` : v }
+      case 'Grep': return `${v}${a.pattern ? ` "${clip(a.pattern, 60)}"` : ''}${a.path ? ` · ${clipPath(a.path, 50)}` : a.glob ? ` · ${clip(a.glob, 50)}` : ''}`
+      case 'Glob': return `${v}${a.pattern ? ` · ${clip(a.pattern, 60)}` : ''}${a.path ? ` · ${clipPath(a.path, 50)}` : ''}`
+      case 'LS': return `${v} · ${clipPath(a.path || '/', 80)}`
+      case 'WebFetch': return `${v}${a.url ? ` · ${clip(a.url, 80)}` : ''}`
+      case 'NotebookEdit': return `${v}${a.notebook_path ? ` · ${clipPath(a.notebook_path)}` : ''}`
+      default: return `${v}${a.file_path ? ` · ${clipPath(a.file_path)}` : ''}`
+    }
   }
   const verb = FILE_STEP_VERB[tool]?.[locale]
   switch (tool) {
@@ -548,6 +627,7 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     case 'comment_docx': return `${verb} · ${clip(a.file_path, 80)}`
     case 'edit_office': return `${verb} · ${clip(a.output ?? a.file_path, 80)}`
     case 'promo_video': case 'intro_deck': return `${verb} · ${clip(a.title, 80)}`
+    case 'artifact_doc': return a.title ? `${verb} · ${clip(a.title, 80)}` : a.id ? `${verb} · ${clip(a.id, 40)}` : verb!
     case 'save_promo_video': return a.save_as ? `${verb} · ${clip(a.save_as, 80)}` : verb!
     case 'skill': return `${verb} · ${clip(a.name, 80)}`
     case 'move_skill': return `${verb} · ${clip(a.skill, 60)} → ${clip(a.to === 'group' ? a.group ?? a.to : a.to === 'project' ? a.project ?? a.to : a.to, 40)}`
@@ -608,87 +688,7 @@ export const SHELL_KIND_WORDS = {
   check: t('파일 확인', 'Check files', 'Periksa berkas', "ファイルを確認", "Revisar archivos", "检查文件"),
   wait: t('기다리기', 'Wait', 'Menunggu', "待機", "Esperar", "等待"),
   run: t('작업 실행', 'Run a task', 'Jalankan tugas', "作業を実行", "Ejecutar una tarea", "执行任务"),
-} satisfies Record<string, T>
-export type ShellKind = keyof typeof SHELL_KIND_WORDS
-
-/** A command with what is inside closed quotes left out ('…' always, "…" unless something in it runs: $ or `), read
- * left to right as the shell does (a quote inside the other kind is text; a backslash escapes the next character
- * outside single quotes). Anything unbalanced: the command as written (a ">" then still counts). */
-function withoutQuoted(c: string): string {
-  // a "…" inside "$(…)" or `…` would close the outer quote early: no double-quoted text is left out then (review)
-  const nested = /\$\(|`/.test(c)
-  let out = '', i = 0
-  while (i < c.length) {
-    const ch = c[i]!
-    if (ch === '\\') { out += c.slice(i, i + 2); i += 2; continue }
-    if (ch === "'" || ch === '"') {
-      let j = i + 1
-      for (; j < c.length; j++) {
-        if (ch === '"' && c[j] === '\\') { j++; continue }
-        if (c[j] === ch) break
-      }
-      if (j >= c.length) return c
-      const inner = c.slice(i + 1, j)
-      out += ch === '"' && (nested || /[$`]/.test(inner)) ? c.slice(i, j + 1) : ch + ch
-      i = j + 1
-      continue
-    }
-    out += ch
-    i++
-  }
-  return out
-}
-
-/** What a shell command does, roughly, from its parts (split at && || ; | and new lines). Anything that changes or
- * removes files (rm, mv, a "> file" redirect, sed -i, find -delete…) is said as such first, whatever else the command
- * does; then an install, making something (a render, a build), a download, a pause, a look at files (only programs that
- * read, with no redirect or command substitution); else "run". The words are the server's own: a room card asks with
- * them, never with the AI's description (docs/AGENTS/plan/20261122-0156-step-labels-plain.md). */
-export function shellKind(command: string): ShellKind {
-  const c = command.slice(0, 4000)
-  // a redirect into a file (not 2>&1 or > /dev/null), sed -i, find -delete / -exec, tee: it writes
-  // (a ">" inside quotes is text, not a redirect: grep -o '<title>[^<]*</title>' reads a page, QA b4s S4-E; double quotes
-  // only when nothing in them runs: "$(…)" or `…` can hold a redirect)
-  const quiet = withoutQuoted(c).replace(/(?<!\d)\d?>{1,2}\s*(?:\/dev\/null\b|&\d)/g, '')
-  if (/>/.test(quiet.replace(/<<-?\s*['"]?\w+['"]?/g, '')) || /(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)\b/.test(c) || /\bsort\b[^|;&\n]*\s-o\b/.test(c) || /\bsed\s+(?:-\w*\s+)*-i/.test(c)) return 'change'
-  const parts = c.split(/&&|\|\||[;|\n]/).map((p) => p.trim()
-    // leading VAR=value assignments, export / env / sudo / time / exec in front of the program
-    .replace(/^(?:(?:export|env|sudo|time|exec|nohup|command)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s*)*/, '')
-    .replace(/^(?:sudo|time|exec|nohup|command)\s+/, '')).filter(Boolean)
-  const progs = parts.map((p) => { const ws = p.split(/\s+/); return { p, w: ws[0]!.replace(/^.*\//, '').toLowerCase(), args: ws.slice(1).map((x) => x.toLowerCase()) } })
-  const change = new Set(['rm', 'rmdir', 'mv', 'cp', 'chmod', 'chown', 'ln', 'truncate', 'dd', 'tee', 'touch', 'unlink', 'shred', 'rsync', 'kill', 'pkill', 'killall'])
-  // (a program run by another: xargs rm, timeout 60 rm …)
-  if (progs.some(({ w, args }) => change.has(w) || (['xargs', 'timeout', 'nice', 'watch', 'parallel', 'flock'].includes(w) && args.some((x) => change.has(x.replace(/^.*\//, '')))) || (w === 'git' && ['push', 'commit', 'reset', 'rm', 'mv', 'checkout', 'clean', 'restore', 'rebase', 'merge'].includes(args[0] ?? '')))) return 'change'
-  const has = (re: RegExp) => progs.some(({ p }) => re.test(p))
-  if (has(/^(?:npm|pnpm|yarn|bun|deno)\s+(?:i|install|add|ci)\b|^(?:pip3?|uv|pipx|poetry)\s+(?:install|add|sync)\b|^(?:python3?\s+-m\s+pip|uv\s+pip)\s+install\b|^(?:apt(?:-get)?|brew|apk|dnf|yum|cargo|gem|go)\s+(?:install|add|get)\b|^npx\s+\S+\s+install\b/i)) return 'install'
-  // making something: the program itself, or a runner's script / tool named so (npx hyperframes render, npm run build)
-  const makers = new Set(['ffmpeg', 'make', 'tsc', 'vite', 'webpack', 'pandoc', 'libreoffice', 'soffice', 'magick', 'convert', 'remotion', 'hyperframes'])
-  const makeWord = /^(?:render|build|export|compile|bundle|remotion|hyperframes)$/
-  if (progs.some(({ w, args }) => makers.has(w) || (['npx', 'bunx', 'pnpm', 'yarn', 'npm', 'bun', 'deno'].includes(w) && args.slice(0, 3).some((x) => makeWord.test(x))))) return 'make'
-  if (has(/^(?:wget|git\s+(?:clone|pull|fetch)|curl\b.*(?:\s-[A-Za-z]*[oO]\b|--output|--remote-name))/i)) return 'download'
-  const busy = progs.filter(({ w }) => !['cd', 'mkdir', 'set', 'source', '.', 'true', 'export'].includes(w))
-  if (busy.length && busy.every(({ w }) => w === 'sleep')) return 'wait'
-  const look = new Set(['ls', 'find', 'wc', 'du', 'df', 'cat', 'head', 'tail', 'stat', 'file', 'tree', 'grep', 'rg', 'test', '[', 'which', 'pwd', 'md5sum', 'sha256sum', 'shasum', 'ffprobe', 'identify', 'sort', 'uniq', 'jq', 'echo', 'printf', 'cut', 'tr'])
-  const real = busy.filter(({ w }) => w !== 'sleep')
-  if (real.length && !/\$\(|`/.test(c) && real.every(({ w }) => look.has(w))) return 'check'
-  return 'run'
-}
-
-/** Does this text read as a shell command rather than words for a person? */
-const commandLike = (s: string) => /[|;&`$<>{}\\]|(?:^|\s)--?[A-Za-z]|^\s*(?:cd|ls|npm|npx|pnpm|yarn|bun|node|python3?|pip3?|sh|bash|curl|wget|git|find|sleep|export|rm|mkdir|cp|mv|cat|echo|ffmpeg|sudo)\s/i.test(s) || /\b[A-Za-z_][A-Za-z0-9_]*=\S/.test(s)
-
-/** The AI's plain description of a command (box_shell `description`) as it may show in a step line: one line, at most
- * 60 characters, without "$TRINA_WORK"-like paths or "NAME=value" settings, and without " · " (the line's divider);
- * '' when nothing is left or it reads like a command itself. */
-export function shellDescription(v: unknown): string {
-  if (typeof v !== 'string') return ''
-  const s = maskSecrets(v.slice(0, 300))
-    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-    .replace(/\$\{?TRINA_[A-Z_]+\}?(?:\/[^\s"'`]*)?/g, '')
-    .replace(/\s*·\s*/g, ' ').replace(/\s+/g, ' ').trim()
-  if (!s || commandLike(s)) return ''
-  return clip(s, 60)
-}
+} satisfies Record<ShellKind, T>
 
 /** The plain words for a dev-environment command (a step line, a card's question): the AI's description of it, else the
  * words for the command's kind. Never the command. */
@@ -1000,6 +1000,10 @@ export function unansweredStep(step: { tool?: string; detail?: string }): boolea
   return (step.tool === 'ask_user' || step.tool === 'remember') && step.detail !== undefined && LOCALES.some((l) => STEP_TEXT.notAnswered[l] === step.detail)
 }
 
+/** the second half of the folder sync's counts, in any language: a number with a word or two ("sent 0", "0 件を送信") and the " · "
+ * after it (server/src/chat/i18n.ts terminalSynced) */
+const SYNC_SENT = /^(?:\p{L}+ )?\d+(?:\s?\p{L}+){0,2} · /u
+
 /**
  * A stored step (label written in whatever language the answer ran in) in the language on screen. Steps whose label
  * is not one of these templates (an engine's own words, a newer server's label) keep their label.
@@ -1024,6 +1028,8 @@ export function localizeStep(step: { kind: string; tool?: string; label: string;
   else if (tool === 'read') label = reverb(READ_MEDIA_VERB.video, step.label, locale) ?? reverb(READ_MEDIA_VERB.audio, step.label, locale) ?? reverb(READ_SLIDES_VERB, step.label, locale) ?? reverb(FILE_STEP_VERB.read!, step.label, locale)
   else if (tool === 'artifact') label = reverb(ARTIFACT_ACTION_VERB.edit, step.label, locale) ?? reverb(ARTIFACT_ACTION_VERB.read, step.label, locale) ?? reverb(ARTIFACT_ACTION_VERB.restore, step.label, locale) ?? reverb(FILE_STEP_VERB.artifact!, step.label, locale, LEGACY_VERBS[tool])
   else if (tool !== 'box_shell' && FILE_STEP_VERB[tool]) label = reverb(FILE_STEP_VERB[tool]!, step.label, locale, LEGACY_VERBS[tool])
+  else if (tool === 'Bash') label = reverb(CLI_BASH_VERB, step.label, locale)
+  else if (CLI_TOOL_VERB[tool]) label = reverb(FILE_STEP_VERB[CLI_TOOL_VERB[tool]!]!, step.label, locale)
   // a personal skill saved, fixed or deleted (a write, edit or delete_files step the server relabelled)
   if ((label === null || label === step.label) && (tool === 'write' || tool === 'edit' || tool === 'delete_files')) label = retemplate(['skillSaved', 'skillFixed', 'skillDeleted'], step.label, locale)
   const details: StepTextKey[] = tool === 'connect_service' ? ['connectConnected', 'connectNotConnected'] : tool === 'capture_key' ? ['keyCaptured'] : ['notAnswered', 'webSearchRefused']
@@ -1031,6 +1037,19 @@ export function localizeStep(step: { kind: string; tool?: string; label: string;
   // a dev-environment command: plain words on the line (the AI's description, else what kind of command it is), and the
   // command itself only in the opened part (people are not developers); its " (job)" / " (background)" ending (English
   // in every language before) in the language on screen, and why it went on without a card after it
+  // a command on the person's computer (terminal_run, docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md): the
+  // server writes "<plain words> · <command>" in the sender's language (a shared chat's words name whose computer); the
+  // words on the line, the command in the opened part. A line from before has the old verb as its words.
+  if (tool === 'terminal_run' && step.kind === 'tool') {
+    let at = step.label.indexOf(' · ')
+    if (at < 0) return { label: step.label, ...(detail !== undefined ? { detail } : {}) }
+    // a label from before 12-07 kept the folder sync's own " · " ("… — 팀 변경 0개 받음 · 0개 올림 · Get-Date"): its
+    // second half belongs to the words, never to the command (final QA 12-07, FAIL-1)
+    const syncTail = step.label.lastIndexOf(' — ', at) >= 0 ? SYNC_SENT.exec(step.label.slice(at + 3)) : null
+    if (syncTail) at += syncTail[0].length
+    const command = step.label.slice(at + 3)
+    return { label: step.label.slice(0, at), detail: detail ? `${command}\n\n${detail}` : command }
+  }
   if (tool === 'box_shell' && step.kind === 'tool') {
     const why = coverWhy(step.label)
     const { line, key } = shellEnding(why ? step.label.slice(0, -why.end.length) : step.label)

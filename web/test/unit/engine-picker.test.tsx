@@ -42,7 +42,7 @@ const pickerRows = async (engines: EngineId[], models: Partial<Record<EngineId, 
     if (!picker) return null
     // open: its rows (per engine its "Default model" and each model)
     await box.click(picker)
-    return box.container.querySelectorAll('[role="option"]').length
+    return box.get('model-list').querySelectorAll('[role="option"]').length
   } finally {
     await box.unmount()
   }
@@ -84,7 +84,9 @@ describe('the composer (a computer)', () => {
       await box.unmount()
     }
   })
-  test('two engines: the picker, Claude default + 3 models + ChatGPT default', async () => expect(await pickerRows(['claude-code', 'codex'], THREE_MODELS)).toBe(5))
+  // (docs/decisions/20261208-engine-picker-t3-style.md: the engines are a rail now, the list shows the rail's engine's
+  // models without a "Default model" row per engine)
+  test('two engines: the picker, the rail\'s engine\'s 3 models', async () => expect(await pickerRows(['claude-code', 'codex'], THREE_MODELS)).toBe(3))
 })
 
 describe('the picker button names a model once (QA 12-03 gap-picker: "Claude · Claude Sonnet")', () => {

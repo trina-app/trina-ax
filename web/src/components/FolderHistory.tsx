@@ -2,8 +2,9 @@
 // history and restore (web)", PR 3; docs/decisions/20261203-folder-history.md). The same words and dialog style as a
 // file's history (pages/Files.tsx HistoryModal). Server: shared/src/api/sync-history.ts.
 //
-// - One row per point, newest first: who (names as they are now; "Former member" for a deleted account; "The team"
-//   when no person is known), how many files, when. A row opens to its file names.
+// - One row per point, newest first: one plain sentence (who, names as they are now, "Former member" for a deleted
+//   account; what they did; how many files, left out when none the person can see), and when. A row opens to its file
+//   names.
 // - A person who can change the folder gets one action per row, "Restore the folder to this point", confirmed first, and
 //   "Start the history again" (the way out when the history is full), confirmed first and saying what it removes.
 //   A person who can only read sees the list only.
@@ -18,6 +19,8 @@ import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import { destructive } from '../lib/destructive'
 import { Badge, Button, ErrorNote, Modal, Skeleton } from './ui'
+import clsx from 'clsx'
+import { Link } from 'react-router-dom'
 
 type T = ReturnType<typeof useT>
 
@@ -25,6 +28,47 @@ type T = ReturnType<typeof useT>
 export function folderHistoryOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder | null {
   const nfc = path.normalize('NFC')
   return folders?.find((f) => f.mode === 'trina' && f.folder.normalize('NFC') === nfc) ?? null
+}
+
+/** The chat that manages who can open `path` (a chat's synced folder, or a folder inside it), or null. */
+export function chatManagedOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder['chat'] | null {
+  const nfc = path.normalize('NFC')
+  const f = folders?.find((x) => x.chat && (nfc === x.folder.normalize('NFC') || nfc.startsWith(x.folder.normalize('NFC') + '/')))
+  return f?.chat ?? null
+}
+
+/** The GitHub-mode project folder that holds `path` (the folder or inside it), or null. */
+export function githubManagedOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder | null {
+  const nfc = path.normalize('NFC')
+  return folders?.find((x) => x.mode === 'github' && (nfc === x.folder.normalize('NFC') || nfc.startsWith(x.folder.normalize('NFC') + '/'))) ?? null
+}
+
+/** One quiet line inside a GitHub-mode project folder (docs/decisions/20261205-folder-sync-github.md): changes here reach
+ * no computer. The repository's name only for the person who set it and admins; others are told whom to ask. */
+export function GitHubManagedLine({ folder, className }: { folder: SyncFolder; className?: string }) {
+  const t = useT()
+  const g = folder.github
+  const more = g?.repo ? t('files.githubRepo', { repo: g.repo }) : g?.linker ? t('files.githubAsk', { name: g.linker }) : t('files.githubAskEditor')
+  return (
+    <p className={clsx('rounded-md bg-subtle px-3 py-2 text-sm text-muted break-words', className)} data-testid="files-github-managed">
+      {t('files.githubManaged')} {more}
+    </p>
+  )
+}
+
+/** One quiet line inside a chat's synced folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md): who can open it follows the chat, with a link to the chat. Also the whole of Admin › Folder permissions for
+ * that folder (nothing there can change it). */
+export function ChatManagedLine({ chat, className }: { chat: NonNullable<SyncFolder['chat']>; className?: string }) {
+  const t = useT()
+  const title = chat.title.trim() || t('chat.untitled')
+  return (
+    <p className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md bg-subtle px-3 py-2 text-sm text-muted', className)} data-testid="files-chat-managed">
+      <span className="min-w-0 break-words">{t('files.chatManaged', { chat: title })}</span>
+      {/* phones: the link's text is about 20 px high; its tap area reaches past it as the Files chip's does (a tap just
+          above or below the words opened nothing at 390 px, QA 2026-12-06) */}
+      <Link to={`/c/${chat.chatId}`} className="relative shrink-0 font-medium text-ink underline decoration-line-strong underline-offset-4 hover:text-accent max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3 max-md:after:content-['']" data-testid="files-chat-managed-open">{t('files.chatManagedOpen')}</Link>
+    </p>
+  )
 }
 
 /** The synced folders the person can open (read again when the Files screen opens). */
@@ -46,14 +90,29 @@ function names(people: readonly SyncPerson[], locale: Locale, t: T): string {
   try { return new Intl.ListFormat(intlTag(locale) ?? locale, { type: 'conjunction' }).format(list) } catch { return list.join(', ') }
 }
 
-/** The plain sentence of a point ("Dion · 5 files", "Dion restored the folder to today 14:02", ...). */
+/** The plain sentence of a point: "Dion changed 3 files on their computer", "Dion sent the folder for the first time
+ * (5 files)", "Dion and Raka combined two versions", "Dion restored the folder to today 14:02", ... The count is part of
+ * the sentence, and left out when the point changed no file the person can see (never "0 files"). */
 export function pointText(p: SyncPoint, locale: Locale, t: T): string {
   const who = names(p.people, locale, t)
+  const n = p.files
   if (p.kind === 'merge') return t('folderHistory.merge', { names: who })
   if (p.kind === 'restore') return t('folderHistory.restore', { name: who, time: formatDateTime(p.restoredTo ?? p.at, locale) })
   if (p.kind === 'restart') return t('folderHistory.restart', { name: who })
-  return who
+  if (p.kind === 'removed') return t('folderHistory.removed')
+  if (p.kind === 'team') {
+    if (!p.people.length) return n ? t('folderHistory.teamAnon', { n }) : t('folderHistory.teamAnonNoCount')
+    return n ? t('folderHistory.teamBy', { name: who, n }) : t('folderHistory.teamByNoCount', { name: who })
+  }
+  // a computer's send (and any kind a newer server adds: the person and the count, as a computer's)
+  if (p.first) return n ? t('folderHistory.first', { name: who, n }) : t('folderHistory.firstNoCount', { name: who })
+  return n ? t('folderHistory.computer', { name: who, n }) : t('folderHistory.computerNoCount', { name: who })
 }
+
+/** A point of a computer's or the team's change that changed no file the person can see: a send whose changes only wait
+ * to be combined (a conflict with the team's), so the point itself is empty. Labelled, not "0 files" (a first send has
+ * nothing to wait for). */
+export const waitingPoint = (p: SyncPoint): boolean => p.files === 0 && !p.first && (p.kind === 'computer' || p.kind === 'team')
 
 export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { syncId: string; path: string; onClose: () => void; onRestored: () => void }) {
   const t = useT()
@@ -86,7 +145,8 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
     const time = formatDateTime(p.at, locale)
     const before = data?.points[0]?.commit ?? null
     const to = (commit: string) => api.call(API.syncRestore, { params: { id: syncId }, body: { commit } })
-    const after = async () => { onRestored(); setOpened({}); await load() }
+    // the list read again from the top, and no row left open on files it no longer has (it showed an empty skeleton)
+    const after = async () => { onRestored(); setOpen(null); setOpened({}); await load() }
     setBusy(p.commit)
     try {
       await destructive({
@@ -105,7 +165,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
     try {
       await destructive({
         confirm: { title: t('folderHistory.restartTitle'), body: t('folderHistory.restartBody'), confirm: t('folderHistory.restartConfirm') },
-        run: async () => { const r = await api.call(API.syncRestart, { params: { id: syncId } }); setOpened({}); await load(); return r },
+        run: async () => { const r = await api.call(API.syncRestart, { params: { id: syncId } }); setOpen(null); setOpened({}); await load(); return r },
         done: () => ({ level: 'success', text: t('folderHistory.restarted') }),
       })
     } catch (e) {
@@ -123,6 +183,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
       {data && (
         <>
           <p className="mb-2 text-sm text-muted" data-testid="folder-history-media">{t('folderHistory.media')}</p>
+          {data.removedAt && <p className="mb-2 text-sm text-muted" data-testid="folder-history-removed">{t('folderHistory.removedNote')}</p>}
           {!data.points.length && <p className="text-sm text-muted">{t('files.noHistory')}</p>}
           <ul className="divide-y divide-line" data-testid="folder-history-list">
             {data.points.map((p, i) => {
@@ -135,7 +196,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                       <span className="min-w-0">
                         <span className="block" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
                         <span className="block text-xs text-faint">
-                          {t('folderHistory.files', { n: p.files })} · {formatDateTime(p.at, locale)}
+                          {waitingPoint(p) && <><span data-testid="folder-history-waiting">{t('folderHistory.waiting')}</span> · </>}{formatDateTime(p.at, locale)}
                         </span>
                       </span>
                     </button>
@@ -144,7 +205,10 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                     ) : (
                       data.canRestore && (
                         <Button size="sm" busy={busy === p.commit} disabled={!!busy} onClick={() => void restore(p)} data-testid="folder-history-restore">
-                          <ArchiveRestore size={14} aria-hidden /> {t('folderHistory.restoreAction')}
+                          <ArchiveRestore size={14} aria-hidden />
+                          {/* a narrow screen: the short word (the row already says which point) */}
+                          <span className="sm:hidden">{t('folderHistory.restoreShort')}</span>
+                          <span className="max-sm:hidden">{t('folderHistory.restoreAction')}</span>
                         </Button>
                       )
                     )}

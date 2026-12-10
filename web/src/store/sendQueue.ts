@@ -1,36 +1,21 @@
-// Messages a person sent while an answer was still running, per chat (lib/sendQueue.ts has the rules). Kept in
-// this browser's storage (per person, cleared at sign-out with the drafts), so a reload, a phone app sent to the
-// background or a second window of the same chat sees the same waiting messages.
+// Messages a person sent while an answer was still running, per chat. They wait on the server, which sends them as one
+// message when the answer ends (docs/decisions/20261207-server-send-queue.md): every device of the person sees the same
+// waiting messages (the chat.queue event, GET /api/chats/:id/queued), and they go even when no page is open. This
+// store is a thin client of that queue: it shows what the server has, adds this window's new messages at once (before
+// the server answered), and passes edits, take-backs, "Send now", the edit hold and Stop's "send them now" on.
 //
-// A runner looks at every chat with waiting messages whenever the chats store or this one changes: when the
-// answer has ended, the waiting messages go out together through the normal send (same permission checks, same
-// "not sent [send again]" on a failure); a stopped or failed answer pauses them until "Send now". Stop pressed in this
-// window is the exception (docs/decisions/20261129-cancel-sends-queued.md): like Claude Code's Esc, what waits goes
-// right away, as after a finished answer.
-//
-// A shared chat (docs/decisions/20261118-shared-chat-queued-sends.md) is the same, with three more rules: this browser
-// tells the server how many wait (never what), so the person who queued first sends first (409 shared_chat_next: they
-// wait again); the send goes under the chat's end as the server has it (someone else's turn may not be read here yet);
-// someone else's answer that stopped or failed does not pause them, and someone else's running turn is waited for.
+// A message the server could not take (offline, the server restarting) is never lost: it is tried again a few times,
+// then stays here paused with "Send now", which posts it again. A queue an older page kept in this browser's storage is
+// uploaded once (uploadStoredQueues) and then removed; the server keeps it paused, so it never drops into a
+// conversation that went on by itself.
 import type { Provenance } from '../lib/provenance'
 import { create } from 'zustand'
-import { uuidv7, type Attachment, type Chat } from '@mycel/shared/api'
-import { api, API } from '../lib/api'
-import { awaitedAnswer, combine, combinedClientId, declaredCount, emptyQueue, nextStep, parseQueue, QUEUE_ITEMS_MAX, QUEUE_KEY_PREFIX, queueKey, restoredQueue, serializeQueue, WAITING_REFRESH_MS, type ChatQueue, type QueuedMessage, type QueuePause } from '../lib/sendQueue'
-import { useChats } from './chats'
-import type { ViewMessage } from './thread'
-
-/** the chat as this window knows it (my list, or someone else's shared chat on screen) */
-const chatOf = (chatId: string): Chat | undefined => {
-  const s = useChats.getState()
-  return s.chats.find((c) => c.id === chatId) ?? s.others[chatId]
-}
-const sharedChat = (chatId: string) => !!chatOf(chatId)?.shared
-/** nextStep's shared-chat rule: whose answers are mine (a question with no author is the chat's creator's) */
-const sharedRule = (chatId: string, me: string | null): { me?: string; creator?: string } => {
-  const shared = chatOf(chatId)?.shared
-  return shared && me ? { me, creator: shared.by.id } : {}
-}
+import { IsoTime, QUEUE_ITEMS_MAX, uuidv7, type AddQueuedBody, type Attachment, type ChatQueue, type QueuedMessage, type ReplyTo } from '@mycel/shared/api'
+import { api, API, ApiError, isApiError } from '../lib/api'
+import { parseQueue, QUEUE_KEY_PREFIX, queueKey, type StoredQueued } from '../lib/sendQueue'
+import { t } from '../i18n'
+import { turnTimeZone, useChats } from './chats'
+import { toast } from './ui'
 
 export class QueueFull extends Error {
   constructor() {
@@ -39,179 +24,179 @@ export class QueueFull extends Error {
   }
 }
 
-export interface NewQueued { content: string; attachments: Attachment[]; author: { id: string; name: string }; lead?: string; provenance: Provenance }
+/** `replyTo` / `mentions`: a group chat's quote (답장) and the people it mentions, kept with the waiting message and sent
+ * with it (AddQueuedBody, Phase 3a) */
+export interface NewQueued { content: string; attachments: Attachment[]; author: { id: string; name: string }; lead?: string; provenance: Provenance; replyTo?: ReplyTo; mentions?: string[] }
 
 interface SendQueueState {
   userId: string | null
+  /** each chat's waiting messages as shown: the server's, then this window's not taken by it yet */
   queues: Record<string, ChatQueue>
-  /** the waiting message being edited in this window (nothing is sent meanwhile) */
+  /** the waiting message being edited in this window (the server sends none of mine meanwhile) */
   editing: Record<string, string | null>
+  /** throws QueueFull (synchronously) when QUEUE_ITEMS_MAX already wait */
   enqueue: (userId: string, chatId: string, m: NewQueued) => void
   remove: (chatId: string, id: string) => void
   update: (chatId: string, id: string, content: string) => void
   setEditing: (chatId: string, id: string | null) => void
-  /** the person pressed Stop here: when that answer has stopped, what waits goes at once (no "Send now") */
-  stopSends: (chatId: string) => void
-  /** send the waiting messages now (paused queue), with `extra` (a message just typed) after them */
+  /** before a Stop: when the answer stopped has ended, what waits goes at once (no "Send now") */
+  stopSends: (chatId: string) => Promise<void>
+  /** a paused queue goes now, with `extra` (a message just typed) after it */
   sendNow: (chatId: string, extra?: NewQueued) => void
-  /** the chat was opened: its waiting messages from this browser's storage, if any */
+  /** the chat was opened: its waiting messages as the server has them */
   restore: (userId: string, chatId: string) => void
+  /** chat.queue: the server's queue for the chat changed */
+  apply: (chatId: string, queue: ChatQueue) => void
+  /** after a reconnect (events may have been missed): read again every chat that has waiting messages */
+  refreshAll: () => void
   reset: () => void
 }
 
-type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-const storage = (): Store | null => {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage
-  } catch {
-    return null
-  }
-}
-/** chats whose last write to storage failed (full): this window's copy is the truth for them until a write works */
-const memoryOnly = new Set<string>()
-/** what is stored for the chat (null: nothing; undefined: no storage in this browser, or only this window's copy) */
-function readStored(userId: string, chatId: string): ChatQueue | null | undefined {
-  const s = storage()
-  if (!s || memoryOnly.has(queueKey(userId, chatId))) return undefined
-  try {
-    return parseQueue(s.getItem(queueKey(userId, chatId)))
-  } catch {
-    return undefined
-  }
-}
-function writeStored(userId: string, chatId: string, q: ChatQueue) {
-  const key = queueKey(userId, chatId)
-  const s = storage()
-  if (!s) return
-  try {
-    if (q.items.length) s.setItem(key, serializeQueue(q))
-    else s.removeItem(key)
-    memoryOnly.delete(key)
-  } catch {
-    // storage full or blocked: this window still has them. The older stored copy must not come back as the truth
-    // (it lacks the newest message) in this window, another one or after a reload.
-    memoryOnly.add(key)
-    try { s.removeItem(key) } catch { /* blocked */ }
-  }
-}
+/** a message of this window the server has not taken yet: on its way (posting), or given up on for now (failed) */
+interface LocalItem { item: QueuedMessage; body: AddQueuedBody; state: 'posting' | 'failed'; edited?: boolean }
 
-/** chats whose waiting messages are being handed to send() right now */
-const flushing = new Set<string>()
-/** a shared chat's waiting messages on their way to the server (still counted as waiting there until it answers, so
- * this browser never gives up its place in line just before its own send) */
-const inFlight = new Map<string, number>()
-/** a chat whose send met a running answer (409): left alone for a moment while its state is reloaded */
-const holdUntil = new Map<string, number>()
-const HOLD_MS = 2000
+/** the waits between tries of a POST that failed for a reason that may pass (tests make them short) */
+export const queueRetry = { delays: [1_000, 3_000, 8_000] }
+/** an open edit is said again this often (the server forgets it after 90 s; tests make it short) */
+export const queueTimings = { editingRefreshMs: 30_000 }
 
-/** Stop pressed in this window (Chat page, room side chat): the answer it stops (`answer`; null while the question is
- * still on its way, then the first answer after `before`, the newest answer at the press). Kept in memory only (a
- * reload or another window pauses as before), through 'wait' and every 409, until the send goes through or anything
- * else comes after that answer; after STOP_SENDS_MS (an end not confirmed yet, Chat.ending, can last many minutes) the queue falls back
- * to "Send now". */
-interface StopMark {
-  answer: string | null
-  before: string | null
-  at: number
-  /** 409 earlier_answer_ending: tries so far, and when to try again unless the end is seen to clear first */
-  tries: number
-  retryAt: number
-  /** Chat.ending was seen set since the last try */
-  sawEnding: boolean
-}
-/** the next try after an end not confirmed yet: 5 s, 10 s, then every 20 s (a window that never hears chat.updated
- * must not send every HOLD_MS) */
-const ENDING_RETRY_MS = [5_000, 10_000, 20_000]
-const stopMarks = new Map<string, StopMark>()
-export const STOP_SENDS_MS = 60_000
-const newestAnswer = (messages: readonly ViewMessage[]) => {
-  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]!.role === 'assistant' && !messages[i]!.local) return messages[i]!
+/** the server's queue of each chat, as last heard */
+const server = new Map<string, ChatQueue>()
+const local = new Map<string, LocalItem[]>()
+/** messages taken back while their POST was on its way: removed once the server has them */
+const cancelled = new Set<string>()
+/** chat.queue events heard per chat: an answer to a call made before the latest event is older than it, never applied */
+const heard = new Map<string, number>()
+const editTimers = new Map<string, ReturnType<typeof setInterval>>()
+/** a reset (sign-out, another person) makes every answer still on its way meaningless */
+let generation = 0
+
+const emptyOf = (chatId: string): ChatQueue => ({ chatId, items: [], paused: null, error: null })
+const localOf = (chatId: string) => local.get(chatId) ?? []
+
+/** the newest message of the conversation this window shows (not one still on its way): what the message follows */
+function seenEnd(chatId: string): string | undefined {
+  const messages = useChats.getState().threads[chatId]?.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i--) if (!messages[i]!.local) return messages[i]!.id
   return undefined
 }
-/** the chat's Stop mark, if still good: bound to the stopped answer once it shows; dropped once anything came after
- * that answer (the send went through, someone else's question, another answer) */
-function stopMark(chatId: string, messages: readonly ViewMessage[]): StopMark | null {
-  const m = stopMarks.get(chatId)
-  if (!m) return null
-  if (Date.now() - m.at > STOP_SENDS_MS) { stopMarks.delete(chatId); return null }
-  const a = newestAnswer(messages)
-  if (!m.answer && a && a.id !== m.before) m.answer = a.id
-  const last = messages.filter((x) => !x.local).at(-1)
-  if (m.answer && last && last.id !== m.answer) { stopMarks.delete(chatId); return null }
-  // Stop pressed while the question was on its way, and it was not sent: nothing was stopped
-  if (!m.answer && messages.at(-1)?.local?.state === 'failed') { stopMarks.delete(chatId); return null }
-  return m
-}
-/** the newest message is the answer this window's Stop ended */
-const stoppedByMe = (m: StopMark | null, messages: readonly ViewMessage[]) => {
-  const last = messages.at(-1)
-  return !!m?.answer && !!last && !last.local && last.id === m.answer && last.status === 'stopped'
-}
+
+/** A send that failed for a reason that may pass by itself: no answer, the server busy or restarting. */
+const mayPass = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 || e.status === 429
 
 export const useSendQueue = create<SendQueueState>((set, get) => {
-  /** The chat's queue as it is now: the stored one is the truth (another window may have changed it), else ours. */
-  const current = (chatId: string): ChatQueue => {
-    const { userId, queues } = get()
-    const stored = userId ? readStored(userId, chatId) : undefined
-    // no storage in this browser (private mode, blocked): this window's copy is all there is
-    if (stored === undefined) return queues[chatId] ?? emptyQueue()
-    return stored ?? emptyQueue()
-  }
-  const put = (chatId: string, q: ChatQueue) => {
-    const userId = get().userId
-    if (userId) writeStored(userId, chatId, q)
-    set((s) => {
-      const queues = { ...s.queues }
-      if (q.items.length) queues[chatId] = q
+  /** what the chat shows now, from the server's queue and this window's own messages */
+  function render(chatId: string) {
+    const s = server.get(chatId) ?? emptyOf(chatId)
+    const known = new Set(s.items.map((i) => i.id))
+    const mine = localOf(chatId).filter((l) => !known.has(l.item.id))
+    const items = [...s.items, ...mine.map((l) => l.item)]
+    const paused = s.paused ?? (mine.some((l) => l.state === 'failed') ? 'error' : null)
+    set((st) => {
+      const queues = { ...st.queues }
+      if (items.length) queues[chatId] = { chatId, items, paused, error: s.paused ? s.error ?? null : null }
       else delete queues[chatId]
-      const editing = q.items.some((i) => i.id === s.editing[chatId]) ? s.editing : { ...s.editing, [chatId]: null }
+      const editing = items.some((i) => i.id === st.editing[chatId]) ? st.editing : { ...st.editing, [chatId]: null }
       return { queues, editing }
     })
+    writeHint(get().userId, get().queues)
   }
-  /** Hand the waiting messages that fit into one message to the normal send. */
-  function flush(chatId: string) {
-    const q = current(chatId)
-    if (!q.items.length || flushing.has(chatId)) return
-    const { take, content, attachments, provenance } = combine(q.items)
-    const shared = sharedChat(chatId)
-    flushing.add(chatId)
+  function applyServer(chatId: string, q: ChatQueue) {
+    server.set(chatId, q)
+    render(chatId)
+  }
+  /** an answer of the server to a call started when `since` events had been heard: applied unless an event came since */
+  function answered(chatId: string, since: number, q: ChatQueue) {
+    if ((heard.get(chatId) ?? 0) === since) applyServer(chatId, q)
+  }
+  function refresh(chatId: string) {
+    const gen = generation
+    const since = heard.get(chatId) ?? 0
+    void api.call(API.listQueued, { params: { id: chatId } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, () => {})
+  }
+  function dropLocal(chatId: string, id: string) {
+    const rest = localOf(chatId).filter((l) => l.item.id !== id)
+    if (rest.length) local.set(chatId, rest)
+    else local.delete(chatId)
+  }
+  function switchUser(userId: string) {
+    const before = get().userId
+    if (before === userId) return
+    // another person's queues never show for this one (nobody yet: what the events brought is already this person's)
+    if (before !== null) {
+      clearAll()
+      set({ queues: {}, editing: {} })
+    }
+    set({ userId })
+  }
+  function clearAll() {
+    generation++
+    server.clear()
+    local.clear()
+    cancelled.clear()
+    heard.clear()
+    for (const timer of editTimers.values()) clearInterval(timer)
+    editTimers.clear()
+  }
+
+  /** Give one of this window's messages to the server; tried again while the reason may pass, else kept paused here. */
+  async function post(chatId: string, entry: LocalItem, tries = 0): Promise<boolean> {
+    const gen = generation
+    const id = entry.item.id
+    const since = heard.get(chatId) ?? 0
+    entry.state = 'posting'
     try {
-      if (shared) inFlight.set(chatId, take.length)
-      put(chatId, { items: q.items.slice(take.length), paused: null, after: null })
-      // send() puts the message on screen as "sending" before it returns: from then on the chat is busy and the runner
-      // waits (a failure shows "not sent [send again]" on that message, so nothing disappears)
-      void useChats.getState().send({ chatId, content, provenance, attachments, author: take[0]!.author, clientMessageId: combinedClientId(take), atEnd: shared, onConflict: (e) => takeBack(chatId, take, e.body.params?.reason === 'earlier_answer_ending', e.body.params?.reason === 'shared_chat_next') })
-        .then((r) => r.sent)
-        .catch(() => {})
-        .finally(() => { if (inFlight.delete(chatId)) schedule() })
-    } finally {
-      flushing.delete(chatId)
+      const q = await api.call(API.addQueued, { params: { id: chatId }, body: entry.body })
+      if (gen !== generation) return false
+      dropLocal(chatId, id)
+      answered(chatId, since, q)
+      // taken back meanwhile, or edited after the POST went: the server's copy follows
+      if (cancelled.delete(id)) get().remove(chatId, id)
+      else if (entry.edited) get().update(chatId, id, entry.body.content)
+      render(chatId)
+      return true
+    } catch (e) {
+      if (gen !== generation) return false
+      if (cancelled.delete(id)) { dropLocal(chatId, id); render(chatId); return false }
+      if (isApiError(e, 'conflict') && e.body.params?.reason === 'queue_full') {
+        // the server already has QUEUE_ITEMS_MAX of mine (another device added some): this one is not kept
+        dropLocal(chatId, id)
+        render(chatId)
+        toast({ level: 'warn', text: t('outbox.full') })
+        return false
+      }
+      const wait = queueRetry.delays[tries]
+      if (mayPass(e) && wait !== undefined) {
+        await new Promise((r) => setTimeout(r, wait))
+        if (gen !== generation || !localOf(chatId).includes(entry)) return false
+        return post(chatId, entry, tries + 1)
+      }
+      entry.state = 'failed'
+      render(chatId)
+      return false
     }
   }
 
-  /** The server still runs an answer in the chat: the messages wait again, in front of anything queued since. The
-   * earlier answer is still being ended (Chat.ending, minutes at most): they wait for "Send now", not tried again and
-   * again (the chat says why). */
-  function takeBack(chatId: string, take: QueuedMessage[], ending = false, behind = false) {
-    inFlight.delete(chatId)
-    const q = current(chatId)
-    const ids = new Set(q.items.map((i) => i.id))
-    // after a Stop here an end not confirmed yet is waited for (the runner sends when Chat.ending clears)
-    const mark = stopMarks.get(chatId)
-    const marked = !!mark && Date.now() - mark.at <= STOP_SENDS_MS
-    if (marked && ending) {
-      const wait = ENDING_RETRY_MS[Math.min(mark.tries, ENDING_RETRY_MS.length - 1)]!
-      mark.tries++
-      mark.retryAt = Date.now() + wait
-      mark.sawEnding = false
-      setTimeout(schedule, wait + 50)
+  function newItem(m: NewQueued, chatId: string): LocalItem {
+    const id = uuidv7()
+    const said = { ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.mentions?.length ? { mentions: m.mentions } : {}) }
+    const item: QueuedMessage = { id, content: m.content, attachments: m.attachments, createdAt: new Date().toISOString(), ...(m.lead ? { lead: m.lead } : {}), ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}), ...said }
+    const after = seenEnd(chatId)
+    const body: AddQueuedBody = {
+      id,
+      content: m.content,
+      attachmentIds: m.attachments.filter((a) => !a.unavailable).map((a) => a.id),
+      ...(m.lead ? { lead: m.lead } : {}),
+      ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}),
+      ...(after ? { after } : {}),
+      ...said,
+      timeZone: turnTimeZone(),
     }
-    put(chatId, { ...q, items: [...take.filter((i) => !ids.has(i.id)), ...q.items], paused: ending && !marked ? 'error' : null })
-    holdUntil.set(chatId, Date.now() + HOLD_MS)
-    setTimeout(schedule, HOLD_MS + 50)
-    // someone else's messages go first (shared_chat_next): nothing changed in the chat, so nothing to read again (their
-    // turn starting is heard from chat.updated)
-    if (!behind) void useChats.getState().loadThread(chatId).catch(() => {})
+    return { item, body, state: 'posting' }
+  }
+
+  function putEditing(chatId: string, itemId: string | null) {
+    void api.call(API.queueEditing, { params: { id: chatId }, body: { itemId } }).catch(() => {})
   }
 
   return {
@@ -220,231 +205,253 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
     editing: {},
 
     enqueue(userId, chatId, m) {
-      if (get().userId !== userId) set({ userId, queues: {}, editing: {} })
-      const q = current(chatId)
-      if (q.items.length >= QUEUE_ITEMS_MAX) throw new QueueFull()
-      const thread = useChats.getState().threads[chatId]
-      const item: QueuedMessage = { id: uuidv7(), content: m.content, attachments: m.attachments, author: m.author, createdAt: new Date().toISOString(), ...(m.lead ? { lead: m.lead } : {}), ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}) }
-      // a message added while an answer runs means "send when it is done" for everything waiting (a pause ends)
-      put(chatId, { items: [...q.items, item], paused: null, after: (thread ? awaitedAnswer(thread.messages) : null) ?? q.after })
+      switchUser(userId)
+      if ((get().queues[chatId]?.items.length ?? 0) >= QUEUE_ITEMS_MAX) throw new QueueFull()
+      const entry = newItem(m, chatId)
+      local.set(chatId, [...localOf(chatId), entry])
+      render(chatId)
+      void post(chatId, entry)
     },
 
     remove(chatId, id) {
-      const q = current(chatId)
-      put(chatId, { ...q, items: q.items.filter((i) => i.id !== id) })
+      const mine = localOf(chatId).find((l) => l.item.id === id)
+      if (mine) {
+        if (mine.state === 'posting') cancelled.add(id)
+        dropLocal(chatId, id)
+        render(chatId)
+        return
+      }
+      const s = server.get(chatId)
+      if (s) applyServer(chatId, { ...s, items: s.items.filter((i) => i.id !== id) })
+      const gen = generation
+      const since = heard.get(chatId) ?? 0
+      void api.call(API.removeQueued, { params: { id: chatId, itemId: id } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, (e: unknown) => { if (gen === generation) { sendingNow(e); refresh(chatId) } })
     },
 
     update(chatId, id, content) {
-      const q = current(chatId)
-      put(chatId, { ...q, items: q.items.map((i) => (i.id === id ? { ...i, content } : i)) })
+      const mine = localOf(chatId).find((l) => l.item.id === id)
+      if (mine) {
+        mine.item = { ...mine.item, content }
+        mine.body = { ...mine.body, content }
+        if (mine.state === 'posting') mine.edited = true
+        render(chatId)
+        return
+      }
+      const s = server.get(chatId)
+      if (s) applyServer(chatId, { ...s, items: s.items.map((i) => (i.id === id ? { ...i, content } : i)) })
+      const gen = generation
+      const since = heard.get(chatId) ?? 0
+      void api.call(API.editQueued, { params: { id: chatId, itemId: id }, body: { content } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, (e: unknown) => { if (gen === generation) { sendingNow(e); refresh(chatId) } })
     },
 
     setEditing(chatId, id) {
+      const before = get().editing[chatId] ?? null
+      if (before === id) return
       set((s) => ({ editing: { ...s.editing, [chatId]: id } }))
+      const timer = editTimers.get(chatId)
+      if (timer) clearInterval(timer)
+      editTimers.delete(chatId)
+      if (id) {
+        // said again while the edit is open: the server forgets an edit it has not heard of for 90 s (a closed tab)
+        putEditing(chatId, id)
+        editTimers.set(chatId, setInterval(() => putEditing(chatId, id), queueTimings.editingRefreshMs))
+      } else putEditing(chatId, null)
     },
 
-    stopSends(chatId) {
-      const messages = useChats.getState().threads[chatId]?.messages ?? []
-      const a = newestAnswer(messages)
-      const running = a && a.status === 'streaming' ? a.id : null
-      stopMarks.set(chatId, { answer: running, before: running ? null : a?.id ?? null, at: Date.now(), tries: 0, retryAt: 0, sawEnding: false })
-      // the mark ends by itself: look again then, so a queue still held falls back to "Send now"
-      setTimeout(schedule, STOP_SENDS_MS + 50)
-      schedule()
+    async stopSends(chatId) {
+      await api.call(API.queueStopSends, { params: { id: chatId } })
     },
 
     sendNow(chatId, extra) {
-      const q = current(chatId)
-      const items = extra ? [...q.items, { id: uuidv7(), ...extra, createdAt: new Date().toISOString() }] : q.items
-      if (!items.length) return
-      put(chatId, { ...q, items, paused: null })
-      holdUntil.delete(chatId)
-      flush(chatId)
+      const gen = generation
+      const failed = localOf(chatId).filter((l) => l.state === 'failed')
+      const added = extra ? newItem(extra, chatId) : null
+      for (const l of failed) l.state = 'posting'
+      if (added) local.set(chatId, [...localOf(chatId), added])
+      render(chatId)
+      void (async () => {
+        // messages the server never took go to it first, in order (the server may send them at once)
+        for (const l of failed) {
+          if (await post(chatId, l)) continue
+          if (gen !== generation) return
+          // one did not go in: it and the rest stay paused here, in order
+          for (const r of [...failed, ...(added ? [added] : [])]) if (r.state === 'posting' && localOf(chatId).includes(r)) r.state = 'failed'
+          render(chatId)
+          return
+        }
+        if (gen !== generation) return
+        const s = server.get(chatId)
+        if (!added && !(s?.items.length && s.paused)) return
+        const since = heard.get(chatId) ?? 0
+        try {
+          const q = await api.call(API.sendQueuedNow, { params: { id: chatId }, body: added ? { extra: added.body } : {} })
+          if (gen !== generation) return
+          if (added) dropLocal(chatId, added.item.id)
+          answered(chatId, since, q)
+          render(chatId)
+        } catch {
+          if (gen !== generation) return
+          // the typed message stays, paused here ("Send now" posts it again); the server's queue is read again
+          if (added) added.state = 'failed'
+          render(chatId)
+          refresh(chatId)
+        }
+      })()
     },
 
     restore(userId, chatId) {
-      if (get().userId !== userId) set({ userId, queues: {}, editing: {} })
-      if (get().queues[chatId]?.items.length) return // this window already has them (and knows their state)
-      const stored = readStored(userId, chatId)
-      if (!stored) return
-      const thread = useChats.getState().threads[chatId]
-      if (!thread) return
-      put(chatId, restoredQueue(stored, thread.messages, sharedRule(chatId, userId)))
+      switchUser(userId)
+      refresh(chatId)
+    },
+
+    apply(chatId, queue) {
+      heard.set(chatId, (heard.get(chatId) ?? 0) + 1)
+      applyServer(chatId, queue)
+    },
+
+    refreshAll() {
+      for (const chatId of new Set([...server.keys(), ...Object.keys(get().queues)])) if (server.get(chatId)?.items.length || get().queues[chatId]?.items.length) refresh(chatId)
     },
 
     reset() {
-      flushing.clear()
-      inFlight.clear()
-      declared.clear()
-      answeringSeen.clear()
-      holdUntil.clear()
-      memoryOnly.clear()
-      stopMarks.clear()
+      clearAll()
+      uploaded.clear()
       set({ userId: null, queues: {}, editing: {} })
     },
   }
 })
 
-/** What every chat with waiting messages does now (nextStep); runs after each change of either store. */
-function pump() {
-  const s = useSendQueue.getState()
-  watchTurns()
-  declareAll()
-  // (a mark outlives an empty queue: the send it made may come back with a 409; it ends with its time)
-  for (const [chatId, m] of [...stopMarks]) if (Date.now() - m.at > STOP_SENDS_MS) stopMarks.delete(chatId)
-  for (const [chatId, q] of Object.entries(s.queues)) {
-    const busy = !!s.editing[chatId] || flushing.has(chatId) || inFlight.has(chatId) || (holdUntil.get(chatId) ?? 0) > Date.now()
-    const shown = useChats.getState().threads[chatId]
-    const mark = shown ? stopMark(chatId, shown.messages) : null
-    // Stop pressed here and that answer has stopped: they go now (also when another window wrote the pause first);
-    // an end not confirmed yet (Chat.ending) is waited for
-    if (q.items.length && shown && (!q.paused || q.paused === 'stopped') && stoppedByMe(mark, shown.messages)) {
-      const ending = !!chatOf(chatId)?.ending
-      if (ending) mark!.sawEnding = true
-      // after a 409 for an end not confirmed yet: again once the end is seen to clear, or when the wait is over
-      else if (!busy && (Date.now() >= mark!.retryAt || mark!.sawEnding)) { mark!.sawEnding = false; useSendQueue.getState().sendNow(chatId) }
-      continue
-    }
-    // paused because the answer was stopped or failed, and that answer is no longer the newest (the person tried again
-    // and that answer runs or finished, QA TC-4930): "The answer didn't finish" would sit under a finished answer. They
-    // wait for "Send now" as after a reload (the chat moved on; nothing drops in by itself)
-    if (q.items.length && (q.paused === 'stopped' || q.paused === 'error')) {
-      const thread = useChats.getState().threads[chatId]
-      const step = thread ? nextStep(thread.messages, sharedRule(chatId, s.userId)) : null
-      if (thread && !(typeof step === 'object' && step?.pause === q.paused)) pause(chatId, 'away')
-      continue
-    }
-    if (!q.items.length || q.paused || busy) continue
-    const thread = useChats.getState().threads[chatId]
-    if (!thread) continue
-    // someone else's question is being answered (its text is not streamed here): theirs first
-    if (chatOf(chatId)?.shared?.answering) continue
-    const step = nextStep(thread.messages, sharedRule(chatId, s.userId))
-    if (step === 'wait') {
-      // remember which answer they wait for, so a reload can tell whether it ended meanwhile (restoredQueue)
-      const awaited = awaitedAnswer(thread.messages)
-      if (awaited && awaited !== q.after) {
-        const next = { ...q, after: awaited }
-        if (s.userId) writeStored(s.userId, chatId, next)
-        useSendQueue.setState((st) => ({ queues: { ...st.queues, [chatId]: next } }))
-      }
-      continue
-    }
-    if (step === 'send') useSendQueue.getState().sendNow(chatId)
-    else pause(chatId, step.pause)
-  }
-}
-
-function pause(chatId: string, why: QueuePause) {
-  const s = useSendQueue.getState()
-  // the stored copy is the truth (another window may have sent, edited or removed some); none there: nothing to pause
-  const stored = s.userId ? readStored(s.userId, chatId) : undefined
-  const q = stored === undefined ? s.queues[chatId] : stored
-  if (!q?.items.length || q.paused === why) return
-  const next = { ...q, paused: why }
-  if (s.userId) writeStored(s.userId, chatId, next)
-  useSendQueue.setState((st) => ({ queues: { ...st.queues, [chatId]: next } }))
-}
-
-/** each shared chat with waiting messages: whose question was being answered when last looked (null: nobody else's) */
-const answeringSeen = new Map<string, string | null>()
-/** A shared chat with waiting messages, also while another chat is on screen: someone else's turn started or ended, so
- * its messages are read again here (the chat page does it only while it is open). Without that this window would never
- * see the answer end, never send, and its place in line would hold the others back. */
-function watchTurns() {
-  const s = useSendQueue.getState()
-  for (const chatId of [...answeringSeen.keys()]) if (!s.queues[chatId]?.items.length) answeringSeen.delete(chatId)
-  for (const [chatId, q] of Object.entries(s.queues)) {
-    const shared = chatOf(chatId)?.shared
-    if (!q.items.length || !shared || !useChats.getState().threads[chatId]) continue
-    const now = shared.answering?.name ?? null
-    if (!answeringSeen.has(chatId)) { answeringSeen.set(chatId, now); continue }
-    if (answeringSeen.get(chatId) === now) continue
-    answeringSeen.set(chatId, now)
-    void useChats.getState().loadThread(chatId).catch(() => {})
-  }
-}
-
-/** what this browser last told the server waits in each shared chat, and when */
-const declared = new Map<string, { count: number; at: number }>()
-/** a say that was not taken is tried again after this long (the server takes none within 3 s of my own send) */
-const WAITING_RETRY_MS = 3_500
-let refreshTimer: ReturnType<typeof setTimeout> | null = null
-/** A shared chat: tell the server how many of mine wait there when that changed, and again before it would forget. */
-function declareAll() {
-  const s = useSendQueue.getState()
-  if (!s.userId) return
-  const now = Date.now()
-  for (const chatId of new Set([...Object.keys(s.queues), ...declared.keys()])) {
-    if (!declared.has(chatId) && !sharedChat(chatId)) continue
-    // only a chat whose messages this window has, read since they last changed: one it cannot follow says 0 (its
-    // messages still wait here, and go once the chat is open again)
-    const thread = useChats.getState().threads[chatId]
-    const current = !!thread && !thread.stale
-    const count = current ? declaredCount(s.queues[chatId], !!s.editing[chatId]) + (inFlight.get(chatId) ?? 0) : 0
-    const last = declared.get(chatId)
-    if (!last && !count) continue
-    if (last && last.count === count && now - last.at < WAITING_REFRESH_MS) continue
-    if (count) declared.set(chatId, { count, at: now })
-    else declared.delete(chatId)
-    void api.call(API.putChatWaiting, { params: { id: chatId }, body: { count: Math.min(count, 50) } }).catch(() => {
-      // not taken (just after my own send: 409 waiting_after_send; offline; too many): said again a few seconds later
-      const d = declared.get(chatId)
-      if (d?.at === now) { declared.set(chatId, { ...d, at: Date.now() - WAITING_REFRESH_MS + WAITING_RETRY_MS }); planRefresh() }
-    })
-  }
-  planRefresh()
-}
-/** the next refresh: when the soonest place this window holds is due again */
-function planRefresh() {
-  if (refreshTimer) clearTimeout(refreshTimer)
-  if (!declared.size) { refreshTimer = null; return }
-  const due = Math.min(...[...declared.values()].map((d) => d.at + WAITING_REFRESH_MS)) - Date.now()
-  refreshTimer = setTimeout(() => { refreshTimer = null; schedule() }, Math.max(50, due))
-}
-
-let scheduled = false
-function schedule() {
-  if (scheduled) return
-  scheduled = true
-  queueMicrotask(() => {
-    scheduled = false
-    pump()
-  })
-}
-useChats.subscribe(schedule)
-useSendQueue.subscribe(schedule)
-
-// another window of this browser changed a chat's waiting messages (sent them, removed or edited one)
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (e) => {
-    const { userId, queues } = useSendQueue.getState()
-    if (!userId || !e.key?.startsWith(`${QUEUE_KEY_PREFIX}${userId}:`)) return
-    const chatId = e.key.slice(`${QUEUE_KEY_PREFIX}${userId}:`.length)
-    if (!queues[chatId] && !useChats.getState().threads[chatId]) return
-    const q = parseQueue(e.newValue)
-    useSendQueue.setState((st) => {
-      const next = { ...st.queues }
-      if (q) next[chatId] = q
-      else delete next[chatId]
-      return { queues: next }
-    })
-  })
-}
-
-/** Stop pressed in this window (the chat page's Stop, the room side chat's): mark the chat so what waits goes once the
- * answer has stopped, then stop it. A stop that failed leaves nothing stopped: the mark goes again. */
-export async function stopAndSendQueued(chatId: string): Promise<void> {
-  useSendQueue.getState().stopSends(chatId)
+// ---------------- which chats have my waiting messages, for the next page load ----------------
+/** The chats where messages of mine waited when this browser last heard (a hint, the server is the truth): after a
+ * reload a room's side chat with waiting messages opens by itself on a computer (components/rooms/SideChatPanel.tsx
+ * queuedIn) without asking the server for every room. Under the queue prefix, so a sign-out clears it (lib/localData.ts). */
+export const queuedHintKey = (userId: string) => `${QUEUE_KEY_PREFIX}hint:${userId}`
+function writeHint(userId: string | null, queues: Record<string, ChatQueue>) {
+  if (!userId) return
   try {
-    await useChats.getState().stop(chatId)
-  } catch (e) {
-    stopMarks.delete(chatId)
-    throw e
+    const ids = Object.keys(queues).filter((id) => queues[id]?.items.length)
+    if (ids.length) localStorage.setItem(queuedHintKey(userId), JSON.stringify(ids))
+    else localStorage.removeItem(queuedHintKey(userId))
+  } catch { /* no storage here: the hint is only a shortcut */ }
+}
+/** the chats the hint names (empty: none, or no storage) */
+export function queuedHint(userId: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(queuedHintKey(userId)) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
   }
 }
-/** tests: whether a Stop here marked the chat */
-export const stopMarkedForTest = (chatId: string) => stopMarks.has(chatId)
 
-/** The person's waiting messages in a chat (empty list when none). */
+/** Stop pressed in this window (the chat page's Stop, the room side chat's): like Claude Code's Esc, what waits goes as
+ * soon as the answer has stopped instead of pausing (docs/decisions/20261129-cancel-sends-queued.md). The server is
+ * told first; if that fails the Stop still goes (they then pause, "Send now"). A stop that failed is thrown. */
+export async function stopAndSendQueued(chatId: string): Promise<void> {
+  const s = useSendQueue.getState()
+  if (s.queues[chatId]?.items.length) await s.stopSends(chatId).catch(() => {})
+  await useChats.getState().stop(chatId)
+}
+
+/** The person's waiting messages in a chat (undefined when none). */
 export const useQueued = (chatId: string) => useSendQueue((s) => s.queues[chatId])
+
+// ---------------- the queue an older page kept in this browser ----------------
+/** people whose stored queues this page load has uploaded already (or is uploading) */
+const uploaded = new Set<string>()
+
+/** what the server is sent for one stored message (null: nothing to send, an empty message) */
+function uploadBody(it: StoredQueued): AddQueuedBody | null {
+  const attachmentIds = it.attachments.filter((a) => !a.unavailable).map((a) => a.id)
+  if (!it.content.trim() && !attachmentIds.length) return null
+  return {
+    id: it.id,
+    content: it.content,
+    attachmentIds,
+    ...(it.lead ? { lead: it.lead } : {}),
+    ...(it.provenance && it.provenance.kind !== 'typed' ? { provenance: it.provenance } : {}),
+    timeZone: turnTimeZone(),
+    upload: true,
+    ...(IsoTime.safeParse(it.createdAt).success ? { createdAt: it.createdAt } : {}),
+  }
+}
+
+/** The server is sending that message right now (409 queue_sending): the change did not happen; say why, in its words
+ * (the queue is read again, so the message shows as it is). */
+function sendingNow(e: unknown) {
+  if (e instanceof ApiError && e.status === 409 && e.body.params?.reason === 'queue_sending') toast({ level: 'info', text: e.body.message })
+}
+
+/** A refusal of an uploaded message that will never pass (QA review of #1205): a file that is no longer there or that a
+ * shared chat cannot take, a message the server will not keep, a full queue. */
+const attachmentRefused = (e: ApiError) => e.status === 400 && (e.body.params?.reason === 'team_files_unavailable' || !!e.body.fields?.['body.attachmentIds'])
+const willNotPass = (e: ApiError) => e.status === 400 || (e.status === 409 && (e.body.params?.reason === 'shared_chat_upload' || e.body.params?.reason === 'queue_full'))
+
+/**
+ * The queues an older page kept in this browser for `userId` (mycel.queue:<user>:<chat>), each message posted in order
+ * with `upload`: the server keeps them paused ("Send now"), and a second upload of the same queue (another tab, a
+ * second try) changes nothing, as the ids are the same. A message whose files are refused goes again without them; one
+ * the server will never take (any other 400, a computer file in a shared chat, a full queue) is dropped, and the person
+ * is told once that some could not be restored, so a stored queue never loops on every load. A queue goes from storage
+ * once all of it went in or was dropped, or when the chat is gone or no longer mine (404, 403); on any other failure
+ * (offline, a 5xx) it stays and is tried again on the next load.
+ */
+export async function uploadStoredQueues(userId: string): Promise<void> {
+  if (uploaded.has(userId)) return
+  uploaded.add(userId)
+  let store: Storage
+  try {
+    if (typeof localStorage === 'undefined') return
+    store = localStorage
+  } catch {
+    return
+  }
+  const prefix = queueKey(userId, '')
+  const keys: string[] = []
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i)
+      if (k?.startsWith(prefix)) keys.push(k)
+    }
+  } catch {
+    return
+  }
+  let lost = 0
+  for (const key of keys) {
+    const chatId = key.slice(prefix.length)
+    let raw: string | null = null
+    try { raw = store.getItem(key) } catch { continue }
+    const stored = parseQueue(raw)
+    let done = true
+    let last: ChatQueue | null = null
+    for (const it of stored?.items ?? []) {
+      const body = uploadBody(it)
+      if (!body) continue
+      try {
+        last = await api.call(API.addQueued, { params: { id: chatId }, body })
+      } catch (e) {
+        // the chat is gone or no longer mine: nothing to keep them for
+        if (e instanceof ApiError && (e.status === 404 || e.status === 403)) break
+        if (!(e instanceof ApiError) || !willNotPass(e)) { done = false; break }
+        // its files cannot come along: the text goes on its own, when there is any
+        if (attachmentRefused(e) && body.attachmentIds.length && body.content.trim()) {
+          try {
+            last = await api.call(API.addQueued, { params: { id: chatId }, body: { ...body, attachmentIds: [] } })
+            lost++
+            continue
+          } catch (e2) {
+            if (!(e2 instanceof ApiError) || !willNotPass(e2)) { done = false; break }
+          }
+        }
+        lost++
+      }
+    }
+    if (done) try { store.removeItem(key) } catch { /* blocked: tried again next time, the server dedupes */ }
+    // the chat is open here: it shows them now
+    const s = useSendQueue.getState()
+    if (last && s.userId === userId) s.apply(chatId, last)
+  }
+  if (lost) toast({ level: 'warn', text: t('outbox.notRestored', { n: lost }) })
+}
+/** tests: forget which people were uploaded in this page load */
+export const forgetUploadsForTest = () => uploaded.clear()

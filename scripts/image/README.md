@@ -41,6 +41,18 @@ image mode + the first-boot pieces (`mycel-enroll`).
     `packages.sh sync` after the root files and the app (missing packages; the browser at the pinned version once it
     starts, the one before kept until the next switch) and records it in `/var/lib/mycel/root/packages.synced`. A team VM
     has no update timer: the control plane's next `mycel-ctl update` also syncs when that record is not of the list.
+- **No AI engine in the image** ([decision](../../docs/decisions/20261205-image-without-engines.md)): the image is
+  published (its qcow2 is on the release feed) and Claude Code is not ours to hand out. `--image-mode` records the
+  engines named (`root/install.json`, the config's engine paths, the launcher's `--allow-cmd`) without downloading them
+  and refuses `--engine NAME=FILE`. At first boot `mycel-enroll` (step `engines`, after the seed, before the one-time
+  enroll token is used and before any unit starts) runs `/usr/lib/mycel/kit/install-linux.sh engines --from
+  /usr/lib/mycel/kit`: the same download, host cache, SHA-256, size, ELF and `--version` checks as every Linux install.
+  Three tries within 3 minutes; then the enroll fails with `engine_download_failed` and the installer's reason (for
+  example `this server must reach downloads.claude.ai over https`). The server must reach `downloads.claude.ai` and
+  `github.com` / `release-assets.githubusercontent.com` (Codex) at first boot: about 400 MB and 110 MB, seconds on AWS,
+  about 40 s on a free Proxmox host (12.5 MB/s). `customize.sh` stops the build (step 5a) when the image has a file
+  under an `app/engines` folder, an ELF program named `claude` or `codex`, or a file with the size and SHA-256 of an
+  `engines.lock.json` download anywhere on its disk.
 - **Kit in image mode, moved to the seed** (decision L1): `install-linux.sh install --from <kit> --hosted --image-mode
   --engine claude --engine codex` installs into `BASE=/var/lib/mycel` on the OS disk, then `customize.sh` moves that tree
   to `/usr/lib/mycel/seed-base` (owners kept) and leaves `/var/lib/mycel` an **empty mount point**. The kit stays in
@@ -105,7 +117,7 @@ The template build codes against linux-runtime.md §3.5.1 plus one flag defined 
 
 - `install-linux.sh install --from <kit dir> --hosted --image-mode --engine claude --engine codex`
 - `--image-mode` = do every install step **except**: enabling/starting units, generating a setup code, loading the
-  firewall, waiting for health. It must run in a chroot without a running systemd (virt-customize) and must accept
+  firewall, waiting for health, downloading the engines (`install-linux.sh engines` does that at first boot). It must run in a chroot without a running systemd (virt-customize) and must accept
   existing `axserver`/`axagent` accounts (it only checks them, §3.1.2).
 - The kit folder has `install-linux.sh` and `VERSION` at its top (§3.6.1 `<out>/install-linux.sh VERSION …`).
 

@@ -1,13 +1,15 @@
 // Route module "sync" (docs/decisions/20261202-folder-sync.md). Implements: SYNC (shared/src/api/sync.ts). Logic:
 // server/src/sync/service.ts. The person comes from the session (the desktop app uses the team page's session, with the
 // CSRF header); every call finds the chat through chatFor and checks the folder again. Start-up finishes or rolls back
-// the sends a crash cut off (server/src/sync/journal.ts); an hourly timer closes text conflicts left 24 h (pending.ts).
+// the sends a crash cut off (server/src/sync/journal.ts) and the history swaps (rewrite.ts); an hourly timer closes text
+// conflicts left 24 h (pending.ts).
 import fs from 'node:fs'
 import { API, type SyncChangesList } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
 import { mapErrors } from '../team-files/errors'
 import { syncOf } from '../sync/service'
 import { recoverJournals } from '../sync/journal'
+import { lastUpkeep, recoverRewrites, syncUpkeep } from '../sync/rewrite'
 import { zipOut, type ZipOutEntry } from '../system/zip-out'
 import type { RouteModule } from './module'
 import { dropDeadSyncRoots, dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
@@ -19,6 +21,9 @@ export const syncRoutes: RouteModule = {
   owner: 'C',
   register(kit, ctx) {
     const sync = syncOf(ctx)
+    // first: a history swap a crash cut off is finished or undone (sync/rewrite.ts), before any call could make an empty
+    // repo in place of a missing one
+    try { recoverRewrites(ctx) } catch (e) { ctx.log.warn('folder sync: start-up recovery of history swaps failed', { err: e }) }
     void recoverJournals(ctx).catch((e) => ctx.log.warn('folder sync: start-up recovery failed', { err: e }))
     // text conflicts no one combined in 24 h become conflict copies (server/src/sync/pending.ts), also with no sync call
     const hourly = setInterval(() => { void sync.expireAll().catch((e) => ctx.log.warn('folder sync: closing old conflicts failed', { err: e })) }, 3_600_000)
@@ -29,7 +34,12 @@ export const syncRoutes: RouteModule = {
     try { dropDeadSyncRoots(ctx, undefined, { purgedOnly: true }); sweepSyncOrphans(ctx) } catch (e) { ctx.log.warn('folder sync: clean-up of old repos failed', { err: e }) }
     // the full rule (moved out, missing past the grace) under each project's lock: now and once a day
     void dropDeadSyncRootsLocked(ctx)
-    const daily = setInterval(() => { void dropDeadSyncRootsLocked(ctx) }, 24 * 3600_000)
+    // the nightly upkeep (purges, then repack: sync/rewrite.ts) runs after the nightly backup (system/ops.ts); a server
+    // whose backup does not run (no disk room, none scheduled) still gets it once a day from here
+    const daily = setInterval(() => {
+      void dropDeadSyncRootsLocked(ctx)
+      if (Date.now() - lastUpkeep(ctx) > 26 * 3600_000) void syncUpkeep(ctx)
+    }, 24 * 3600_000)
     daily.unref?.()
     ctx.onClose(() => clearInterval(daily))
     // TeamFiles' own refusals (a managed folder, a path that changed while writing) become their HTTP answers
@@ -61,7 +71,7 @@ export const syncRoutes: RouteModule = {
       try { meta = JSON.parse(body.fields.meta) } catch { throw new HttpError('validation', undefined, { fields: { 'body.meta': 'not JSON' } }) }
       let zip: Uint8Array
       try { zip = body.file.size ? fs.readFileSync(body.file.path) : new Uint8Array(0) } finally { fs.rmSync(body.file.path, { force: true }) }
-      return mapErrors(c.get('locale'), () => sync.send(auth.user.id, params.id, meta, zip))
+      return mapErrors(c.get('locale'), () => sync.send(auth.user.id, params.id, meta, zip, { sendId: body.fields.sendId }))
     })
   },
 }

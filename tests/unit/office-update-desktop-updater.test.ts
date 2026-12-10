@@ -10,6 +10,7 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { electronMock } from '../fixtures/electron-mock'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileUrl, OFFICE_PRODUCT, publicKeyOf, signRelease, type OfficeRelease } from '../../server/src/office/release'
@@ -18,6 +19,8 @@ import { WORK } from '../lib/env'
 const DIR = path.join(WORK, 'office-update-desktop-updater')
 fs.rmSync(DIR, { recursive: true, force: true })
 fs.mkdirSync(DIR, { recursive: true })
+/** electron-updater's cache folder (its `pending` download folder is DIR itself here; the ready one is kept in CACHE/kept) */
+const CACHE = DIR
 const pem = crypto.generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }) as string
 const KEYS = [publicKeyOf(pem)]
 const sha = (b: Uint8Array | string) => crypto.createHash('sha256').update(b).digest('hex')
@@ -54,8 +57,13 @@ class FakeUpdater extends EventEmitter {
   forceDevUpdateConfig = false
   requestHeaders: Record<string, string> | null = null
   logger: unknown = null
-  installerPath: string | null = null
+  /** electron-updater's DownloadedUpdateHelper: what install() runs (installerPath); `pending` is its download folder */
+  downloadedUpdateHelper = { cacheDir: CACHE, _file: null as string | null, _packageFile: null, versionInfo: null as unknown, fileInfo: null, _downloadedFileInfo: null as unknown }
+  get installerPath() { return this.downloadedUpdateHelper._file }
+  set installerPath(p: string | null) { this.downloadedUpdateHelper._file = p }
   available: { version: string } | null = null
+  /** the next downloadUpdate fails (network) after it emptied `pending`, as electron-updater does */
+  failDownload = false
   /** what the next downloadUpdate puts on disk */
   next: { file: string; bytes: Uint8Array } | null = null
   downloads = 0
@@ -65,8 +73,12 @@ class FakeUpdater extends EventEmitter {
   async downloadUpdate() {
     this.downloads++
     const n = this.next!
+    // another version: electron-updater empties its `pending` folder first (the file it had is gone)
+    const h = this.downloadedUpdateHelper
+    if (h._file && h._file !== n.file) fs.rmSync(h._file, { force: true })
+    if (this.failDownload) { Object.assign(h, { _file: null, versionInfo: null, _downloadedFileInfo: null }); throw new Error('net::ERR_CONNECTION_RESET') }
     fs.writeFileSync(n.file, n.bytes)
-    this.installerPath = n.file
+    Object.assign(h, { _file: n.file, versionInfo: { version: this.available!.version }, _downloadedFileInfo: { fileName: path.basename(n.file) } })
     this.emit('update-downloaded', { version: this.available!.version, downloadedFile: n.file })
     return [n.file]
   }
@@ -89,7 +101,7 @@ const ses = {
     return b === undefined ? new Response('nf', { status: 404 }) : new Response(b)
   },
 }
-mock.module('electron', () => ({
+mock.module('electron', () => electronMock({
   app: { isPackaged: true, getVersion: () => '0.2.5', getPath: () => DIR, once: (ev: string, h: (e: unknown, code: number) => void) => { if (ev === 'quit') quitHandlers.push(h) }, isInApplicationsFolder: () => false, moveToApplicationsFolder: () => { moved++; return true } },
   dialog: { showMessageBox: async (o: { message: string; buttons?: string[] }) => { dialogs.push(o.message); return { response: o.buttons?.[0] === 'Move to Applications' || o.buttons?.[0] === 'Open the download page' ? 0 : 1 } } },
   shell: { openExternal: async (u: string) => { opened.push(u) } },
@@ -131,7 +143,9 @@ beforeEach(() => {
   fake.removeAllListeners()
   native.removeAllListeners()
   Object.assign(native, { checks: 0, fail: null })
-  Object.assign(fake, { installerPath: null, available: { version: '0.3.0' }, next: null, downloads: 0, installs: [] })
+  Object.assign(fake, { installerPath: null, available: { version: '0.3.0' }, next: null, downloads: 0, installs: [], failDownload: false })
+  Object.assign(fake.downloadedUpdateHelper, { _file: null, versionInfo: null, _downloadedFileInfo: null })
+  fs.rmSync(path.join(CACHE, 'kept'), { recursive: true, force: true })
 })
 afterAll(() => { mock.restore() })
 
@@ -501,5 +515,196 @@ describe('a ready update restarts by itself only when nobody uses the app and no
     expect(await u.idleRestart()).toBe(false)
     expect(fake.installs).toEqual([])
     expect(fs.existsSync(path.join(DIR, 'update-resume.json'))).toBe(false)
+  })
+})
+
+// 2026-12-07: 0.41 had 0.42 waiting for a restart, 0.43 came out, and "Check for updates" still said 0.42 (every check
+// stopped once an update was ready). A newer release now replaces the waiting one, but only after it is verified; until
+// then the waiting one stays installable (Windows/AppImage: its file is kept outside electron-updater's pending folder,
+// which a new download empties; Mac: Squirrel.Mac keeps what it staged).
+describe('a newer release replaces the update waiting for a restart, only once it is verified', () => {
+  const kept = (file: string) => path.join(CACHE, 'kept', path.basename(file))
+  const pendingVersion = () => JSON.parse(fs.readFileSync(path.join(DIR, 'update-pending.json'), 'utf8')).version
+
+  /** an updater with 0.3.0 downloaded, verified and ready; the feed then offers `next` */
+  async function readyThenNewer(platform: NodeJS.Platform, sign: (b: Uint8Array, v?: string) => string, ext: string) {
+    const old = crypto.randomBytes(3000)
+    const oldFile = path.join(DIR, `ready-0.3.0.${ext}`)
+    fake.available = { version: '0.3.0' }
+    served.set(`${TEAM}/downloads/stable.json`, sign(old))
+    fake.next = { file: oldFile, bytes: old }
+    const u = updater(platform)
+    await u.check()
+    await settle()
+    u.stop()
+    expect(u.ready).toBe('0.3.0')
+    const bytes = crypto.randomBytes(3000)
+    const file = path.join(DIR, `newer-0.4.0.${ext}`)
+    fake.available = { version: '0.4.0' }
+    fake.next = { file, bytes }
+    return { u, oldFile, old, file, bytes }
+  }
+
+  test('Windows: ready 0.3.0, the feed offers 0.4.0: downloaded, verified, ready 0.4.0; restart and quit install 0.4.0', async () => {
+    const { u, oldFile, file, bytes } = await readyThenNewer('win32', signed, 'exe')
+    served.set(`${TEAM}/downloads/stable.json`, signed(bytes, '0.4.0'))
+    await u.check()
+    await settle()
+    u.stop()
+    expect(fake.downloads).toBe(2)
+    expect(u.ready).toBe('0.4.0')
+    expect(pendingVersion()).toBe('0.4.0')
+    // the replaced installer is gone (from pending and from kept)
+    expect(fs.existsSync(oldFile)).toBe(false)
+    expect(fs.existsSync(kept(oldFile))).toBe(false)
+    expect(dialogs).toEqual([])
+    u.restartNow()
+    quitHandlers.forEach((h) => h({}, 0))
+    expect(fake.installs).toEqual([`restart ${file}`, `quit ${file}`])
+  })
+
+  test('Windows: the newer download is refused: deleted and said once, 0.3.0 stays ready and installs its verified file', async () => {
+    const { u, oldFile, old, file } = await readyThenNewer('win32', signed, 'exe')
+    // the signed release names other bytes for 0.4.0
+    served.set(`${TEAM}/downloads/stable.json`, signed(crypto.randomBytes(3000), '0.4.0'))
+    await u.check()
+    await settle()
+    u.stop()
+    expect(fake.downloads).toBe(2)
+    expect(u.ready).toBe('0.3.0')
+    expect(pendingVersion()).toBe('0.3.0')
+    expect(fs.existsSync(file)).toBe(false)
+    expect(dialogs).toEqual(["This update didn't pass its safety check, so it wasn't installed."])
+    expect(fs.readFileSync(kept(oldFile))).toEqual(Buffer.from(old))
+    quitHandlers.forEach((h) => h({}, 0))
+    u.restartNow()
+    expect(fake.installs).toEqual([`quit ${kept(oldFile)}`, `restart ${kept(oldFile)}`])
+    // not downloaded again in this run; the menu says the ready one
+    await u.checkNow()
+    expect(fake.downloads).toBe(2)
+    expect(dialogs[1]).toBe('Version 0.3.0 is ready to install.')
+  })
+
+  test('Windows: the newer download breaks off (electron-updater emptied pending): 0.3.0 stays ready and installs', async () => {
+    const { u, oldFile } = await readyThenNewer('win32', signed, 'exe')
+    fake.failDownload = true
+    await u.check()
+    await settle()
+    u.stop()
+    expect(u.ready).toBe('0.3.0')
+    quitHandlers.forEach((h) => h({}, 0))
+    expect(fake.installs).toEqual([`quit ${kept(oldFile)}`])
+  })
+
+  test('the feed offers the ready version: nothing is downloaded, the menu says it is ready', async () => {
+    const { u, oldFile } = await readyThenNewer('win32', signed, 'exe')
+    fake.available = { version: '0.3.0' }
+    await u.check()
+    await u.checkNow()
+    await settle()
+    expect(fake.downloads).toBe(1)
+    expect(u.ready).toBe('0.3.0')
+    expect(fs.existsSync(oldFile)).toBe(true) // not moved either
+    expect(dialogs).toEqual(['Version 0.3.0 is ready to install.'])
+  })
+
+  test('the menu with 0.3.0 ready and 0.4.0 out says 0.4.0 is downloading, then 0.4.0 is ready', async () => {
+    const { u, bytes } = await readyThenNewer('win32', signed, 'exe')
+    served.set(`${TEAM}/downloads/stable.json`, signed(bytes, '0.4.0'))
+    await u.checkNow()
+    await settle()
+    expect(dialogs[0]).toBe("Version 0.4.0 is downloading. It installs when you quit the app, or by itself while you're away.")
+    expect(u.ready).toBe('0.4.0')
+    await u.checkNow()
+    expect(dialogs[1]).toBe('Version 0.4.0 is ready to install.')
+    u.stop()
+  })
+
+  test('no idle restart into 0.3.0 while 0.4.0 downloads or is being checked', async () => {
+    const { u, bytes } = await readyThenNewer('win32', signed, 'exe')
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const realFetch = ses.fetch
+    ses.fetch = async (url: string) => { await gate; return realFetch(url) }
+    try {
+      served.set(`${TEAM}/downloads/stable.json`, signed(bytes, '0.4.0'))
+      await u.check()
+      idle.seconds = 3600
+      expect(await u.idleRestart()).toBe(false)
+      expect(fake.installs).toEqual([])
+      release()
+      await settle()
+      u.stop()
+      expect(u.ready).toBe('0.4.0')
+      expect(await u.idleRestart()).toBe(true)
+    } finally { ses.fetch = realFetch }
+  })
+
+  test('Mac: 0.4.0 verified is handed to Squirrel.Mac and becomes ready; a refused one never reaches Squirrel, 0.3.0 stays', async () => {
+    const { u, bytes } = await readyThenNewer('darwin', signedMac, 'zip')
+    expect(native.checks).toBe(1)
+    served.set(`${TEAM}/downloads/stable.json`, signedMac(bytes, '0.4.0'))
+    await u.check()
+    await settle()
+    u.stop()
+    expect(native.checks).toBe(2)
+    expect(u.ready).toBe('0.4.0')
+    expect(pendingVersion()).toBe('0.4.0')
+    expect(dialogs).toEqual([])
+    u.restartNow()
+    expect(fake.installs.length).toBe(1)
+
+    const r = await readyThenNewer('darwin', signedMac, 'zip')
+    const checks = native.checks
+    served.set(`${TEAM}/downloads/stable.json`, signedMac(crypto.randomBytes(3000), '0.4.0'))
+    await r.u.check()
+    await settle()
+    r.u.stop()
+    expect(native.checks).toBe(checks)
+    expect(r.u.ready).toBe('0.3.0')
+    expect(pendingVersion()).toBe('0.3.0')
+    // the same version again: nothing downloaded
+    fake.available = { version: '0.3.0' }
+    const n = fake.downloads
+    await r.u.check()
+    expect(fake.downloads).toBe(n)
+  })
+
+  test('Mac: Squirrel.Mac refuses the newer zip: 0.3.0 (what it staged) stays ready', async () => {
+    const { u, bytes } = await readyThenNewer('darwin', signedMac, 'zip')
+    served.set(`${TEAM}/downloads/stable.json`, signedMac(bytes, '0.4.0'))
+    native.fail = 'Code signature at URL did not pass validation'
+    const app = (await import('electron')).app as unknown as { isInApplicationsFolder: () => boolean }
+    const was = app.isInApplicationsFolder
+    app.isInApplicationsFolder = () => true
+    try {
+      await u.check()
+      await settle()
+      u.stop()
+      expect(u.ready).toBe('0.3.0')
+      expect(pendingVersion()).toBe('0.3.0')
+    } finally { app.isInApplicationsFolder = was }
+  })
+
+  test('Linux AppImage: 0.4.0 replaces 0.3.0 once verified; a refused 0.4.0 leaves 0.3.0 installing its kept AppImage', async () => {
+    const { u, file, bytes } = await readyThenNewer('linux', signedLinux, 'AppImage')
+    served.set(`${TEAM}/downloads/stable.json`, signedLinux(bytes, '0.4.0'))
+    await u.check()
+    await settle()
+    u.stop()
+    expect(u.ready).toBe('0.4.0')
+    quitHandlers.forEach((h) => h({}, 0))
+    expect(fake.installs).toEqual([`quit ${file}`])
+
+    quitHandlers = []
+    fake.installs = []
+    const r = await readyThenNewer('linux', signedLinux, 'AppImage')
+    served.set(`${TEAM}/downloads/stable.json`, signedLinux(crypto.randomBytes(3000), '0.4.0'))
+    await r.u.check()
+    await settle()
+    r.u.stop()
+    expect(r.u.ready).toBe('0.3.0')
+    quitHandlers.forEach((h) => h({}, 0))
+    expect(fake.installs).toEqual([`quit ${kept(r.oldFile)}`])
   })
 })

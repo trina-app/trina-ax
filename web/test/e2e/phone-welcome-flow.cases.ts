@@ -34,7 +34,7 @@ async function newOwner(page: Page) {
   await expect(offer.or(title(page)).first()).toBeVisible()
   if (await offer.isVisible()) await offer.click()
   await stepIs(page, 'profile')
-  await expect(title(page)).toHaveText('1/4 회사 소개')
+  await expect(title(page)).toHaveText('4단계 중 1단계: 회사 소개')
 }
 
 /** 회사 소개, 스킬 and 팀 파일 put off: on to the invite. */
@@ -72,7 +72,7 @@ export function welcomeFlowCases() {
     // walk: each step its own entry, the bar names it
     await page.getByTestId('welcome-profile').getByRole('button', { name: '나중에 하기' }).click()
     await stepIs(page, 'skills')
-    await expect(title(page)).toHaveText('2/4 스킬')
+    await expect(title(page)).toHaveText('4단계 중 2단계: 스킬')
     // nothing for a computer on the skills step: no folder, no Claude Code or Codex line
     const skills = page.getByTestId('skills-step')
     await expect(skills.getByTestId('skill-pack-row').first()).toBeVisible()
@@ -87,29 +87,29 @@ export function welcomeFlowCases() {
     await expect(check).toBeChecked({ checked: was })
     await page.getByTestId('skills-later').click()
     await stepIs(page, 'files')
-    await expect(title(page)).toHaveText('3/4 팀 파일')
+    await expect(title(page)).toHaveText('4단계 중 3단계: 팀 파일')
     // 팀 파일 on a phone: files from the phone, no folder to pick
     await expect(page.getByTestId('welcome-team-files-pick-files')).toBeVisible()
     await expect(page.getByTestId('welcome-team-files-pick')).toHaveCount(0)
     await page.getByTestId('welcome-later').click()
     // past 도구 연결 to the invite: 4/4, never 3/5 → 5/5
     await stepIs(page, 'invite')
-    await expect(title(page)).toHaveText('4/4 팀원 초대')
+    await expect(title(page)).toHaveText('4단계 중 4단계: 팀원 초대')
     await expect(page.getByTestId('welcome-tools')).toHaveCount(0)
 
     // 2. the swipe (Back) and ‹: the step before each time, named on ‹
     await back(page)
     await stepIs(page, 'files')
-    await expect(title(page)).toHaveText('3/4 팀 파일')
+    await expect(title(page)).toHaveText('4단계 중 3단계: 팀 파일')
     await expect(page.getByTestId('welcome-team-files')).toBeVisible()
     await expect(page.getByTestId('welcome-bar-back-label')).toHaveText('스킬')
     await page.getByTestId('welcome-bar-back').click()
     await stepIs(page, 'skills')
-    await expect(title(page)).toHaveText('2/4 스킬')
+    await expect(title(page)).toHaveText('4단계 중 2단계: 스킬')
     await expect(page.getByTestId('skills-step')).toBeVisible()
     await back(page)
     await stepIs(page, 'profile')
-    await expect(title(page)).toHaveText('1/4 회사 소개')
+    await expect(title(page)).toHaveText('4단계 중 1단계: 회사 소개')
     await expect(page.getByTestId('welcome-profile')).toBeVisible()
     // from the first step: out to Home, with the tab bar
     await page.getByTestId('welcome-bar-back').click()
@@ -131,7 +131,7 @@ export function welcomeFlowCases() {
     await expect(row).toContainText('/4')
     await row.click()
     await stepIs(page, 'files')
-    await expect(title(page)).toHaveText('3/4 팀 파일')
+    await expect(title(page)).toHaveText('4단계 중 3단계: 팀 파일')
     await expect(page.getByTestId('welcome-bar-back-label')).toHaveText('스킬')
     await back(page)
     await stepIs(page, 'skills')
@@ -227,7 +227,7 @@ export function welcomeFlowCases() {
     await toInvite(page)
     await page.getByTestId('invite-step-done').click()
     await stepIs(page, 'done')
-    await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+    await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
     expect((await (await page.request.get('/api/onboarding/welcome')).json()).progress.finishedAt).toBeTruthy()
     await page.reload()
     await expect(page).toHaveURL(/\/$/)
@@ -273,7 +273,7 @@ export function welcomeFlowCases() {
     await page.getByTestId('welcome-later').click()
     await back(page)
     await stepIs(page, 'skills')
-    await expect(title(page)).toHaveText('2/4 스킬')
+    await expect(title(page)).toHaveText('4단계 중 2단계: 스킬')
     const entries = await page.evaluate(() => history.length)
     release()
     await expect.poll(async () => (await (await page.request.get('/api/onboarding/welcome')).json()).progress.steps.files).toBe('skipped')

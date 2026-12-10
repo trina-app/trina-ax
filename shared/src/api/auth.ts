@@ -51,6 +51,15 @@ export const Me = z.object({
     /** my auto mode is on now (docs/decisions/20261125-auto-mode.md; PUT /api/ai-allowances/auto-mode). Absent: off, not
      * available to me, or an older server. */
     autoMode: z.literal(true).optional(),
+    /** Auto mode cannot review the AI's commands on my AI connection (docs/decisions/20261206-terminal-auto-mode.md):
+     * 'engine' (my engine is not Claude Code), 'gateway' (an Anthropic-compatible gateway drops the review),
+     * 'office-login' (the office Mac's own login, not checked yet), 'connection' (my connection is not a Claude
+     * subscription). The desktop's mode sheet says why in plain words and its commands ask as in 매번 묻기; cards keep
+     * auto mode. Absent: it can, auto mode is not available to me, or an older server. */
+    terminalAutoOff: z.enum(['engine', 'gateway', 'office-login', 'connection']).optional(),
+    /** I chose auto mode on or off myself (users.auto_mode is set): the apps ask the one-time question only while it is
+     * absent (docs/decisions/20261206-terminal-auto-mode.md "First run"). Absent: not chosen yet, or an older server. */
+    autoModeSet: z.literal(true).optional(),
   }),
   groups: z.array(z.object({ id: Uuid7, name: z.string() })),
   team: z.object({
@@ -103,6 +112,10 @@ export const Me = z.object({
     /** I may send a problem report (Settings › About "문제 신고", 👎 under an answer): this server can send them and the
      * team switch is on (Admin › Team settings problemReports); never for a guest. Absent: no entry points. */
     problemReports: z.literal(true).optional(),
+    /** the team's chat rooms on screen (Admin › Team settings teamChat): `hidden` keeps them in More only (rail, tabs,
+     * the share sheet, ⌘K, a person's card, the welcome card). Never sent to a guest, whose place is their room or
+     * project. Absent: shown (a guest, or an older server). */
+    teamChat: z.literal('hidden').optional(),
   }),
   session: z.object({
     id: Uuid7, client: ClientKind, expiresAt: IsoTime,
@@ -112,19 +125,33 @@ export const Me = z.object({
     /** this sign-in's key for addresses of pictures that never change (a room file thumbnail's ?k=): with it the server
      * lets this browser keep them (server/src/auth/media-key.ts); a new sign-in gets a new one. Absent from older servers. */
     mediaKey: z.string().max(64).optional(),
-    /** an owner or admin (server/src/auth/mfa.ts, CASA 3.3.1): their authenticator is set up, this sign-in entered a
-     * code (until then no admin or owner endpoint answers: 403 forbidden, params.reason mfa_required), and how many
-     * recovery codes are left. Absent for everyone else and from older servers. */
-    mfa: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryLeft: z.number().int().min(0),
+    /** an owner or admin where the step-up is on (server/src/auth/mfa.ts, CASA 3.3.1): whether this sign-in passed a
+     * step-up (until then the administrative interface answers 403 forbidden, params.reason step_up_required, and
+     * nothing else changes), the person's methods (an authenticator app; Google's own 2-Step Verification, which Google
+     * vouched for at a sign-in), whether a Google login is linked (Confirm with Google), how many recovery codes are
+     * left, a broken authenticator, and until when wrong codes locked the step-up. Absent for everyone else, where the
+     * step-up is off, and from older servers. */
+    stepUp: z.object({
+      verified: z.boolean(),
+      /** `sms` (a confirmed text-message number, hosted servers): absent from older servers */
+      methods: z.object({ totp: z.boolean(), google: z.boolean(), sms: z.boolean().optional() }),
+      googleLinked: z.boolean(),
+      recoveryLeft: z.number().int().min(0),
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
-       * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
-      broken: z.literal(true).optional() }).optional(),
-    /** an owner or admin (server/src/auth/mfa.ts mfaPolicy): who this server asks for a code. 'personal' only people
-     * who set up an authenticator; 'team' the owner requires it of owners and admins; 'google' every owner and admin,
-     * because the team connected Google for the whole team (a Drive shared with the team, a team Gmail, Calendar, Docs
-     * or Sheets; a person's own Google connection does not count); 'server' the server's environment requires it.
-     * Absent for everyone else, where nobody is asked (a demo server), and from older servers. */
-    mfaPolicy: z.enum(['personal', 'team', 'google', 'server']).optional(),
+       * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server) */
+      broken: z.literal(true).optional(),
+      lockedUntil: IsoTime.optional(),
+      /** the person's text-message number (server/src/auth/sms.ts): its last 4 digits (never more of it) and whether
+       * texts are paused now (the hosting service is off, or the server is not hosted any more: the person uses a
+       * recovery code or another way; the number still counts as their method). null: none. Absent from older servers. */
+      sms: z.object({
+        last4: z.string().regex(/^\d{4}$/), paused: z.boolean(),
+        /** the number no longer opens with this server's key (a restore without it): remove and add it again */
+        broken: z.literal(true).optional(),
+      }).nullable().optional(),
+      /** a text-message number may be added here now (a hosted server whose hosting service sends texts) */
+      smsAvailable: z.boolean().optional(),
+    }).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),
@@ -222,6 +249,10 @@ export const InviteInfo = z.object({
    * is not a guest invite (guests join with a password), and Google can sign in at this address (the rule of
    * SetupStatus.googleSignIn). Absent: no button */
   googleSignUp: z.literal(true).optional(),
+  /** the invite's language: the inviter's (their own pick, else the team's), only while the link works. The page starts
+   * in it when the browser reads it too, else in the browser's own language (web i18n joinPageLocale). Absent from an
+   * older server */
+  locale: Locale.optional(),
 })
 export type InviteInfo = z.infer<typeof InviteInfo>
 export const AcceptInviteBody = z.object({
@@ -437,8 +468,9 @@ export type MyWebAccess = z.infer<typeof MyWebAccess>
  * Monday, this month), never anyone else's, and the usage limits (Admin budgets) that apply to them. A group's or the
  * team's limit shows only how full it is, not who used it. */
 const MyUsagePeriod = z.enum(['day', 'week', 'month'])
-/** A device trusted to skip the owner's or admin's authenticator code for 30 days (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome extension bundles): HttpOnly,
- * Secure, SameSite=Lax, Path=/; the plain-HTTP dev name next to it. */
+/** A device trusted for the owner's or admin's step-up (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome
+ * extension bundles): renewed by every use, it ends after 30 days without one. HttpOnly, Secure, SameSite=Lax, Path=/;
+ * the plain-HTTP dev name next to it. */
 export const MFA_DEVICE_COOKIE = '__Host-mfa_device'
 export const DEV_MFA_DEVICE_COOKIE = 'mycel-dev-mfa_device'
 /** The second factor of an owner or admin (server/src/auth/mfa.ts). */
@@ -449,22 +481,37 @@ export const MfaEnrolment = z.object({
   otpauthUrl: z.string().max(500),
 })
 export type MfaEnrolment = z.infer<typeof MfaEnrolment>
-/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". `trustDevice`: "Trust this device
- * for 30 days" (server/src/auth/mfa.ts): with an authenticator code (never a recovery code) the answer sets the
- * device's __Host-mfa_device cookie, and a new sign-in of the same person on it within 30 days needs no code. */
-export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional() })
+/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". With an authenticator code (never a
+ * recovery code) the answer trusts this device (its __Host-mfa_device cookie, server/src/auth/mfa.ts), unless
+ * `trustDevice` is false ("This is a shared computer"). */
+export const MfaCodeBody = z.object({
+  code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional(),
+  /** 'sms' (verify only): the 6 digits are the newest text-message code sent for this sign-in (server/src/auth/sms.ts);
+   * absent: an authenticator code, or a recovery code */
+  method: z.enum(['totp', 'sms']).optional(),
+})
 /** a device trusted to skip the code (Settings › Security); `current`: this browser or app */
 export const MfaTrustedDevice = z.object({ id: z.string(), client: ClientKind, userAgent: z.string().nullable(), createdAt: IsoTime, expiresAt: IsoTime, lastUsedAt: IsoTime.nullable(), current: z.boolean() })
 export type MfaTrustedDevice = z.infer<typeof MfaTrustedDevice>
 export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
-/** new recovery codes (Settings › Security › Two-step sign-in): the caller's password again, or a Google check */
-export const RenewMfaRecoveryBody = z.object({ ...ReauthFields })
-/** Starting to add an authenticator (round 2 of the re-audit 2026-12-03): the password again or a Google check
- * (ReauthFields), except in a sign-in still at its code step made in the last 10 minutes (server/src/routes/auth.ts
- * MFA_FRESH_SIGNIN_MS), so a stolen session cookie alone cannot put the thief's authenticator on the account. Without
- * either, an older sign-in is refused 403 with `params.reason` 'reauth_required'. */
+/** Starting to add an authenticator (server/src/routes/auth.ts): a person who has a step-up method already needs this
+ * sign-in stepped up with it (403 step_up_required); a person with none at all gives the password again, or a fresh
+ * Google check without one (ReauthFields: trust on first use, and the owners and the person are told). */
 export const StartMfaEnrolmentBody = z.object({ ...ReauthFields })
+/** Confirm with Google (the step-up with Google's own 2-Step Verification): the address of Google's page to open, bound
+ * to this sign-in and browser; the page that comes back says how it went, and GET /api/me then shows stepUp.verified. */
+export const GoogleStepUpStart = z.object({ url: z.string().url() })
+/** Adding (or changing) a text-message number (server/src/auth/sms.ts, hosted servers only): the number as typed (a
+ * Korean mobile number at launch: 010 1234 5678, or +82 10 1234 5678) and the ticked consent line. The step-up rules of
+ * StartMfaEnrolmentBody apply (a person with a method: a stepped-up sign-in; with none: the password again). */
+export const SmsEnrolBody = z.object({ phone: z.string().trim().min(8).max(24), consent: z.literal(true), ...ReauthFields })
+/** a code was texted: the number's last 4 digits, and the seconds until another may be sent */
+export const SmsSent = z.object({ last4: z.string().regex(/^\d{4}$/), resendAfterSec: z.number().int().min(0) })
+export type SmsSent = z.infer<typeof SmsSent>
+/** which code to text: a step-up code to the confirmed number (default), or again the code confirming a number being
+ * added in this sign-in */
+export const SmsSendBody = z.object({ purpose: z.enum(['step_up', 'enrol']).optional() })
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -536,14 +583,21 @@ export const AUTH = {
   googleReauthState: endpoint({ method: 'GET', path: '/api/me/google/reauth/:id', auth: 'user', owner: 'A', response: GoogleReauthState, summary: 'Whether my Google check came back confirmed (only the session that started it; no-store).' }),
   // the second factor of owners and admins (server/src/auth/mfa.ts): 'user' level, so a sign-in that still has to enter
   // its code reaches them; every admin and owner endpoint refuses it until then
-  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Needs the password again or a Google check, except in a sign-in at its code step made in the last 10 minutes (403 reauth_required). Refused (409) when one is set up already.' }),
-  confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited.' }),
+  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). With a step-up method already: this sign-in must be stepped up (403 step_up_required). With none at all (Google that never vouched for its 2-Step Verification is none): the password again, or a fresh Google check for an account without one (403 reauth_required without it); the owners are told when it is confirmed. Refused (409) when one is set up already.' }),
+  confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in is stepped up and this device trusted (unless trustDevice is false), and ten one-time recovery codes are shown once when the person had none (else an empty list: they keep theirs). Rate-limited.' }),
   // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
   // check), so an open browser alone cannot mint codes that sign in as them
-  renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin-reauth', owner: 'A', body: RenewMfaRecoveryBody, response: MfaRecoveryCodes, summary: 'Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes.' }),
-  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in; with trustDevice and an authenticator code, this device skips the code for 30 days. Rate-limited per sign-in and per network (another sign-in\'s failures never refuse this one).' }),
-  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My devices trusted to skip the authenticator code (30 days from the code each).' }),
-  forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: the next sign-in on each asks for the code again. Audited.' }),
+  renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin', owner: 'A', stepUp: 'method', response: MfaRecoveryCodes, summary: 'Owner or admin with a step-up method, in a stepped-up sign-in: make ten new recovery codes (shown once); the old ones stop working. Audited, never the codes.' }),
+  removeMfaAuthenticator: endpoint({ method: 'DELETE', path: '/api/me/mfa/totp', auth: 'admin', owner: 'A', stepUp: 'method', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove my authenticator app. Its trusted devices end. Audited; the owners are told.' }),
+  startGoogleStepUp: endpoint({ method: 'POST', path: '/api/me/mfa/google', auth: 'user', owner: 'A', response: GoogleStepUpStart, summary: 'Owner or admin with a linked Google login: Confirm with Google. Google\'s page asks for a fresh sign-in; the step-up passes only when Google says its own 2-Step Verification was used (id_token amr "mfa", auth_time within 5 minutes) for the linked account.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Step up this sign-in with the authenticator code (or a recovery code, or with method sms the newest text-message code sent for this sign-in): the administrative interface answers it from now on; an authenticator or text-message code also trusts this device (unless trustDevice is false). Wrong codes never end the sign-in: after 5 wrong authenticator codes (or 5 wrong recovery codes) in 15 minutes the sign-in waits (429, reason step_up_wait), and 10 wrong authenticator codes in a sign-in, or 10 of the person in 15 minutes, lock its authenticator step-up for 15 minutes (429, reason step_up_locked; recovery codes still work). Also rate-limited per network.' }),
+  // text-message codes (server/src/auth/sms.ts): hosted servers only; elsewhere 404 reason sms_unavailable
+  startSmsEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/sms/enrol', auth: 'user', owner: 'A', body: SmsEnrolBody, response: SmsSent, summary: 'Owner or admin on a hosted server: add or change my text-message number. The consent line must be ticked. With a step-up method already: this sign-in must be stepped up (403 step_up_required); with none: the password again (403 reauth_required). Texts a 6-digit code (10 minutes) to the number. 404 sms_unavailable where texts are not offered; 422 refused_number for a number the hosting service does not send to; 429 sms_limit (1 a minute, 5 an hour, 10 a day per person).' }),
+  confirmSmsEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/sms/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the number with the code texted to it in this sign-in: it is my text-message method from now on (it replaces an earlier number), this sign-in is stepped up and this device trusted (unless trustDevice is false), ten recovery codes when I had none. The person and the owners are told. Rate-limited like every code.' }),
+  sendSmsCode: endpoint({ method: 'POST', path: '/api/me/mfa/sms/send', auth: 'user', owner: 'A', body: SmsSendBody, response: SmsSent, summary: 'Text me a step-up code (10 minutes, for this sign-in only), or again the code for a number I am adding in this sign-in (purpose enrol). Never sent on its own. The newest code is the only one that counts. 503 sms_paused when texts are paused; 429 sms_limit.' }),
+  removeSms: endpoint({ method: 'DELETE', path: '/api/me/mfa/sms', auth: 'admin', owner: 'A', stepUp: 'method', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove my text-message number. Refused (409 last_method) when no other method remains (an authenticator, or Google 2-Step Verification). The devices it trusted end; the person and the owners are told.' }),
+  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My trusted devices for the step-up (each ends 30 days after its last use).' }),
+  forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: each asks for the step-up again, and my sign-ins lose theirs now. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const
 

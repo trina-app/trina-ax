@@ -58,7 +58,7 @@ import { countedUnreadIn } from './inbox'
 import { searchRoomFiles, searchRoomMessages, type SearchInput, listMyRoomFiles, listRoomFiles, recentRoomFiles } from './search'
 import { tr } from '../chat/i18n'
 import { sideChatsAfterRoomDrop } from '../chat/side-share'
-import { unshareRoomSideChats } from '../chat/chat-audience'
+import { unshareRoomSideChatsWithFolders } from '../sync/chat-folder-at'
 import { roomMentionAllIn } from '@mycel/shared/api'
 import { loadPrincipal, RuleSet, type Principal } from '../policy/access'
 import { dropLinksInTx, linkedRoomSeats, linkedRoomsOf, linkedSightFlips } from './project-link'
@@ -93,7 +93,7 @@ export interface SendInput { body: string; replyToId?: string | null; threadRoot
 /** `via`: 'ai' when the AI's post_to_room sent it after the person's yes on its card (chat/post-to-room.ts); absent: the
  * button under an answer. `plain`: post_to_room's own_words, the person's own message with no AI-answer quote (no
  * answer_at; checked and audited as a share). `openedDm`: the post made the 1:1 chat (audited as a flag, nobody named). */
-export interface SharedAnswerMark { at: number; cut: boolean; people: number; confirmed?: boolean; scope: string; via?: 'ai'; plain?: boolean; openedDm?: boolean; /** sent at once under the person's own "Always allow" for room posts (the button: chat/answer-share.ts) */ always?: boolean }
+export interface SharedAnswerMark { at: number; cut: boolean; people: number; confirmed?: boolean; scope: string; via?: 'ai'; plain?: boolean; openedDm?: boolean }
 /** Nobody: what everyone who sees a message without being in it or following anything sees (one copy for most members). */
 const NOBODY: MemberRow = { room_id: '', user_id: '', joined_at: '', last_read_seq: 0, visible_from_seq: 0, history_from_seq: 0, muted: 0, notify_level: null, hidden_at: null }
 
@@ -326,7 +326,7 @@ export class Rooms {
 
   /** What alerts me besides each room's level (GET /api/rooms `alerts`): thread replies, quiet hours, the time zone. */
   alerts(userId: string): RoomAlertSettings {
-    return alertSettings(this.db, getPreferences(this.db, userId))
+    return alertSettings(this.db, getPreferences(this.db, userId), userId)
   }
 
   /** My level for the room (notifyLevel; null: my default; the older apps' muted: true is 'off', false brings 'off' back
@@ -840,7 +840,7 @@ export class Rooms {
         b.mentionsAll && mayMention ? 1 : 0, answer && !answer.plain ? answer.at : null, answer?.cut && !answer.plain ? 1 : 0, answer ? answer.scope : carried ?? null, writeStored({ snapshots }))
       // an answer of my own AI chat: audited without its content or anyone's name; a DM's or group chat's id would let
       // admins see who talks to whom, so only its kind (store.ts roomAuditRef)
-      if (answer) audit(this.db, { actor: userId, action: 'room.answer_share', target: id, detail: { ...roomAuditRef(room), people: answer.people, confirmed: answer.confirmed ?? answer.people > 0, cut: answer.cut, files: fileIds.length, ...(answer.via ? { via: answer.via } : {}), ...(answer.plain ? { ownWords: true } : {}), ...(answer.openedDm ? { openedDm: true } : {}), ...(answer.always ? { always: true } : {}), ...(mentions.length ? { mentions: mentions.length } : {}), ...(b.mentionsAll && aiPost ? { mentionsAll: true } : {}) } })
+      if (answer) audit(this.db, { actor: userId, action: 'room.answer_share', target: id, detail: { ...roomAuditRef(room), people: answer.people, confirmed: answer.confirmed ?? answer.people > 0, cut: answer.cut, files: fileIds.length, ...(answer.via ? { via: answer.via } : {}), ...(answer.plain ? { ownWords: true } : {}), ...(answer.openedDm ? { openedDm: true } : {}), ...(mentions.length ? { mentions: mentions.length } : {}), ...(b.mentionsAll && aiPost ? { mentionsAll: true } : {}) } })
       if (fileIds.length) {
         this.db.query(`UPDATE room_files SET message_id = ? WHERE id IN (${fileIds.map(() => '?').join(',')})`).run(id, ...fileIds)
         // the order they were attached in (an upload's row is written when it finishes, so created_at is the finish
@@ -1389,7 +1389,7 @@ export class Rooms {
         const r = db.query("SELECT id FROM rooms WHERE kind = 'team' AND group_id = ? AND archived_at IS NULL").get(teamGroup) as { id: string } | null
         if (r && !db.query('SELECT 1 FROM room_messages WHERE room_id = ? AND event IS NULL LIMIT 1').get(r.id)) {
           db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(now, r.id)
-          unshareRoomSideChats(db, r.id)
+          unshareRoomSideChatsWithFolders(db, r.id)
           audit(db, { actor: null, action: 'room.archive', target: r.id, detail: { kind: 'team', groupId: teamGroup, reason: 'team_group' } })
         }
       }
@@ -1402,7 +1402,7 @@ export class Rooms {
       for (const r of db.query("SELECT id FROM rooms WHERE kind = 'team' AND group_id IS NULL AND archived_at IS NULL").all() as { id: string }[]) {
         db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(now, r.id)
         // its side chats shared with its people: their creators' own again (chat/side-share.ts)
-        unshareRoomSideChats(db, r.id)
+        unshareRoomSideChatsWithFolders(db, r.id)
         audit(db, { actor: null, action: 'room.archive', target: r.id, detail: { kind: 'team', reason: 'group_deleted' } })
       }
       // guests (users.guest = 1) are in neither: they reach only their places (auth/guests.ts)

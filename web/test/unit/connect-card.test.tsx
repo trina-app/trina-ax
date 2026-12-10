@@ -8,11 +8,12 @@
 // failed one.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { SEAL_ALG, SealedSecret, TurnConnectBody, TurnRequest, uuidv7, type Locale, type SealingKey } from '@mycel/shared/api'
+import { SEAL_ALG, SealedSecret, TurnConnectBody, TurnRequest, uuidv7, type Locale, type Me, type SealingKey } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import ConnectCard from '../../src/components/chat/ConnectCard'
 import { cardTrust, connectCase, notOfficialOf, connectWithKey, connectWithoutKey, finishConnect, hostOffName, skipConnect, type ConnectServiceRequest } from '../../src/lib/connectCard'
 import { useChats } from '../../src/store/chats'
+import { useSession } from '../../src/store/session'
 import { googleTeamOn } from '../../src/components/integrations/GoogleTeam'
 import { setNavigator } from '../../src/lib/nav'
 import { CHAT } from './fixtures'
@@ -861,19 +862,32 @@ describe('the card, clicked', () => {
 // "I've connected it" finishes it after connecting on a computer.
 describe('Connect for the team on a Google card (#253)', () => {
   const localeBefore = useLocaleStore.getState().locale
+  const sessionBefore = useSession.getState().status
+  // the team way is for an owner or admin whose sign-in may manage now (lib/stepUp.ts canManage): stepped up here
+  const owner = { user: { id: 'olga', username: 'olga', name: 'Olga', email: null, role: 'owner', locale: 'en', localeChoice: 'en', mustChangePassword: false, prefs: {} },
+    groups: [], team: { name: 'Acme', defaultLocale: 'en' }, server: { version: '0', dev: true },
+    session: { id: 's1', client: 'web', expiresAt: '2099-01-01T00:00:00.000Z', stepUp: { verified: true, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 } } } as unknown as Me
   beforeAll(() => {
     installDom()
     useLocaleStore.setState({ locale: 'en' })
+    useSession.setState({ status: { kind: 'signed-in', me: owner } })
   })
   afterAll(() => {
     setNavigator(null)
     removeDom()
     useLocaleStore.setState({ locale: localeBefore })
+    useSession.setState({ status: sessionBefore })
   })
   const CONNECT = `POST /api/turns/${TURN}/connect`
   const admin = (o: { shares?: unknown[]; gmailTeam?: unknown } = {}) => {
-    routes['GET /api/admin/google-drive'] = () => json({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0 })
-    routes['GET /api/admin/google-drive/shares'] = () => json({ items: o.shares ?? [] })
+    // the status read carries the team share's summary (no step-up); the share list is the team's Google data
+    // (stepUp 'google-data'): the card never reads it, so here it answers as the server does without a step-up
+    type S = { id: string; name: string; account: unknown; status: string; usedBy: number; access: { everyone: boolean; groups: unknown[]; users: unknown[] } }
+    const shares = (o.shares ?? []) as S[]
+    const pick = shares.find((x) => x.status === 'connected') ?? shares[0]
+    const teamShare = pick ? { id: pick.id, name: pick.name, account: pick.account, status: pick.status, usedBy: pick.usedBy, nobody: !pick.access.everyone && !pick.access.groups.length && !pick.access.users.length } : null
+    routes['GET /api/admin/google-drive'] = () => json({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: shares.filter((x) => x.status === 'connected').length, teamShare })
+    routes['GET /api/admin/google-drive/shares'] = () => json({ error: { code: 'forbidden', message: 'forbidden', params: { reason: 'step_up_required' } } }, 403)
     routes['GET /api/admin/google-apps'] = () => json({ apps: [{ id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0, team: o.gmailTeam ?? null }] })
   }
   const adminCalls = () => calls.filter((c) => c.path.startsWith('/api/admin/'))

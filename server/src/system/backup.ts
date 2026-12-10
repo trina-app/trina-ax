@@ -8,6 +8,10 @@
 //              backup (and every folder entry), plus the list of deleted paths and the list of folders. .system/backups itself is never archived; .system/history (file versions)
 //              and the trash are. Folders a tool makes again (node_modules, .next, a virtual environment: system/regenerable.ts)
 //              are left out at any depth: a project's node_modules was most of a 1.8 GB daily archive.
+//              Folder sync repos (.system/git/<id>.git) go as one git bundle each into git/ of a backup, taken under
+//              the repo's lock (sync/bundle.ts); the bundled repos are then left out of the walk. An incremental
+//              bundles only the repos whose refs changed (git/refs.json); a restore takes each repo's newest bundle
+//              along the chain. A repo that cannot be bundled, or no usable git: walked file by file as before.
 // Metadata:    data/backups/<id>.json (the list the UI shows). Retention 14 days; a backup another kept backup builds
 //              on is kept, and so is the newest one. The DB a restore replaced (before-restore-<time>/) goes by the same
 //              retention, the newest kept; the migration runner's copies keep the newest 5 and the last 14 days.
@@ -32,14 +36,15 @@ import { SCHEMA_READER_LEVEL, checkReadable, migrate, requiredReaderLevelOfFile 
 import { FOLDER_ACCESS_MODEL, FOLDER_ACCESS_MODEL_KEY } from '../policy/access'
 import type { Logger } from '../log'
 import { diskSpaceOrUnknown, primeDiskSpace, type InstallLayout } from './layout'
-import { unknownChanged } from './disk-stat'
+import { diskStat, unknownChanged } from './disk-stat'
 import { diffManifest, toManifest, walkTree, type Manifest } from './manifest'
 import { backupWalk } from './regenerable'
 import { fsyncPath, fsyncTree, readFileChunks, writeAtomic, zstdCompress, zstdDecompress } from './streams'
 import { extractTar, tarStream, type TarEntryInput } from './tar'
 import { backupRetentionDays } from './limits'
-import { HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
-import { GRACE_KEY, GRACE_TOLD_KEY, planFreeBytes } from './storage'
+import { getSetting, HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
+import { GRACE_KEY, GRACE_TOLD_KEY, parseTeamDataMark, planFreeBytes, snapshotOf, TEAM_DATA_KEY, teamDataFrom } from './storage'
+import { bundleAll, readRefs, unbundleChain, type Bundled } from '../sync/bundle'
 
 export const BACKUP_RETENTION_DAYS = 14
 /** days local backups are kept: the plan's localBackupRetentionDays (the hosted cloud: 3, the off-site copy is the real
@@ -49,8 +54,10 @@ export const FULL_EVERY_DAYS = 7
 /** the migration runner's copies (data/backups/pre-migrate-*.db): the newest 5 stay, and all of the last 14 days */
 export const PRE_MIGRATE_KEEP_NEWEST = 5
 export const PRE_MIGRATE_KEEP_DAYS = 14
-/** below this much free space backups stop (tab 7 "디스크 단계") */
+/** the most free space a backup asks for (tab 7 "디스크 단계"); a smaller backup asks for less (neededBytes) */
 export const BACKUP_MIN_FREE_BYTES = 2 * 1024 ** 3
+/** left free after a backup: the server, its logs and a turn keep working while the copy is written */
+export const BACKUP_RESERVE_BYTES = 512 * 1024 ** 2
 
 export const BackupKind = z.enum(['daily', 'manual', 'pre-update', 'pre-migrate'])
 export const BackupMeta = z.object({
@@ -70,6 +77,9 @@ export const BackupMeta = z.object({
     bytes: z.number().int(),
     deleted: z.number().int(),
     changedWhileReading: z.number().int(),
+    /** folder sync repos written as git bundles into git/ (their bytes are in archiveSize); absent: none, or an older
+     * backup that copied .system/git file by file */
+    gitBundles: z.number().int().optional(),
   }).nullable(),
 })
 export type BackupMeta = z.infer<typeof BackupMeta>
@@ -79,6 +89,9 @@ export class BackupError extends Error {
   /** disk_space: not enough room for a backup (the owner can fix it by freeing space). plan_space: the same under a plan
    * smaller than the disk: a normal state of the team, not a fault of the server (diagnostics warn). */
   constructor(message: string, readonly reason: 'disk_space' | 'plan_space' | 'other' = 'other') { super(message) }
+  /** a fixed word for the error reports (system/error-reports.ts keeps an error's code, never its message): without it
+   * a report said only "daily backup failed" */
+  get code(): string { return this.reason === 'disk_space' ? 'DISK_SPACE' : this.reason === 'plan_space' ? 'PLAN_SPACE' : 'BACKUP_FAILED' }
 }
 
 export interface BackupProgress { (fraction: number | null, message: string): void }
@@ -201,6 +214,10 @@ export interface BackupManagerOptions {
   now?: () => Date
   /** tests: runs between listing the team folder and archiving it (files can vanish in between) */
   afterWalk?: () => void | Promise<void>
+  /** the folder sync repos as git bundles into `dir`, each under its repo's lock (the server: sync/rewrite.ts
+   * bundleSyncRepos). Not given (the command line): bundled without the server's lock (sync/bundle.ts). null from it:
+   * no usable git, and .system/git is walked file by file as before. */
+  syncBundles?: (dir: string, previous: Record<string, string> | undefined) => Promise<Bundled | null>
 }
 
 export class BackupManager {
@@ -287,8 +304,9 @@ export class BackupManager {
     }
     const spaces = [read(L.dataDir), read(L.teamRoot)].filter((d) => d !== null)
     const free = spaces.length ? Math.min(...spaces.map((d) => d.free)) : Infinity
-    if (free < BACKUP_MIN_FREE_BYTES) throw new BackupError(`not enough free disk space for a backup (${Math.round(free / 1024 ** 2)} MB free, 2 GB needed)`, 'disk_space')
-    const newChain = o.scope === 'full' && this.planGate()
+    const need = this.neededBytes(o.scope)
+    if (free < need) throw new BackupError(`not enough free disk space for a backup (${Math.round(free / 1024 ** 2)} MB free, ${Math.round(need / 1024 ** 2)} MB needed)`, 'disk_space')
+    const newChain = o.scope === 'full' && this.planGate(need)
     await fsp.mkdir(L.dbBackupsDir, { recursive: true, mode: 0o700 })
     const now = this.now()
     let id = `${stamp(now)}-${o.kind}`
@@ -347,14 +365,35 @@ export class BackupManager {
    * cannot delete them, so an archive from a larger plan could hold the space for ever and stop all backups. Returns
    * true: start a new chain, so that nothing builds on them.
    */
-  private planGate(): boolean {
+  private planGate(need: number): boolean {
     const free = planFreeBytes()
-    if (free === null || free >= BACKUP_MIN_FREE_BYTES) return false
+    if (free === null || free >= need) return false
     const metas = this.metas()
     const keep = this.retained(metas, false)
     const aged = metas.filter((m) => !keep.has(m.id)).reduce((a, m) => a + m.db.size + (m.team?.archiveSize ?? 0), 0)
-    if (free + aged >= BACKUP_MIN_FREE_BYTES) return true
-    throw new BackupError(`not enough room under the plan's storage limit for a backup (${Math.round(free / 1024 ** 2)} MB free, 2 GB needed)`, 'plan_space')
+    if (free + aged >= need) return true
+    throw new BackupError(`not enough room under the plan's storage limit for a backup (${Math.round(free / 1024 ** 2)} MB free, ${Math.round(need / 1024 ** 2)} MB needed)`, 'plan_space')
+  }
+
+  /**
+   * The free space this backup needs: the database copy, for a full scope the team archive (at most the team's data as
+   * last measured, storage.ts TEAM_DATA_KEY, plus what the disk's use changed since), and BACKUP_RESERVE_BYTES; at most
+   * BACKUP_MIN_FREE_BYTES, and that without a measurement. A fixed 2 GB stopped every backup on the hosting service's
+   * 5 GB disks after an update (two app versions on disk until the prune), with a few MB of team data to copy.
+   */
+  private neededBytes(scope: 'db' | 'full'): number {
+    let db = 0
+    for (const f of [this.o.dbFile, `${this.o.dbFile}-wal`]) { try { db += fs.statSync(f).size } catch { /* none */ } }
+    let team = 0
+    if (scope === 'full') {
+      let mark: ReturnType<typeof parseTeamDataMark> = null
+      try { const v = getSetting<unknown>(this.o.db, TEAM_DATA_KEY); mark = parseTeamDataMark(typeof v === 'string' ? v : null) } catch { /* no settings */ }
+      if (!mark) return BACKUP_MIN_FREE_BYTES
+      let used: number | null = null
+      try { used = snapshotOf(diskStat(this.o.layout.teamRoot)).usedBytes } catch { /* unreadable: the measurement alone */ }
+      team = used === null ? mark.teamBytes : teamDataFrom(mark, used)
+    }
+    return Math.min(BACKUP_MIN_FREE_BYTES, db + team + BACKUP_RESERVE_BYTES)
   }
 
   /** A full archive when there is none from the last 7 days (or the chain is long, or `newChain`); otherwise an incremental. */
@@ -378,7 +417,23 @@ export class BackupManager {
     const dir = this.teamDir(id)
     await fsp.mkdir(dir, { recursive: true, mode: 0o700 })
     await fsp.chmod(L.teamBackupsDir, 0o700).catch(() => {})
-    const tree = await walkTree(L.teamRoot, backupWalk)
+    // the folder sync repos first, each as one bundle under its lock (docs/decisions/20261205-folder-sync-purge.md): the
+    // live .system/git is then left out of the walk, so a repack or a history swap during the walk cannot break a copy
+    const gitDir = path.join(dir, 'git')
+    // an incremental: only the repos whose refs changed since the backup it builds on
+    const previous = base ? readRefs(path.join(this.teamDir(base), 'git')) ?? undefined : undefined
+    // the bundles are a better copy of the histories, not a part a backup can fail on: anything the step throws outside
+    // one repo (its temp folder, a lock, refs.json) walks .system/git file by file instead, as before bundles
+    let bundled: Bundled | null = null
+    try {
+      bundled = await (this.o.syncBundles ?? ((d: string, prev: Record<string, string> | undefined) => bundleAll(L.teamRoot, d, { log: this.o.log, previous: prev })))(gitDir, previous)
+    } catch (err) {
+      this.o.log.warn('backup: the folder histories could not be bundled; their files are walked instead', { err })
+      await fsp.rm(gitDir, { recursive: true, force: true })
+    }
+    // the bundled repos (and what a swap may leave next to them) leave the walk; one that could not be bundled is walked
+    const out = bundled ? Object.keys(bundled.refs).flatMap((id) => [`${PRODUCT.systemDir}/git/${id}.git`, `${PRODUCT.systemDir}/git/${id}.git.new`, `${PRODUCT.systemDir}/git/${id}.git.old`]) : []
+    const tree = await walkTree(L.teamRoot, out.length ? { ...backupWalk, exclude: [...backupWalk.exclude, ...out] } : backupWalk)
     await this.o.afterWalk?.()
     const now = toManifest(tree.files)
     const { changed, deleted } = diffManifest(prevManifest, now)
@@ -412,7 +467,7 @@ export class BackupManager {
     await fsp.writeFile(path.join(dir, 'deleted.json'), JSON.stringify(deleted), { mode: 0o600 })
     // the folders at this point: a restore removes the ones that were deleted since (empty folders leave no file trace)
     await fsp.writeFile(path.join(dir, 'dirs.json'), JSON.stringify(tree.dirs.map((d) => d.rel)), { mode: 0o600 })
-    return { base, archiveSize: written.size, files, bytes: done, deleted: deleted.length, changedWhileReading }
+    return { base, archiveSize: written.size + (bundled?.bytes ?? 0), files, bytes: done, deleted: deleted.length, changedWhileReading, ...(bundled?.count ? { gitBundles: bundled.count } : {}) }
   }
 
   /** ids from the full archive up to `id` (inclusive) */
@@ -659,6 +714,8 @@ export async function restoreTeamChain(dirs: string[], dest: string, progress: B
       if (!g || g.s !== e.s) throw new BackupError(`restored folder does not match the backup at ${p}`)
     }
     for (const p of Object.keys(got)) if (!(p in want)) throw new BackupError(`restored folder has a file the backup does not: ${p}`)
+    // the folder sync repos, each from its newest bundle along the chain (after the check: they are not in the file list)
+    await unbundleChain(dirs, dest, (tar, to) => extractTar(readFileChunks(tar), to).then(() => undefined))
     progress(1, 'done')
     return { files: Object.keys(got).length }
   } catch (e) {
@@ -703,7 +760,9 @@ export function endSessions(file: string): void {
  * Whether owners and admins must use two-step sign-in (auth/mfa.ts): only the owner's own switch changes it, never a
  * restore of an older state.
  */
-export const SERVER_OWN_SETTINGS = [HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING, GRACE_KEY, GRACE_TOLD_KEY, ERROR_REPORT_SALT_SETTING, ADMIN_MFA_SETTING] as const
+// TEAM_DATA_KEY: the last measurement of the team's data belongs to this disk; an older copy's would charge the team
+// every disk change since that backup (system/storage.ts)
+export const SERVER_OWN_SETTINGS = [HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING, GRACE_KEY, GRACE_TOLD_KEY, ERROR_REPORT_SALT_SETTING, ADMIN_MFA_SETTING, TEAM_DATA_KEY] as const
 const ownIn = SERVER_OWN_SETTINGS.map(() => '?').join(', ')
 
 /** Put the SERVER_OWN_SETTINGS rows of the database `live` (none when it is missing) into the copy `staged`. */

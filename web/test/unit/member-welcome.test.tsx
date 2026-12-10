@@ -165,6 +165,18 @@ describe('the card on Home', () => {
     } finally { await m.unmount() }
   })
 
+  test('the team hides its chat rooms: no "You\'re in {rooms}" and no "Say hi" row; the count is tools and ask', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: { ...meOf(), team: { ...meOf().team, teamChat: 'hidden' } } } } as never)
+    const m = await home()
+    try {
+      await m.until(() => m.find('member-welcome'), 'the card')
+      expect(text(m, 'member-welcome-line')).toBe('Alex Kim invited you · 6 people are here')
+      expect(m.find('member-welcome-rooms')).toBeNull()
+      expect(m.find('member-welcome-hi')).toBeNull()
+      expect(text(m, 'member-welcome-progress')).toBe('Get started · 0 of 2 required')
+    } finally { await m.unmount() }
+  })
+
   test('Hide sits on the title\'s line (it closes the whole card); the count line is a plain label', async () => {
     signIn()
     const m = await home()
@@ -268,10 +280,10 @@ describe('the card on Home', () => {
     access = { usable: false, action: 'connect_team', requested: false }
     const m = await home()
     try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the AI row\'s button')
+      await m.until(() => m.find('no-ai-connect'), 'the AI row\'s button')
       expect(order(m)).toEqual(['member-welcome-ask', 'member-welcome-tools', 'member-welcome-photo'])
       expect(text(m, 'member-welcome-ask')).toContain('Connect an AI so Trina can help you right away')
-      expect(text(m, 'welcome-ai-claude')).toBe('Connect Claude')
+      expect(text(m, 'no-ai-connect')).toBe('Connect AI')
       expect(m.find('member-welcome-setup')).toBeNull()
       expect(m.find('no-ai-card')).toBeNull()
     } finally { await m.unmount() }
@@ -282,7 +294,7 @@ describe('the card on Home', () => {
     access = { usable: false, action: 'connect_team', requested: false }
     const m = await home()
     try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the AI row\'s button')
+      await m.until(() => m.find('no-ai-connect'), 'the AI row\'s button')
       expect(order(m)).toEqual(['member-welcome-ask', 'member-welcome-tools', 'member-welcome-hi', 'member-welcome-photo'])
     } finally { await m.unmount() }
   })

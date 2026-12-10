@@ -31,10 +31,12 @@ export function chatWordPass(db: Database, where: readonly string[], args: reado
   let ids: string[] | null = null
   const shortest = (fs: readonly string[]) => Math.min(...fs.map((l) => l.length))
   for (const fs of [...words].sort((a, b) => shortest(b) - shortest(a))) {
-    const title = formsWhere('title', fs), content = formsWhere('m.content', fs)
+    const title = formsWhere('title', fs), content = formsWhere('m.content', fs), people = formsWhere('p.content', fs)
+    // (a people message of the chat counts as a person's message: chat/people-messages.ts; a deleted one never)
     ids = (db.query(`SELECT id FROM chats WHERE ${where.join(' AND ')}${ids ? ' AND id IN (SELECT value FROM json_each(?))' : ''}
-      AND (${title.sql} OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.status <> 'streaming' AND ${content.sql}))`)
-      .values(...args, ...(ids ? [JSON.stringify(ids)] : []), ...title.args, ...content.args) as [string][]).map((r) => r[0])
+      AND (${title.sql} OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.status <> 'streaming' AND ${content.sql})
+        OR EXISTS (SELECT 1 FROM chat_people_messages p WHERE p.chat_id = chats.id AND p.deleted_at IS NULL AND ${people.sql}))`)
+      .values(...args, ...(ids ? [JSON.stringify(ids)] : []), ...title.args, ...content.args, ...people.args) as [string][]).map((r) => r[0])
     if (!ids.length) break
   }
   return ids ?? []
@@ -50,9 +52,12 @@ export function chatFinder(db: Database, sight: AnswerSight, me: string, words: 
     for (const id of want) hitsOf.set(id, words.map(() => ({ question: false, answers: [] })))
     // a word: any of its forms (search-forms.ts formsWhere)
     const conds = words.map((fs) => formsWhere('content', fs))
+    // (people messages too, as a person's message: everyone who sees the chat sees them)
     const rows = db.query(`SELECT chat_id, id, role, ${words.map((_, i) => `w${i}`).join(', ')} FROM (SELECT chat_id, id, role, ${conds.map((c, i) => `${c.sql} AS w${i}`).join(', ')}
-      FROM messages WHERE chat_id IN (SELECT value FROM json_each(?)) AND status <> 'streaming' AND (${conds.map((c) => c.sql).join(' OR ')}))`)
-      .values(...conds.flatMap((c) => c.args), JSON.stringify(want), ...conds.flatMap((c) => c.args)) as unknown[][]
+      FROM messages WHERE chat_id IN (SELECT value FROM json_each(?)) AND status <> 'streaming' AND (${conds.map((c) => c.sql).join(' OR ')})
+      UNION ALL SELECT chat_id, id, 'people' AS role, ${conds.map((c, i) => `${c.sql} AS w${i}`).join(', ')}
+      FROM chat_people_messages WHERE chat_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL AND (${conds.map((c) => c.sql).join(' OR ')}))`)
+      .values(...conds.flatMap((c) => c.args), JSON.stringify(want), ...conds.flatMap((c) => c.args), ...conds.flatMap((c) => c.args), JSON.stringify(want), ...conds.flatMap((c) => c.args)) as unknown[][]
     for (const row of rows) {
       const hs = hitsOf.get(row[0] as string)!
       for (let i = 0; i < words.length; i++) {
@@ -83,7 +88,8 @@ export const PAST_CHATS_POOL = 300
 /** matching messages of one chat read for its snippets, newest first */
 const MESSAGES_PER_CHAT = 40
 
-export interface PastChatMessage { id: string; role: 'user' | 'assistant'; authorId: string | null; content: string; createdAt: string; score: number }
+/** `role` 'people': a people message of a shared chat (to the people there, not to the AI) */
+export interface PastChatMessage { id: string; role: 'user' | 'assistant' | 'people'; authorId: string | null; content: string; createdAt: string; score: number }
 export interface PastChatHit { chat: ChatRow; messages: PastChatMessage[]; score: number; here: boolean }
 
 export interface PastChatsInput {
@@ -176,8 +182,14 @@ export function searchPastChats(db: Database, files: FileService, projectRow: (i
       ? db.query(`SELECT id, role, author_id, content, created_at FROM messages WHERE ${base} AND (${conds.map((c) => c.sql).join(' OR ')}) ORDER BY created_at DESC LIMIT ?`)
         .all(r.id, ...rangeArgs, ...conds.flatMap((c) => c.args), MESSAGES_PER_CHAT)
       : db.query(`SELECT id, role, author_id, content, created_at FROM messages WHERE ${base} AND role = 'user' ORDER BY created_at ASC LIMIT 1`).all(r.id, ...rangeArgs)) as { id: string; role: string; author_id: string | null; content: string; created_at: string }[]
-    const msgs = rows.filter((m) => (m.role === 'user' || m.role === 'assistant') && !hidden.has(m.id))
-      .map((m): PastChatMessage => ({ id: m.id, role: m.role as 'user' | 'assistant', authorId: m.author_id, content: m.content, createdAt: m.created_at, score: parts ? matchScore(m.content, parts, m.created_at, now) : 0 }))
+    // its people messages that match (never a deleted one), as a person's words
+    const prange = range.map((x) => ` AND ${x}`).join('')
+    const people = conds.length
+      ? db.query(`SELECT id, 'people' AS role, author_id, content, created_at FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL AND content <> ''${prange} AND (${conds.map((c) => c.sql).join(' OR ')}) ORDER BY created_at DESC LIMIT ?`)
+        .all(r.id, ...rangeArgs, ...conds.flatMap((c) => c.args), MESSAGES_PER_CHAT) as typeof rows
+      : []
+    const msgs = [...rows, ...people].filter((m) => (m.role === 'user' || m.role === 'assistant' || m.role === 'people') && !hidden.has(m.id))
+      .map((m): PastChatMessage => ({ id: m.id, role: m.role as PastChatMessage['role'], authorId: m.author_id, content: m.content, createdAt: m.created_at, score: parts ? matchScore(m.content, parts, m.created_at, now) : 0 }))
       .sort((a, b) => b.score - a.score || b.createdAt.localeCompare(a.createdAt))
     // the title alone may hold the words: then the chat's first question stands for it
     if (!msgs.length && words.length) {

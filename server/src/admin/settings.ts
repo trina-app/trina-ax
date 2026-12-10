@@ -39,8 +39,11 @@ export const DEFAULT_SETTINGS: TeamSettingsT = {
   aiSubagents: true,
   /** the AI's cards may offer "Always allow" (chat/always-allow.ts; rooms/ai-grants.ts) */
   roomAlwaysAllow: true,
-  /** auto mode (chat/auto-mode.ts): off for every team until an admin allows it (docs/decisions/20261125-auto-mode.md D4) */
-  autoMode: 'off',
+  /** auto mode (chat/auto-mode.ts), for the AI's cards and its commands: a team whose admin never set it is 'allowed'
+   * (each person chooses, and the apps ask each person once; docs/decisions/20261206-terminal-auto-mode.md, replacing
+   * 20261125-auto-mode D4's 'off'), new teams too: nobody gets auto-approval without saying yes; a value an admin set
+   * stays */
+  autoMode: 'allowed',
   /** rooms may add an Email app (rooms/apps/mail): off until an owner or admin turns it on (owner, 2026-11-23) */
   roomEmail: false,
   /** problem reports to the <app> team (system/problem-reports.ts): on unless an owner or admin turns it off */
@@ -69,6 +72,9 @@ export const DEFAULT_SETTINGS: TeamSettingsT = {
   googleSignIn: true,
   /** every Google account (auth/google-login-admin.ts googleDomainAllowed) until an admin lists Workspace domains */
   googleSignInDomains: [],
+  /** the team's chat rooms on screen: what a server shows before admin/team-chat.ts wrote the team's own value at its
+   * first start with this build (a new team: hidden) */
+  teamChat: 'shown',
 }
 
 const FIELDS = Object.keys(TeamSettings.shape) as (keyof TeamSettingsT)[]
@@ -181,6 +187,9 @@ export const WEB_ACCESS_CHANGED = { type: 'notice', data: { level: 'info', code:
 /** to guests when an admin changed the largest file a guest may upload: their boxes read the limit again
  * (Me.team.uploadMaxBytes), so a raised limit works without a reload */
 export const GUEST_FILE_LIMIT_CHANGED = { type: 'notice', data: { level: 'info', code: 'guest_file_limit_changed', message: '' } } as const
+/** Realtime notice: the team showed or hid its chat rooms (teamChat). Open windows ask GET /api/me again (Me.team.teamChat)
+ * and the rail, the tabs and every room entry point follow. The message carries nothing. */
+export const TEAM_CHAT_CHANGED = { type: 'notice', data: { level: 'info', code: 'team_chat_changed', message: '' } } as const
 export const SPEECH_CHANGED = { type: 'notice', data: { level: 'info', code: 'speech_changed', message: '' } } as const
 
 /** The team default language alone (cheap: read for every request without a session). */
@@ -206,7 +215,8 @@ export function syncFollowingLocales(db: Database, actor: string | null = null):
   })()
 }
 
-/** Which engines the admin turned on (default: both). */
+/** Which engines the admin turned on (default: all on). A stored key of a removed engine ('local-claude', 0.47.x:
+ * docs/decisions/20261209-remove-local-claude-code.md) is ignored, and dropped on the next save. */
 export function enginesEnabled(db: Database): Record<EngineId, boolean> {
   const v = getSetting<Partial<Record<EngineId, boolean>>>(db, 'engines.enabled') ?? {}
   return { 'claude-code': v['claude-code'] ?? true, codex: v.codex ?? true, api: v.api ?? true }

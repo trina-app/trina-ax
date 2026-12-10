@@ -8,13 +8,19 @@ import { live, loadLink, refreshBadge, rememberedLocale, saveLink } from './stat
 /** the popup's last rename could not be kept (offline): it says so once */
 let renameFailed = false
 import { browserLabel } from './ids'
-import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
+import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray, tasksActive } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
 import { answerAsk as answerLocalAsk, askProfiles, askView, autoLocal, noticeOff, checkLocal, enableLocal, probeHelper, renameLocal, setAllProfiles, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
+import { armAutoPair, autoPair, tellApp } from './app-hello'
+import { openWelcome, showLinkedTab } from './welcome-tab'
+import { allowPair, loadTaint, secretNotices } from './taint'
+
+/** a secret-guard notice stays in the popup this long */
+const SECRET_NOTICE_MS = 60 * 60_000
 
 export interface PopupStatus {
   linked: boolean
@@ -46,10 +52,13 @@ export interface PopupStatus {
   platform: string
   /** this extension's version: the setup command of the same version */
   version: string
+  /** secrets the guard kept from going to another site lately (taint.ts), newest first: masked, never the value */
+  secrets: { id: string; masked: string; from: string; to: string; allowed: boolean }[]
 }
 
 installTabListeners()
-installPairingListeners(linked)
+// a link made from the icon: the desktop app learns which profile holds it
+installPairingListeners(async () => { await linked(); void tellApp() })
 installRunListeners()
 installPanelPorts()
 // the shortcut opens the side panel of the window it was pressed in (a user gesture, as Chrome requires)
@@ -62,17 +71,50 @@ setUserStopHandler(stopAllRuns)
 setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED, true))
 setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
 
+/** Chrome downloaded a newer version of the extension. It applies it only when the worker stops, which the connection's
+ * 20 s ping never lets happen while Chrome runs (a profile kept 0.10.3 for a week): reloaded once no task is going on
+ * (no call running and no run with a call in its last ten minutes: runs.ts tasksActive; a reload clears the tasks'
+ * windows, tab groups and the secret guard), checked again on each alarm. The reloaded worker connects again by itself. */
+let updateWaiting = false
+async function updateWhenIdle(): Promise<void> {
+  if (!updateWaiting || (await tasksActive(new Set(runningCalls().map((c) => c.run.id))))) return
+  chrome.runtime.reload()
+}
+chrome.runtime.onUpdateAvailable?.addListener(() => { updateWaiting = true; void updateWhenIdle() })
+
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== 'reconnect') return
+  void updateWhenIdle()
   void connect()
   // standalone on here, or a profile added later that turns itself on (local.ts autoLocal)
   void autoLocal()
   void watchSetup()
+  // a fresh install the app could not link yet (closed, signed out): asked again
+  void appLink()
   // a task's window closes after ten minutes without a call
   void sweepRuns(new Set(runningCalls().map((c) => c.run.id)))
 })
-chrome.runtime.onStartup.addListener(() => { void connect(); void autoLocal() })
-chrome.runtime.onInstalled.addListener(() => { void connect(); void autoLocal() })
+chrome.runtime.onStartup.addListener(() => { void connect(); void autoLocal(); void tellApp(); void appLink() })
+chrome.runtime.onInstalled.addListener((d) => {
+  void connect()
+  void autoLocal()
+  // added to this profile: the desktop app links it now, no click (docs/decisions/20261205-chrome-install-connects-itself.md);
+  // updated: the app learns which link this profile holds
+  // not linked by the app (added from the store on its own): one tab with the ways to use it, once
+  if (d?.reason === 'install') void armAutoPair().then(appLink).catch(() => false).then((ok) => { if (!ok) return openWelcome(d.reason) })
+  else void tellApp()
+})
+
+/** A fresh install linked by the desktop app in the background: connect now, tell the app which profile holds the link,
+ * and say so in one tab ("Connected to <team>") where the person is (the store page): the welcome tab when it is open
+ * (never two tabs). True when linked now. */
+async function appLink(): Promise<boolean> {
+  if ((await autoPair()) !== 'linked') return false
+  await linked()
+  void tellApp()
+  await showLinkedTab()
+  return true
+}
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
 /** `asking`: the popup that asks is waiting on Chrome's prompt now: no "not allowed" before the prompt was answered */
@@ -101,6 +143,7 @@ async function status(asking = false): Promise<PopupStatus> {
     local: await localStatus(),
     platform: await Promise.resolve().then(() => chrome.runtime.getPlatformInfo()).then((p) => p.os, () => 'mac'),
     version: chrome.runtime.getManifest().version,
+    secrets: await loadTaint().then(() => secretNotices().filter((n) => Date.now() - n.at < SECRET_NOTICE_MS).slice(0, 3).map((n) => ({ id: n.id, masked: n.masked, from: n.from, to: n.to, allowed: n.allowed === true }))),
   }
 }
 
@@ -188,6 +231,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'stop':
         if (typeof msg.runId === 'string') stopRun(msg.runId)
         break
+      case 'secretAllow':
+        // "Allow these two sites" on the popup's notice: that secret may go from its site to that site
+        await loadTaint()
+        if (typeof msg.id === 'string') allowPair(msg.id)
+        break
       case 'rename': {
         const name = cleanLabel(String(msg.label ?? ''))
         if (live.link && rename(name)) {
@@ -199,6 +247,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'linked':
         // the desktop app's pair page kept a new link (pair.ts): connect with it now
         await linked()
+        void tellApp()
         break
       case 'disconnect':
         await unlink()
@@ -218,6 +267,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 refreshBadge()
 void connect()
 void autoLocal()
+// the desktop app learns which link this profile holds (now and then: a worker starts again often)
+void tellApp(true)
 // removing the extension opens how to remove the helper on this computer too
 try { void chrome.runtime.setUninstallURL(CHROME_LOCAL_UNINSTALL_URL).catch(() => {}) } catch { /* an older browser */ }
 // a worker that starts again holds no debugger: any this extension still has from before goes (the Chrome bar too)

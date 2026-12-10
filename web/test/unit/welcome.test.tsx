@@ -28,7 +28,7 @@ import { InviteStep } from '../../src/components/onboarding/InviteStep'
 import { INVITE_STEP_STATE } from '../../src/components/onboarding/GoalCard'
 import { forgetPatched } from '../../src/components/onboarding/TeamLinkPanel'
 import ProfileStep from '../../src/components/onboarding/ProfileStep'
-import { countedSteps, doneCount, firstResultSkill, setupReturnState, forgetStepsSeen, inviteSkill, isLanding, nextStep, openHere, phoneSkips, prevStep, profileAnswered, readNotesHint, resumeStep, resumesOnLanding, setupRowState, setupRowWords, showResume, skillNameOf, stepPosition, stepsLeft, stepsSeen, stepTotal, teamReach, wantsTeam } from '../../src/lib/welcome'
+import { countedSteps, doneCount, firstResultSkill, setupReturnState, forgetStepsSeen, inviteSkill, isLanding, nextStep, openHere, phoneSkips, prevStep, profileAnswered, readNotesHint, resumeStep, resumesOnLanding, setupRowState, setupRowWords, showResume, skillNameOf, stepPosition, stepsLeft, stepTotal, teamReach, wantsTeam } from '../../src/lib/welcome'
 import { rememberSetupSite, setupSite } from '../../src/lib/setupLink'
 import { useAiAccess } from '../../src/store/aiAccess'
 import { chatActivity } from '../../src/store/live'
@@ -896,29 +896,37 @@ describe('/welcome', () => {
     }
   })
 
-  test('no AI that answers the owner: the AI step comes first (1/6) with the three ways at once; 나중에 leaves the steps', async () => {
+  test('no AI that answers the owner: the AI step comes first (1/6) with the three ways at once; 나중에 puts off it and 회사 소개 only, on to 내 스킬', async () => {
     signIn('owner')
     ai = { usable: false, action: 'connect_team', requested: false }
     progress = fresh()
     const m = await app()
     try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the AI step')
+      await m.until(() => m.find('welcome-ai-keys'), 'the AI step')
       expect(stepOf(m)).toBe('ai')
       const li = m.get('welcome-progress').querySelectorAll('li')
       expect(items(m)).toEqual(['ai', 'profile', 'skills', 'files', 'tools', 'invite'])
       expect(li[0]!.getAttribute('aria-current')).toBe('step')
       expect(li[0]!.textContent).toContain(translate('ko', 'welcome.progress.item', { n: 1, total: 6, label: translate('ko', 'welcome.progress.ai') }))
-      expect(m.get('welcome-ai-ways').querySelectorAll('button').map((b: any) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-claude', 'welcome-ai-chatgpt', 'welcome-ai-keys'])
+      expect(m.get('welcome-ai-ways').querySelectorAll('button').map((b: any) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
       expect(m.find('profile-step-site')).toBeNull()
       expect(m.find('welcome-back')).toBeNull()
-      await m.click('welcome-ai-claude')
-      await m.until(() => body().querySelector('[data-testid="claude-login-how"]'), 'the Claude sign-in dialog')
+      await m.click('welcome-ai-keys')
+      await m.until(() => body().querySelector('[data-testid="kind-anthropic-api-key"]'), 'the API key dialog')
       await m.until(() => progress!.steps.ai === 'skipped', 'the AI step recorded as needed')
       await act(async () => { buttonNamed(translate('ko', 'common.cancel'))?.click() })
+      expect(m.find('welcome-ai-keys-help')).not.toBeNull()
       await m.click('welcome-later')
-      await m.until(() => at(m) === '/', 'Home')
-      expect(progress!.steps.profile).toBeNull()
-      expect(stepsSeen('olga')).toBe(true)
+      await m.until(() => stepOf(m) === 'skills', '내 스킬, not Home')
+      expect(progress!.steps.profile).toBe('skipped')
+      // and says why, once, on the step it lands on (launch QA w12): 회사 소개 waits for AI
+      expect(m.get('welcome-ai-later-note').textContent).toBe('회사 소개는 AI가 있어야 해요. AI를 연결한 뒤에 할 수 있어요.')
+      await m.click('skills-later')
+      await m.until(() => stepOf(m) === 'files', '팀 파일')
+      expect(m.find('welcome-ai-later-note')).toBeNull()
+      // 팀 파일 without AI never says the AI picks the files (launch QA w13; this fake browser opens no folder, so its
+      // start is the hand-picked one; the folder start's own words: e2e no-ai.spec.ts)
+      expect(m.get('welcome-team-files-desc').textContent).not.toContain('AI가 파일 이름')
     } finally { await m.unmount() }
   })
 
@@ -945,7 +953,7 @@ describe('/welcome', () => {
     progress = fresh()
     const m = await app()
     try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the AI step')
+      await m.until(() => m.find('welcome-ai-keys'), 'the AI step')
       ai = { usable: true, action: 'connect_team', requested: false }
       await act(async () => { await useAiAccess.getState().load(true) })
       await m.until(() => stepOf(m) === 'profile', 'on to 회사 소개')
@@ -1004,13 +1012,30 @@ describe('/welcome', () => {
       expect(label(m, 'ai')).toBe(translate('ko', 'welcome.progress.item', { n: 1, total: 6, label: translate('ko', 'welcome.progress.ai') }))
     } finally { await m.unmount() }
     useWelcome.getState().reset()
-    // 회사 소개 put off without AI: the steps go on with the AI step on the bar, still not "put off"
+    // 회사 소개 put off without AI: the steps go on with the AI step on the bar, still not "put off"; 회사 소개 waits for
+    // AI (launch QA w12): its bar is not filled as passed and it says so, never "나중에 하기로 했어요"
     progress = { ...atProfile(), steps: { ai: 'skipped', profile: 'skipped', result: null, skills: null, files: null, invite: null } }
     m = await app()
     try {
       await m.until(() => stepOf(m) === 'skills', '내 스킬')
       expect(label(m, 'ai')).not.toContain(putOff)
+      expect(label(m, 'profile')).not.toContain(putOff)
+      expect(label(m, 'profile')).toContain(translate('ko', 'welcome.progress.needsAi'))
+      const seg = m.get('welcome-progress').querySelector('[data-progress-step="profile"]')!
+      expect(seg.getAttribute('data-waits-ai')).toBe('true')
+      expect(seg.querySelector('span')!.getAttribute('class')).toContain('bg-hover')
+      expect(seg.querySelector('span')!.getAttribute('class')).not.toContain('bg-accent')
+    } finally { await m.unmount() }
+    useWelcome.getState().reset()
+    // with AI, a 회사 소개 put off is just put off again
+    ai = { usable: true, action: 'connect_team', requested: false }
+    useAiAccess.getState().reset()
+    progress = { ...atProfile(), steps: { ai: 'done', profile: 'skipped', result: null, skills: null, files: null, invite: null } }
+    m = await app()
+    try {
+      await m.until(() => stepOf(m) === 'skills', '내 스킬')
       expect(label(m, 'profile')).toContain(putOff)
+      expect(m.get('welcome-progress').querySelector('[data-progress-step="profile"]')!.getAttribute('data-waits-ai')).toBeNull()
     } finally { await m.unmount() }
   })
 })
@@ -1129,7 +1154,9 @@ describe('the later steps and the end', () => {
       expect(progress!.finishedAt).not.toBeNull()
       expect(m.find('welcome-progress')).toBeNull()
       expect(m.find('welcome-back')).toBeNull()
-      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('준비 끝났어요')
+      // 도구 연결 was put off: not "준비 끝났어요" (launch QA w16), the rest is on Home
+      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('거의 다 됐어요')
+      expect(m.get('welcome-done').textContent).toContain('나머지는 홈에서 언제든 할 수 있어요.')
       // the five steps, in their order; no first result, no 회사 소개서 line
       expect(m.container.querySelectorAll('[data-testid="welcome-done-row"]').map((r) => r.getAttribute('data-step'))).toEqual(['profile', 'skills', 'files', 'tools', 'invite'])
       expect(m.get('welcome-done').textContent).not.toContain('회사 소개서')
@@ -1176,6 +1203,32 @@ describe('the later steps and the end', () => {
     } finally { await m.unmount() }
   })
 
+  test('no AI at the end (launch QA w16): 회사 소개 put off with the AI step says "AI를 연결하면 할 수 있어요" with no 지금 하기; the title is "거의 다 됐어요"; the invite message does not ask for an own AI account (w15)', async () => {
+    signIn('owner')
+    ai = { usable: false, action: 'connect_team', requested: false }
+    progress = ran({ steps: { ai: 'skipped', profile: 'skipped', result: null, skills: 'skipped', files: 'skipped', tools: 'skipped', invite: null } })
+    withGroup()
+    openLink({ memberAi: 'connect_own' })
+    const m = await app()
+    const row = (s: string) => m.container.querySelector(`[data-testid="welcome-done-row"][data-step="${s}"]`)!
+    try {
+      await m.until(() => m.find('team-link-message'), 'the message')
+      expect((m.get('team-link-message') as unknown as { value: string }).value).not.toContain(translate('ko', 'teamLink.msg.ownAi'))
+      await m.click('invite-step-skip')
+      await m.until(() => m.find('welcome-done-summary'), 'the end screen')
+      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('거의 다 됐어요')
+      expect(row('profile').getAttribute('data-state')).toBe('needs-ai')
+      expect(row('profile').textContent).toContain('AI를 연결하면 할 수 있어요')
+      expect(row('profile').querySelector('button')).toBeNull()
+      expect(row('skills').getAttribute('data-state')).toBe('later')
+      expect(row('skills').querySelector('button')).not.toBeNull()
+      expect(m.find('welcome-done-ai')).not.toBeNull()
+    } finally {
+      ai = { usable: true, action: 'connect_team', requested: false }
+      await m.unmount()
+    }
+  })
+
   test('the invite with a shared skill: the link made for it, the message names it; the end screen sums the steps up with their facts (where the intro went, the skills, the files in the team\'s home at every level, the team\'s tools, the team link and who came in); a fact that cannot be read leaves its row without it', async () => {
     signIn('owner')
     // a team whose start ran since "Team folder basics": its home is shared/
@@ -1211,6 +1264,10 @@ describe('the later steps and the end', () => {
       expect(read).not.toContain('shared/회의록')
       expect(fact('tools')).toBe(' · Google Drive 각자 연결하도록 권했어요')
       expect(fact('invite')).toBe(' · 팀 링크를 만들었어요 · 2명 들어왔어요')
+      // every step done, AI answers: the one time it says "준비 끝났어요", with no line about what is left
+      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('준비 끝났어요')
+      expect(m.get('welcome-done').getAttribute('data-left')).toBeNull()
+      expect(m.get('welcome-done').textContent).not.toContain('나머지는 홈에서')
       // no "'견적서 쓰기' 먼저 써 보기" any more: 내 설정 시작 is the one primary
       expect(m.find('welcome-done-try')).toBeNull()
       expect(m.get('welcome-done-home').textContent).toBe('내 설정 시작')
@@ -1536,8 +1593,9 @@ describe('the later steps and the end', () => {
       team: { id: 'gt-1', status: 'connected', account: { name: 'Acme Ops', email: 'ops@acme.example' }, access: { everyone: true, groups: [], users: [] }, usedBy: 3, connectedBy: null, connectedAt: '2026-11-20T00:00:00.000Z' } }
     routes['GET /api/integrations/google-drive'] = () => json(200, { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: true, teamShares: [] })
     routes['GET /api/integrations/google-apps'] = () => json(200, { apps: ['gmail', 'calendar'].map((id) => ({ id, available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] })) })
-    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0 })
-    routes['GET /api/admin/google-drive/shares'] = () => json(200, { items: [] })
+    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0, teamShare: null })
+    // the share list is the team's Google data (stepUp 'google-data'): the step never reads it (a new owner has no step-up)
+    routes['GET /api/admin/google-drive/shares'] = () => json(403, { error: { code: 'forbidden', message: 'forbidden', params: { reason: 'step_up_required' } } })
     routes['GET /api/admin/google-apps'] = () => json(200, { apps: [GMAIL, { ...GMAIL, id: 'calendar', team: null }] })
     routes['GET /api/admin/settings'] = () => json(200, settingsWith([]))
     routes['GET /api/admin/integrations'] = () => json(200, { items: [] })
@@ -1573,6 +1631,7 @@ describe('the later steps and the end', () => {
       await m.until(() => m.find('drive-share-dialog'), 'the Drive share dialog')
       expect(m.get('drive-share-dialog').getAttribute('data-step')).toBe('connect')
       expect(called('POST /api/admin/google-drive/shares/authorize')).toEqual([])
+      expect(called('GET /api/admin/google-drive/shares')).toEqual([])
     } finally {
       await m.unmount()
       for (const k of keys) delete routes[k]
@@ -1602,13 +1661,13 @@ describe('the later steps and the end', () => {
     try {
       await m.until(() => stepOf(m) === 'files', '팀 파일')
       // a phone's four steps (도구 연결 is a computer's): 팀 파일 is 3/4, in the bar
-      expect(m.get('welcome-bar-title').textContent).toBe('3/4 팀 파일')
+      expect(m.get('welcome-bar-title').textContent).toBe('4단계 중 3단계: 팀 파일')
       expect(items(m)).toEqual(['profile', 'skills', 'files', 'invite'])
       await m.click(laterButton())
       await m.until(() => stepOf(m) === 'invite', 'the invite, past 도구 연결')
       expect(progress!.steps.tools).toBe('skipped')
       expect(called('PATCH /api/onboarding/welcome').map((c) => c.body.step).filter(Boolean)).toEqual([{ id: 'files', state: 'skipped' }, { id: 'tools', state: 'skipped' }])
-      expect(m.get('welcome-bar-title').textContent).toBe('4/4 팀원 초대')
+      expect(m.get('welcome-bar-title').textContent).toBe('4단계 중 4단계: 팀원 초대')
       // Back is the bar's ‹, the history's own (each step an entry: phone-welcome-flow e2e); no "← 이전" here
       expect(m.find('welcome-back')).toBeNull()
       expect(m.find('welcome-bar-back')).not.toBeNull()

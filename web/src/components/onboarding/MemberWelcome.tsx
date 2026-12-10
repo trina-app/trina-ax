@@ -22,7 +22,8 @@
 //      with the person's own account, "팀 연결됨" for one the team connected for everyone (all of them the team's:
 //      nothing left to connect, done).
 //   b. a member's or an admin's "Say hi to the team" ("👋 Hi, I'm {name}" posts that in the everyone room as them; done
-//      once they wrote any message in a room; then Open: that room). Never the owner's.
+//      once they wrote any message in a room; then Open: that room). Never the owner's, and not while the team hides
+//      its chat rooms (lib/teamChat.ts; nor the line's "You're in {rooms}"): then tools and asked are counted.
 //   c. "Add your photo" (optional, not counted: the photo picker in place, saved at once).
 //   d. "Ask {AI} what you can do here" (one tap starts a normal chat with a fixed question, which opens; done once it
 //      ran). While no AI answers them, row d is the no-AI way out instead (ConnectAi.tsx): a member "Tell {owner}" once
@@ -49,6 +50,7 @@ import { uuidv7, type MemberWelcome as Welcome } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { PHOTO_ACCEPT, squarePhoto } from '../../lib/avatar'
 import { aiName } from '../../lib/tabs'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { useLocale, useT } from '../../i18n'
 import { useAiAccess } from '../../store/aiAccess'
 import { useChats } from '../../store/chats'
@@ -81,9 +83,12 @@ export function roomList(rooms: Welcome['rooms'], everyone: string, locale: stri
 /** The rows that count toward "{done} of {total} required": tools and asked, and a member's hi (the photo and the files
  * row are optional). A demo has no tools row. An older server sends no `tools`: its card counts as before (the rooms,
  * done, with hi and asked). */
-export function countedSteps(w: Pick<Welcome, 'kind' | 'steps' | 'demo'>): { done: number; total: number } {
+// (`roomsHidden`: the team hides its chat rooms, lib/teamChat.ts: no "Say hi" row, so a member counts tools and asked, as
+// the server does: server/src/onboarding/member-welcome.ts countedDone)
+export function countedSteps(w: Pick<Welcome, 'kind' | 'steps' | 'demo'>, roomsHidden = false): { done: number; total: number } {
   const s = w.steps
-  const rows = w.kind === 'owner' ? (w.demo ? [s.asked] : [!!s.tools, s.asked]) : w.demo ? [s.hi, s.asked] : s.tools === undefined ? [s.rooms, s.hi, s.asked] : [s.tools, s.hi, s.asked]
+  const hi = roomsHidden ? [] : [s.hi]
+  const rows = w.kind === 'owner' ? (w.demo ? [s.asked] : [!!s.tools, s.asked]) : w.demo ? [...hi, s.asked] : s.tools === undefined ? [s.rooms, ...hi, s.asked] : [s.tools, ...hi, s.asked]
   return { done: rows.filter(Boolean).length, total: rows.length }
 }
 
@@ -102,6 +107,7 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
   const hide = useMemberWelcome((s) => s.hide)
   const drop = useMemberWelcome((s) => s.drop)
   const ai = useAiAccess()
+  const roomsHidden = useRoomsHidden()
   const name = greetName(me.user.name, locale)
   const owner = welcome.kind === 'owner'
   const demo = !!welcome.demo
@@ -127,15 +133,16 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
           <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink" aria-hidden><Check size={14} /></span>
           <div className="min-w-0 flex-[1_1_12rem]">
             <h2 id={`${ids}-title`} className="text-title-sm font-semibold text-ink">{t('memberWelcome.allSet')}</h2>
-            <p className="text-sm text-muted text-balance">{t('memberWelcome.allSetHint', { place: t('tabs.chats'), ai: aiName(t) })}</p>
+            <p className="text-sm text-muted text-balance">{roomsHidden ? t('memberWelcome.allSetHintAi', { ai: aiName(t) }) : t('memberWelcome.allSetHint', { place: t('tabs.chats'), ai: aiName(t) })}</p>
           </div>
           <Button size="sm" className={tap} onClick={() => void hide()} data-testid="member-welcome-close">{t('common.close')}</Button>
         </div>
       </section>
     )
 
-  const { done, total } = countedSteps(welcome)
-  const rooms = welcome.rooms.length > 0 && (
+  const { done, total } = countedSteps(welcome, roomsHidden)
+  // "You're in {rooms}": not while the team hides its chat rooms (they have no entry point then)
+  const rooms = welcome.rooms.length > 0 && !roomsHidden && (
     <Link to="/rooms" className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink" data-testid="member-welcome-rooms">
       {t('memberWelcome.rooms', { rooms: roomList(welcome.rooms, t('rooms.all'), locale) })}
     </Link>
@@ -167,7 +174,7 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
       <ul className="divide-y divide-line" data-testid="member-welcome-rows">
         {aiFirst && <AskRow welcome={welcome} />}
         {!demo && <ToolsRow done={!!welcome.steps.tools} />}
-        {!owner && <HiRow welcome={welcome} name={me.user.name.trim()} />}
+        {!owner && !roomsHidden && <HiRow welcome={welcome} name={me.user.name.trim()} />}
         {!aiFirst && <AskRow welcome={welcome} />}
         <PhotoRow done={welcome.steps.photo} />
         {!demo && <ChromeRow />}
@@ -365,7 +372,8 @@ function FilesRow({ done }: { done: boolean }) {
   const mark = useMemberWelcome((s) => s.mark)
   const f = useMyWorkFiles({ onChange: () => void useMemberWelcome.getState().load(), onLanded: () => mark('files') })
   if (!f.available) {
-    if (!openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
+    // a phone-width window too (launch walk, P11): the desktop app is no step to take from there
+    if (f.narrow || !openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
     return (
       <Row id="files" done={false} optional title={t('memberWelcome.openApp')} hint={t('memberWelcome.openAppHint', { app: PRODUCT.displayName })}>
         <Link to={OPEN_APP_PATH} state={{ openAppBack: true }} className={buttonClass({ size: 'sm', className: tap })} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Link>

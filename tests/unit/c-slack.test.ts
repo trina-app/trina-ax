@@ -101,6 +101,8 @@ describe('setup (the owner)', () => {
       slackAdmin: 'admin', saveSlackTokens: 'owner', setSlackEnabled: 'admin', removeSlack: 'admin', startSlackInstall: 'admin',
       mySlack: 'user', unlinkSlack: 'user', previewSlackLink: 'user', confirmSlackLink: 'user', startSlackSignIn: 'user', cancelSlackLink: 'user',
       recheckSlackReadScopes: 'admin', cancelSlackSignIn: 'user', cancelSlackInstall: 'admin',
+      // "Send to Slack" (integrations/slack/send.ts): the caller's own link only
+      slackChannels: 'user', sendToSlack: 'user',
     })
   })
 
@@ -965,8 +967,9 @@ describe('asking', () => {
   })
 })
 
-describe('"Post to channel" checks what the answer used, against the whole team', () => {
-  // alice is in marketing: groups/marketing is hers, erin's and the admins', not bob's; shared/ is everyone's
+describe('"Post to channel" posts on the press (docs/decisions/20261210-answer-share-just-sends.md)', () => {
+  // alice is in marketing: groups/marketing is hers, erin's and the admins', not bob's; shared/ is everyone's. What the
+  // answer used is not checked against the team: the asker's press is the approval
   const read = (file_path: string) => `@fake ${JSON.stringify({ tool: 'read', args: { file_path } })}`
   let n = 0
   /** a question in its own channel; the request id the answer's button carries */
@@ -992,7 +995,7 @@ describe('"Post to channel" checks what the answer used, against the whole team'
 
   test('an answer from what the whole team reads is posted at once, as before', async () => {
     const q = await ask([read('shared/glossary.md')], 'From the glossary.')
-    // it did read the file (the check has something to look at)
+    // it did read the file
     expect((h.ctx.db.query("SELECT path FROM message_sources s JOIN slack_requests r ON r.message_id = s.message_id WHERE r.id = ?").all(q.id) as { path: string }[]).map((s) => s.path)).toContain('shared/glossary.md')
     const body = await press('trina_post', q.id, q.channel)
     expect(body.text).toBe('Posted to the thread.')
@@ -1000,178 +1003,87 @@ describe('"Post to channel" checks what the answer used, against the whole team'
     expect(stateOf(q.id)).toBe('posted')
   })
 
-  test('an answer from a group folder: a notice to the asker naming the folder, nothing posted; Cancel keeps it to them', async () => {
-    const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'From the marketing plan.')
-    const body = await press('trina_post', q.id, q.channel)
-    expect(body.replace_original).toBe(true)
-    const shown = JSON.stringify(body)
-    expect(body.text).toBe('This answer used places not everyone on the team can see: groups/marketing/. Post it to the channel anyway?')
-    // plain text, never markup; the folder, not the file; nothing of what is in it, nobody named
-    expect(body.blocks![0]).toEqual({ type: 'section', text: { type: 'plain_text', text: body.text, emoji: false } })
-    for (const no of ['instagram-plan', 'Target impressions', 'From the marketing plan', 'bob', 'Bob', 'erin']) expect(shown).not.toContain(no)
-    // the link to the chat, and the two buttons
-    expect(shown).toContain(`${h.url}/c/${chatOf(q.id)}`)
-    const [anyway, cancel] = buttonsOf(body)
-    expect(anyway).toMatchObject({ action_id: 'trina_post_anyway', text: { text: 'Post anyway' } })
-    expect(anyway!.value.startsWith(`${q.id}.`)).toBe(true)
-    expect(cancel).toMatchObject({ action_id: 'trina_post_cancel', value: q.id, text: { text: 'Cancel' } })
-    expect(postsTo(q.channel)).toEqual([])
-    expect(stateOf(q.id)).toBe('delivered')
-    // Cancel: the answer back, to the asker only, with its button (pressing it asks again)
-    const kept = await press('trina_post_cancel', cancel!.value, q.channel)
-    expect(kept.replace_original).toBe(true)
-    expect(JSON.stringify(kept.blocks)).toContain('From the marketing plan.')
-    expect(JSON.stringify(kept.blocks)).toContain('Only you can see this answer')
-    expect(buttonsOf(kept)).toEqual([expect.objectContaining({ action_id: 'trina_post', value: q.id })])
-    expect(postsTo(q.channel)).toEqual([])
-    expect(stateOf(q.id)).toBe('delivered')
-    const again = await press('trina_post', q.id, q.channel)
-    expect(again.text).toBe(body.text)
-    expect(buttonsOf(again)[0]!.value).toBe(anyway!.value)
-    expect(postsTo(q.channel)).toEqual([])
-  })
-
-  test('Post anyway posts once, audited as confirmed; replayed or forged values post nothing more', async () => {
+  test('an answer from a group folder: posted on the press, no notice; once, audited; not the asker or a forged value posts nothing', async () => {
     const q = await ask([read('groups/marketing/campaigns/naver-plan.md')], 'Naver plan summary.')
-    const notice = await press('trina_post', q.id, q.channel)
-    const anyway = buttonsOf(notice).find((b) => b.action_id === 'trina_post_anyway')!.value
-    const key = anyway.slice(q.id.length + 1)
-    // not the asker: nothing, whatever the value
-    expect((await press('trina_post_anyway', anyway, q.channel, 'U0BOB')).text).toMatch(/can no longer be posted/)
-    // the request id without the key, a key that is not this notice's, another button carrying the key: no post
-    expect((await press('trina_post_anyway', q.id, q.channel)).text).toMatch(/can no longer be posted/)
-    expect((await press('trina_post_anyway', `${q.id}.${'A'.repeat(key.length)}`, q.channel)).text).toBe(notice.text)
-    expect((await press('trina_post_anyway', `${q.id}.${key}.x`, q.channel)).text).toBe(notice.text)
-    expect((await press('trina_post', anyway, q.channel)).text).toMatch(/can no longer be posted/)
-    // another request's notice key does not post this one
-    const other = await ask([read('groups/marketing/campaigns/email-plan.md')], 'Email plan summary.')
-    const otherKey = buttonsOf(await press('trina_post', other.id, other.channel)).find((b) => b.action_id === 'trina_post_anyway')!.value.slice(other.id.length + 1)
-    expect((await press('trina_post_anyway', `${q.id}.${otherKey}`, q.channel)).text).toBe(notice.text)
+    // not the asker: nothing
+    expect((await press('trina_post', q.id, q.channel, 'U0BOB')).text).toMatch(/can no longer be posted/)
+    // a value with a dot on the first button: nothing
+    expect((await press('trina_post', `${q.id}.x`, q.channel)).text).toMatch(/can no longer be posted/)
     expect(postsTo(q.channel)).toEqual([])
-    // the asker's yes to this notice: posted, once
-    expect((await press('trina_post_anyway', anyway, q.channel)).text).toBe('Posted to the thread.')
+    // the asker's press: posted, once
+    expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
     const posted = postsTo(q.channel)
     expect(posted.length).toBe(1)
     expect(blocksOf(posted[0]!)).toContain('Naver plan summary.')
     expect(blocksOf(posted[0]!)).toContain('Asked by alice.slack')
     expect(stateOf(q.id)).toBe('posted')
     const audits = (h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'slack.posted' AND target = ?").all(chatOf(q.id)) as { detail: string }[]).map((a) => JSON.parse(a.detail))
-    expect(audits).toEqual([{ channel: q.channel, confirmed: true }])
-    // the same yes again, the first button again, Cancel after it: already posted, nothing more
-    expect((await press('trina_post_anyway', anyway, q.channel)).text).toMatch(/already posted/)
+    expect(audits).toEqual([{ channel: q.channel }])
+    // the same press again, an older notice's buttons after it: already posted, nothing more
     expect((await press('trina_post', q.id, q.channel)).text).toMatch(/already posted/)
+    expect((await press('trina_post_anyway', `${q.id}.old-key`, q.channel)).text).toMatch(/already posted/)
     expect((await press('trina_post_cancel', q.id, q.channel)).text).toMatch(/already posted/)
     expect(postsTo(q.channel).length).toBe(1)
   })
 
-  test('Post anyway asks Slack again: a channel shared since, or one Slack says nothing about, gets nothing', async () => {
+  test('an older build\'s notice still in Slack: its Post anyway posts (any key), its Cancel shows the answer to the asker', async () => {
+    const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'From the marketing plan.')
+    const kept = await press('trina_post_cancel', q.id, q.channel)
+    expect(kept.replace_original).toBe(true)
+    expect(JSON.stringify(kept.blocks)).toContain('From the marketing plan.')
+    expect(JSON.stringify(kept.blocks)).toContain('Only you can see this answer')
+    expect(buttonsOf(kept)).toEqual([expect.objectContaining({ action_id: 'trina_post', value: q.id })])
+    expect(postsTo(q.channel)).toEqual([])
+    expect((await press('trina_post_anyway', `${q.id}.${'A'.repeat(43)}`, q.channel)).text).toBe('Posted to the thread.')
+    expect(postsTo(q.channel).length).toBe(1)
+  })
+
+  test('the press asks Slack again: a channel shared since, or one Slack says nothing about, gets nothing', async () => {
     for (const [list, said] of [[fake.sharedChannels, 'shared with another organization'], [fake.unknownChannels, 'did not say whether']] as const) {
       const q = await ask([read('groups/marketing/brand-guidelines.docx')], `Brand summary ${said}.`)
-      const anyway = buttonsOf(await press('trina_post', q.id, q.channel)).find((b) => b.action_id === 'trina_post_anyway')!.value
       list.add(q.channel)
-      expect((await press('trina_post_anyway', anyway, q.channel)).text).toContain(said)
+      expect((await press('trina_post', q.id, q.channel)).text).toContain(said)
       expect(postsTo(q.channel)).toEqual([])
       expect(stateOf(q.id)).toBe('delivered')
     }
   })
 
-  test('a team connection everyone may use, a personal connection and the browser are not team-wide; memories do not count', async () => {
-    const q = await ask([], 'Nothing read.')
-    const chat = chatOf(q.id)
+  test('a team connection, a personal connection, the browser, the asker\'s own folder, a dev environment command: posted on the press', async () => {
     const db = h.ctx.db
     const now = new Date().toISOString()
     db.query("INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, status, created_at, updated_at) VALUES ('int-crm', 'team', NULL, 'dana', 'mcp', 'Acme CRM', 'acme-crm', 'https://crm.acme.example/mcp', 'none', 'connected', ?, ?)").run(now, now)
-    db.query("INSERT INTO integration_access (integration_id, subject_type, subject_id) VALUES ('int-crm', 'everyone', '')").run()
-    const scope = (sources: unknown[]) => db.query('UPDATE chats SET session_read_scope = ? WHERE id = ?').run(JSON.stringify({ sources, v: 2, unlisted: [] }), chat)
     try {
-      scope([{ type: 'integration', id: 'int-crm' }])
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('This answer used places not everyone on the team can see: Acme CRM. Post it to the channel anyway?')
-      scope([{ type: 'user', id: 'alice', via: 'connection' }, { type: 'user', id: 'alice', via: 'browser' }])
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('This answer used places not everyone on the team can see: the in-app browser, your personal connections. Post it to the channel anyway?')
-      // in Korean too (the asker's language)
-      db.query("UPDATE users SET locale = 'ko' WHERE id = 'alice'").run()
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('이 답에는 팀 사람 모두가 볼 수는 없는 곳의 내용이 들어 있어요: 앱 안 브라우저, 내 개인 연결. 그래도 채널에 올릴까요?')
-      db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run()
-      expect(postsTo(q.channel)).toEqual([])
-      // nothing narrower left, with a personal memory: posted at once (the asker's own notes, and they see the text)
-      scope([])
-      db.query("INSERT INTO memories (id, user_id, text, source, created_at) VALUES ('mem-slack', 'alice', 'MEMORY-CANARY likes tea', 'user', '2020-01-01T00:00:00.000Z')").run()
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
-      expect(postsTo(q.channel).length).toBe(1)
-    } finally {
-      db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run()
-      db.query("DELETE FROM memories WHERE id = 'mem-slack'").run()
-      db.query("DELETE FROM integrations WHERE id = 'int-crm'").run()
-    }
-  })
-  test('file names a listing or a glob showed count like reads (a Slack chat records them, as a room session does)', async () => {
-    const tool = (name: string, args: Record<string, string>) => `@fake ${JSON.stringify({ tool: name, args, sayResult: true })}`
-    const notice = 'This answer used places not everyone on the team can see: groups/marketing/. Post it to the channel anyway?'
-    const listed = await ask([tool('list', { path: 'groups/marketing/campaigns' })], 'Listed the campaigns.')
-    expect(ephemeralsTo('U0ALICE').some((c) => c.args.channel === listed.channel && blocksOf(c).includes('instagram-plan.md'))).toBe(true)
-    expect((await press('trina_post', listed.id, listed.channel)).text).toBe(notice)
-    const globbed = await ask([tool('glob', { pattern: '**/*.md', path: 'groups/marketing' })], 'Globbed marketing.')
-    expect((await press('trina_post', globbed.id, globbed.channel)).text).toBe(notice)
-    // the sub-folders a listing showed are names: shared/ shows none of marketing's
-    const shared = await ask([tool('list', { path: 'shared' })], 'Listed shared.')
-    expect((await press('trina_post', shared.id, shared.channel)).text).toBe('Posted to the thread.')
-    for (const q of [listed, globbed]) expect(postsTo(q.channel)).toEqual([])
+      const connection = await ask([], 'From the CRM.')
+      db.query('UPDATE chats SET session_read_scope = ? WHERE id = ?').run(JSON.stringify({ sources: [{ type: 'integration', id: 'int-crm' }, { type: 'user', id: 'alice', via: 'connection' }, { type: 'user', id: 'alice', via: 'browser' }], v: 2, unlisted: [] }), chatOf(connection.id))
+      expect((await press('trina_post', connection.id, connection.channel)).text).toBe('Posted to the thread.')
+      const own = await ask([read('users/alice/todo.md')], 'My todo.')
+      expect((await press('trina_post', own.id, own.channel)).text).toBe('Posted to the thread.')
+      const ran = await ask([], 'Ran a command.')
+      db.query(`UPDATE messages SET steps = '[{"id":"s1","kind":"tool","tool":"box_shell","label":"ls","status":"ok"}]' WHERE id = (SELECT message_id FROM slack_requests WHERE id = ?)`).run(ran.id)
+      expect((await press('trina_post', ran.id, ran.channel)).text).toBe('Posted to the thread.')
+      for (const q of [connection, own, ran]) expect(postsTo(q.channel).length).toBe(1)
+    } finally { db.query("DELETE FROM integrations WHERE id = 'int-crm'").run() }
   })
 
-  test('a key from before something changed (a new member) shows the notice again; an answer not all known says "other material"', async () => {
-    const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'Before the new member.')
-    const notice = await press('trina_post', q.id, q.channel)
-    const anyway = buttonsOf(notice).find((b) => b.action_id === 'trina_post_anyway')!.value
-    const db = h.ctx.db
-    db.query("INSERT INTO users (id, username, name, role) VALUES ('newbie', 'newbie', 'New Member', 'member')").run()
-    try {
-      const again = await press('trina_post_anyway', anyway, q.channel)
-      expect(again.text).toBe(notice.text)
-      const fresh = buttonsOf(again).find((b) => b.action_id === 'trina_post_anyway')!.value
-      expect(fresh).not.toBe(anyway)
-      expect(postsTo(q.channel)).toEqual([])
-      expect((await press('trina_post_anyway', fresh, q.channel)).text).toBe('Posted to the thread.')
-    } finally { db.query("DELETE FROM users WHERE id = 'newbie'").run() }
-    // an answer that ran dev environment commands: what it read there is not known
-    const u = await ask([], 'Ran a command.')
-    db.query(`UPDATE messages SET steps = '[{"id":"s1","kind":"tool","tool":"box_shell","label":"ls","status":"ok"}]' WHERE id = (SELECT message_id FROM slack_requests WHERE id = ?)`).run(u.id)
-    expect((await press('trina_post', u.id, u.channel)).text).toBe('This answer used places not everyone on the team can see: other material. Post it to the channel anyway?')
-  })
-
-  test('nobody else on the team: the team folder posts at once, the asker\'s own folder still asks', async () => {
-    const db = h.ctx.db
-    const others = (db.query("SELECT id FROM users WHERE status = 'active' AND id <> 'alice'").all() as { id: string }[]).map((u) => u.id)
-    const team = await ask([read('shared/glossary.md')], 'Alone, shared.')
-    const own = await ask([read('users/alice/todo.md')], 'Alone, my todo.')
-    db.query("UPDATE users SET status = 'disabled' WHERE status = 'active' AND id <> 'alice'").run()
-    try {
-      expect((await press('trina_post', own.id, own.channel)).text).toBe('This answer used places not everyone on the team can see: your folder. Post it to the channel anyway?')
-      expect((await press('trina_post', team.id, team.channel)).text).toBe('Posted to the thread.')
-    } finally { for (const id of others) db.query("UPDATE users SET status = 'active' WHERE id = ?").run(id) }
-    expect(postsTo(own.channel)).toEqual([])
-  })
-
-  test('Cancel for a Slack account unlinked meanwhile sends nothing; a confidential conversation is never posted', async () => {
+  test('a Slack account unlinked meanwhile sends nothing; a confidential conversation is never posted', async () => {
     const db = h.ctx.db
     const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'Unlinked before cancel.')
-    const notice = await press('trina_post', q.id, q.channel)
-    const anyway = buttonsOf(notice).find((b) => b.action_id === 'trina_post_anyway')!.value
     const link = db.query("SELECT * FROM slack_links WHERE user_id = 'alice'").get() as Record<string, string>
     db.query("DELETE FROM slack_links WHERE user_id = 'alice'").run()
     try {
       const kept = await press('trina_post_cancel', q.id, q.channel)
       expect(kept.text).toMatch(/no longer connected/)
       expect(JSON.stringify(kept)).not.toContain('Unlinked before cancel.')
-      expect((await press('trina_post_anyway', anyway, q.channel)).text).toMatch(/no longer connected/)
+      expect((await press('trina_post', q.id, q.channel)).text).toMatch(/no longer connected/)
     } finally {
       db.query('INSERT INTO slack_links (id, user_id, team_id, enterprise_id, slack_user_id, slack_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(link.id!, 'alice', link.team_id!, link.enterprise_id!, link.slack_user_id!, link.slack_name!, link.created_at!)
     }
-    // a 1A conversation: refused, before or after the notice; the answer stays, to the asker, with the reason and no
-    // button, and a later answer of that conversation comes without one
+    // a 1A conversation: refused; the answer stays, to the asker, with the reason and no button, and a later answer of
+    // that conversation comes without one
     const confidential = 'This is a confidential conversation, so its answers cannot be posted to the channel.'
     db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(chatOf(q.id))
     try {
-      for (const [action, value] of [['trina_post', q.id], ['trina_post_anyway', anyway]] as const) {
+      for (const [action, value] of [['trina_post', q.id], ['trina_post_anyway', `${q.id}.old-key`]] as const) {
         const r = await press(action, value, q.channel)
         expect(r.text).toBe('Unlinked before cancel.')
         expect(JSON.stringify(r.blocks)).toContain(confidential)
@@ -1187,7 +1099,7 @@ describe('"Post to channel" checks what the answer used, against the whole team'
     expect(stateOf(q.id)).toBe('delivered')
   })
 
-  test('an answer that read a room with an old answer hidden from someone is never posted, not even after the notice', async () => {
+  test('an answer that read a room with an old answer hidden from someone: posted on the press (no hard stop since 2026-12-10)', async () => {
     const db = h.ctx.db
     const rooms = roomsOf(h.ctx)
     const all = rooms.list('alice').find((r) => r.kind === 'all')!.id
@@ -1197,15 +1109,9 @@ describe('"Post to channel" checks what the answer used, against the whole team'
     db.query('UPDATE chats SET session_read_scope = ? WHERE id = ?').run(JSON.stringify({ sources: [{ type: 'room', id: all, fromSeq: m.seq }], v: 2, unlisted: [] }), chatOf(q.id))
     db.query('INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, ?, ?, ?)').run(all, 'bob', m.id, m.seq)
     try {
-      const r = await press('trina_post', q.id, q.channel)
-      expect(r.text).toBe('Read the room.')
-      expect(JSON.stringify(r.blocks)).toContain('This answer cannot be posted: it used an earlier answer in a conversation that some people on the team cannot see.')
-      expect(JSON.stringify(r)).not.toContain('bob')
-      expect(buttonsOf(r)).toEqual([])
+      expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
+      expect(postsTo(q.channel).length).toBe(1)
     } finally { db.query('DELETE FROM room_hidden_answers WHERE message_id = ?').run(m.id) }
-    expect(postsTo(q.channel)).toEqual([])
-    // nothing hidden any more: every member sees that room from there on, so it is posted at once
-    expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
   })
 
   test('in a DM nothing changes: the answer comes in the thread, no button, no notice', async () => {

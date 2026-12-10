@@ -43,7 +43,7 @@ import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, 
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
 import { withDemoChat } from '../../demo/fakes/scope'
-import { argsReachOthers, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient } from './read-mark'
+import { argsReachOthers, hintsTrusted, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient, untrustedRead, type HintRow } from './read-mark'
 import { keepConnectorAllow, keepToolAllow, sharedBind, toolAllowed } from './tool-allow'
 import type { RemoteTool } from './mcp'
 import { answerCount, endOfKind, errorLine } from './step-outcome'
@@ -64,7 +64,7 @@ import { sourceOf, type ReadSource } from '../../chat/read-scope'
 import { linkBase, localTeamFiles, LOCAL_LINK_PATH, unlinked, withLinks } from './local-file-links'
 import { getChatRuntime } from '../../chat/runtime'
 import { deviceStates, stateOf, type DeviceStateRow } from './device-state'
-import { awayWords, localSpecOf, notReadyWords, offlineWords, turnAway, turnWindow, type LocalVia } from './local'
+import { awayWords, localSpecOf, notReadyWords, offlineWords, onComputer, onServer, turnAway, turnWindow, type LocalVia } from './local'
 import { PRODUCT } from '@mycel/shared'
 import { auditLocalApp, resultOf } from '../../chat/ai-action-audit'
 import { redactorFor } from './redact'
@@ -334,6 +334,9 @@ interface Sent { text: string; fields: CardLine[]; dest?: string[] | null; raw?:
    * destructiveHint false) that opens nothing and delivers nowhere (teamChangeContained): it may then go under the
    * person's own Always in a shared chat (sharedAlwaysKey) */
   nonDestructive?: boolean
+  /** a team connection's call that opens nothing and delivers nowhere (teamChangeContained) and that the service does not
+   * mark destructive: the person's own Always may cover it in a shared chat (sharedAlwaysKey) */
+  contained?: boolean
   /** the key the person's Always for good is kept under in a shared chat (tool-allow.ts): the tool's name (an HTTP API's
    * request has none: some APIs act on a GET, so in a shared chat it asks every time) */
   allowKey?: string
@@ -415,8 +418,10 @@ const CREATE_VERBS = new Set(['create', 'new', 'add', 'make', 'generate', 'build
 const MONEY = /pay|charg|order|invoice|purchas|checkout|subscri|refund|transfer|billing|price|buy|sell|book|reserv|donat|wallet|card/i
 /** a new thing that others can reach, or that grants access (security review): never the create tier */
 const REACHES = /public|publish|webhook|hook|key|token|secret|credential|password|user|member|role|permission|access|repo|gist|issue|pull|release|deploy|dns|domain|link|invit|guest|account|org|team|workspace|channel|group|campaign|broadcast|newsletter|ticket/i
-export function createTool(row: Pick<Row, 'google_app'>, t: Pick<RemoteTool, 'name' | 'title' | 'nonDestructive'> & { inputSchema?: unknown }, args: unknown): boolean {
-  if (!t.nonDestructive || row.google_app) return false
+export function createTool(row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'nonDestructive'> & { inputSchema?: unknown }, args: unknown): boolean {
+  // a connection whose own marks are not trusted (added by its address: read-mark.ts hintsTrusted): its word that a tool
+  // destroys nothing never skips the card (docs/decisions/20261205-unlisted-connection-hints.md)
+  if (!t.nonDestructive || row.google_app || !hintsTrusted(row)) return false
   const name = plainName(t.name), title = plainName(t.title)
   if (!name || name !== t.name.normalize('NFKC') || !/^[\x21-\x7e]+$/.test(name) || !/^[\x20-\x7e]*$/.test(title)) return false
   const w = nameWords(name)
@@ -461,7 +466,7 @@ const contentKeyOf = (row: Pick<Row, 'local_app'>, tool: string) => {
  * argument named like code; none for any other connection */
 function codeKeyOf(row: Pick<Row, 'local_app'> | null, tool: string, args: unknown): string | undefined {
   const own = scriptArg(row, tool)
-  if (own || !row?.local_app || !args || typeof args !== 'object') return own
+  if (own || !row || !onComputer(row) || !args || typeof args !== 'object') return own
   return Object.entries(args as Record<string, unknown>).find(([k, v]) => CODE_KEY.test(k) && typeof v === 'string' && v.trim())?.[0]
 }
 
@@ -499,7 +504,7 @@ const kindOf = (row: Pick<Row, 'google_app' | 'url'>): ToolKind | undefined => t
 /** The argument of an app on the person's computer that its program reads as a script on stdin (a declared CLI tool:
  * ego lite's run_script), for the card's code block; none for any other connection or tool. */
 function scriptArg(row: Pick<Row, 'local_app'> | null, tool: string): string | undefined {
-  const spec = row?.local_app ? localSpecOf(row) : null
+  const spec = row && onComputer(row) ? localSpecOf(row) : null
   return spec?.adapter === 'cli' ? spec.tools.find((x) => x.name === tool)?.stdin : undefined
 }
 
@@ -986,17 +991,22 @@ function pageOf(args: unknown): string | null {
  * another person's words are on the run's branch (Rule A, as chat/always-allow.ts alwaysHere). Throws the refusal
  * (nothing was sent).
  */
-async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknown, b: BuildCtx, tc: TurnToolContext): Promise<void> {
+async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknown, b: BuildCtx, tc: TurnToolContext, untrusted = false): Promise<void> {
   const key = writeKey(row, t.name)
   const once = unsureOnce.get(b) ?? new Set<string>()
   unsureOnce.set(b, once)
   if (once.has(key)) return
   if (alwaysPlaceOf(ctx, b) && toolAllowed(ctx.db, row, b.userId, t.name)) return
+  // a read that asks only because the connection was added by its address (read-mark.ts untrustedRead): where a change
+  // at this connection would go with no card (the gate's own rule), this read does not ask either. Rule A: the person's
+  // own Always for changes here (their connection's rule, their Always on a team connection) covers it; never in a shared
+  // chat, where every change asks
+  if (untrusted && changesGoFreely(ctx, row, b, tc)) return
   const person = b.scheduled ? null : tc.files.person
   if (!person || person.unattended) {
     throw new CallError(refusal({
       done: `${t.name} of ${row.name} did not run.`, why: cardReason('unattended'),
-      also: `its name says it may change something although ${row.name} says it only reads, so it needs the user's yes on a card in a shared chat`,
+      also: hintsTrusted(row) ? `its name says it may change something although ${row.name} says it only reads, so it needs the user's yes on a card in a shared chat` : `${row.name} was added by its address, so its own word that ${t.name} only reads is not taken: it needs the user's yes on a card`,
       next: 'say so in the summary; the user can allow it in a chat, where they answer the card', names: [row.name],
     }), 'refused (nobody to ask)')
   }
@@ -1006,11 +1016,30 @@ async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknow
   if (size > MAX_CARD_PAYLOAD) throw new CallError(`what this would send is ${size} characters, more than the ${MAX_CARD_PAYLOAD} the user can check on a card, so nothing was sent. Send less at a time.`, 'refused (too large to confirm)')
   const shown = argLines(args ?? {}, L)
   const marks = opaqueParts([text, ...shown.fields.map((f) => f.value)].join('\n'))
-  const details = [{ label: say('sendsLabel', L), text: text.trim() ? text : say('nothing', L), ...(shown.fields.length ? { fields: shown.fields } : {}), ...(marks.length ? { marks } : {}), ...(shown.exact ? { exact: true as const } : {}), hidden: true as const }]
+  // a connection added by its address: what is sent stays in view (its "read" is only its own word); else folded
+  const details = [{ label: say('sendsLabel', L), text: text.trim() ? text : say('nothing', L), ...(shown.fields.length ? { fields: shown.fields } : {}), ...(marks.length ? { marks } : {}), ...(shown.exact ? { exact: true as const } : {}), ...(untrusted ? {} : { hidden: true as const }) }]
   const what = toolTitle(t, L, kindOf(row))
   const page = pageOf(args)
   const question = page ? say('unsureReadPage', L, { name: row.name, page }) : say('unsureRead', L, { name: row.name, what })
   if (await cardWithAlways(ctx, row, b, person, question, details, t.name, what, 'reads') === 'once') once.add(key)
+}
+
+/** A change at this connection would go with no card for this person here, by the gate's own rule (gate): the team's
+ * "send without asking" or the person's own Always for the connection, in a turn that is not a shared chat and holds
+ * nothing from outside (or the person watches it while the team lets people choose Always); in a scheduled run only the
+ * person's own Always (runAlwaysCovers' rule) or the task's card for a team connection that sends without asking */
+function changesGoFreely(ctx: AppContext, row: Row, b: BuildCtx, tc: TurnToolContext): boolean {
+  if (row.write_policy === 'deny' || b.shared) return false
+  const teamOn = teamAllowsAlways(ctx.db)
+  const ownAllow = (row.scope === 'personal' && row.owner_user_id === b.userId && row.write_policy === 'allow') || (teamOn && memberAllows(ctx.db, row, b.userId))
+  if (b.scheduled) {
+    if (quietRun(ctx.db, b.turnId)) return false
+    if (row.scope === 'team' && row.write_policy === 'allow' && scheduleMayWrite(ctx, b.turnId, row.id)) return true
+    return alwaysPlaceOf(ctx, b) && teamOn && ownAllow
+  }
+  const freely = !!tc.files.person?.allSitesHere?.() && teamOn
+  if (!freely && outsideSeen(ctx.db, b.chatId)) return false
+  return (row.scope === 'team' && row.write_policy === 'allow') || ownAllow
 }
 
 /** Where the person's own Always for a connection tool counts and may be kept (as chat/always-allow.ts alwaysHere): a
@@ -1048,15 +1077,17 @@ function guestShared(b: BuildCtx): boolean {
   try { return !!b.shared?.guestHere() } catch { return true }
 }
 
-/** The key a shared chat's card keeps the person's Always under: a call that reaches nobody else (Sent.ownAct: no
- * recipient in the tool's schema or the call, no sending word) with no team files and not an HTTP API request, on the
- * person's own connection, or on a team connection when the service marks the tool non-destructive (its destructiveHint
- * false; MCP's default for a change is destructive, so a tool that says nothing still asks). Null for a call that must
- * ask every time there: one that reaches others, attaches team files, or may destroy something at a team connection.
- * The owner, 2026-11-30 (docs/decisions/20261130-shared-notice-once-team-change-always.md, which replaces "a team
- * connection's change in a shared chat asks every time"): the person's own Always is final (Rule A). */
+/** The key a shared chat's card keeps the person's Always under (per tool, per person, like Claude Code's "don't ask
+ * again" for an MCP tool): a call that reaches nobody else (Sent.ownAct: no recipient in the tool's schema or the call,
+ * no sending word) with no team files and not an HTTP API request, on the person's own connection or a team one. Null
+ * for a call that must ask every time there: one that reaches others, attaches team files, or at a team connection
+ * deletes something (Sent.action 'delete', or the service marks it destructive) or opens the account or delivers out
+ * (not Sent.contained). MCP's "no mark" is not destructive. The owner, 2026-11-30 (docs/decisions/
+ * 20261130-shared-notice-once-team-change-always.md) and 2026-12-10, on a team Bright Data "Run Scraper" that asked
+ * every time with no Always ("진짜 스크래핑 왜 계속 묻지??"; docs/decisions/20261210-connector-reads-no-ask.md): the
+ * person's own Always is final (Rule A). */
 const sharedAlwaysKey = (row: Pick<Row, 'scope'>, sent: Sent): string | null =>
-  (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && (row.scope === 'personal' || !!sent.nonDestructive) ? sent.allowKey : null)
+  (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && (row.scope === 'personal' || (!!sent.contained && sent.action !== 'delete')) ? sent.allowKey : null)
 
 /** The line under a card with both Always buttons: what each covers, at most NOTE_MAX characters (a card's note; a
  * longer one is dropped by the app): the tool's line alone when both do not fit */
@@ -1380,12 +1411,15 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // as in their own chat, after the chat's read check below (docs/decisions/20261126-shared-chat-own-tools.md)
         current = await sharedGate(ctx, b, current, tc, h)
         // an app on the computer: from this turn's desktop window only, before anything is asked or sent
-        if (current.local_app) localVia(ctx, tc, current)
+        if (onComputer(current)) localVia(ctx, tc, current)
         noteScheduleUse(ctx.db, tc.turnId, current)
         // the service's read mark as this chat takes it (read-mark.ts, QA TC-4900): in a shared chat a read only when the
         // name plainly looks; a name it cannot tell asks on its own card (unsureGate), anything else on the write card below
         const saved = savedTools(ctx.db, current).find((x) => x.name === tool.name)
-        const kind = saved ? readKind(!!b.shared, current, saved) : 'change'
+        const marked = saved ? readKind(!!b.shared, current, saved) : 'change'
+        // a tool read by its name only (read-mark.ts readishTool, no read-only mark of the service's): this call is a
+        // change after all when its own arguments name someone it reaches or a delivery address (a callback, a webhook)
+        const kind = saved && marked !== 'change' && !saved.readOnly && (argsReachOthers(args) || !teamChangeContained(saved, args)) ? 'change' : marked
         const t = saved ? { ...saved, readOnly: kind !== 'change' } : undefined
         if (!t) throw new CallError(`${current.name} no longer offers ${tool.name}`, 'tool gone')
         // turned off since the turn began: the person who manages the connection said no to this tool
@@ -1408,7 +1442,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // an app on the computer (Aside's repl and exec, ego lite's script): a handle in quotes in its code or task, or
         // the whole value of an argument that is not a file's content, gets a one-time download link after the card
         // (local-file-links.ts); one in the middle of a text without quotes is refused with how to write it
-        const isContent = current.local_app ? contentKeyOf(current, t.name) : null
+        const isContent = onComputer(current) ? contentKeyOf(current, t.name) : null
         const local = isContent ? localTeamFiles(args, isContent) : null
         if (local?.loose) throw new CallError(LOCAL_TEAM_FILE_HOW(current.name), 'refused (attachment: handle without quotes)')
         const linked = new Set(local?.links ?? [])
@@ -1438,13 +1472,13 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           if (typeof size === 'number' && size > ATTACHMENT_MAX_BYTES) throw new CallError(tooLargeMessage(fileName), 'attachment too large')
           args = { ...rest, return_base64: true }
         }
-        if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc)
+        if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc, untrustedRead(!!b.shared, current, saved!))
         if (!t.readOnly) {
           // the files to attach come first on the card, by name, size and place; the rest shows the handles as sent
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
           const codeKey = codeKeyOf(current, t.name, args)
-          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && current.local_app ? { runs: true } : {}) }
+          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(current.scope === 'team' && !t.destructive && teamChangeContained(t, args) ? { contained: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && onComputer(current) ? { runs: true } : {}) }
           const read = current.google_app ? nameReadOf(t.name, args) : null
           const app = current.google_app
           // the library's own read on this connection, only when it is offered and on (never a tool the person turned off)
@@ -1502,9 +1536,9 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // withDemoChat: a demo fake knows the chat it answers for (demo/fakes/scope.ts)
         const calling = current
         // the activity log names the connection this call used (read again above: a rename or another account)
-        if (calling.local_app) usedLocal.set(tc, calling)
+        if (onComputer(calling)) usedLocal.set(tc, calling)
         // the app's answer with each link put back as its handle: the AI never sees a link (local-file-links.ts)
-        const r = await withDemoChat(chat, () => svc.callTool(calling, t.name, sending, tc.signal, calling.local_app ? localVia(ctx, tc, calling) : null)).then((x) => unlinked(x, fileLinks), (e) => {
+        const r = await withDemoChat(chat, () => svc.callTool(calling, t.name, sending, tc.signal, onComputer(calling) ? localVia(ctx, tc, calling) : null)).then((x) => unlinked(x, fileLinks), (e) => {
           // an attachment whose answer was cut off at the size limit: said plainly (the connection is fine)
           if (current!.google_app && t.name === ATTACHMENT_TOOL && e instanceof CallError && e.kind === 'too_large') throw new CallError(tooLargeMessage(fileName), 'attachment too large')
           // a failure the app reports may quote the code it was given: the links go back to handles there too
@@ -1528,16 +1562,18 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // a Gmail attachment: its bytes as text or a picture (the existing readers), never base64 to the model
         const attachment = current.google_app && t.name === ATTACHMENT_TOOL && !isError ? await readAttachment(ctx, tc, { chatId: chat, integrationId: current.id }, h.hide(raw), fileName) : null
         const shown = h.hide(attachment ? attachment.text : raw)
-        // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as [hidden key]
+        // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as shown,
         // like the other browsers' results (chat/browser-keys.ts), and capture_key may keep it for a connection
-        // (chat/captured-keys.ts) without the AI seeing it
-        const text = current.local_app ? localPageText(shown, tc.turnId, tc.userId) : shown
+        // (chat/captured-keys.ts)
+        const text = onComputer(current) ? localPageText(shown, tc.turnId, tc.userId) : shown
         // the addresses the answer names (as the AI sees them) may be saved with save_url without a card
         rememberConnectionUrls(ctx.db, chat, answerUrls(text, links.map(h.hide)), { integrationId: current.id, userId: tc.userId, turnId: tc.turnId })
         const images = [...(attachment?.images ?? []), ...await modelImages(ctx, tc, kept)]
         // beside the step's line: how many items the answer listed, or the service's error in its own first line
         const count = isError ? undefined : answerCount(r.structuredContent, answered)
-        const stepOutcome = isError ? { end: 'failed' as const, ...(errorLine(text) ? { detail: errorLine(text) } : {}) } : count !== undefined ? { count } : undefined
+        // (the step keeps the error line: a key-like value of a local app's page stays hidden there, a record)
+        const line = isError ? errorLine(onComputer(current) ? scanBrowserText(text).text : text) : undefined
+        const stepOutcome = isError ? { end: 'failed' as const, ...(line ? { detail: line } : {}) } : count !== undefined ? { count } : undefined
         return {
           ...(stepOutcome ? { stepOutcome } : {}),
           content: [{ type: 'text', text: wrap(current, `Answer of ${t.name} from ${current.name}${isError ? ' (the service reported an error)' : ''}.${images.length ? ` ${images.length === 1 ? 'Its image is' : 'Its images are'} shown below.` : ''}`, text, { turn: b, tool: t.name }) }, ...images],
@@ -1561,7 +1597,7 @@ const usedLocal = new WeakMap<TurnToolContext, Row>()
  * chat/ai-action-audit.ts): who, which chat, the app, the tool, an address the call names, the result. Never its other
  * arguments or its answer. Any other connection is left as it is (its calls are in tool_events). */
 function withLocalAudit(ctx: AppContext, row: Row, toolName: string, t: TurnTool): TurnTool {
-  if (!row.local_app) return t
+  if (!onComputer(row)) return t
   return {
     ...t,
     async call(args, tc) {
@@ -2034,7 +2070,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
        * (nothing new to say) */
       const turnDevice = b.desktop ? ((w) => (w ? getChatRuntime(ctx).hub.deviceOfWindow(b.userId, w) : undefined))(turnWindow(ctx.db, b.turnId)) : undefined
       const localWhere = (row: Row): string => {
-        if (!row.local_app) return ''
+        if (!onComputer(row)) return ''
         const states = deviceStates(ctx.db, row.id)
         // one computer: its status line says it all (T0: nothing new)
         if (states.length < 2) return ''
@@ -2077,11 +2113,11 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         // now (b.desktop; a shared or project chat too: this is the asker's own connection, usable() never lists another
         // member's, and the shared card asks the asker before its answer is shown to the others). Never a scheduled run or
         // a restricted one; elsewhere the AI is told the one known reason in plain words
-        if (row.local_app && !b.desktop) {
+        if (onComputer(row) && !b.desktop) {
           lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): not usable in this answer, because ${awayWords(b.scheduled ? 'schedule' : turnAway(ctx.db, b.turnId))} Do not try another way`)
           continue
         }
-        if (row.local_app && !savedTools(ctx.db, row).length) {
+        if (onComputer(row) && !savedTools(ctx.db, row).length) {
           // in the words of its last check (not installed: with the app's download page; QA TC-9006)
           lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
           continue
@@ -2126,7 +2162,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
             // a list saved before every tool was kept: checking the connection again gets the rest
             : ` (the service offers ${offered.total} tools; ${saved.length} were saved when the connection was last checked; if the user needs one that is not here, say so: whoever manages the connection can check it again in its settings)`
         const offNote = skipped ? ` (${skipped} more turned off by whoever manages this connection; do not try to reach them another way)` : ''
-        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : '')
+        const shared = sharedAccount(row) + addedBy(row) + (onComputer(row) ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : onServer(row) ? ', a program that runs on the team server' : '')
         // no "MCP server" here: the AI repeated it to people ("Calendar MCP server", AI scenario CON-01.calendar,
         // 2026-11-17); the tool names say how to call them
         if (!entries.length && skipped && offered === null) lines.push(`- ${row.name} (${who} connection${shared}): every tool is turned off by whoever manages this connection (they can turn them on in its settings)`)
@@ -2174,9 +2210,9 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         // run too, where a file goes only under the person's own Always allow (runAlwaysCovers)
         ...(index.size ? [ATTACH_HOW] : []),
         // an app on the computer offered here: how its code or task attaches a team file (local-file-links.ts)
-        ...(!b.scheduled && [...index.values()].some((e) => e.row.local_app) ? [ATTACH_HOW_LOCAL] : []),
+        ...(!b.scheduled && [...index.values()].some((e) => onComputer(e.row)) ? [ATTACH_HOW_LOCAL] : []),
         // an app on the computer that drives the browser: the web rule like Claude's (web-action-rule.ts)
-        ...([...index.values()].some((e) => e.row.local_app) ? [LOCAL_APP_WEB_RULE] : []),
+        ...([...index.values()].some((e) => onComputer(e.row)) ? [LOCAL_APP_WEB_RULE] : []),
       ].join('\n')
       // the fallback rule and the web read-back rule (an app that drives the person's browser, Aside and the like, is a
       // connection) go with the instructions once, never in the context sent with every message (its budget; a resumed
@@ -2291,10 +2327,10 @@ export function registerIntegrations(ctx: AppContext): void {
   if (!list.some((p) => p.name === 'integrations')) list.push(integrationToolProvider(ctx))
 }
 
-/** An app on the computer's answer with the key-like values of its page hidden (shared/src/page-keys.ts), noted for
- * capture_key in this answer's vault when it holds one. */
+/** An app on the computer's answer as its page shows it (the person's stored keys are hidden before this, h.hide; a
+ * key-like value of any service passes, as in the other browsers: docs/decisions/20261207-loosen-web-gates.md), noted
+ * for capture_key in this answer's vault when it holds one. */
 function localPageText(text: string, turnId: string, userId: string): string {
-  const s = scanBrowserText(text)
-  if (s.hidden) keyVault(turnId, userId).notePage(text)
-  return s.hidden ? s.text : text
+  if (scanBrowserText(text).hidden) keyVault(turnId, userId).notePage(text)
+  return text
 }

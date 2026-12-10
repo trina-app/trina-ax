@@ -3,9 +3,12 @@
 // team setting, and box_shell, the queue and the tracker against a fake system (no systemd, no srt). The sandbox itself
 // is tested in Docker (tests/linux/srt-attack.ts); systemd, polkit and the memory limits on a VM
 // (docs/research/srt-dev-env.md 10.3).
+import { setSetting as setSettingForFull } from '../../server/src/admin/settings'
+import { FULL_DEFAULT_SETTING } from '../../server/src/devenv/sites'
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
+import { LINUX_DEV_ENV_SRT_FILES } from '../../scripts/build-bundle'
 import path from 'node:path'
 import { API, DEV_ENV_DEFAULT_LIMITS, DEV_ENV_SRT_WARNING_VERSION } from '@mycel/shared/api'
 import { DEV_ENV_DEFAULT_DOMAINS, LOCAL_SUFFIXES, extraDomainProblem } from '@mycel/shared'
@@ -14,7 +17,7 @@ import { legacyProjectFolder, oldProject } from '../lib/legacy-project'
 import { CANARIES, EXPECTED } from '../lib/fixtures'
 import { RuleSet, type Access, type Principal } from '../../server/src/policy/access'
 import { folderView, runMayWrite, runSkillFolders, viewAccess, type FolderView } from '../../server/src/devenv/srt/access'
-import { BOX_FONTS_CONF, BOX_MATPLOTLIBRC, boxFontsDir, BOX_NODE_LIBS, BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, DENIED_NAMES, DENIED_RANGES, DENIED_SYSTEM_PATHS, ETC_SECRETS, RUN_ID_RE, SYSTEM_READ_PATHS, isFull, SRT_PATHS, SRT_VERSION, TEMPLATE_UNIT_RE, UNIT_RE, chatWork, personHome, personLogs, projectHome, runEnv, runIdOfUnit, scopeArgv, serverFilesOutsideBase, settingsProblems, srtArgv, srtSettings, unitArgs, unitLimits, unitName } from '../../server/src/devenv/srt/config'
+import { BOX_FONTS_CONF, BOX_MATPLOTLIBRC, boxFontsDir, BOX_NODE_LIBS, BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, DENIED_NAMES, DENIED_RANGES, DENY_RECORD_ENV, denyRecordFile, DENIED_SYSTEM_PATHS, ETC_SECRETS, RUN_ID_RE, SYSTEM_READ_PATHS, isFull, SRT_PATHS, SRT_VERSION, TEMPLATE_UNIT_RE, UNIT_RE, chatWork, personHome, personLogs, projectHome, personalBin, personalPrefix, runEnv, runIdOfUnit, scopeArgv, serverFilesOutsideBase, settingsProblems, srtArgv, srtSettings, unitArgs, unitLimits, unitName } from '../../server/src/devenv/srt/config'
 import { BOX_BROWSER, boxBrowser, devenvPaths, runEnv as runEnvForBrowser } from '../../server/src/devenv/srt/config'
 import { PINNED_BROWSER } from '../../server/src/files/html-pdf'
 import { sweepAfterRun, sweepBrowserProfiles, sweepCrashDumps, tmpInUse, type LiveRun } from '../../server/src/devenv/srt/browser-profiles'
@@ -22,13 +25,14 @@ import { BOX_BROWSER_ALIASES, BOX_BROWSER_RELAY, browserWrapperSource, writeBoxB
 import { effectiveLimits, parsePlan, sliceValues, type DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { _active, newRunId, readExit, setSrtSystem, teamHosts, WAIT_MAX_MS } from '../../server/src/devenv/srt/runner'
 import { _held, _heldSkills, holdPlaceholders, holdSkillFolders, SRT_DENY_DIRS, SRT_DENY_FILES } from '../../server/src/devenv/srt/placeholders'
-import { cgroupDir, slicePath, type SpawnSpec, type SrtSystem, type UnitInfo } from '../../server/src/devenv/srt/system'
+import { UNIT_PROGRAMS, cgroupDir, slicePath, templateHiddenPaths, unitPathProblems, type SpawnSpec, type SrtSystem, type UnitInfo } from '../../server/src/devenv/srt/system'
 import { JOB_DONE, JOB_DONE_NO_CHAT, JOB_FAILED, JOB_FAILED_NO_CHAT, JOB_UNKNOWN, pollSrt, REQUEST_DONE, REQUEST_SOURCE, REQUEST_WHY, requestNoticeText, runResultsForAI, tellHeldJobs, type RequestStop } from '../../server/src/devenv/jobs'
 import { closeChatQuestions } from '../../server/src/chat/open-questions'
 import { commandMode, mayUseDevEnv, newConsent, saveTeamSetting, TEAM_SETTING_KEY, teamInForce, teamSetting } from '../../server/src/devenv/setting'
-import { BOX_TEXT_KEPT, boxBrowserText, boxLibsText, boxShellTool, documentsLibsText, sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
+import { BOX_TEXT_KEPT, boxBrowserText, boxLibsText, boxShellTool, documentsLibsText, sharedShellDescription, srtShellDescription, type SiteQuestion } from '../../server/src/devenv/tool'
 import { _resetUpdateWait, beginUpdateWait, endUpdateWait } from '../../server/src/system/update-wait'
 import { fullInternet, grantUserSite, setFullInternet, userSites } from '../../server/src/devenv/sites'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 import { configureStorageGuard } from '../../server/src/system/storage'
 import { fileEvent } from '../../server/src/files/store'
 import { componentC } from '../../server/src/team-files/component'
@@ -619,7 +623,7 @@ describe('the srt settings file', () => {
   test('the environment: only the listed keys; HOME and the logs per person; the work folder only for a chat with no project', () => {
     const e = runEnv({ base: BASE, userId: 'alice', teamRoot: TEAM, work: null, browser: null, nodeLibs: null })
     // (and git's, npm's and Python's settings that run nothing by themselves: git-guard.ts gitEnv, QA TC-4939)
-    expect(Object.keys(e).filter((k) => !(k in gitEnv())).sort()).toEqual(['CI', 'CLAUDE_CODE_TMPDIR', 'HOME', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'PIP_CACHE_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TERM', 'TMPDIR', 'TRINA_LOGS', 'TRINA_TEAM', 'npm_config_cache'])
+    expect(Object.keys(e).filter((k) => !(k in gitEnv())).sort()).toEqual(['CI', 'CLAUDE_CODE_TMPDIR', 'HOME', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'PIP_CACHE_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TERM', 'TMPDIR', 'TRINA_LOGS', 'TRINA_TEAM', 'UV_LINK_MODE', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'npm_config_cache', 'npm_config_prefix'])
     for (const [k, v] of Object.entries(gitEnv())) expect(e[k]).toBe(v)
     expect(e.HOME).toBe(personHome(BASE, 'alice'))
     expect(e.TMPDIR).toBe(`${BASE}/devenv/home/alice/tmp`)
@@ -652,18 +656,47 @@ describe('the srt settings file', () => {
     expect(Object.keys(list.groups.fonts.packages)).toContain('fonts-noto-cjk')
     expect(list.groups.fonts.install).toBe('default')
   })
+  test('personal CLI installs (docs/decisions/20261206-paste-connect.md D8): npm\'s prefix and uv\'s tools in the home, their bin LAST on PATH', () => {
+    const o = { base: BASE, userId: 'alice', teamRoot: TEAM, work: null, browser: null, nodeLibs: null }
+    const home = personHome(BASE, 'alice')
+    expect(personalPrefix(home)).toBe(`${home}/.local`)
+    expect(personalBin(home)).toBe(`${home}/.local/bin`)
+    for (const platform of ['linux', 'darwin'] as const) {
+      const e = runEnv({ ...o, platform, boxPython: platform === 'linux' ? BOX_PYTHON_BIN : null })
+      expect(e.npm_config_prefix).toBe(`${home}/.local`)
+      expect(e.UV_TOOL_BIN_DIR).toBe(`${home}/.local/bin`)
+      expect(e.UV_TOOL_DIR).toBe(`${home}/.local/share/uv/tools`)
+      // no hard links from uv's cache (a second name is never opened to the run account again: QA 2026-12-07)
+      expect(e.UV_LINK_MODE).toBe('copy')
+      const dirs = e.PATH!.split(':')
+      // the git wrapper first; node, Python, uv and the system's folders before the person's programs, which come last, once
+      expect(dirs[0]).toBe(`${BASE}/devenv/bin`)
+      expect(dirs.at(-1)).toBe(`${home}/.local/bin`)
+      expect(dirs.filter((d) => d === `${home}/.local/bin`).length).toBe(1)
+      for (const d of [`${BASE}/devenv/bin`, '/opt/trina/node/bin', '/opt/trina/uv', '/usr/bin', '/bin', platform === 'linux' ? BOX_PYTHON_BIN : '/opt/trina/python3/bin']) {
+        expect(dirs.indexOf(d)).toBeGreaterThanOrEqual(0)
+        expect(dirs.indexOf(d)).toBeLessThan(dirs.length - 1)
+      }
+      // pip --user stays off: the user site would put the person's packages before the box's libraries
+      expect(e.PYTHONNOUSERSITE).toBe('1')
+    }
+    // a project chat's run: its own home's bin (QA TC-4939), never the person's other home
+    const p = runEnv({ ...o, projectFolder: 'projects/falcon' })
+    expect(p.PATH!.split(':').at(-1)).toBe(`${projectHome(BASE, 'alice', 'projects/falcon')}/.local/bin`)
+    expect(p.npm_config_prefix).toBe(`${projectHome(BASE, 'alice', 'projects/falcon')}/.local`)
+  })
   test('the box\'s libraries (docs/decisions/20261121-box-python-libs.md): the Python venv first on PATH, NODE_PATH', () => {
     const o = { base: BASE, userId: 'alice', teamRoot: TEAM, work: null, platform: 'linux' as const }
     const e = runEnv({ ...o, boxPython: BOX_PYTHON_BIN, nodeLibs: BOX_NODE_LIBS })
     // the git wrapper and node first, then the box's Python (python3 there); the user site stays off (planted .pth files)
-    expect(e.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:${BOX_PYTHON_BIN}:/usr/local/bin:/usr/bin:/bin`)
+    expect(e.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:${BOX_PYTHON_BIN}:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin:${BASE}/devenv/home/alice/.local/bin`)
     expect(e.PYTHONNOUSERSITE).toBe('1')
     // and pip install --user has nowhere to write (PEP 668 does not stop it in a venv)
     expect(e.PYTHONUSERBASE).toBe('/dev/null/python-user')
     expect(e.NODE_PATH).toBe(BOX_NODE_LIBS)
     // a server without them (an older install, --minimal): the system's python3 and no NODE_PATH
     const none = runEnv({ ...o, boxPython: null, nodeLibs: null })
-    expect(none.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:/usr/local/bin:/usr/bin:/bin`)
+    expect(none.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin:${BASE}/devenv/home/alice/.local/bin`)
     expect(none.NODE_PATH).toBeUndefined()
     // the paths are what the list and install-srt.sh make, and readable in a run (SYSTEM_READ_PATHS has /opt/trina)
     const list = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/system/packages.json'), 'utf8'))
@@ -763,6 +796,102 @@ describe('the argv of a run', () => {
     // the rule's pattern is the runner's
     const re = /\/(\^trina-dev@[^/]+)\//.exec(fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv.rules.in'), 'utf8'))
     expect(new RegExp(re![1]!).source).toBe(TEMPLATE_UNIT_RE.source)
+  })
+  test('every program a run unit runs is outside what the run template hides (QA 2026-12-06: the helper in <base>/root, exit 126)', () => {
+    const tpl = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv-run.service.in'), 'utf8').replaceAll('@BASE@', '/var/lib/mycel').replaceAll('@ID@', 'mycel')
+    // the class: run-wrap, node, srt, the connector bridge and the helper that previews and connectors run as a unit
+    expect(UNIT_PROGRAMS()).toContain(SRT_PATHS.unitHelper)
+    expect(unitPathProblems(tpl, UNIT_PROGRAMS())).toEqual([])
+    // the server's own copy (MYCEL_SANDBOX_HELPER, server.service.in) is hidden from a run: the check sees it
+    expect(templateHiddenPaths(tpl)).toContain('/var/lib/mycel/root')
+    expect(unitPathProblems(tpl, ['/var/lib/mycel/root/mycel-sandbox'])).toEqual([expect.stringContaining('inside /var/lib/mycel/root')])
+    expect(unitPathProblems('NoExecPaths=/opt/x\n', ['/opt/x/y', '/opt/xy'])).toHaveLength(1)
+    const srv = fs.readFileSync(path.join(REPO, 'scripts/linux/systemd/server.service.in'), 'utf8')
+    const helper = /MYCEL_SANDBOX_HELPER=(\S+)/.exec(srv)![1]!.replaceAll('@BASE@', '/var/lib/mycel')
+    expect(unitPathProblems(tpl, [helper])).toHaveLength(1)
+    // install-srt.sh puts root's helper where the runner starts it in a unit, root-owned and 755; mycel-ctl update runs
+    // install-srt.sh again when the helper changes (devenv_test.go "only a new helper")
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
+    expect(inst).toContain('bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox"')
+    expect(`/opt/trina/devenv/mycel-sandbox`).toBe(SRT_PATHS.unitHelper)
+    // the runner starts the unit helper, never the server's copy, in a run unit
+    const sys = fs.readFileSync(path.join(REPO, 'server/src/devenv/srt/system.ts'), 'utf8')
+    expect(sys.match(/helperUnit\(\[([^,]+),/g)).toEqual(['helperUnit([SRT_PATHS.unitHelper,', 'helperUnit([SRT_PATHS.unitHelper,'])
+  })
+  test('install-srt.sh places the run units\' helper: a fresh install, an update with a new helper, the same one, none (put-unit-helper.sh, run for real)', () => {
+    const put = path.join(REPO, 'scripts/dev-env/srt/put-unit-helper.sh')
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-helper-'))
+    try {
+      const src = path.join(d, 'root-mycel-sandbox'), dest = path.join(d, 'devenv', 'mycel-sandbox')
+      fs.mkdirSync(path.dirname(dest))
+      const run = () => { const r = Bun.spawnSync(['bash', put, src, dest]); return { code: r.exitCode, said: r.stdout.toString().trim() } }
+      // no helper in root/ yet: nothing placed, said so
+      expect(run()).toEqual({ code: 3, said: 'missing' })
+      expect(fs.existsSync(dest)).toBe(false)
+      // a fresh install
+      fs.writeFileSync(src, '#!/bin/sh\necho v1\n', { mode: 0o700 })
+      expect(run()).toEqual({ code: 0, said: 'placed' })
+      expect(fs.readFileSync(dest, 'utf8')).toBe(fs.readFileSync(src, 'utf8'))
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      // the same helper again (install-srt.sh runs at every update): untouched
+      const ino = fs.statSync(dest).ino
+      expect(run()).toEqual({ code: 0, said: 'same' })
+      expect(fs.statSync(dest).ino).toBe(ino)
+      // an update brings a new helper while a forwarder runs the old one: renamed over it, the old file stays whole
+      const old = fs.openSync(dest, 'r')
+      fs.writeFileSync(src, '#!/bin/sh\necho v2\n')
+      expect(run()).toEqual({ code: 0, said: 'updated' })
+      expect(fs.readFileSync(dest, 'utf8')).toContain('v2')
+      expect(fs.statSync(dest).ino).not.toBe(ino)
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      const buf = Buffer.alloc(64); const n = fs.readSync(old, buf, 0, 64, 0); fs.closeSync(old)
+      expect(buf.subarray(0, n).toString()).toContain('v1')
+      // no temporary file left behind
+      expect(fs.readdirSync(path.dirname(dest))).toEqual(['mycel-sandbox'])
+      // the same bytes with another mode (a copy made by hand): put right, by rename
+      fs.chmodSync(dest, 0o644)
+      expect(run()).toEqual({ code: 0, said: 'fixed' })
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      expect(run()).toEqual({ code: 0, said: 'same' })
+      // a link where the helper goes: replaced by a plain file, never followed
+      const elsewhere = path.join(d, 'elsewhere')
+      fs.copyFileSync(src, elsewhere); fs.rmSync(dest); fs.symlinkSync(elsewhere, dest)
+      expect(run().said).toBe('updated')
+      expect(fs.lstatSync(dest).isSymbolicLink()).toBe(false)
+      // it cannot write there (a read-only or full disk): a failure of its own, never "missing"
+      fs.chmodSync(path.dirname(dest), 0o555)
+      try {
+        fs.writeFileSync(src, '#!/bin/sh\necho v3\n')
+        const r = run()
+        if (process.getuid?.() !== 0) { expect(r.code).not.toBe(0); expect(r.code).not.toBe(3); expect(r.said).not.toContain('missing') }
+      } finally { fs.chmodSync(path.dirname(dest), 0o755) }
+    } finally { fs.rmSync(d, { recursive: true, force: true }) }
+    // install-srt.sh runs it with root's helper and the unit helper's path, before the image-mode exit (a fresh install,
+    // the image and every update that runs install-srt.sh: mycel-ctl update does when root/mycel-sandbox changes,
+    // devenv_test.go "only a new helper")
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
+    const call = inst.indexOf('bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox"')
+    expect(call).toBeGreaterThan(0)
+    expect(call).toBeLessThan(inst.indexOf('say "image mode done'))
+    // only exit 3 is "no helper"; every other failure stops install-srt.sh with its reason
+    const handling = inst.slice(call, inst.indexOf('say "image mode done'))
+    expect(handling).toContain('|| HELPER_RC=$?')
+    expect(handling).not.toContain('|| true')
+    expect(handling).toContain('3:missing)')
+    expect(handling).toMatch(/\*\) die "could not put the run units' helper/)
+    expect('/opt/trina/devenv/mycel-sandbox').toBe(SRT_PATHS.unitHelper)
+  })
+  test('every file install-srt.sh needs is in the server kit and in the team image\'s stage', () => {
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
+    const need = [...inst.matchAll(/"\$HERE\/([A-Za-z0-9_.-]+)"/g)].map((m) => m[1]!)
+    expect(need).toContain('stdio-bridge.mjs')
+    expect(need).toContain('put-unit-helper.sh')
+    const ami = /SRT_FILES=\(([^)]*)\)/.exec(fs.readFileSync(path.join(REPO, 'scripts/image/build-ami.sh'), 'utf8'))![1]!.trim().split(/\s+/)
+    for (const f of new Set(need)) {
+      expect([f, fs.existsSync(path.join(REPO, 'scripts/dev-env/srt', f))]).toEqual([f, true])
+      expect([f, (LINUX_DEV_ENV_SRT_FILES as readonly string[]).includes(f)]).toEqual([f, true])
+      expect([f, ami.includes(f)]).toEqual([f, true])
+    }
   })
   test('the run template: the run account and slice fixed by root, and the server unit\'s sandbox lines', () => {
     const tpl = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv-run.service.in'), 'utf8')
@@ -970,8 +1099,11 @@ describe('the srt attack image builds from what it copies (tests/linux/Dockerfil
     for (const d of copied) expect(docker).toContain(`COPY ${d} /opt/mycel/${d}`)
     // and the suites' own files, sweep-as.ts too (the hook sweep as the server account, srt-attack.ts), and the run
     // account's probes (srt-axrun.ts, with mycel-ctl built in the image's first stage)
-    expect(docker).toContain('COPY tests/linux/srt-attack.ts tests/linux/srt-subagent.ts tests/linux/srt-work-write.ts tests/linux/sweep-as.ts tests/linux/srt-axrun.ts /opt/mycel/tests/linux/')
+    // and the connector lines as the server account (srt-connector-as.ts, with mycel-sandbox for port-forward --pid)
+    expect(docker).toContain('COPY tests/linux/srt-attack.ts tests/linux/srt-subagent.ts tests/linux/srt-work-write.ts tests/linux/sweep-as.ts tests/linux/srt-axrun.ts tests/linux/srt-connector-as.ts /opt/mycel/tests/linux/')
     expect(docker).toContain('COPY --from=ctl /out/mycel-ctl /opt/mycel-ctl/mycel-ctl')
+    expect(docker).toContain('COPY --from=ctl /out/mycel-sandbox /opt/mycel-ctl/mycel-sandbox')
+    expect(docker).toContain('COPY scripts/dev-env/srt/stdio-bridge.mjs /opt/trina/devenv/stdio-bridge.mjs')
     // and the package files the image copies one by one (bun install)
     const files = ['package.json', 'server/package.json', 'tests/package.json']
     for (const f of files) expect(docker).toMatch(new RegExp(`COPY (\\S+ )*${f.replace('.', '\\.')}( |$)`, 'm'))
@@ -990,7 +1122,7 @@ describe('the srt attack image builds from what it copies (tests/linux/Dockerfil
         if (file && /\.tsx?$/.test(file)) visit(file)
       }
     }
-    for (const f of ['tests/linux/srt-attack.ts', 'tests/linux/srt-subagent.ts', 'tests/linux/srt-axrun.ts']) visit(f)
+    for (const f of ['tests/linux/srt-attack.ts', 'tests/linux/srt-subagent.ts', 'tests/linux/srt-axrun.ts', 'tests/linux/srt-connector-as.ts']) visit(f)
     expect([...seen]).toContain('server/src/devenv/srt/access.ts')
     expect([...seen]).toContain('server/src/devenv/tool.ts')
   })
@@ -1088,6 +1220,15 @@ const fake: SrtSystem = {
       if (m) return end(Number(m[1]))
       if (c === 'during') { during?.(); return end(0) }
       if (c === 'blocked') { fs.appendFileSync(spec.stderrFile, 'curl: (56) CONNECT tunnel failed, response 403\n'); return end(56) }
+      // "refused <host>...": srt refused these hosts (on no list) and full.mjs wrote its deny record, then the script
+      // went on and exited 0; "refused-killed <host>...": the run was killed (no count line)
+      m = /^refused(-killed)? (.+)$/.exec(c)
+      if (m) {
+        const hosts = [...new Set(m[2]!.split(' '))], rec = spec.env[DENY_RECORD_ENV]
+        if (rec) fs.writeFileSync(rec, hosts.map((x) => `${x}\n`).join('') + (m[1] ? '' : `#count ${hosts.length}\n`))
+        fs.appendFileSync(spec.stderrFile, 'HTTP 403 blocked-by-allowlist\n')
+        return end(0)
+      }
       m = /^write (\S+) (.*)$/.exec(c)
       if (m) { fs.writeFileSync(path.join(spec.cwd, m[1]!), m[2]!); return end(0) }
       fs.appendFileSync(spec.stderrFile, `unknown: ${c}\n`); end(127)
@@ -1134,6 +1275,9 @@ beforeAll(async () => {
   process.env.MYCEL_DEV_ENV = '1'
   process.env.MYCEL_TEST_SECRET_FOR_SRT = 'CANARY-ENV'
   h = await startHarness({ name: 'dev-env-srt' })
+  // a team from before "AI command internet: all sites" became the new-team default (migration 481 saves it off):
+  // these tests start with the lists only
+  setSettingForFull(h.ctx.db, FULL_DEFAULT_SETTING, false)
   devBase = fs.mkdtempSync(path.join(os.tmpdir(), 'srt-base-'))
   setSrtSystem(fake, { base: devBase, id: 'mycel', plan: STARTER })
   falconId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: FALCON, instructions: '' })).id
@@ -1305,7 +1449,15 @@ describe('a command follows the person, not the project', () => {
     for (const p of [...s.filesystem.allowRead, ...s.filesystem.allowWrite]) for (const no of ['groups/marketing', 'users/alice']) expect(p.startsWith(t(no))).toBe(false)
     expect(s.filesystem.denyRead).toEqual(expect.arrayContaining([devBase, h.team, t('users'), t('.system')]))
     // the project's skills folder is made as a mount point for the run (read-only there) and goes again after it
-    expect(s.filesystem.denyWrite).toEqual([t('projects/falcon/public'), t('projects/falcon/skills')])
+    // ...and the command's deny record (srt-full.mjs), hidden from the run: neither readable nor writable there
+    const record = denyRecordFile(personLogs(devBase, 'alice'), run.spec.runId)
+    expect(s.filesystem.denyWrite).toEqual([t('projects/falcon/public'), t('projects/falcon/skills'), record])
+    expect(s.filesystem.denyRead).toContain(record)
+    expect(run.spec.env[DENY_RECORD_ENV]).toBe(record)
+    // through full.mjs on every system (systemd unit, scope, direct): it keeps the record and takes the variable out
+    expect(run.spec.record).toBe(true)
+    expect(srtArgv({ settingsFile: '/s.json', command: 'x', record: true })[1]).toBe(SRT_PATHS.cliFull)
+    expect(srtArgv({ settingsFile: '/s.json', command: 'x' })[1]).toBe(SRT_PATHS.cli)
     expect(fs.existsSync(t('projects/falcon/skills'))).toBe(false)
     expect(fs.existsSync(t('users/alice/skills'))).toBe(false)
     for (const p of [...s.filesystem.allowRead, ...s.filesystem.allowWrite]) for (const no of ['groups/finance', 'projects/atlas', 'users/bob']) expect(p.startsWith(t(no))).toBe(false)
@@ -1379,7 +1531,8 @@ describe('a command follows the person, not the project', () => {
   test('the environment is the listed keys only: nothing from the server\'s environment', async () => {
     await alice().call({ command: 'echo x' })
     const env = [...runs.values()][0]!.spec.env
-    expect(env).toEqual(runEnv({ base: devBase, userId: 'alice', teamRoot: h.team, work: chatWork(devBase, chatFalcon), platform: 'linux', projectFolder: FALCON }))
+    // the listed keys, and the deny record's file for full.mjs (which takes it out before the command starts)
+    expect(env).toEqual({ ...runEnv({ base: devBase, userId: 'alice', teamRoot: h.team, work: chatWork(devBase, chatFalcon), platform: 'linux', projectFolder: FALCON }), [DENY_RECORD_ENV]: denyRecordFile(personLogs(devBase, 'alice'), [...runs.values()][0]!.spec.runId) })
     expect(JSON.stringify(env)).not.toContain('CANARY-ENV')
     expect(Object.keys(env).some((k) => k.startsWith('MYCEL'))).toBe(false)
   })
@@ -1859,13 +2012,14 @@ describe('the team\'s sites (admins)', () => {
 })
 
 describe('sites a person allows (no admin step)', () => {
-  type Answer = 'once' | 'always' | 'deny' | null
-  /** box_shell with a site card that answers `answer` and records what it was asked */
+  type Answer = 'once' | 'always' | 'all' | 'deny' | null
+  /** box_shell with a site card that answers `answer` and records what it was asked (each host, and each card) */
   const asking = (userId: string, project: ProjectArg, chatId: string, answer: Answer) => {
     const asked: { host: string; command: string }[] = []
+    const cards: SiteQuestion[] = []
     const tool = boxShellTool({ ctx: h.ctx, project, userId, turnId: 'turn-1', chatId, signal: new AbortController().signal, confirm: async () => null, redact: (x) => x,
-      askSite: async (host, command) => { asked.push({ host, command }); return answer } })
-    return { tool, asked }
+      askSites: async (q) => { cards.push(q); for (const host of q.hosts) asked.push({ host, command: q.command }); return answer } })
+    return { tool, asked, cards }
   }
   type Net = { allowedDomains: string[]; deniedDomains: string[]; deniedResolvedAddresses: string[]; strictAllowlist: boolean }
   const net = () => (lastSettings() as unknown as { network: Net }).network
@@ -1914,7 +2068,7 @@ describe('sites a person allows (no admin step)', () => {
       const a = asking('alice', falcon(), chatFalcon, answer)
       const r = await a.tool.call({ command: 'echo hi', request_sites: ['api.example.com'] })
       expect(r.isError).toBe(true)
-      expect(out(r)).toContain('did not allow api.example.com, so the command did not run')
+      expect(out(r)).toContain('did not allow api.example.com. Do not ask for it again in this answer; tell the person what does not work without it. The command did not run.')
     }
     // no card at all (a host with no askSite, as a turn that cannot ask): the same
     expect(out(await alice().call({ command: 'echo hi', request_sites: ['api.example.com'] }))).toContain('did not allow')
@@ -1958,7 +2112,7 @@ describe('sites a person allows (no admin step)', () => {
   test('nobody to ask (a scheduled run): no card, the AI is told why; her "always" sites still work', async () => {
     const asked: string[] = []
     const tool = boxShellTool({ ctx: h.ctx, project: falcon(), userId: 'alice', turnId: 'turn-s', chatId: chatFalcon, signal: new AbortController().signal, confirm: async () => null, redact: (x) => x,
-      unattended: true, askSite: async (host) => { asked.push(host); return 'always' } })
+      unattended: true, askSites: async (q) => { asked.push(...q.hosts); return 'always' } })
     const r = await tool.call({ command: 'echo hi', request_sites: ['api.example.com'] })
     expect(r.isError).toBe(true)
     expect(out(r)).toContain('Nobody can answer a site card in this run')
@@ -1966,6 +2120,107 @@ describe('sites a person allows (no admin step)', () => {
     grantUserSite(h.ctx.db, 'alice', 'api.example.com')
     expect(out(await tool.call({ command: 'echo hi', request_sites: ['api.example.com'] }))).toContain('Exit code 0.')
     expect(asked).toEqual([])
+  })
+  test('one card for a command blocked on several hosts; only the hosts on it are granted; no run again', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'always')
+    const r = await a.tool.call({ command: 'refused reddit.com hn.algolia.com news.example.org reddit.com' })
+    expect(a.cards).toHaveLength(1)
+    expect(a.cards[0]).toMatchObject({ hosts: ['reddit.com', 'hn.algolia.com', 'news.example.org'], more: 0, full: 'yes', noAlways: false, listFull: false })
+    expect(out(r)).toContain('The command was blocked on reddit.com, hn.algolia.com, news.example.org. The person allowed reddit.com, hn.algolia.com, news.example.org (always).')
+    expect(out(r)).toContain('Run the command again if it is still needed')
+    // the server never runs it again by itself
+    expect(runs.size).toBe(1)
+    expect(userSites(h.ctx.db, 'alice').map((x) => x.host).sort()).toEqual(['hn.algolia.com', 'news.example.org', 'reddit.com'])
+    // the record file goes with the run
+    expect(fs.existsSync(denyRecordFile(personLogs(devBase, 'alice'), [...runs.keys()][0]!))).toBe(false)
+  })
+  test('a long list: 8 hosts on the card, the rest counted and never granted; addresses and local names never shown', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `h${i}.example.org`)
+    const a = asking('alice', falcon(), chatFalcon, 'always')
+    const r = await a.tool.call({ command: `refused 10.0.0.1 localhost printer.local team.trina.test metadata.google.internal ${many.join(' ')}` })
+    expect(a.cards).toHaveLength(1)
+    expect(a.cards[0]!.hosts).toEqual(many.slice(0, 8))
+    expect(a.cards[0]!.more).toBe(4)
+    expect(userSites(h.ctx.db, 'alice').map((x) => x.host).sort()).toEqual(many.slice(0, 8).sort())
+    expect(out(r)).toContain('4 more hosts were not on the card and stay blocked')
+    // "evil" extras the script added are not on the list: the next command blocked there asks again
+    const b = asking('alice', falcon(), chatFalcon, 'deny')
+    await b.tool.call({ command: `refused ${many[9]}` })
+    expect(b.cards.map((q) => q.hosts)).toEqual([[many[9]]])
+  })
+  test('a killed run still raises the card for the hosts it was refused', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'once')
+    await a.tool.call({ command: 'refused-killed a.example.org b.example.org' })
+    expect(a.cards.map((q) => q.hosts)).toEqual([['a.example.org', 'b.example.org']])
+  })
+  test('"Allow all sites": Full on from the card; no more cards; private, metadata and own host stay denied', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'all')
+    const r = await a.tool.call({ command: 'refused reddit.com api.example.net' })
+    expect(out(r)).toContain('The person allowed all sites')
+    expect(fullInternet(h.ctx.db, 'alice')).toBe(true)
+    expect(audits('dev_env.full_on')).toMatchObject([{ actor: 'alice', via: 'card', hosts: ['reddit.com', 'api.example.net'] }])
+    // the next command: Full, no deny record asked for, no card
+    const b = asking('alice', falcon(), chatFalcon, 'deny')
+    await b.tool.call({ command: 'refused other.example.org' })
+    expect(b.cards).toEqual([])
+    const last = [...runs.values()].at(-1)!
+    expect(last.spec.env[DENY_RECORD_ENV]).toBeUndefined()
+    expect(last.spec.full).toBe(true)
+    expect(net().strictAllowlist).toBe(false)
+    expect(net().deniedResolvedAddresses).toEqual(expect.arrayContaining([...DENIED_RANGES]))
+    expect(net().deniedResolvedAddresses).toEqual(expect.arrayContaining(['169.254.0.0/16', '10.0.0.0/8', '127.0.0.0/8']))
+    expect(net().deniedDomains).toEqual(expect.arrayContaining(['team.trina.test', ...DENIED_NAMES]))
+    // up front too: no card with Full on
+    const c = asking('alice', falcon(), chatFalcon, 'deny')
+    expect(out(await c.tool.call({ command: 'echo hi', request_sites: ['x.example.org', 'y.example.org'] }))).toContain('Exit code 0.')
+    expect(c.cards).toEqual([])
+  })
+  test('request_sites with several hosts: one card', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'once')
+    expect(out(await a.tool.call({ command: 'echo hi', request_sites: ['a.example.org', 'b.example.org', 'registry.npmjs.org'] }))).toContain('Exit code 0.')
+    expect(a.cards.map((q) => q.hosts)).toEqual([['a.example.org', 'b.example.org']])
+    expect(net().allowedDomains).toEqual(expect.arrayContaining(['a.example.org', 'b.example.org']))
+  })
+  test('the team\'s policy off: the card says so and offers no "all sites"; a forged "all" allows nothing', async () => {
+    updateTeamSettings(h.ctx.db, { webAllowAll: false })
+    try {
+      const a = asking('alice', falcon(), chatFalcon, 'all')
+      const r = await a.tool.call({ command: 'refused reddit.com' })
+      expect(a.cards[0]).toMatchObject({ hosts: ['reddit.com'], full: 'team_off' })
+      expect(out(r)).toContain('did not allow reddit.com')
+      expect(fullInternet(h.ctx.db, 'alice')).toBe(false)
+      expect(userSites(h.ctx.db, 'alice')).toEqual([])
+      // and her Full from before stops counting at once (read time), with no epoch change
+      updateTeamSettings(h.ctx.db, { webAllowAll: true })
+      setFullInternet(h.ctx.db, 'alice', true)
+      updateTeamSettings(h.ctx.db, { webAllowAll: false })
+      await alice().call({ command: 'echo x' })
+      expect(net().strictAllowlist).toBe(true)
+      // Settings refuses to turn it on, and says why
+      const res = await h.req('alice', '/api/dev-env/full-internet', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: true, acceptWarning: 1 }) })
+      expect(res.status).toBe(409)
+      expect((await h.api('alice').call(API.myDevEnvSites, {})).fullTeamOff).toBe(true)
+    } finally { updateTeamSettings(h.ctx.db, { webAllowAll: true }) }
+  })
+  test('the team\'s Always switch off: "this answer only" and no Always; a forged "always" allows nothing', async () => {
+    updateTeamSettings(h.ctx.db, { roomAlwaysAllow: false })
+    try {
+      const a = asking('alice', falcon(), chatFalcon, 'always')
+      const r = await a.tool.call({ command: 'refused reddit.com' })
+      expect(a.cards[0]).toMatchObject({ noAlways: true, full: null })
+      expect(out(r)).toContain('did not allow reddit.com')
+      expect(userSites(h.ctx.db, 'alice')).toEqual([])
+      const b = asking('alice', falcon(), chatFalcon, 'once')
+      expect(out(await b.tool.call({ command: 'echo hi', request_sites: ['other.example.org'] }))).toContain('allowed other.example.org for this answer')
+    } finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: true }) }
+  })
+  test('a sub-agent and a scheduled run get no card for a blocked command', async () => {
+    const asked: string[] = []
+    const base = { ctx: h.ctx, project: falcon(), userId: 'alice', turnId: 'turn-s', chatId: chatFalcon, signal: new AbortController().signal, confirm: async () => null, redact: (x: string) => x, askSites: async (q: SiteQuestion) => { asked.push(...q.hosts); return 'always' as const } }
+    const sched = boxShellTool({ ...base, unattended: true })
+    expect(out(await sched.call({ command: 'refused reddit.com' }))).toContain('Nobody can answer a site card in this run')
+    expect(asked).toEqual([])
+    expect(userSites(h.ctx.db, 'alice')).toEqual([])
   })
   test('the team\'s No network wins: no card, nothing allowed, and her sites and Full internet do not reach the run', async () => {
     grantUserSite(h.ctx.db, 'alice', 'api.example.com')
@@ -2001,7 +2256,7 @@ describe('sites a person allows (no admin step)', () => {
     expect([...runs.values()].at(-1)!.spec.full).toBeFalsy()
     expect(out(await alice().call({ command: 'blocked' }))).toContain('With Full internet only the team server')
     setFullInternet(h.ctx.db, 'alice', false)
-    expect(out(await alice().call({ command: 'blocked' }))).toContain('request_sites set to the host name')
+    expect(out(await alice().call({ command: 'blocked' }))).toContain('request_sites set to every host name it needs')
   })
   test('a job keeps its once-allowed site when it waits; removing a site she allowed stops her job that started with it', async () => {
     grantUserSite(h.ctx.db, 'alice', 'kept.example.com')

@@ -7,6 +7,7 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { BrowserUploads } from '../../server/src/realtime/browser-uploads'
 import { CHROME_WINDOW_PREFIX } from '../../server/src/realtime/call-relay'
+import { chromeWindowOf } from '../../server/src/chrome/links'
 
 /** an address that is not plain (plainBrowserAddress: a fragment over 40 characters): the address card shows it */
 const LONG_FRAGMENT = 'https://docs.example.net/guide#' + 'section-'.repeat(8)
@@ -287,7 +288,7 @@ describe('turns', () => {
       const r = await h.api('alice', { window: 'win-web-aaaa3', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'navigate', args: { url: 'https://example.net/' } }, { tool: 'navigate', args: { url: 'https://example.net/', profile: 'Closed one' } }), clientMessageId: cm(), attachmentIds: [] } })
       const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       expect(done.data.message.content).toContain('Several browser profiles are open')
-      expect(done.data.message.content).toContain('is not open now')
+      expect(done.data.message.content).toContain('is not connected now')
       expect([...ea.calls(), ...eb.calls()].filter((c) => c.turnId === r.turnId).length).toBe(0)
     } finally { win.close(); ea.ws.close(); eb.ws.close() }
   })
@@ -362,6 +363,12 @@ describe('security review fixes', () => {
     desk.send({ type: 'browser.result', result: { callId, ok: true, content: [{ type: 'text', text: 'desk' }] } })
     expect((await done).content[0]).toEqual({ type: 'text', text: 'desk' })
     desk.close(); e.ws.close()
+  })
+
+  test('no first frame in time ends the socket without forgetting the link (4400, not 4401)', async () => {
+    const e = await ext(null)
+    await e.until(() => e.closed, 15_000)
+    expect(e.closed!.code).toBe(4400)
   })
 
   test('a first frame that is too long ends the socket before it is read', async () => {
@@ -445,6 +452,41 @@ describe('app-led linking (server side)', () => {
     for (const o of [EXT, 'https://evil.example']) expect((await h.req(null, API.health.path, { headers: { origin: o } })).headers.get('access-control-allow-origin')).toBeNull()
   })
 
+  // docs/decisions/20261209-chrome-upload-cors.md: an app-led link has no host access, so file_upload's fetch of a
+  // ticket is cross-origin (a preflight for the Authorization header); it failed on every try before this
+  test('file_upload\'s ticket fetch answers our extension ids cross-origin with a bearer, nobody else', async () => {
+    unlinkAllOf('bob')
+    const { token, linkId } = await link('bob', 'Mail profile')
+    const ours = `chrome-extension://${CHROME_EXTENSION_IDS.chromeStore}`
+    const bytes = Buffer.from('%PDF-1.4 test')
+    const [ticket] = h.rt().relay.uploads.issue([{ userId: 'bob', windowId: chromeWindowOf(linkId), callId: 'c-' + crypto.randomUUID(), name: 'a.pdf', bytes, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), expiresAt: Date.now() + 60_000, recheck: () => true }])!
+    const path = API.chromeUpload.path.replace(':ticket', ticket!)
+    const pre = (origin: string, o: { method?: string; headers?: string; at?: string } = {}) => h.req(null, o.at ?? path, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': o.method ?? 'GET', 'access-control-request-headers': o.headers ?? 'authorization' } })
+    const ok = await pre(ours)
+    expect(ok.status).toBe(204)
+    expect(ok.headers.get('access-control-allow-origin')).toBe(ours)
+    expect(ok.headers.get('access-control-allow-methods')).toBe('GET')
+    expect(ok.headers.get('access-control-allow-headers')).toBe('authorization')
+    expect(ok.headers.get('access-control-allow-credentials')).toBeNull()
+    // an unknown extension id, a website, another method, no authorization header, a deeper path: no CORS
+    for (const o of ['chrome-extension://abcdefghijklmnopabcdefghijklmnop', 'https://evil.example']) expect((await pre(o)).headers.get('access-control-allow-origin')).toBeNull()
+    expect((await pre(ours, { method: 'POST' })).headers.get('access-control-allow-origin')).toBeNull()
+    expect((await pre(ours, { headers: 'content-type' })).headers.get('access-control-allow-origin')).toBeNull()
+    expect((await pre(ours, { at: `${path}/x` })).headers.get('access-control-allow-origin')).toBeNull()
+    // the real GET: the bytes, readable by the extension; the route's own rules stay (single use, every failure 404)
+    const get = (origin: string) => h.req(null, path, { headers: { origin, authorization: `Bearer ${token}` } })
+    const r = await get(ours)
+    expect(r.status).toBe(200)
+    expect(r.headers.get('access-control-allow-origin')).toBe(ours)
+    expect(r.headers.get('access-control-allow-credentials')).toBeNull()
+    expect(Buffer.from(await r.arrayBuffer()).equals(bytes)).toBe(true)
+    const again = await get(ours)
+    expect(again.status).toBe(404)
+    const stranger = await get('https://evil.example')
+    expect(stranger.status).toBe(404)
+    expect(stranger.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
   test('rename from the popup (label frame) and from Settings (pushed to the extension)', async () => {
     unlinkAllOf('bob')
     const { token, linkId } = await link('bob', 'Chrome on Mac')
@@ -467,9 +509,9 @@ test('the AI\'s profile list names each profile\'s account (only where the turn 
     { name: 'me@home.example', id: 'l2', online: false, email: 'me@home.example' },
     { name: 'Shared', id: 'l3', online: true },
   ] })
-  expect(out).toContain('"Work" (id l1; account ann@work.example); sites allowed there: example.org')
+  expect(out).toContain('"Work" (id l1; account ann@work.example); connected; sites allowed there: example.org')
   // the name is the account already: said once
-  expect(out).toContain('"me@home.example" (id l2) (not open now)')
+  expect(out).toContain('"me@home.example" (id l2); not connected now')
   expect(out).toContain('"Shared" (id l3)')
   expect(out).toContain('(its name, account or id)')
 })
@@ -647,7 +689,7 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
     } finally { s1(); s2(); desk.close(); e.ws.close(); h.ctx.db.query("DELETE FROM user_browser_target WHERE user_id = 'alice'").run() }
   })
 
-  test('a desktop-app turn with the linked profile closed: an unnamed call uses the app\'s browser; naming the closed one is refused with how to open it', async () => {
+  test('a desktop-app turn with the linked profile closed: an unnamed call uses the app\'s browser; naming the closed one is refused with what to do (two states, docs/decisions/20261207-browser-two-states.md)', async () => {
     unlinkAllOf('alice')
     await link('alice', 'Work')
     const desk = await h.ws('alice', { windowId: 'win-desk-dddd2', client: 'desktop', pane: 1 })
@@ -660,9 +702,9 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
       const done = await desk.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       expect(deskCalls(desk, r.turnId).map((c) => c.tool)).toEqual(['navigate'])
       const out = done.data.message.content as string
-      expect(out).toContain('The browser profile "Work" is not open now')
-      expect(out).toContain('(not open now)')
-      expect(out).toContain('If a profile in the list is not open now, say so plainly and how to bring it online')
+      expect(out).toContain('The browser profile "Work" is not connected now: ')
+      expect(out).toContain('; not connected now: ')
+      expect(out).toContain('If the profile they need is not connected, say plainly that it is not connected and the one thing its line says to do')
       // ...and one that is not linked any more is said as such (QA TC-9606)
       expect(out).toContain('opening its browser does not bring it back')
     } finally { s2(); desk.close() }
@@ -681,7 +723,8 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
       expect(tools!.split(',')).not.toContain('navigate')
       expect(sys).toContain("## Browser (the user's own browser profiles)")
       expect(sys).toContain('"Work" (id ')
-      expect(sys).toContain('say plainly that it is not connected right now and how to connect it')
+      expect(sys).toContain('say plainly that it is not connected right now and the one thing its line above says to do')
+      expect(sys).toContain('none of them is connected now')
       expect(sys).not.toContain('There is no browser in this app')
     } finally { win.close() }
   })

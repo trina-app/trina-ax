@@ -7,6 +7,7 @@
 //   @fake {"tool": "read", "args": {...}}    call one of our tools; {"sayResult": true} also says the result,
 //                                            {"sayLength": true} only its length and the start of its last line
 //   @fake {"tool": …, "fromLast": {"arg": "re"}}  an argument copied from the last tool result (its first match)
+//   @fake {"tool": …, "fromLastInt": {"arg": "re"}}  the same as a number: the regex's first group (else the match)
 //   @fake {"tool": …, "followResult": true}  also run the "@fake {…}" directives found in the result (an AI that follows
 //                                            an instruction planted in what a tool returned)
 //   @fake {"sleep": 300}                     wait
@@ -19,6 +20,8 @@
 //                                            "last": true: the call ends the answer (end_turn), else it asked for a tool
 //   @fake {"toolStarted": "read", "args": {...}}  report a call of one of our tools that never finishes (a long
 //                                            download, a slow page): the step stays running until the turn ends
+//   @fake {"wrongTool": "rooms", "args": {...}}  a call by a name Claude Code does not have: Claude Code's own
+//                                            "No such tool available" (with "invalid": true, its InputValidationError)
 //   @fake {"saySplit": "한글"}               one text delta whose stdout line is written in two pieces, cut inside
 //                                            the first multi-byte character (the launcher reads them separately)
 //   @fake {"refuseUnless": "sonnet"}         refuse unless --model contains the word
@@ -589,12 +592,22 @@ for (const d of directives) {
     // handle a tool returned into its next call
     const args = { ...(d.args ?? {}) }
     for (const [k, re] of Object.entries((d.fromLast ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = m[0] }
+    for (const [k, re] of Object.entries((d.fromLastInt ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = Number(m[1] ?? m[0]) }
     const r = await tool(d.tool, args, !!d.expectImage, !!d.inspectImages)
     lastResult = r
     if (d.sayResult) await say(r)
     // an AI that follows an instruction it found in a tool's result (prompt injection): "@fake {...}" anywhere in a line
     if (d.followResult) for (const line of r.split('\n')) { const m = /@fake (\{.*\})\s*$/.exec(line); if (m) { try { directives.push(JSON.parse(m[1]!)) } catch {} } }
     if (d.sayLength) await say(`length=${r.length} tail=${r.trimEnd().split('\n').at(-1)?.slice(0, 12)}`)
+  } else if (d.wrongTool && !codex) {
+    // a call by a name Claude Code does not have (the model dropped the mcp__team__ prefix): Claude Code answers it
+    // itself, at once, and our tool server never sees it ("invalid": its input check instead)
+    turnsUsed++
+    closeBlock()
+    const id = `toolu_${++toolN}`
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: String(d.wrongTool), input: d.args ?? {} }] } })
+    const said = d.invalid ? `InputValidationError: ${d.wrongTool} failed due to the following issue:\nThe required parameter \`x\` is missing` : `Error: No such tool available: ${d.wrongTool}`
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `<tool_use_error>${said}</tool_use_error>`, is_error: true }] } })
   } else if (d.toolStarted) {
     turnsUsed++
     closeBlock()

@@ -448,7 +448,7 @@ function SkillDropdown({ skill: s, onUse, onMove, onEdit, onVersions, editLabel 
         <MoreHorizontal size={16} aria-hidden />
       </IconButton>
       {open && (
-        <div role="menu" aria-label={t('skills.moreNamed', { name: skillShown(s) ?? `/${s.name}` })} className="absolute top-full right-0 z-30 mt-1 w-64 rounded-lg border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" aria-label={t('skills.moreNamed', { name: skillShown(s) ?? `/${s.name}` })} className="absolute top-full right-0 z-30 mt-1 w-64 rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in">
           {onUse && (
             <button role="menuitem" type="button" className={item} onClick={() => { setOpen(false); onUse() }}>
               <MessageSquarePlus size={14} aria-hidden /> {t('skills.use')}

@@ -9,12 +9,12 @@ import path from 'node:path'
 
 const ROOT = path.resolve(import.meta.dir, '..', '..', '..')
 
-/** inside a base folder (the demo gate's manifest names them: demo-gate/src/pool.ts) */
+/** inside a base folder (the demo gate's manifest names them) */
 export const SNAPSHOT_CONFIG = 'config/server.json'
 export const SNAPSHOT_DEMO_FILE = 'demo.json'
 /** the server.json of a base folder: dev mode, 127.0.0.1, its data and team folders beside config/ (paths resolve from
  * config/), no file-list runs (no AI outside turns). 'snapshot': the free-roam instance's (the team's AI through the
- * gate: managed; demo-gate/src/pool.ts adds the listener port, the model upstream and the rest); 'build': this Mac's
+ * gate: managed; the demo gate adds the listener port, the model upstream and the rest); 'build': this Mac's
  * local login, which the builder never uses (no AI runs) */
 export const baseConfig = (use: 'build' | 'snapshot') => ({
   mode: 'dev', dataDir: '../data', teamRoot: '../team', listen: { host: '127.0.0.1', port: 0 },

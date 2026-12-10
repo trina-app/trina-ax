@@ -18,6 +18,10 @@ export const ChromeComputerAsk = z.discriminatedUnion('op', [
   z.object({ id: z.string().min(1).max(100), op: z.literal('connect'), browser: ChromeComputerBrowser, dir: ChromeProfileDir }),
   /** which profile of this computer holds the extension's one-time mark (docs/decisions/20261130-browser-relink-and-phone.md) */
   z.object({ id: z.string().min(1).max(100), op: z.literal('find'), mark: ChromeMark }),
+  /** open a linked profile that is closed, so its extension connects and the AI's browser call goes on (docs/decisions/
+   * 20261207-browser-profile-opens-itself.md). `page`: its extension knows the wake page (pair.html#wake, which steps
+   * aside by itself), else the app opens a plain window of the profile. */
+  z.object({ id: z.string().min(1).max(100), op: z.literal('open'), browser: ChromeComputerBrowser, dir: ChromeProfileDir, page: z.boolean() }),
 ])
 export type ChromeComputerAsk = z.infer<typeof ChromeComputerAsk>
 export const ChromeComputerProfile = z.object({
@@ -31,8 +35,9 @@ export const ChromeComputerProfile = z.object({
 })
 export type ChromeComputerProfile = z.infer<typeof ChromeComputerProfile>
 /** what the app did for `connect`: opened the store page (no extension yet), the pair page, nothing (`failed`; `unavailable`:
- * the app cannot pair in this run, e.g. no helper on this system), or this page cannot (`unsupported`: no app bridge) */
-export const ChromeComputerOutcome = z.enum(['store', 'pair', 'failed', 'unavailable', 'unsupported'])
+ * the app cannot pair in this run, e.g. no helper on this system), or this page cannot (`unsupported`: no app bridge, or
+ * an app too old for `open`); for `open`: `opened` (the profile, its extension there), else `failed` or `unsupported` */
+export const ChromeComputerOutcome = z.enum(['store', 'pair', 'failed', 'unavailable', 'unsupported', 'opened'])
 export type ChromeComputerOutcome = z.infer<typeof ChromeComputerOutcome>
 export const ChromeComputerAnswer = z.object({
   id: z.string().min(1).max(100),
@@ -52,8 +57,10 @@ export const CHROME_BROWSER_NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Br
  * that profile's and no other's, whatever the names (QA run 2). Only a link made from the extension's own icon (no
  * `appProfile`: the browser never says which profile it is) is matched as before: the same browser and account, else
  * the same browser and name (what the app named it). Settings › AI browser, the MCP list and connect_browser_profile use
- * it alike. */
-export function linkOfProfile<L extends { label: string; email: string | null; browser: string | null; appProfile?: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string; key?: string }, links: readonly L[]): L | undefined {
+ * it alike. First of all, the link the profile's own extension told the desktop app it holds (`linkId`, docs/decisions/
+ * 20261205-chrome-install-connects-itself.md). */
+export function linkOfProfile<L extends { id?: string; label: string; email: string | null; browser: string | null; appProfile?: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string; key?: string; linkId?: string }, links: readonly L[]): L | undefined {
+  if (p.linkId) { const held = links.find((l) => l.id === p.linkId); if (held) return held }
   if (p.key) { const own = links.find((l) => l.appProfile === p.key); if (own) return own }
   const name = CHROME_BROWSER_NAMES[p.browser]
   const label = chromeProfileLabel(p.name, name, p.email)

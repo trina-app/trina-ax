@@ -31,9 +31,9 @@ const SUBSCRIPTION = new Set<CredentialKind>(['anthropic-oauth', 'chatgpt'])
 const familyOf = (kind: CredentialKind): Family => (FAMILY.claude.includes(kind) ? 'claude' : 'codex')
 /** the team's accounts of one provider, in the order the list shows them (the server's: priority, then date added) */
 const teamOfFamily = (fam: Family) => (x: Credential) => x.scope === 'team' && FAMILY[fam].includes(x.kind)
-/** Company API keys lead the team form; personal subscriptions lead a member's form (D1). */
+/** The API key is listed first in the team's form and in one's own (docs/decisions/20261207-no-ai-connection-default.md:
+ * listed first, never pre-picked or recommended; it was the subscription first in one's own form, D1). */
 const KIND_ORDER: CredentialKind[] = ['anthropic-api-key', 'anthropic-oauth', 'openai-api-key', 'chatgpt']
-const PERSONAL_KIND_ORDER: CredentialKind[] = ['anthropic-oauth', 'anthropic-api-key', 'chatgpt', 'openai-api-key']
 const TONE: Record<Credential['state'], 'ok' | 'warn' | 'danger' | 'neutral'> = {
   ok: 'ok', unverified: 'neutral', expiring: 'warn', expired: 'danger', invalid: 'danger', needs_reconnect: 'danger', no_credit: 'danger', limited: 'warn', over_limit: 'warn', disabled: 'neutral', kind_off: 'neutral', sharing_off: 'warn',
 }
@@ -435,7 +435,7 @@ export function CredentialRow({ c, target, owner, checking, personal, ownDelete,
             <div className="relative">
               <IconButton label={t('credentials.menu')} onClick={() => setMenu((v) => !v)} aria-expanded={menu} data-testid="credential-menu"><MoreHorizontal size={15} /></IconButton>
               {menu && (
-                <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-surface py-1 text-sm shadow-lg" onClick={() => setMenu(false)}>
+                <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line-soft bg-surface py-1 text-sm shadow-pop animate-pop-in" onClick={() => setMenu(false)}>
                   {!personal && <button role="menuitem" type="button" className={item} onClick={onCheck} disabled={checking} data-testid="credential-check">{checking ? t('credentials.checking') : t('credentials.check')}</button>}
                   {onUp && <button role="menuitem" type="button" className={item} onClick={onUp}>{t('credentials.moveUp')}</button>}
                   {onDown && <button role="menuitem" type="button" className={item} onClick={onDown}>{t('credentials.moveDown')}</button>}
@@ -685,7 +685,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
     }
     onClose()
   }
-  const kinds = (personal ? PERSONAL_KIND_ORDER : KIND_ORDER).filter((k) => (!replace || k === replace.kind) && (!family || FAMILY[family].includes(k)) && (!onlyKinds || onlyKinds.includes(k)))
+  const kinds = KIND_ORDER.filter((k) => (!replace || k === replace.kind) && (!family || FAMILY[family].includes(k)) && (!onlyKinds || onlyKinds.includes(k)))
   // moving a member's connection to a team connection picked for other people: that member may be left without AI
   const mover = move?.where === 'personal' && move.ownerId ? users.find((u) => u.id === move.ownerId) : undefined
   const leftOut = !!mover && assignments.length > 0

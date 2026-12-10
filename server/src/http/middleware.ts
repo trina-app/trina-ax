@@ -11,6 +11,9 @@ import type { AuthInfo } from '../services'
 import { touchActivity } from '../system/activity'
 import { noteAppReturn } from '../integrations/google-drive/app-return'
 import { panelMayRequest } from '../auth/panel-endpoints'
+import { applyTrustedDevice } from '../auth/step-up'
+import { runManaging } from '../auth/manage-context'
+import { canManage } from '../auth/mfa'
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -55,13 +58,13 @@ export function anonymousLocale(ctx: AppContext, header: string | undefined): Lo
   try { return teamDefaultLocale(ctx.db) } catch { return DEFAULT_LOCALE }
 }
 
-/** The language of a signed-in request's messages: the account's, except on the sign-in steps a session goes through
- * before the app opens (the code step or adding an authenticator, a forced password change). There the screen still
+/** The language of a signed-in request's messages: the account's, except on the sign-in step a session goes through
+ * before the app opens (a forced password change). There the screen still
  * shows the language picked on the sign-in page (web store/session.ts applyMe keeps it until the step is done), so its
  * errors follow the screen's language header, as before sign-in (QA 12-04 NEW-C-5: a wrong code on the English code
  * screen answered in the account's Korean). */
 export function signedInLocale(auth: AuthInfo, header: string | undefined): Locale {
-  const atSignInStep = !!auth.session.mfaPending || auth.user.mustChangePassword
+  const atSignInStep = auth.user.mustChangePassword
   const picked = atSignInStep && header && header.length <= 16 ? asLocale(header) : null
   return picked ?? auth.user.locale
 }
@@ -268,12 +271,17 @@ export function session(ctx: AppContext): MiddlewareHandler<AppEnv> {
         if (auth) { c.set('locale', signedInLocale(auth, c.req.header(LOCALE_HEADER))); if (c.req.path !== COMPUTER_REPORT_API) touchActivity() }
         // the desktop app's return address for sign-in codes (google-drive/app-return.ts heldLink): its session only
         if (auth) noteAppReturn(auth.session, c.req.header(APP_RETURN_HEADER), c.req.header(APP_RETURN_KEY_HEADER))
+        // a trusted device slides with any use and steps an owner's or admin's sign-in up (auth/step-up.ts)
+        if (auth) applyTrustedDevice(ctx, c, auth, (ctx.services.sessions as { now?: () => number }).now?.() ?? Date.now())
       } catch (e) {
         c.get('log').error('session lookup failed', { err: e })
         c.set('auth', null)
       }
     }
-    await next()
+    // the request runs as its caller managing or not (auth/manage-context.ts): the in-process management checks read it
+    const auth = c.get('auth')
+    if (auth) await runManaging({ userId: auth.user.id, manage: canManage(auth) }, () => next())
+    else await next()
   }
 }
 
@@ -329,6 +337,12 @@ const PANEL_SESSION_PATH = API.chromePanelSession.path
 /** And the popup's check that the page in front is a team before it offers it (chrome-extension/src/pairing.ts
  * probeTeam): GET /api/health from the extension's own ids, read without cookies. It answers anyone with curl anyway. */
 const HEALTH_PATH = API.health.path
+/** And file_upload's files for a linked Chrome (chrome-extension/src/tools.ts upload, docs/decisions/20261209-chrome-upload-cors.md):
+ * GET /api/chrome/uploads/<ticket> (one segment) from the extension's own ids, with a bearer token only, never with
+ * cookies. A profile linked through the desktop app has no host access to the team's address, so this fetch is
+ * cross-origin there; the route keeps its own rules (the link token, the person's single-use ticket, 404 for every
+ * failure). */
+const UPLOAD_PATH = new RegExp(`^${API.chromeUpload.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z]+/g, '[^/]+')}$`)
 export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const origin = c.req.header('origin') ?? ''
@@ -339,10 +353,16 @@ export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
       || panelMayRequest(preflight ? (c.req.header('access-control-request-method') ?? '') : c.req.method, c.req.path))
       && (preflight ? /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '') : /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
     const health = !redeem && !panel && PANEL_ORIGINS.has(origin) && c.req.method === 'GET' && c.req.path === HEALTH_PATH
-    if (!redeem && !panel && !health) return next()
+    const upload = !redeem && !panel && !health && PANEL_ORIGINS.has(origin) && UPLOAD_PATH.test(c.req.path)
+      && (preflight
+        ? c.req.header('access-control-request-method') === 'GET' && /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '')
+        : c.req.method === 'GET' && /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
+    if (!redeem && !panel && !health && !upload) return next()
     if (preflight) {
       return new Response(null, { status: 204, headers: redeem
         ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
+        : upload
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'authorization', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
         : { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Allow-Headers': `authorization, content-type, ${WINDOW_HEADER.toLowerCase()}, ${LOCALE_HEADER.toLowerCase()}`, 'Access-Control-Max-Age': '600', Vary: 'Origin' } })
     }
     await next()

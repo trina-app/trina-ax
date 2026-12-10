@@ -121,7 +121,7 @@ for (let i = 0; i < args.length; i++) {
 const run = (extra) => spawnSync(REAL, [...where, ...extra], { encoding: 'utf8', maxBuffer: MAX_LIST })
 // a listing cut at maxBuffer comes back with status 0 and an error (ENOBUFS): not a whole listing
 const ok = (r) => r.status === 0 && !r.error
-const refuse = (why) => { process.stderr.write('git was refused: ' + why + '. The repository\\'s settings would run a program by themselves. Tell the person: someone who can open the folder must remove them from its .git/config in Files.\\n'); process.exit(128) }
+const refuse = (why) => { process.stderr.write('git was refused: ' + why + '. The repository\\'s settings would run a program by themselves. Tell the person: someone who can open the folder must remove them from its .git/config in Drive.\\n'); process.exit(128) }
 /** settings of one config listing (--null: [scope NUL] key LF value NUL) */
 const check = (out, scoped, at) => {
   const f = out.split('\\0')
