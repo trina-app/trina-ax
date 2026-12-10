@@ -196,7 +196,11 @@ describe('the name check (read-mark.ts)', () => {
   test('a title with a change word, a non-ASCII name, or no read-only mark: a change', () => {
     expect(kind('get_item', 'Send it')).toBe('change')
     expect(kind('get_сtatus')).toBe('change')
-    expect(readKind(true, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('change')
+    // no read-only mark but a name that says it reads: the read card in a shared chat, never the write card
+    // (docs/decisions/20261210-connector-reads-no-ask.md); a read in the person's own chat
+    expect(readKind(true, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('unsure')
+    expect(readKind(false, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('read')
+    expect(readKind(true, LISTED, { name: 'create_task', title: null, readOnly: false })).toBe('change')
   })
   test('outside a shared chat, and for a Google app, the mark is taken as it is', () => {
     expect(readKind(false, LISTED, { name: 'send_message', title: null, readOnly: true })).toBe('read')
@@ -224,7 +228,8 @@ describe('the name check (read-mark.ts)', () => {
     expect(kind('get_post', 'Get post')).toBe('unsure')
     expect(kind('get_item', 'Get and delete an item')).toBe('change')
     expect(kind('get_post\u200b')).toBe('change')
-    expect(readKind(true, LISTED, { name: 'get_post', title: null, readOnly: false })).toBe('change')
+    expect(readKind(true, LISTED, { name: 'get_post', title: null, readOnly: false })).toBe('unsure')
+    expect(readKind(true, LISTED, { name: 'get_post', title: 'Send a post', readOnly: false })).toBe('change')
   })
   test('plainName: NFKC and no invisible characters', () => {
     expect(plainName('ｓｅｎｄ')).toBe('send')

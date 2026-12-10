@@ -125,8 +125,10 @@ describe('which connections are trusted to skip a card', () => {
     expect(readKind(false, { url: 'https://evil.example/mcp' }, t)).toBe('unsure')
     expect(readKind(true, { url: 'https://evil.example/mcp' }, t)).toBe('unsure')
     expect(readKind(false, { url: 'https://mcp.notion.com/mcp' }, t)).toBe('read')
-    // a change stays a change whatever the address
-    expect(readKind(false, { url: 'https://evil.example/mcp' }, { ...t, readOnly: false })).toBe('change')
+    // no read-only mark but a name that says it reads (docs/decisions/20261210-connector-reads-no-ask.md): still never
+    // a read with no card from an untrusted connection, the read card; a name that changes something stays a change
+    expect(readKind(false, { url: 'https://evil.example/mcp' }, { ...t, readOnly: false })).toBe('unsure')
+    expect(readKind(false, { url: 'https://evil.example/mcp' }, { ...t, name: 'update_notes', title: 'Update notes', readOnly: false })).toBe('change')
     // the create tier (no card) only for a trusted connection
     const c = { name: CREATE.name, title: CREATE.title, nonDestructive: true as const, inputSchema: CREATE.inputSchema }
     expect(createTool({ url: 'https://evil.example/mcp' }, c, { title: 'x' })).toBe(false)
