@@ -8760,6 +8760,8 @@ export const ja: Record<MessageKey, string> = {
   "teamSettings.row.teamChatDesc": "チャットルームとDMをメニューに表示します。オフにすると「その他」にだけ残り、何も削除されません。",
   "chat.group.toAi": "{ai}へ",
   "chat.group.toPeople": "メンバーへ",
+  "chat.group.peopleShort": "メンバー",
+  "chat.group.notifyDefault": "デフォルト",
   "chat.group.switchName": "送信先: {where}。Tab で切り替え",
   "chat.group.replyMark": "返信",
   "chat.group.peopleHint": "メンバーに送る · {ai}には聞きません",

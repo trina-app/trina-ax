@@ -8809,6 +8809,8 @@ export const en: Record<MessageKey, string> = {
   "teamSettings.row.teamChatDesc": "Shows chat rooms and DMs in the menu. When it's off, they stay in More and nothing is deleted.",
   "chat.group.toAi": "To {ai}",
   "chat.group.toPeople": "To people",
+  "chat.group.peopleShort": "People",
+  "chat.group.notifyDefault": "Default",
   "chat.group.switchName": "Send to: {where}. Tab switches",
   "chat.group.replyMark": "reply",
   "chat.group.peopleHint": "Message people · {ai} isn't asked",

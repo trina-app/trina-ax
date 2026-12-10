@@ -8806,6 +8806,8 @@ export const ko = {
   "teamSettings.row.teamChatDesc": "대화방과 DM을 메뉴에 보여 줘요. 끄면 더보기에만 있고, 아무것도 지워지지 않아요.",
   "chat.group.toAi": "{ai}에게",
   "chat.group.toPeople": "사람들에게",
+  "chat.group.peopleShort": "사람들",
+  "chat.group.notifyDefault": "기본값",
   "chat.group.switchName": "보낼 곳: {where}. Tab으로 바꿔요",
   "chat.group.replyMark": "답장",
   "chat.group.peopleHint": "사람들에게 보내기 · {ai}에게 묻지 않아요",

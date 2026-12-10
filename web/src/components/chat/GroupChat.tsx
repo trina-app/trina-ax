@@ -10,9 +10,9 @@
 //   - `AskAiChip`: "Ask Trina" under my fresh people message;
 //   - `ChatNotifyMenu`: my notice level for the chat (all, mentions, off), opened from the chat's title menu.
 import clsx from 'clsx'
-import { AlertTriangle, ChevronDown, Loader2, Users } from 'lucide-react'
+import { AlertTriangle, BellOff, ChevronDown, Loader2, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Chat, ChatNotifyLevel, ReplyQuote, UserRef } from '@mycel/shared/api'
+import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote, UserRef } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { aiName } from '../../lib/tabs'
 import { formatTime } from '../../lib/format'
@@ -28,7 +28,8 @@ import { Avatar } from '../Avatar'
 import { AiMark } from '../rooms/AiFace'
 import { MenuButton } from '../rooms/MenuButton'
 import { MentionedText } from '../rooms/MessageText'
-import { Button, inputCls } from '../ui'
+import { Button, inputCls, useMediaQuery } from '../ui'
+import { Tooltip } from '../Tooltip'
 import { enterSends } from '../composer/keys'
 import { ActionIcon, MessageActionSheet, useActionItems, useMessagePress, type MessageAction } from '../messages/MessageActions'
 
@@ -126,20 +127,25 @@ export function AddressSwitch({ side, onSide, reply }: { side: Side; onSide: (s:
   const ai = aiName(t)
   const shown: Side = reply ?? side
   const where = shown === 'trina' ? t('chat.group.toAi', { ai }) : t('chat.group.toPeople')
+  // a phone (Tailwind's sm): the short word, and the button's name says that word (what shows is in the name)
+  const narrow = useMediaQuery('(max-width: 639.98px)')
+  const short = shown === 'trina' ? ai : t('chat.group.peopleShort')
+  const name = t('chat.group.switchName', { where: narrow ? short : where })
   const icon = (
     <span className="inline-flex items-center gap-1">
       {shown === 'trina' ? <AiMark place="menu" /> : <Users size={14} aria-hidden className="shrink-0" />}
-      {/* a phone's box row has no room for the words next to the model and the mic: the mark says it (✦ or 👥), the
-          box's placeholder and the button's name say the rest */}
-      <span className="whitespace-nowrap max-sm:sr-only">{where}</span>
-      {reply && <span className="whitespace-nowrap text-faint max-sm:sr-only">· {t('chat.group.replyMark')}</span>}
+      {/* a phone's box row has no room for the whole words next to the model and the mic: a short word ("트리나" or
+          "사람들") beside the mark */}
+      <span className="whitespace-nowrap max-sm:hidden">{where}</span>
+      <span className="whitespace-nowrap sm:hidden" data-testid="address-switch-short">{short}</span>
+      {reply && <span className="whitespace-nowrap text-faint max-sm:hidden">· {t('chat.group.replyMark')}</span>}
       <ChevronDown size={13} aria-hidden className="shrink-0 text-faint" />
     </span>
   )
   return (
     <MenuButton
-      label={t('chat.group.switchName', { where })}
-      tip={t('chat.group.switchName', { where })}
+      label={name}
+      tip={name}
       bare
       startAligned
       className="relative shrink-0"
@@ -303,14 +309,43 @@ export function MoreMenu({ actions, testId }: { actions: readonly MessageAction[
  * (`openRequest`), with no button of its own. As the room's bell (RoomNotifyMenu): 기본값 first, ticked while the level
  * is not my own choice (Chat.notifyLevelSource), with the level it gives now; then my own choices. An older server
  * (no source): the three levels, the one in force ticked. The server answers with the chat as it is now. */
+/** my notification preferences, read once per page load (the room default decides a chat's default level) */
+let prefsRead: Promise<NotificationPreferences | null> | null = null
+const readPrefs = () => (prefsRead ??= api.call(API.getNotificationPreferences, {}).catch(() => { prefsRead = null; return null }))
+
+/** The level a chat gives me with no choice of my own (server chat/message-notices.ts levelFrom): my room default from
+ * Settings › Notifications ('none' → off, 'all' → all), else the chat's kind (a chat shared with people: all; a
+ * project's: mentions). Null while my preferences are not known. */
+export function chatDefaultLevel(chat: Pick<Chat, 'shared' | 'projectId'>, prefs: Pick<NotificationPreferences, 'roomLevel'> | null): ChatNotifyLevel | null {
+  if (!prefs) return null
+  if (prefs.roomLevel === 'none') return 'off'
+  if (prefs.roomLevel === 'all') return 'all'
+  return chat.shared?.kind === 'people' && !chat.projectId ? 'all' : 'mentions'
+}
+
+/** My level in a group chat (docs/decisions/20261210-shared-chat-group-chat.md; QA of build 1b3997981a): the three
+ * levels, the one in force ticked, the default's level marked "기본값". Picking the default's level goes back to the
+ * default (it follows Settings again); another is my own choice. The menu's tick says what it is now (no toast); the title
+ * shows a bell crossed out while my own level is off (ChatNotifyMark). */
 export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat: Chat; openRequest: number; onShown: (c: Chat) => void; focusBack?: () => void }) {
   const t = useT()
   const locale = useLocale()
   const now = chatLevel(chat)
   const source = chat.notifyLevelSource
-  const own = source ? (source === 'own' ? now : null) : now
-  const choose = async (level: ChatNotifyLevel | null) => {
-    if (level === own) return
+  // the default's level: the level in force while it is the default; with my own level, from my preferences
+  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null)
+  useEffect(() => {
+    if (source !== 'own') return
+    let live = true
+    void readPrefs().then((p) => { if (live) setPrefs(p) })
+    return () => { live = false }
+  }, [source])
+  const byDefault = !source ? null : source === 'own' ? chatDefaultLevel(chat, prefs) : now
+  const word = (l: ChatNotifyLevel) => t(`rooms.notify.${l}`)
+  const choose = async (l: ChatNotifyLevel) => {
+    if (l === now && (source !== 'own' || l !== byDefault)) return
+    // (an older server has no default to go back to: the level itself)
+    const level = source && l === byDefault ? null : l
     try {
       const c = await api.call(API.setChatNotifyLevel, { params: { id: chat.id }, body: { level } })
       useChats.getState().upsertChat(c)
@@ -319,7 +354,6 @@ export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     }
   }
-  const word = (l: ChatNotifyLevel) => t(`rooms.notify.${l}`)
   return (
     <MenuButton
       label={t('rooms.menu.notify')}
@@ -330,12 +364,24 @@ export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat
       openRequest={openRequest}
       focusBack={focusBack}
       testId="chat-notify-menu"
-      items={[
-        // (what the default gives is known only while it is in force: the server tells the level, not the default)
-        ...(source ? [{ label: t('rooms.notify.default'), ...(own === null ? { hint: `· ${word(now)}` } : {}), checked: own === null, onSelect: () => void choose(null), testId: 'chat-notify-default' }] : []),
-        ...(['all', 'mentions', 'off'] as const).map((l) => ({ label: word(l), checked: own === l, onSelect: () => void choose(l), testId: `chat-notify-${l}` })),
-      ]}
+      items={(['all', 'mentions', 'off'] as const).map((l) => ({ label: word(l), ...(l === byDefault ? { hint: t('chat.group.notifyDefault') } : {}), checked: now === l, onSelect: () => void choose(l), testId: `chat-notify-${l}` }))}
     />
+  )
+}
+
+/** Beside the chat's title while my own level there is off: a bell crossed out (mentions only has no mark) */
+export function ChatNotifyMark({ chat }: { chat: Pick<Chat, 'notifyLevel' | 'notifyLevelSource' | 'muted' | 'projectId'> }) {
+  const t = useT()
+  const level = chatLevel(chat)
+  const own = chat.notifyLevelSource ? chat.notifyLevelSource === 'own' : !!chat.muted
+  if (!own || level !== 'off') return null
+  const label = t('rooms.notify.button', { level: t('rooms.notify.off') })
+  return (
+    <Tooltip label={label}>
+      <span role="img" aria-label={label} className="inline-flex shrink-0 text-faint" data-testid="chat-notify-mark" data-level={level}>
+        <BellOff size={14} aria-hidden />
+      </span>
+    </Tooltip>
   )
 }
 

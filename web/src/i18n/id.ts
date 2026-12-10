@@ -8804,6 +8804,8 @@ export const id: Record<MessageKey, string> = {
   "teamSettings.row.teamChatDesc": "Menampilkan ruang obrolan dan DM di menu. Jika dimatikan, semuanya tetap ada di Lainnya dan tidak ada yang dihapus.",
   "chat.group.toAi": "Ke {ai}",
   "chat.group.toPeople": "Ke orang-orang",
+  "chat.group.peopleShort": "Orang",
+  "chat.group.notifyDefault": "Bawaan",
   "chat.group.switchName": "Kirim ke: {where}. Tab untuk mengganti",
   "chat.group.replyMark": "balasan",
   "chat.group.peopleHint": "Kirim ke orang-orang · {ai} tidak ditanya",
