@@ -14,6 +14,7 @@ import { outcomeText } from '../../lib/slackSignIn'
 import { Button, ErrorNote, confirmDialog } from '../ui'
 import { useBrowserHandoff } from '../../lib/browserHandoff'
 import { BrowserWait } from '../integrations/BrowserWait'
+import { setSlackLinked } from '../SendToSlack'
 
 const SLACK_KEY = 'connectors:slack'
 export function SlackAccount({ onShown }: { onShown?: (shown: boolean) => void }) {
@@ -24,7 +25,7 @@ export function SlackAccount({ onShown }: { onShown?: (shown: boolean) => void }
   useEffect(() => { if (params.has('slack')) setParams((p) => { p.delete('slack'); return p }, { replace: true }) }, [params, setParams])
   // as this window last read it (store/listCache.ts): the line shows at once on a visit after the first
   const [me, setMe] = useState<MySlack | null>(() => peekCached<MySlack>(SLACK_KEY) ?? null)
-  useEffect(() => { if (me) rememberCached(SLACK_KEY, me) }, [me])
+  useEffect(() => { if (me) { rememberCached(SLACK_KEY, me); setSlackLinked(!!me.link && me.available) } }, [me])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const load = useCallback(() => { api.call(SLACK.mySlack).then(setMe, () => {}) }, [])

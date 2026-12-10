@@ -43,6 +43,7 @@ export function RoomNotifySettings({ prefs, onChange }: { prefs: NotificationPre
   }
   return (
     <PrefSection title={t('notifications.section.rooms')} testId="notifications-rooms">
+      {prefs.delivery && <DeliveryRow prefs={prefs} onChange={onChange} />}
       <div className="py-3.5" data-testid="notification-room-level">
         <p id="np-room-level" className={settingName}>{t('notifications.roomLevel')}</p>
         <p id="np-room-level-desc" className={clsx('mt-0.5', settingDesc)}>{t('notifications.roomLevelDesc')}</p>
@@ -79,6 +80,30 @@ export function RoomNotifySettings({ prefs, onChange }: { prefs: NotificationPre
       <QuietHoursRow quiet={prefs.quietHours ?? QUIET_HOURS_DEFAULT} onChange={(quietHours) => onChange({ quietHours })} />
       <MutedRooms />
     </PrefSection>
+  )
+}
+
+/** "알림 받을 곳" (docs/SLACK.md "Notices in Slack"): Trina, or a Slack DM from the app. The server sends `delivery`
+ * only to someone with a linked Slack account (or whose saved 슬랙 DM fell back, said here); exactly one place gets each
+ * notice. */
+function DeliveryRow({ prefs, onChange }: { prefs: NotificationPreferences; onChange: (patch: Partial<NotificationPreferences>) => void }) {
+  const t = useT()
+  const options = ['trina', 'slack'] as const
+  return (
+    <div className="py-3.5" data-testid="notification-delivery">
+      <p id="np-delivery" className={settingName}>{t('notifications.delivery')}</p>
+      <p id="np-delivery-desc" className={clsx('mt-0.5', settingDesc)}>{t('notifications.deliveryDesc')}</p>
+      <div role="radiogroup" aria-labelledby="np-delivery" aria-describedby="np-delivery-desc" className="mt-2 flex flex-col gap-1.5">
+        {options.map((d) => (
+          <label key={d} className="flex items-start gap-2.5 text-sm max-md:min-h-10">
+            <input type="radio" name="np-delivery" value={d} checked={prefs.delivery === d} onChange={() => onChange({ delivery: d })} className="mt-0.5 size-4 shrink-0" data-testid={`notification-delivery-${d}`} />
+            <span><span className="font-medium">{t(`notifications.delivery.${d}`)}</span><span className={clsx('block', settingDesc)}>{t(`notifications.delivery.${d}Desc`)}</span></span>
+          </label>
+        ))}
+      </div>
+      {prefs.deliveryFellBack ? <p role="status" className="mt-2 text-sm text-warn" data-testid="notification-delivery-fell-back">{t('notifications.deliveryFellBack')}</p>
+        : prefs.delivery === 'slack' && <p className={clsx('mt-2', settingDesc)}>{t('notifications.deliverySlackNote')}</p>}
+    </div>
   )
 }
 
