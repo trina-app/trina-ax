@@ -18,8 +18,9 @@ const LISTED = [
   'google_connect_notices', 'group_notices', 'room_added_notices',
 ]
 /** Kept as notices but never listed: an AI chat's answer (the chat list's markers show it), a person's message in a
- * shared chat (the chat row's number shows it). */
-const NOT_LISTED = ['chat_answer_notices', 'chat_message_notices']
+ * shared chat, to Trina or to the people (the chat row's number shows it; a mention of me in either is listed through
+ * chat_notices_all, notifications/service.ts CHAT_MENTIONS). */
+const NOT_LISTED = ['chat_answer_notices', 'chat_message_notices', 'chat_people_notices']
 /** Tables named *_notices that are no notice at all: "told once per period" marks. */
 const MARKS = ['budget_notices', 'credential_notices']
 

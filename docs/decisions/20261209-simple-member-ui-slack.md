@@ -10,8 +10,9 @@
   out of scope now.
 - **Rule, notices:** each person chooses where alerts go, **Trina에서** (default) or **슬랙 DM으로** (shown only with a
   linked Slack account), one place only, so nothing arrives twice; the 알림 list keeps the rows as a record. A reply in
-  a notice's DM thread to a 동료 대화 or 프로젝트 대화 mention posts there **as the linked person**, through the same
-  gate as in the app. A confidential chat's notice says only "알림이 있어요" and a link. The link ending falls back to
+  a notice's DM thread to a shared-chat mention posts there **as a people message** (never to Trina), to a 프로젝트 대화
+  mention as a room message, **as the linked person**, through the same gate as in the app
+  ([20261210-shared-chat-group-chat](20261210-shared-chat-group-chat.md)). A confidential chat's notice says only "알림이 있어요" and a link. The link ending falls back to
   Trina at once.
 - **Rule, `teamChat`:** a team with Slack connected defaults to `hidden`.
 - **Rule, sharing:** 슬랙에 보내기 posts an answer or a file to a channel the bot and the person share, as a rich card
@@ -29,7 +30,7 @@
 - **Rule, listing:** every new scope goes into the official app's manifest and docs/SLACK.md "Scopes" before the
   Marketplace submission; once listed, the operator sets `MYCEL_SLACK_OFFICIAL_LISTED=1`, which lifts the 15-message
   reads the server keeps while Slack limits unlisted apps.
-- **Cut:** mirroring 동료 대화 to a Slack thread (two copies of one talk, two audiences).
+- **Cut:** mirroring a shared chat to a Slack thread (two copies of one talk, two audiences).
 - **Why:** the asking, linking, reading and posting already run as the asker with checks (docs/SLACK.md); what is
   missing is what makes Slack the place people live in: notices, sharing, approvals and a project's channel.
 - **Data:** `485_b_notice_delivery.sql` (`notification_preferences.delivery`), `370_c_slack_first.sql`

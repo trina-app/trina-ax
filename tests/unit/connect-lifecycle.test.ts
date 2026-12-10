@@ -278,10 +278,12 @@ describe('the chat card through a connection\'s life', () => {
     expect((await doneOf(byAddress.assistantMessage.id)).content).toContain('Only an admin can add a team connection')
     h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'erin'").run()
     try {
-      const g = await send('erin', { name: 'Team svc', connection: team.id })
-      const m = await doneOf(g.assistantMessage.id)
-      expect(published.some((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === g.turnId)).toBe(false)
-      expect(m.content).not.toContain('"connected":true')
+      // a guest with no AI of theirs: the send to Trina is refused before anything is saved or started (guest_ai_off),
+      // so no turn and no card
+      const asked = published.length
+      const g = await send('erin', { name: 'Team svc', connection: team.id }).then(() => null, (e: unknown) => e as { status: number; body: { params?: { reason?: string } } })
+      expect(g).toMatchObject({ status: 403, body: { params: { reason: 'guest_ai_off' } } })
+      expect(published.slice(asked).some((p) => p.ev.type === 'turn.request')).toBe(false)
     } finally { h.ctx.db.query("UPDATE users SET guest = 0 WHERE id = 'erin'").run() }
   })
 

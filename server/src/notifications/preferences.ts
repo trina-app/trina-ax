@@ -147,8 +147,9 @@ export function pushEventEnabled(p: NotificationPreferences, event: Notification
   // 20261122-project-chat-notices-threads-mention-only.md), a plain reply only with "Replies in threads I'm part of"
   // on, which chat/threads.ts chatThreadWanted decides per notice
   if (event === 'chat.thread_reply') return true
-  // a person's message in a chat shared with people: as a group chat's message, the room default ("nothing" is off)
-  if (event === 'chat.message') return (p.roomLevel ?? (p.roomMessages === false ? 'none' : 'direct')) !== 'none'
+  // a person's message in a shared chat: decided per notice by the person's level there (chat/message-notices.ts
+  // chatMessageWanted: the room default "nothing" is 'off' for a chat without a level of its own, as for a room)
+  if (event === 'chat.message') return true
   // a file shared with me by name, or someone asking to open a file I answer for: "File sharing" (migration 358; older
   // apps never send it: on)
   if (event === 'file.shared' || event === 'file.access_requested' || event === 'access.requested') return p.fileShares ?? true

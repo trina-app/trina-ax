@@ -14,6 +14,8 @@ import { walkTree } from './manifest'
 import { inZone } from '../policy/zone'
 import { ageEncrypt, writeAtomic, zstdCompress } from './streams'
 import { tarStream, type TarEntryInput } from './tar'
+import { dbQuoteStore, quoteFor, quotePreview } from '../chat/reply-quote'
+import { tr } from '../chat/i18n'
 
 export interface ExportRequest {
   ownerId: string
@@ -37,7 +39,9 @@ export interface ExportRequest {
 }
 
 export interface ChatRow { id: string; title: string; created_at: string; updated_at: string; engine: string; active_leaf_id: string | null; shared_at?: string | null }
-export interface MsgRow { id: string; parent_id: string | null; role: 'user' | 'assistant'; content: string; created_at: string; status: string; engine: string | null; model: string | null; attachments?: string }
+export interface MsgRow { id: string; parent_id: string | null; role: 'user' | 'assistant'; content: string; created_at: string; status: string; engine: string | null; model: string | null; attachments?: string
+  /** a people message of a shared chat (chat/people-messages.ts): who wrote it, to the people there (not to the AI) */
+  people?: { author: string } }
 
 const enc = (s: string) => Buffer.from(s, 'utf8')
 
@@ -59,13 +63,13 @@ export function chatPath(rows: MsgRow[], activeLeaf: string | null): MsgRow[] {
   return [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
 
-export const MD_WORDS: Record<Locale, { untitled: string; user: string; withheld: string }> = {
-  ko: { untitled: '(제목 없음)', user: '사용자', withheld: '(볼 수 없는 자료를 참고한 답이라 가려졌어요)' },
-  en: { untitled: '(untitled)', user: 'User', withheld: "(Hidden: this answer used material you can't open)" },
-  id: { untitled: '(tanpa judul)', user: 'Pengguna', withheld: '(Disembunyikan: jawaban ini memakai materi yang tidak bisa Anda buka)' },
-  ja: { untitled: "（無題）", user: "ユーザー", withheld: "（開けない資料を参照した回答のため表示されません）" },
-  es: { untitled: "(sin título)", user: "Usuario", withheld: "(Oculta: esta respuesta usó material que usted no puede abrir)" },
-  zh: { untitled: "（无标题）", user: "用户", withheld: "（已隐藏：这条回答使用了你无法打开的资料）" },
+export const MD_WORDS: Record<Locale, { untitled: string; user: string; withheld: string; people: string }> = {
+  ko: { untitled: '(제목 없음)', user: '사용자', withheld: '(볼 수 없는 자료를 참고한 답이라 가려졌어요)', people: '사람들에게' },
+  en: { untitled: '(untitled)', user: 'User', withheld: "(Hidden: this answer used material you can't open)", people: 'to people' },
+  id: { untitled: '(tanpa judul)', user: 'Pengguna', withheld: '(Disembunyikan: jawaban ini memakai materi yang tidak bisa Anda buka)', people: 'untuk orang-orang' },
+  ja: { untitled: "（無題）", user: "ユーザー", withheld: "（開けない資料を参照した回答のため表示されません）", people: "人へ" },
+  es: { untitled: "(sin título)", user: "Usuario", withheld: "(Oculta: esta respuesta usó material que usted no puede abrir)", people: "a las personas" },
+  zh: { untitled: "（无标题）", user: "用户", withheld: "（已隐藏：这条回答使用了你无法打开的资料）", people: "发给其他人" },
 }
 
 /** One chat as Markdown, headings in the language of the person exporting. `withheld`: answers hidden from them (a
@@ -75,6 +79,7 @@ export function chatMarkdown(chat: ChatRow, msgs: MsgRow[], locale: Locale = DEF
   const lines = [`# ${chat.title || w.untitled}`, '', `- created: ${chat.created_at}`, `- updated: ${chat.updated_at}`, `- engine: ${chat.engine}`, '']
   for (const m of msgs) {
     if (m.role === 'assistant' && withheld(m.id)) { lines.push(`## AI · ${m.created_at}`, '', w.withheld, ''); continue }
+    if (m.people) { lines.push(`## ${m.people.author} (${w.people}) · ${m.created_at}`, '', m.content, ''); continue }
     lines.push(`## ${m.role === 'user' ? w.user : 'AI'} · ${m.created_at}${m.model ? ` · ${m.model}` : ''}${m.status !== 'done' ? ` · (${m.status})` : ''}`, '', m.content, '')
   }
   return lines.join('\n')
@@ -100,7 +105,7 @@ export async function exportExcludes(teamRoot: string, ownerId: string): Promise
 
 /** What decides which chats of a person an export holds (the owner's export here, and every member's own export,
  * system/my-export.ts): one rule for both. */
-export type OwnChatsRequest = Pick<ExportRequest, 'ownerId' | 'hide' | 'sharedVisible' | 'sharedWithheld'>
+export type OwnChatsRequest = Pick<ExportRequest, 'ownerId' | 'hide' | 'sharedVisible' | 'sharedWithheld' | 'locale'>
 
 /**
  * The person's own chats, one at a time (a long history is never all in memory): only chats they made
@@ -111,7 +116,12 @@ export type OwnChatsRequest = Pick<ExportRequest, 'ownerId' | 'hide' | 'sharedVi
 export function* ownChats(db: Database, req: OwnChatsRequest): Generator<{ chat: ChatRow; msgs: MsgRow[]; withheld: (id: string) => boolean }> {
   const chats = (db.query('SELECT id, title, created_at, updated_at, engine, active_leaf_id, shared_at FROM chats WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at, id').all(req.ownerId) as ChatRow[])
     .filter((c) => !c.shared_at || !!req.sharedVisible?.(c.id))
-  const q = db.query('SELECT id, parent_id, role, content, created_at, status, engine, model, attachments FROM messages WHERE chat_id = ?')
+  const q = db.query('SELECT id, parent_id, role, content, created_at, status, engine, model, attachments, reply_kind, reply_id, reply_quote FROM messages WHERE chat_id = ?')
+  // the chat's people messages (chat/people-messages.ts), by time with the conversation, marked as people's words; a
+  // deleted one is left out
+  const pq = db.query('SELECT p.id, p.content, p.created_at, p.reply_kind, p.reply_id, p.reply_quote, COALESCE(u.name, p.author_id, \'?\') AS author FROM chat_people_messages p LEFT JOIN users u ON u.id = p.author_id WHERE p.chat_id = ? AND p.deleted_at IS NULL ORDER BY p.created_at, p.id')
+  const quotes = dbQuoteStore(db)
+  const L = req.locale ?? DEFAULT_LOCALE
   const others = db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1")
   const hide = req.hide ?? ((t: string) => t)
   for (const raw of chats) {
@@ -120,7 +130,20 @@ export function* ownChats(db: Database, req: OwnChatsRequest): Generator<{ chat:
     // answers hidden from the person are one line (without the check, every answer is)
     const hidden = chat.shared_at || others.get(chat.id, req.ownerId) ? req.sharedWithheld?.(chat.id) ?? null : undefined
     const withheld = hidden === undefined ? () => false : (id: string) => !hidden || hidden.has(id)
-    yield { chat, msgs: chatPath(q.all(chat.id) as MsgRow[], chat.active_leaf_id), withheld }
+    // a quote-reply as the person sees it now (chat/reply-quote.ts: an answer hidden from them, a deleted message)
+    type Q = { reply_kind?: string | null; reply_id?: string | null; reply_quote?: string | null }
+    const quoted = (r: Q, text: string) => {
+      const x = r.reply_kind || r.reply_quote ? quoteFor(db, quotes, chat.id, r, req.ownerId, withheld) : undefined
+      return x ? `> ↩ ${quotePreview(x, { withheld: tr('replyQuoteWithheld', L), deleted: tr('replyQuoteDeleted', L) })}\n\n${text}` : text
+    }
+    const path = (chatPath(q.all(chat.id) as (MsgRow & Q)[], chat.active_leaf_id) as (MsgRow & Q)[]).map((m) => (m.role === 'user' ? { ...m, content: quoted(m, m.content) } : m))
+    const people = (pq.all(chat.id) as ({ id: string; content: string; created_at: string; author: string } & Q)[])
+      .map((p): MsgRow => ({ id: p.id, parent_id: null, role: 'user', content: quoted(p, p.content), created_at: p.created_at, status: 'done', engine: null, model: null, people: { author: p.author } }))
+    const msgs: MsgRow[] = []
+    let i = 0
+    for (const m of path) { while (i < people.length && people[i]!.created_at < m.created_at) msgs.push(people[i++]!); msgs.push(m) }
+    while (i < people.length) msgs.push(people[i++]!)
+    yield { chat, msgs, withheld }
   }
 }
 

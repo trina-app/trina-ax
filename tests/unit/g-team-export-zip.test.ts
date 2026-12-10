@@ -164,6 +164,10 @@ beforeAll(() => {
   cm.run('a2', 'c1', 'assistant', 'Here is the weekly report.', 'q1', '2026-11-19T00:02:00Z')
   cm.run('x1', 'c2', 'user', 'DELETED CHAT TEXT', null, '2026-11-19T00:00:00Z')
   db.query("UPDATE chats SET active_leaf_id = 'a2' WHERE id = 'c1'").run()
+  // what people wrote to each other in the chat (migration 484): in the export by time; a deleted one stays out
+  const pm = db.query('INSERT INTO chat_people_messages (id, chat_id, author_id, content, client_id, created_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  pm.run('p1', 'c1', 'u-olga1', 'Add the Hanbit numbers please', 'cp-1', '2026-11-19T00:01:30Z', null)
+  pm.run('p2', 'c1', 'u-olga1', 'DELETED PEOPLE LINE', 'cp-2', '2026-11-19T00:03:00Z', '2026-11-19T00:04:00Z')
   db.close()
 })
 
@@ -203,8 +207,14 @@ describe('teamExportEntries', () => {
     expect(chat).toContain('[09:00] Mina Park: Draft the weekly report')
     expect(chat).toContain('[09:02] AI: Here is the weekly report.')
     expect(chat).not.toContain('OLD BRANCH')
+    expect(chat).toContain('[09:01] Olga Kim (to the people here): Add the Hanbit numbers please')
+    expect(chat.indexOf('Add the Hanbit numbers')).toBeLessThan(chat.indexOf('Here is the weekly report.'))
+    const c1 = JSON.parse(z.get('data/messages/c1.json')!) as { id: string; from: string; toPeople?: boolean }[]
+    expect(c1.map((m) => m.id)).toEqual(['q1', 'p1', 'a2'])
+    expect(c1[1]).toMatchObject({ from: 'u-olga1', toPeople: true })
     const all = [...z.values()].join('\n')
     expect(all).not.toContain('DELETED CHAT TEXT')
+    expect(all).not.toContain('DELETED PEOPLE LINE')
     expect(all).not.toContain('TRASHED FILE TEXT')
     expect(all).not.toContain('OLD VERSION TEXT')
     expect(all).not.toContain('UNSENT UPLOAD') // a file uploaded but never sent stays out

@@ -10,7 +10,7 @@
 //   welcome      who invited a person (their welcome card on Home)
 //   people       each person's job title and e-mail on their profile (set by them)
 //   projects     a project with `channel` gets its own chat room, opened by the project's maker (the channel stays as it is)
-//   threads      replies under a shared chat's last answer, with @mentions (the answer's asker gets the notice)
+//   threads      people messages after a shared chat's last answer (the first quotes it), with @mentions (who is named gets the notice)
 //   fileTimes    when the files were changed in the story (on disk and in Files › Recent); recentHidden: the seed's
 //                own changes kept out of Recent (team skills, company profile)
 //
@@ -307,15 +307,17 @@ export async function seedStoryState(o: { baseUrl: string; content: DemoContent;
       result.chats[x.slug] = { id: chat.id, answers: r.turns.map((t) => t.answerId) }
       log(`chat "${x.title}" of ${x.username}`)
       if (x.thread?.length) {
+        // the people's words after the last answer: people messages of the shared chat (threads are read-only since the
+        // group chat, docs/decisions/20261210-shared-chat-group-chat.md), the first one quoting that answer
         const p = c.projects.find((y) => nfc(y.name) === nfc(x.project!))!
         const root = r.turns.at(-1)!.answerId
-        const times: { replyId: string; at: string }[] = []
-        for (const t of x.thread) {
-          const reply = await (await as(t.from)).call(API.sendChatThreadReply, { params: { id: chat.id, messageId: root }, body: { text: t.text, clientId: crypto.randomUUID(), mentions: mentionsIn(t.text, projectMembers(c, p)) } })
-          times.push({ replyId: reply.id, at: atOf(t.minutesAgo) })
+        const times: { messageId: string; at: string }[] = []
+        for (const [i, t] of x.thread.entries()) {
+          const sent = await (await as(t.from)).call(API.sendPeopleMessage, { params: { id: chat.id }, body: { content: t.text, clientId: crypto.randomUUID(), mentions: mentionsIn(t.text, projectMembers(c, p)), ...(i === 0 ? { replyTo: { kind: 'message' as const, id: root } } : {}) } })
+          times.push({ messageId: sent.id, at: atOf(t.minutesAgo) })
         }
-        await owner.call(API.demoBuilderThreadTimes, { body: { chatId: chat.id, times } })
-        log(`chat "${x.title}": ${times.length} thread replies`)
+        await owner.call(API.demoBuilderPeopleMessageTimes, { body: { chatId: chat.id, times } })
+        log(`chat "${x.title}": ${times.length} people messages`)
       }
     }
 

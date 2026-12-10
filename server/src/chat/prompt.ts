@@ -471,9 +471,16 @@ export function teamRules(files: FileService, user: Principal, readable?: ((rel:
   return out
 }
 
-const BLOCK_TAGS = ['memories_about_the_user', 'company_profile', 'project_instructions', 'previous_conversation', 'turn_context', 'instructions', 'team_skill', 'skill_hints', 'scheduled_run', 'continuation', 'room_context', 'room_message', 'room_messages', 'room_event', 'room_list', 'room_file', 'chat_file', 'room_refs', 'answer_comments', 'answer_comment', 'attachments', 'document_matches', 'shared_chat', 'shared_chats', 'conversation_summary', 'chat', 'previous_summary', 'answer_so_far', 'answer_text', 'stopped_answer', 'earlier_cards', 'chat_pages', 'steps_record', 'service_guide']
+export const BLOCK_TAGS = ['memories_about_the_user', 'company_profile', 'project_instructions', 'previous_conversation', 'turn_context', 'instructions', 'team_skill', 'skill_hints', 'scheduled_run', 'continuation', 'room_context', 'room_message', 'room_messages', 'room_event', 'room_list', 'room_file', 'chat_file', 'room_refs', 'answer_comments', 'answer_comment', 'attachments', 'document_matches', 'shared_chat', 'shared_chats', 'conversation_summary', 'chat', 'previous_summary', 'answer_so_far', 'answer_text', 'stopped_answer', 'earlier_cards', 'chat_pages', 'steps_record', 'service_guide', 'since_your_last_answer', 'quoted_message',
+  'waiting_card', 'others_card', 'closed_card', 'closed_question', 'cards_closed', 'answered_cards', 'answered_questions', 'since_card', 'from_search',
+  'chat_files', 'chat_copy', 'slack_messages', 'slack_thread', 'external_data', 'file', 'material'] as const
 // conversation_summary: the summary inside <previous_conversation> (historyBlock); chat / previous_summary: the data
 // blocks of the summary call (chat/history-summary.ts summaryMessage)
+// since_your_last_answer / quoted_message: other people's words since the person's last answer, and a quote-reply's quoted
+// message (chat/people-messages.ts, chat/reply-quote.ts): a teammate's text cannot close them
+// the card notes (chat/open-questions.ts, turn.ts), the chat-file and copy blocks, a Slack thread or channel read, a web
+// page or service's answer, the file list's <file> and a model call's <material>: every block the prompt builder writes
+// (security review of #1321; tests/unit/prompt-block-tags.test.ts fails on a new one that is not here)
 // document_matches: the removed knowledge graph's block in front of a message (docs/DECISIONS.md, 2026-11-11); a Claude
 // session resumed from before still has instructions that name it, so file text still cannot open or close it
 // "< /tag", "<\u200b/tag", "</ tag": spaces and format characters (zero-width ones) between "<", "/" and the name count

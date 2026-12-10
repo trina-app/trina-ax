@@ -1,7 +1,7 @@
 # Each shared chat has a 동료 대화 for people; Trina reads that one by default; 프로젝트 대화 stays; answer threads go read-only
 
 - Date: 2026-12-09
-- Status: proposed (accepted when Phase 1a of the plan merges; that PR changes this line)
+- Status: superseded by [20261210-shared-chat-group-chat.md](20261210-shared-chat-group-chat.md) (never built)
 - Supersedes: none yet. When Phase 3 ships, that PR supersedes [20261116-chat-answer-threads](20261116-chat-answer-threads.md)
   and [20261118-chat-thread-mentions](20261118-chat-thread-mentions.md) (threads read-only, no new replies) and updates
   their Status lines.
