@@ -91,9 +91,19 @@ test('in a normal browser on a computer the Browser section holds only "Your Chr
   await reset(page)
   await signIn(page)
   await page.goto('/settings')
-  await page.getByRole('link', { name: '브라우저', exact: true }).click()
+  // in the main list (일반) right after 커넥터, not in the folded 고급 (docs/decisions/20261210-settings-ai-browser-general.md)
+  const main = page.getByTestId('settings-group-main')
+  await expect(main.getByRole('link', { name: 'AI 브라우저', exact: true })).toBeVisible()
+  const names = (await main.getByRole('link').allTextContents()).map((x) => x.trim())
+  expect(names[names.indexOf('AI 브라우저') - 1]).toBe('커넥터')
+  await expect(page.getByTestId('settings-advanced-toggle')).toHaveAttribute('aria-expanded', 'false')
+  await page.getByRole('link', { name: 'AI 브라우저', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/browser$/)
   await expect(page.getByTestId('chrome-link')).toBeVisible()
+  // opened by its address, 고급 stays folded: the row is in the main list
+  await page.goto('/settings/browser')
+  await expect(page.getByTestId('settings-advanced-toggle')).toHaveAttribute('aria-expanded', 'false')
+  await expect(main.getByRole('link', { name: 'AI 브라우저', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('browser-settings')).toHaveCount(0)
 })
 
@@ -103,7 +113,7 @@ test('on the web the Browser section is there only while the person\'s own "Allo
   // turned on elsewhere (an address card in a chat): the section is where it is turned off again
   expect((await page.request.put('/api/me/web-access', { headers: { [CSRF_HEADER]: '1' }, data: { on: true, acceptWarning: WEB_ALLOW_ALL_WARNING_VERSION } })).status()).toBe(200)
   await page.goto('/settings')
-  await page.getByRole('link', { name: '브라우저', exact: true }).click()
+  await page.getByRole('link', { name: 'AI 브라우저', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/browser$/)
   await page.getByTestId('browser-access-ask').click()
   await expect(page.getByTestId('browser-access-ask')).toBeChecked()
@@ -125,7 +135,7 @@ test('desktop app: Settings > AI browser shows the same setting; "all" only afte
   // first for an app that does not show the risk sentence itself)
   expect((await page.request.patch('/api/admin/settings', { headers: { [CSRF_HEADER]: '1' }, data: { webAllowAll: false } })).ok()).toBe(true)
   await page.goto('/settings')
-  await page.getByRole('link', { name: '브라우저', exact: true }).click()
+  await page.getByRole('link', { name: 'AI 브라우저', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/browser$/)
   const section = page.getByTestId('browser-settings')
   await expect(section).toContainText('AI가 열 수 있는 사이트')
@@ -194,3 +204,22 @@ test('desktop app: Settings > AI browser shows the same setting; "all" only afte
   await expect(page.getByTestId('browser-access-ask')).toBeChecked()
   expect(realErrors(errors)).toEqual([])
 })
+
+// Screenshots of the main list (일반) with AI 브라우저, only with SHOTS_DIR: 1440 (the dialog's list) and 390 (나's list,
+// where the browser is a part of 트리나에게 허용한 것), light and dark
+for (const width of [1440, 390] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`shots: Settings' main list at ${width} ${scheme}`, async ({ page }) => {
+      const dir = process.env.SHOTS_DIR
+      test.skip(!dir, 'SHOTS_DIR not set')
+      await page.setViewportSize({ width, height: width < 768 ? 844 : 900 })
+      await page.emulateMedia({ colorScheme: scheme })
+      await reset(page)
+      await signIn(page)
+      await page.goto(width < 768 ? '/settings' : '/settings/browser')
+      await expect(page.getByTestId('settings-dialog')).toBeVisible()
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: `${dir}/settings-general-${width}-${scheme}.png` })
+    })
+  }
+}
