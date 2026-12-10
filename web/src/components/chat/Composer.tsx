@@ -396,7 +396,9 @@ export default function Composer({
   // also while an answer runs: the chat keeps the message waiting and sends it when the answer is done. An answer to
   // the AI's question is the text alone (an upload in progress does not hold it up).
   // a free-roam demo whose AI is used up (store/demo.ts): nothing goes to the AI any more; one line under the box says so
-  const canSend = demoOut ? false : answering
+  // a box of nothing but "@" never sends (QA 12-10: a bare "@" went out)
+  const bareAt = /^\s*@\s*$/.test(text)
+  const canSend = demoOut || bareAt ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
     : (!hold || toPeople) && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
 
@@ -631,7 +633,8 @@ export default function Composer({
           readOnly={voice.busy || demoOut}
           aria-disabled={demoOut || undefined}
           aria-busy={transcribing || undefined}
-          className={clsx(demoOut && 'cursor-not-allowed text-muted')}
+          // Korean words stay whole when a line wraps ("@트리나" never splits after "@트리": QA 12-10 at 390)
+          className={clsx('[word-break:keep-all]', demoOut && 'cursor-not-allowed text-muted')}
           data-testid="composer-input"
         />
       }
