@@ -52,6 +52,8 @@ import { slackAnswer } from './rich-text'
 import { confidentialChat } from '../../safe-ops/confidential'
 import { clip, plain, questionText, say } from './text'
 import { askedContext } from './read'
+import { noticeOfThread, noticeReply, sendNoticeDms } from './notices'
+import { releasePending } from './notice-delivery'
 import type { ReadSource } from '../../chat/read-scope'
 
 export const LINK_TTL_MS = 10 * 60_000
@@ -529,11 +531,13 @@ export class SlackConnector {
    * Remove; docs/decisions/20261127-slack-marketplace-gaps.md). A feature that keeps more Slack-derived rows adds its
    * tables HERE, so both removals delete them: e.g. the channel relay's `slack_relay_links`, `slack_relay_outbox` and
    * its `slack_relay_messages` id map (the copied messages in a conversation are that conversation's, not listed). */
-  static readonly SLACK_DATA_TABLES = ['slack_links', 'slack_link_tokens', 'slack_signin_flows', 'slack_threads', 'slack_requests', 'slack_events'] as const
+  static readonly SLACK_DATA_TABLES = ['slack_links', 'slack_link_tokens', 'slack_signin_flows', 'slack_threads', 'slack_requests', 'slack_events', 'slack_notice_dms'] as const
 
   /** Delete the workspace's Slack data: SLACK_DATA_TABLES plus `extra`, and the Slack ids in the audit log's Slack rows.
    * Run inside the caller's transaction where it has one. */
   private dropSlackData(extra: readonly string[] = []) {
+    // notices still waiting for their Slack DM ring in Trina instead (notice-delivery.ts: never none)
+    releasePending(this.db)
     for (const t of [...SlackConnector.SLACK_DATA_TABLES, ...extra]) this.db.query(`DELETE FROM ${t}`).run()
     this.scrubAudit()
   }
@@ -648,6 +652,9 @@ export class SlackConnector {
     this.db.query('DELETE FROM slack_link_tokens WHERE expires_at < ?').run(iso(now - 86_400_000))
     this.db.query('DELETE FROM slack_events WHERE seen_at < ?').run(iso(now - 86_400_000))
     this.db.query("DELETE FROM slack_requests WHERE state != 'waiting' AND created_at < ?").run(iso(now - KEEP_MS))
+    // notice DMs done with (sent, skipped, failed, or merged into the one DM of their unread run), as long as the
+    // requests: a reply in an older DM's thread is no longer taken (noticeOfThread finds nothing)
+    this.db.query("DELETE FROM slack_notice_dms WHERE state IN ('sent', 'skipped', 'failed', 'merged') AND created_at < ?").run(iso(now - KEEP_MS))
     this.db.query('DELETE FROM slack_signin_flows WHERE expires_at < ?').run(iso(now - 86_400_000))
     this.db.query('DELETE FROM slack_install_flows WHERE expires_at < ?').run(iso(now - 86_400_000))
   }
@@ -669,7 +676,7 @@ export class SlackConnector {
   /** an account that may use the app now (no password change pending) and may use Slack: never a guest (an outside
    * person of one group chat and one project never uses the team's Slack connection; docs/DECISIONS.md "Guests never
    * use Slack"), so every link page, Sign in with Slack, a turn and a delivery refuse a guest through this one check */
-  private person(userId: string) {
+  person(userId: string) {
     return this.db.query("SELECT id, name, username, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL AND must_change_password = 0 AND guest = 0").get(userId) as { id: string; name: string; username: string; role: string } | null
   }
 
@@ -1391,7 +1398,11 @@ export class SlackConnector {
       } else if (ev.type === 'message') {
         const m = ImMessage.safeParse(ev)
         if (!m.success || m.data.subtype || m.data.bot_id || m.data.user === cfg!.bot_user_id || !m.data.channel.startsWith('D')) return
-        await this.question(cfg!, { team: cb.data.team_id, enterprise, user: m.data.user, channel: m.data.channel, kind: 'im', ts: m.data.ts, threadTs: m.data.thread_ts ?? null, text: m.data.text, userTeam: m.data.user_team ?? null, extShared: cb.data.is_ext_shared_channel === true })
+        const q: Question = { team: cb.data.team_id, enterprise, user: m.data.user, channel: m.data.channel, kind: 'im', ts: m.data.ts, threadTs: m.data.thread_ts ?? null, text: m.data.text, userTeam: m.data.user_team ?? null, extShared: cb.data.is_ext_shared_channel === true }
+        // a reply in the thread of a notice the app sent there (notices.ts): posted as the notice's person, never a question
+        const notice = noticeOfThread(this, q.team, q.channel, q.threadTs)
+        if (notice) { await noticeReply(this, q, notice); return }
+        await this.question(cfg!, q)
       } else if (ev.type === 'app_home_opened') {
         const h = AppHomeOpened.safeParse(ev)
         if (h.success && h.data.tab === 'home') await this.home(cfg!, h.data.user)
@@ -1424,12 +1435,12 @@ export class SlackConnector {
   private sameToken(bot: string): boolean { return this.tokens()?.bot === bot }
 
   /** true the first time a key is seen (event id or message), across restarts and processes */
-  private seen(key: string): boolean {
+  seen(key: string): boolean {
     return this.db.query('INSERT OR IGNORE INTO slack_events (key, seen_at) VALUES (?, ?)').run(key, iso(this.now())).changes === 1
   }
 
   /** The person this Slack user of the workspace is linked to (the enterprise id is not part of the match) */
-  private ownerOf(team: string, slackUser: string): LinkRow | null {
+  ownerOf(team: string, slackUser: string): LinkRow | null {
     return this.db.query('SELECT * FROM slack_links WHERE team_id = ? AND slack_user_id = ?').get(team, slackUser) as LinkRow | null
   }
 
@@ -1583,6 +1594,9 @@ export class SlackConnector {
         if (!r.asked_notice) await this.noticeQuestion(r)
       }
     } catch (e) { this.log.error('slack delivery failed', { err: String(e) }) }
+    // notices that go to people's Slack DMs (notices.ts): after the answers people asked for in Slack, and on their own,
+    // so a notice that fails (or many of them) never holds an answer back or ends the tick
+    try { if (!this.closed) await sendNoticeDms(this) } catch (e) { this.log.error('slack notice delivery failed', { err: String(e) }) }
     finally { this.delivering = false }
   }
 

@@ -6,7 +6,7 @@
 // init() makes the connector and opens the connection when it was turned on.
 import { API } from '@mycel/shared/api'
 import type { RouteModule } from './module'
-import { HttpError } from '../http/errors'
+import { HttpError, fail } from '../http/errors'
 import { linkBase } from '../auth/accounts'
 import { originAllowed } from '../http/middleware'
 import type { Context } from 'hono'
@@ -20,7 +20,15 @@ import { SLACK_BROKER_TEAM_INSTALL_RETURN_PATH } from '@mycel/shared/cloud-proto
 import type { AppContextC } from '../http/env'
 import { refusal } from '../integrations/slack/text'
 import { registerSlackRead } from '../integrations/slack/read'
+import { sendToSlack, slackChannels } from '../integrations/slack/send'
+import { mapErrors } from '../team-files/errors'
+import { authOf } from '../auth/service'
 import type { Locale } from '@mycel/shared/api'
+
+/** "Send to Slack" per person in the limiter's window (15 minutes): channel lists asked, cards sent (a confirm's second
+ * post counts as one more) */
+export const SLACK_LISTS_PER_WINDOW = 60
+export const SLACK_SENDS_PER_WINDOW = 30
 
 async function safe<T>(locale: Locale, fn: () => T | Promise<T>): Promise<T> {
   try { return await fn() } catch (e) {
@@ -141,5 +149,14 @@ export const slackRoutes: RouteModule = {
     kit.handle(API.previewSlackLink, ({ c, body, auth }) => safe(c.get('locale'), () => slack().preview(auth.user.id, body.token)))
     kit.handle(API.confirmSlackLink, ({ c, body, auth }) => safe(c.get('locale'), () => slack().confirm(auth.user.id, body.token)))
     kit.handle(API.cancelSlackLink, ({ c, body, auth }) => safe(c.get('locale'), () => { slack().cancel(auth.user.id, body.token) }))
+    // "슬랙에 보내기" (integrations/slack/send.ts): the channels, and the card
+    // each asks Slack for the person's and the app's channels: a per-person limit (the sign-in limiter's table, as the
+    // Chrome pairing does), so one account cannot spend the workspace's Slack rate on the app's token
+    const limited = (kind: 'channels' | 'send', userId: string) => {
+      const hold = authOf(ctx).limiter.hold([{ kind: 'app-code', id: `slack-${kind}:${userId}`, limit: kind === 'send' ? SLACK_SENDS_PER_WINDOW : SLACK_LISTS_PER_WINDOW }])
+      if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
+    }
+    kit.handle(API.slackChannels, async ({ c, auth }) => { c.header('Cache-Control', 'no-store'); limited('channels', auth.user.id); return { items: await slackChannels(slack(), auth.user.id, { cached: true }) } })
+    kit.handle(API.sendToSlack, ({ c, body, auth }) => { limited('send', auth.user.id); return mapErrors(c.get('locale'), () => sendToSlack(slack(), auth.user.id, body, c.get('locale'))) })
   },
 }

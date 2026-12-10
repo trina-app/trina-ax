@@ -48,6 +48,21 @@ export const TEXT = {
   teammate: t('팀원', 'a teammate', 'rekan tim', "チームメンバー", "un compañero", "一位团队成员"),
   notLinked: t('Slack 계정이 더 이상 연결되어 있지 않아요.', 'Your Slack account is no longer connected.', 'Akun Slack Anda tidak lagi terhubung.', "Slackアカウントの連携は解除されています。", "Su cuenta de Slack ya no está conectada.", "你的 Slack 账号已不再连接。"),
   postConfidential: t('보안 작업을 한 대화라 답을 채널에 올릴 수 없어요.', 'This is a confidential conversation, so its answers cannot be posted to the channel.', 'Ini percakapan rahasia, jadi jawabannya tidak bisa dikirim ke kanal.', "機密扱いの会話なので、回答をチャンネルに投稿できません。", "Esta es una conversación confidencial, así que sus respuestas no se pueden publicar en el canal.", "这是机密对话，所以它的回答不能发布到频道。"),
+  // notices in a Slack DM (notices.ts): who and where (plain text), a reply's answers
+  noticeMention: t('{who}님이 ‘{place}’에서 나를 불렀어요', '{who} mentioned you in “{place}”', '{who} menyebut Anda di “{place}”', '{who}さんが「{place}」であなたをメンションしました', '{who} le mencionó en «{place}»', '{who}在“{place}”中提到了你'),
+  noticeMessage: t('{who}님이 ‘{place}’에 글을 남겼어요', '{who} wrote in “{place}”', '{who} menulis di “{place}”', '{who}さんが「{place}」に書き込みました', '{who} escribió en «{place}»', '{who}在“{place}”中发了消息'),
+  noticeRoomMention: t('{label} · 나를 불렀어요', '{label} · mentioned you', '{label} · menyebut Anda', '{label} · あなたをメンションしました', '{label} · le mencionó', '{label} · 提到了你'),
+  noticeRoomMessage: t('{label} · 새 메시지', '{label} · new message', '{label} · pesan baru', '{label} · 新しいメッセージ', '{label} · mensaje nuevo', '{label} · 新消息'),
+  noticeGeneric: t('{product}에 알림이 있어요', 'You have a notice in {product}', 'Ada pemberitahuan untuk Anda di {product}', '{product}に通知があります', 'Tiene un aviso en {product}', '你在{product}中有一条通知'),
+  noticeReplyHint: t('이 스레드에 답하면 그 채팅에 내 이름으로 올라가요.', 'Reply in this thread to post in that chat as you.', 'Balas di utas ini untuk mengirim ke obrolan itu atas nama Anda.', 'このスレッドに返信すると、そのチャットにあなたの名前で投稿されます。', 'Responda en este hilo para publicarlo en ese chat con su nombre.', '在这个话题中回复，会以你的名义发到那个对话。'),
+  noticeReplyInApp: t('이 알림에는 {product}에서 답해 주세요.', 'Reply to this one in {product}.', 'Balas pemberitahuan ini di {product}.', 'この通知には{product}で返信してください。', 'Responda a este aviso en {product}.', '请在{product}中回复这条通知。'),
+  noticeReplied: t('‘{place}’에 올렸어요.', 'Posted in “{place}”.', 'Dikirim ke “{place}”.', '「{place}」に投稿しました。', 'Publicado en «{place}».', '已发到“{place}”。'),
+  noticeReplyRefused: t('그 채팅에는 더 이상 글을 쓸 수 없어서 올리지 않았어요.', 'Not posted: you can no longer write in that chat.', 'Tidak dikirim: Anda tidak bisa lagi menulis di obrolan itu.', 'そのチャットにはもう書き込めないため、投稿しませんでした。', 'No se publicó: ya no puede escribir en ese chat.', '未发布：你已无法在那个对话中发言。'),
+  noticeReplyNotYours: t('이 알림을 받은 사람만, 연결된 계정으로 여기에 답할 수 있어요.', 'Only the person this notice is for can reply here, with their linked account.', 'Hanya penerima pemberitahuan ini, dengan akun tertautnya, yang bisa membalas di sini.', 'この通知を受け取った本人だけが、連携したアカウントでここに返信できます。', 'Solo la persona a la que va este aviso puede responder aquí, con su cuenta vinculada.', '只有收到这条通知的人才能用已关联的账号在这里回复。'),
+  noticeReplyTooLong: t('답이 너무 길어요. {product}에서 써 주세요.', 'That reply is too long. Write it in {product}.', 'Balasan itu terlalu panjang. Tulis di {product}.', 'その返信は長すぎます。{product}で書いてください。', 'Esa respuesta es demasiado larga. Escríbala en {product}.', '这条回复太长了。请在{product}中写。'),
+  // "Send to Slack" (send.ts): the card's lines
+  cardSentBy: t('{name}님이 보냈어요', 'Shared by {name}', 'Dibagikan oleh {name}', '{name}さんが共有しました', 'Compartido por {name}', '{name}分享了'),
+  cardAnswer: t('{product}의 답', 'Answer from {product}', 'Jawaban dari {product}', '{product}の回答', 'Respuesta de {product}', '{product}的回答'),
 }
 export type TextKey = keyof typeof TEXT
 

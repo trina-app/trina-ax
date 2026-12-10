@@ -101,6 +101,8 @@ describe('setup (the owner)', () => {
       slackAdmin: 'admin', saveSlackTokens: 'owner', setSlackEnabled: 'admin', removeSlack: 'admin', startSlackInstall: 'admin',
       mySlack: 'user', unlinkSlack: 'user', previewSlackLink: 'user', confirmSlackLink: 'user', startSlackSignIn: 'user', cancelSlackLink: 'user',
       recheckSlackReadScopes: 'admin', cancelSlackSignIn: 'user', cancelSlackInstall: 'admin',
+      // "Send to Slack" (integrations/slack/send.ts): the caller's own link only
+      slackChannels: 'user', sendToSlack: 'user',
     })
   })
 
