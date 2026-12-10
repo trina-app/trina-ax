@@ -85,14 +85,16 @@ export default function FreeFormFrame({ free, title, confidential, onError }: { 
     const html = staticSource(free.type, inlines && files ? files.html : free.source)
     if (inlines && !files) return <PreviewLoading label={t('artifactDoc.loading')} />
     if (html === null) return <p className="p-6 text-sm text-muted" data-testid="static-notice">{t('artifact.needsScripts')}</p>
-    return <div className="h-full" data-testid="artifact-free"><StaticFrame html={html} title={title} gutter={free.type === 'html'} className="block h-full w-full border-0 bg-white" /></div>
+    return <div className="h-full" data-testid="artifact-free"><StaticFrame html={html} title={title} gutter={free.type === 'html'} className="block h-full w-full border-0 bg-canvas" /></div>
   }
   if (doc && !doc.ok) return <p className="p-6 text-sm text-danger" role="alert" data-testid="artifact-free-error">{doc.error}</p>
   if (!doc) return <PreviewLoading label={t('artifactDoc.loading')} />
+  // the app's background around and behind the frame (dark in dark mode), never a white box while the page loads; the
+  // page itself keeps its own look
   return (
-    <div className="flex h-full flex-col" data-testid="artifact-free" data-sandboxed>
+    <div className="flex h-full flex-col bg-canvas" data-testid="artifact-free" data-sandboxed>
       {runtime && <p role="alert" className="border-b border-danger/20 bg-danger-soft px-3 py-2 text-xs text-danger">{t('artifact.runtimeError', { error: runtime })}</p>}
-      <SandboxFrame html={doc.html} title={title} onError={setRuntime} className="block min-h-0 w-full flex-1 border-0 bg-white" />
+      <SandboxFrame html={doc.html} title={title} onError={setRuntime} className="block min-h-0 w-full flex-1 border-0 bg-canvas" />
     </div>
   )
 }

@@ -292,7 +292,7 @@ export default function ArtifactView() {
           {meta && (
             <p className="truncate text-xs text-muted" data-testid="artifact-view-kind">
               {/* a phone: the version shown in this line (the History sheet picks another), so the title keeps the room */}
-              {!wide && shown !== null && <span className="tabular-nums" data-testid="artifact-version">v{shown} / {meta.latest} · </span>}
+              {!wide && shown !== null && <><span className="tabular-nums" aria-live="polite" data-testid="artifact-version">v{shown} / {meta.latest}</span>{' · '}</>}
               {t(KIND_LABEL[meta.kind])}{meta.template.name ? ` · ${meta.template.name}` : ''}
             </p>
           )}
