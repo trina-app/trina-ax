@@ -177,7 +177,9 @@ export class ChatFiles {
     const chain = this.chainOf(f)
     return [
       ...(this.ctx.db.query("SELECT DISTINCT m.id FROM messages m, json_each(m.attachments) j WHERE m.chat_id = ? AND json_valid(m.attachments) AND json_extract(j.value, '$.id') = ?").all(f.chat_id, chain) as { id: string }[]).map((m) => m.id),
-      ...(this.ctx.db.query("SELECT DISTINCT p.id FROM chat_people_messages p, json_each(p.attachments) j WHERE p.chat_id = ? AND p.deleted_at IS NULL AND json_valid(p.attachments) AND json_extract(j.value, '$.id') = ?").all(f.chat_id, chain) as { id: string }[]).map((m) => m.id),
+      // a comment under an answer (chat_people_messages.answer_id) carries as that answer: hidden from whoever the answer
+      // is hidden from, a connection's (k) answer's protection with it; a comment on the chat itself as its own id
+      ...(this.ctx.db.query("SELECT DISTINCT COALESCE(p.answer_id, p.id) AS id FROM chat_people_messages p, json_each(p.attachments) j WHERE p.chat_id = ? AND p.deleted_at IS NULL AND json_valid(p.attachments) AND json_extract(j.value, '$.id') = ?").all(f.chat_id, chain) as { id: string }[]).map((m) => m.id),
     ]
   }
 
@@ -212,7 +214,8 @@ export class ChatFiles {
     return this.carriers(f).some((id) => (answerRecord(this.ctx.db, id)?.reads ?? []).some((g) => g.k))
   }
 
-  /** Every message of its chat that carries the file's root is an answer hidden from `userId` (a question never is). */
+  /** Every message of its chat that carries the file's root is an answer hidden from `userId`, or a comment under one
+   * (carriers: by its answer_id); a question never is. */
   private onlyOnHidden(userId: string, f: Pick<ChatFileRow, 'id' | 'chat_id'> & { root_id?: string | null }, hidden?: () => Set<string>): boolean {
     const carriers = this.carriers(f)
     if (!carriers.length) return false

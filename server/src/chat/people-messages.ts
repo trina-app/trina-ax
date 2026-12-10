@@ -447,17 +447,19 @@ export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, 
   // (each copy's id first, so a quote of an earlier people message names its copy here)
   const all = new Map(ids)
   for (const r of rows) all.set(r.id, newId())
+  let n = 0
   for (const r of rows) {
+    // (a comment under an answer hidden from the person does not come along, nor counts; one under an answer the fork
+    // copies goes under its copy, else on the chat)
+    if (r.answer_id && withheld(r.answer_id)) continue
     const q = quoteFor(rt.db, rt.store, src.id, r, userId, withheld)
     // its files as the person sees them, by reference: a chat file stays in the chat that keeps it (Attachment.fromChat,
     // opened there by that chat's rule for whoever reads the fork: chat/chat-files.ts copiedRefs), a team file by its path
     const atts = (attachmentsFor(rt, r, userId) ?? []).filter((x) => !x.unavailable).map((x) => (x.source === 'chat' ? { ...x, fromChat: x.fromChat ?? src.id } : x))
-    // (a comment under an answer hidden from the person does not come along; one under an answer the fork copies goes
-    // under its copy, else on the chat)
-    if (r.answer_id && withheld(r.answer_id)) continue
     ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at, r.via ?? null, JSON.stringify(atts), r.answer_id ? ids?.get(r.answer_id) ?? null : null)
+    n++
   }
-  return rows.length
+  return n
 }
 
 // ---------------- comments under answers (docs/decisions/20261211-comments-under-answers.md) ----------------

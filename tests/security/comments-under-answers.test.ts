@@ -9,6 +9,9 @@
 //   - Trina: alice's turn reads B's comments as other people's words (labelled with the answer, fenced, data), never A's
 //     (hidden from her); bob's turn in the shared chat does not get A's either (her answer reaches alice and carol);
 //   - a non-viewer (dana) gets nothing of any comment;
+//   - a comment under A leaks nowhere else (review of #1371): its file (the list, the route, Trina's chat files), a quote
+//     of it (replyTo; a quote made by bob shows alice only its place), chat search (search_chats, the chat list's q) and
+//     alice's export;
 //   - migration 489 places old people messages under the answer right before them, or on the chat, and loses none.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
@@ -18,6 +21,10 @@ import { API, type ApiError, type Message } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { setAnswerReads } from '../../server/src/chat/shared-answers'
 import { roomsOf } from '../../server/src/rooms/service'
+import { chatFilesOf } from '../../server/src/chat/chat-files'
+import { chatFinder, searchPastChats } from '../../server/src/chat/chat-search'
+import { AnswerSight } from '../../server/src/chat/shared-answers'
+import { ownChats } from '../../server/src/system/export'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -36,7 +43,15 @@ async function ask(user: string, content: string) {
   const done = await ws[user]!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)
   return { id: started.assistantMessage.id as string, text: done.data.message.content as string }
 }
-const comment = (user: string, content: string, answerId: string | null, mentions: string[] = []) => { budget(); return h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), answerId, ...(mentions.length ? { mentions } : {}) } }) }
+const comment = (user: string, content: string, answerId: string | null, mentions: string[] = [], more: { attachmentIds?: string[]; replyTo?: { kind: 'people' | 'message'; id: string } } = {}) => { budget(); return h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), answerId, ...(mentions.length ? { mentions } : {}), ...more } }) }
+async function upload(user: string, name: string, text: string) {
+  const f = new FormData()
+  f.set('chatId', chatId)
+  f.set('file', new File([new TextEncoder().encode(text)], name, { type: 'text/plain' }))
+  const r = await h.req(user, '/api/uploads', { method: 'POST', body: f })
+  expect(r.status).toBe(201)
+  return (await r.json()) as { id: string }
+}
 
 beforeAll(async () => {
   h = await startHarness({ name: 'sec-comments-under-answers', stallTimeoutMs: 60_000 })
@@ -112,6 +127,49 @@ describe('what Trina reads', () => {
   test('bob\'s turn (he sees A): not A\'s comment either: her answer reaches alice and carol', async () => {
     const got = (await ask('bob', `@트리나 정리해 줘\n${fake({ echo: 'message' })}`)).text
     expect(got).not.toContain(HIDDEN)
+  })
+})
+
+describe('a comment under A leaks nowhere else (review of #1371)', () => {
+  let fileId = ''
+  beforeAll(async () => {
+    fileId = (await upload('bob', 'hidden-notes.txt', `${HIDDEN} file`)).id
+    await comment('bob', 'the sheet', answerA, [], { attachmentIds: [fileId] })
+  })
+  test('its file: not in carol\'s or alice\'s chat files (Trina\'s chat files read this list), the route a 404; bob opens it', async () => {
+    for (const u of ['alice', 'carol']) {
+      expect(chatFilesOf(h.ctx).visibleTo(u, chatId).some((v) => v.id === fileId)).toBe(false)
+      expect((await h.req(u, `/api/chats/${chatId}/files/${fileId}`)).status).toBe(404)
+    }
+    expect(chatFilesOf(h.ctx).visibleTo('bob', chatId).some((v) => v.id === fileId)).toBe(true)
+    expect((await h.req('bob', `/api/chats/${chatId}/files/${fileId}`)).status).toBe(200)
+  })
+  test('a quote of it: carol may not quote it (404); bob\'s quote of it shows alice and carol only its place', async () => {
+    expect((await errOf(comment('carol', 'x', null, [], { replyTo: { kind: 'people', id: hiddenComment } }))).status).toBe(404)
+    const q = await comment('bob', 'see above', null, [], { replyTo: { kind: 'people', id: hiddenComment } })
+    expect(q.replyTo?.text).toContain(HIDDEN)
+    for (const u of ['alice', 'carol']) {
+      const got = (await h.api(u).call(API.listPeopleMessages, { params: { id: chatId }, query: {} })).items.find((x) => x.id === q.id)!
+      expect(got.replyTo).toMatchObject({ withheld: true, text: '' })
+      expect(JSON.stringify(got)).not.toContain(HIDDEN)
+    }
+  })
+  test('chat search: carol does not find the chat by its words, nor see them in search_chats; bob does', () => {
+    const finder = (u: string, w: string) => chatFinder(db(), new AnswerSight(db(), h.ctx.files), u, [[w]])
+    expect(finder('carol', HIDDEN).found({ id: chatId })).toBe(false)
+    expect(finder('alice', HIDDEN).found({ id: chatId })).toBe(false)
+    expect(finder('carol', OPEN).found({ id: chatId })).toBe(true)
+    expect(finder('bob', HIDDEN).found({ id: chatId })).toBe(true)
+    const past = (u: string) => JSON.stringify(searchPastChats(db(), h.ctx.files, (id) => h.ctx.db.query('SELECT id, folder_path, trashed_with FROM projects WHERE id = ?').get(id) as never, { me: u, chatId: 'none', query: HIDDEN, limit: 20 }))
+    expect(past('carol')).not.toContain(HIDDEN)
+    expect(past('alice')).not.toContain(HIDDEN)
+    expect(past('bob')).toContain(HIDDEN)
+  })
+  test('alice\'s export: not the comment under the answer hidden from her; B\'s comment is there', () => {
+    const out = [...ownChats(db(), { ownerId: 'alice', sharedVisible: () => true, sharedWithheld: () => new Set([answerA]), locale: 'en' })].find((x) => x.chat.id === chatId)!
+    const text = JSON.stringify(out.msgs)
+    expect(text).not.toContain(HIDDEN)
+    expect(text).toContain(OPEN)
   })
 })
 

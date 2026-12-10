@@ -3630,9 +3630,6 @@ export class TurnExec {
   get tainted(): boolean {
     return !!(this.rt.db.query('SELECT session_tainted FROM chats WHERE id = ?').get(this.spec.chatId) as { session_tainted: number } | null)?.session_tainted
   }
-  /** A team chat room's content entered this chat (a room tool was called, chat/room-tools.ts): kept on the chat for
-   * good (chats.rooms_seen: no new session, edited first message or restart clears it), and the session is tainted.
-   * From then on changes wait for the person's yes on a card (confirmRoomChange). */
   /** A shared chat: the answers hidden from anyone who sees it now (her answer reaches all of them), so the comments
    * under them are not given to her (docs/decisions/20261211-comments-under-answers.md). Read once per turn; a failure
    * hides every comment under an answer (fails closed). */
@@ -3652,6 +3649,9 @@ export class TurnExec {
     this.commentsHidden = out
     return out
   }
+  /** A team chat room's content entered this chat (a room tool was called, chat/room-tools.ts): kept on the chat for
+   * good (chats.rooms_seen: no new session, edited first message or restart clears it), and the session is tainted.
+   * From then on changes wait for the person's yes on a card (confirmRoomChange). */
   markRoomsSeen(namesOnly = false) {
     // `namesOnly`: only room names came in (chat/read-rooms.ts ROOM_NAMES_ONLY), never lowering a mark of messages
     if (namesOnly) this.rt.db.query(`UPDATE chats SET rooms_seen = CASE WHEN rooms_seen = 0 THEN ${ROOM_NAMES_ONLY} ELSE rooms_seen END, session_tainted = 1 WHERE id = ?`).run(this.spec.chatId)
