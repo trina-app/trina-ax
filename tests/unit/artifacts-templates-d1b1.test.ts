@@ -421,7 +421,10 @@ describe('the Word file', () => {
     expect(header).toContain('4분기 영업 보고')
     expect(header).toContain('<a:blip r:embed=')
     expect(text('word/settings.xml')).toContain('<w:updateFields/>')
-    expect(text('word/styles.xml')).toContain('w:eastAsia="Pretendard"')
+    // Latin in Pretendard; Hangul in Malgun Gothic, so a reader without Pretendard still sees the Korean text
+    expect(text('word/styles.xml')).toContain('w:ascii="Pretendard"')
+    expect(text('word/styles.xml')).toContain('w:eastAsia="Malgun Gothic"')
+    expect(text('word/fontTable.xml')).toContain('<w:font w:name="Pretendard"><w:altName w:val="Malgun Gothic"/><w:charset w:val="81"/>')
     expect(text('word/styles.xml')).toContain('w:eastAsia="ko-KR"')
     expect(text('docProps/core.xml')).toContain('>2026-01-01T00:00:00Z</dcterms:created>')
   })

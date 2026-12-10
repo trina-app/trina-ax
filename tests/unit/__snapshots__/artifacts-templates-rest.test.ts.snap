@@ -104,55 +104,55 @@ exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden S2 ko ink 1
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D2 ko 1`] = `
 {
-  "docx": "6075bd1d8b2d30db74da781645120459b1e3f38a547650b3bd19f285d88486d1",
-  "html": "c3efe9cb395aed81f371eaeeabb86b9149068f8439af20b201041dd9dcad038d",
+  "docx": "3e691339900373ef55725490de9a9eca8f344d80cf56369151517271b39904aa",
+  "html": "2da2b2e65c71023beabf6caea43cdb8b9e0fd5d499599d57096f6b640d36e657",
   "typst": "5b97e16a6db7473d26987a3a077976bfa6f93575156c190878aa51d0ee0dc96f",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D2 en 1`] = `
 {
-  "docx": "6282b1b4f9d22f4ca70f6eecd1e6474e4316e79e8083c624b6c8087b0c57044b",
-  "html": "97f04fc3cb19ef3d19e2e6bb4fe308bc320eb18d28500be4eefb0a8a974b1ff4",
+  "docx": "cd4b00a2b5c742fa4ff638bf4610d451af8824ae8a325e687f7ed1f62bcfcab8",
+  "html": "6342bb81e26be031a68bca8790a3527dd46e5c535814133e8702e117644dff2a",
   "typst": "d1ffc93cc937e9cfc3d49c1d1be5b557d18467634e113a38116b082586f5dba4",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D3 ko 1`] = `
 {
-  "docx": "5d3f4f32d658765d9be3fc33742fab65beb03d59050a96928859f13937316485",
-  "html": "3791d3d67f50ef13a101bfa1d4a218c06fbbc93755481c2241f3ba0fc622acfe",
+  "docx": "9cf582da4b06a689d19187d5482e259d50d0291ac84520449e30f53eb012ee50",
+  "html": "538210f7b44345b4eaa5c60732216ef5514396654be5334ba6d16eb4bb26a983",
   "typst": "b5a9ee58cb4b56da304eab3f38d1b410f8eaabf7ded3efa87e567cd18ea24fe8",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D3 en 1`] = `
 {
-  "docx": "40058d5a58ca430cc26c9fc3d5c2bfd88dcf6c6804a415638c73534ba692493a",
-  "html": "d3a98f6bbae6135c651be1ecf39f371f2bea70edec8d1b0e0375173f715129ef",
+  "docx": "3797460814a0299a1b72560fe44522cc424c0d03d438ce63ae0230f33768de67",
+  "html": "f5e00f978ef6da1fff9c5648b3d99bc5f3cdcb51605605bcd5a5030204f1428d",
   "typst": "0a2c4683c845a8251a4b69338b0a65092bd4deb5e6a0fa84ee8a0a596247b469",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D4 ko 1`] = `
 {
-  "docx": "25f953f33097e989a5325fd97e337a241f225a4e24ab91a41f24d4fb13784898",
-  "html": "b24ce10e57d5f1eb7528666558364600bb865d3f930ddd95ec1514b5c3ab6ace",
+  "docx": "3b5f1e650886aeec8f08e6217b151741e19a3ce28153797fb621432f8ddd9d59",
+  "html": "28dcfbf5fba7544db28abffa4a83493e2edd7e0b39ae18d5e8f3f132ac377a91",
   "typst": "5db6f559e5479d459a531c1082807fddbe30594374abbeaa7808793ac8b95555",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D4 en 1`] = `
 {
-  "docx": "5cbeb9be51f477a8d296e57bd92d5dc233754ef7f2bd4a393089be1649e74d4b",
-  "html": "c3487fa882702434990d7a7156ed4251f2c5a2821a5418dc86b7d3a91ee10a7c",
+  "docx": "184ac2464de2207c4b61c9f64b4ed918af2025e41fb2218ecaf6bf005f3c786a",
+  "html": "6c540cc5c3070946a98cf9265a4befe640a3a6311fe247e6cd73967d9f5e8eb4",
   "typst": "0821fd5cab4699a632a72b26bdb6bf96f3686d4be684459fb2b32ea7e70f38b9",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko 1`] = `
 {
-  "html": "2b06c7393fd725c9a8fcd63177a9dddd49648977d6c2e4c80f04251f09fa9890",
+  "html": "1f523f5c9d868e08b92ece90c2cbf1be5fd27189a33e5a81f3eb4da245a3fd02",
   "list": "7dc1cf959eba51f0f70edcf757d3515fe5538ae9e69baf812d2c7927c6e4b9f6",
   "typst": "e99a2007c821bfbccb42e6092bf636db118387ed7e7a3897495c5ccb746bdbb4",
 }
@@ -160,7 +160,7 @@ exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko 1`] =
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 en 1`] = `
 {
-  "html": "0bb09babfdc1d223d618c0f81810cdc948b7751dd99a1b4883bcd1843c71804e",
+  "html": "8f19de4e55b1b2c99b9b0a532aa1df40c7233ed9ac5de32abb9af9c991108874",
   "list": "56a0e784e211ff508793cab179ff187c478bd503059370f5fd0d7473ce095872",
   "typst": "3d9900674005a70ca8eaf9edcf83b7558806e976ed0eaad8048749fd95ab4c84",
 }
@@ -168,7 +168,7 @@ exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 en 1`] =
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko tasks 1`] = `
 {
-  "html": "b7a600bc3ef210332e0c8af03770c93c24858c87a9c66e59821583bdfce744ca",
+  "html": "8afb3830a7e575b464092ac1ec9e9593439f5c7ab72eb2c3a0292d7649d10304",
   "list": "4414d8037b471a01451e07dd8546e0a9580e1240b2aacbc50dc49c6858c15075",
   "typst": "58a0a1717bbccd509e89f446f80cb4cf15109c8ff4a338b024e13895d7a13f31",
 }
@@ -176,7 +176,7 @@ exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko tasks
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 en tasks ink 1`] = `
 {
-  "html": "08a041a015a6b1c217c0d1c747b621f56650c1e017c5dd1877ea45a898c122ab",
+  "html": "a23c19696c7c4f4c2f92c6641d4919751e7dd3fb3a48bb8520d41959c5e6141b",
   "list": "d5b077c3b319d2e369fafb03723e26120118f7dbf64c29cfa36949febd59a15e",
   "typst": "c02d5db4e261a20af32cd12b690ee2c5761ea82c383657b88a0c60d1c32dcb27",
 }
