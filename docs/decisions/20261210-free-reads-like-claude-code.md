@@ -1,0 +1,56 @@
+# Reading on the person's own computer is free, as in Claude Code: no card and no folder question for a read
+
+- Date: 2026-12-10
+- Status: accepted
+- Supersedes: for reads only, the "read-only set holds in a project's folder, never in the home folder" lines of
+  [20261201-terminal-always-allow](20261201-terminal-always-allow.md) and of
+  [20261203-terminal-read-only-flags](20261203-terminal-read-only-flags.md), and the folder question before every run
+  of [20261130-desktop-terminal-ai](20261130-desktop-terminal-ai.md). Writes, installs, network and every other run keep
+  those rules.
+- Branch: feat/free-reads-like-claude-code (the owner, 2026-12-10; plan
+  [20261210-0523-free-reads-like-claude-code](../AGENTS/plan/20261210-0523-free-reads-like-claude-code.md))
+
+- **Ask (the owner, 2026-12-10, on a folder question for "트리나 ax에 대한 기록들 내 로컬에서 좀 더 많이 가져와봐" and a
+  run card for a read-only `cd … && for d in …; do … git -C $d log …; done; grep …; ls …` line):** "너무 자주
+  물어보는데 이거?? 야 자유롭게 보게 하는거가 어때? 클로드 코드는 자유롭게 보잖아. 왜 더 못한 길로 계속 가는걸까?"
+- **Rule, what runs with no click:** a line whose every part is a read (`ls cat head tail wc grep egrep fgrep rg find stat
+  file du pwd echo cd which diff basename dirname realpath sort uniq cut tr`, and git's `status log diff show branch
+  rev-parse rev-list remote (-v, get-url) ls-files ls-tree blame describe tag (list)`, also with `git -C <dir>`), anywhere
+  in the home folder, in the chat's folder or out of it. Compound lines are read part by part: `&&`, `||`, `;`, pipes,
+  `2>/dev/null`, `2>&1`, `cd`, and `for NAME in WORDS; do …; done` (unrolled: each plain value put in for `$NAME`).
+  The checks that made the old folder-only set safe stay: the sealed shell and git (no prompt, hook, pager, filter or
+  signature program; the repository's own config allowlisted: [20261203-terminal-git-sealed-reads](20261203-terminal-git-sealed-reads.md)),
+  each command's flag allowlist (no flag that writes, runs a program or follows links while walking), no unquoted glob,
+  no redirect but `/dev/null`, every path by its real path.
+- **Rule, what still asks (a small built-in deny list, `SECRET_PLACES` in `desktop/src/common/terminal-rules.ts`):** a
+  read of a secret place, by the path as written and by its real path (a link to one counts): `~/.ssh`, `~/.gnupg`,
+  `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.config/gh`, password stores and key rings, the
+  Keychains, Cookies, Mail and Messages, the browsers' profiles (Chrome, Chromium, Edge, Brave, Arc, Firefox, Vivaldi,
+  Safari) on Mac, Linux and Windows, Windows' Credentials, Protect and Vault, and the app's own data folder; and files
+  anywhere named `.env` / `.env.*` (not `.example`, `.sample`, `.template`), `credentials*`, ssh keys, `*.pem`, `*.key`,
+  `*.p12`, `*.pfx`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, `.pgpass`. A walk (find, du, rg, `grep -r`, `ls
+  -R`) that starts at the home folder or above, or in a folder that holds a secret place, asks as before. Paths outside
+  the home folder ask. A card asked for a secret is the usual run card.
+- **Rule, the folder question:** only for work that needs a folder. A line that only reads runs in the chat's folder
+  when one is linked, else in the home folder, and links nothing.
+- **Rule, received team files:** a read runs with no card even when team files arrived in the folder since the last
+  run (the footer "지난번 실행 뒤에 팀 파일이 이 폴더에 들어왔어요…" is about programs and editors that run received
+  files, which a read never does). The flag stays for the next run that is not a read.
+- **Rule, leaving the folder:** once a line has gone out of the chat's folder with `cd`, no Always rule of the folder
+  covers a later part (a rule is for its folder).
+- **Shared chats:** the one-time "others in this chat may see it" notice of the terminal stays as it is
+  ([20261201-terminal-shared-heavy-jobs](20261201-terminal-shared-heavy-jobs.md)); nothing more is added.
+- **Windows:** PowerShell's read-only cmdlets and git reads (with `-C`) run anywhere in the home folder with the same
+  deny list, by the system's real path. Its reader takes no `$`, so `foreach` loops still ask.
+- **Why:** Claude Code is the floor (memory rule "AI should match Claude Code"): its Read, Grep, Glob and read-only Bash
+  need no question, and a non-developer cannot judge a card about `git rev-list`. Asking for reads taught people to
+  click 실행 without reading, which makes the cards that matter (writes, deletes, installs) weaker.
+- **Accepted risk:** the AI reads the person's own files outside the chat's folder with no click, as Claude Code does.
+  A recursive grep inside a folder reads a `.env` file in it (only named paths and walk roots are checked, as Claude
+  Code's Grep with no deny rule). Unquoted globs (`cat *.md`) still ask: one can expand to a flag (`--pre=…` makes rg run
+  a program) or through a link.
+- **Left out:** Auto mode (#1159) and the automatic project folder (#1287) build on this unchanged; reads outside the
+  home folder; globs on read lines; `while`, `if` and nested loops.
+- **Tests:** `tests/unit/e-terminal-free-reads.test.ts` (the owner's exact line, writes and redirects and rm and curl
+  still ask, secret places and links to them, walks, loops, `readsOnly`, PowerShell).
+- **Version impact:** minor (a new behaviour for every desktop user; no protocol or data change).

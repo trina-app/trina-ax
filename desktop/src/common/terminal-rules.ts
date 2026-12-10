@@ -15,7 +15,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { bindReadOnly, PS_OFFER_CMDLETS, PS_PATH_CMDLETS, PS_PIPE_SHAPERS, psCommand, psLine, psOfferParamRefused, psReadOnly, psTakesPath, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
 export { ruleStart } from './terminal'
 
@@ -50,6 +50,10 @@ export interface MatchInput {
   rules: readonly TermRule[]
   /** Windows: the file system checks of the PowerShell reader (tests give their own) */
   winFs?: WinFs
+  /** secret places beside SECRET_PLACES, as real paths (the app's own data folder): reads there ask */
+  secret?: readonly string[]
+  /** a git read in a repository: would its config start a program (gitRunsPrograms; tests give their own) */
+  gitRunsPrograms?: (folder: string) => boolean
 }
 
 /** why a line is asked without an Always button */
@@ -85,8 +89,25 @@ export const ODD_CHAR = /[\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u2
 
 const OPS = ['&&', '||', '|&', ';;', ';', '|', '&']
 
-/** Split a POSIX shell line into words, separators and redirects, or null where it cannot be read for certain. */
+/** A variable reference `$NAME` or `${NAME}` as the lexer keeps it inside a word: a control character no line holds
+ * (they are refused), the name, another one. Only a `for` loop's own name is put back (unrollLoops); any other is
+ * refused. */
+const VAR_OPEN = '\u0001'
+const VAR_CLOSE = '\u0002'
+const VAR_REF = /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})/
+
+/** Split a POSIX shell line into words, separators and redirects, or null where it cannot be read for certain. A
+ * `for NAME in WORDS; do …; done` loop comes back unrolled (unrollLoops): its body once per value, `$NAME` put in. */
 export function tokenize(line: string): Tok[] | null {
+  const toks = lex(line)
+  if (!toks) return null
+  const out = unrollLoops(toks)
+  // a `$` the loops did not account for (`$HOME`, a name after its loop): not read here
+  if (!out || out.some((t) => t.t === 'w' && t.w.raw.includes(VAR_OPEN))) return null
+  return out
+}
+
+function lex(line: string): Tok[] | null {
   if (ODD_CHAR.test(line)) return null
   // a control character (a newline, a carriage return, a tab, ...): the shell reads it as a separator or a key, not as a
   // plain character (review of #918: `make build\ntouch pwn` ran two commands under `make *`)
@@ -144,8 +165,18 @@ export function tokenize(line: string): Tok[] | null {
         for (; j < n; j++) {
           const d = line[j]!
           if (d === '"') break
-          // expansions, command substitution and history expansion happen inside double quotes too
-          if (d === '$' || d === '`' || d === '!') return null
+          // a plain variable (`"$d"`, `"${d}"`): kept as a marker for a loop's name; other expansions, command
+          // substitution and history expansion happen inside double quotes too
+          if (d === '$') {
+            const m = VAR_REF.exec(line.slice(j))
+            // zsh edits a value with a modifier or a subscript right after the name (`$d:s/x/y/`, `$d:h`, `$d[2]`), in
+            // double quotes too: what runs would not be the value (security review of this change)
+            if (!m || ':['.includes(line[j + m[0].length] ?? '')) return null
+            v += VAR_OPEN + (m[1] ?? m[2]) + VAR_CLOSE
+            j += m[0].length - 1
+            continue
+          }
+          if (d === '`' || d === '!') return null
           if (d === '\\') {
             const e = line[j + 1]
             if (e === undefined) return null
@@ -156,7 +187,8 @@ export function tokenize(line: string): Tok[] | null {
           v += d
         }
         if (j >= n) return null
-        raw += line.slice(i, j + 1)
+        // (a variable in it: the raw text carries the marker too, so a loop's value goes into what patterns match)
+        raw += v.includes(VAR_OPEN) ? `"${v.replace(/["\\$`]/g, (x) => `\\${x}`)}"` : line.slice(i, j + 1)
         value += v
         quoted = true
         i = j + 1
@@ -171,9 +203,18 @@ export function tokenize(line: string): Tok[] | null {
         i += 2
         continue
       }
+      // a plain variable (`$d`, `${d}`): a marker, put back only for a loop's own name
+      if (ch === '$') {
+        const m = VAR_REF.exec(line.slice(i))
+        if (!m || ':['.includes(line[i + m[0].length] ?? '')) return null
+        raw += VAR_OPEN + (m[1] ?? m[2]) + VAR_CLOSE
+        value += VAR_OPEN + (m[1] ?? m[2]) + VAR_CLOSE
+        i += m[0].length
+        continue
+      }
       // anything with a meaning of its own outside quotes: asked
       // `^` in a word: zsh's EXTENDED_GLOB reads it as "not" (`cat ^a.txt` reads every other file): asked too
-      if ('#!(){}$`^'.includes(ch)) return null
+      if ('#!(){}`^'.includes(ch)) return null
       if (ch === ' ' || ch === ';' || ch === '|' || ch === '&' || ch === '<' || ch === '>') {
         ended = true
         break
@@ -197,6 +238,77 @@ export function tokenize(line: string): Tok[] | null {
       continue
     }
     out.push({ t: 'w', w: { raw, value, quoted, glob } })
+  }
+  return out
+}
+
+// ------------------------------------------------------------------ loops
+
+/** zsh and bash names a loop must not take: a value there changes how the shell finds programs or what it runs
+ * (zsh's `path` is PATH, `cdpath`, `fpath`, `module_path`, the prompt and its tables); upper-case names are refused by
+ * the name rule itself (PATH, IFS, HOME, CDPATH, ...) */
+const LOOP_NAME_REFUSED = new Set(['path', 'cdpath', 'fpath', 'manpath', 'mailpath', 'module', 'psvar', 'prompt', 'argv', 'status', 'pipestatus', 'histchars', 'histcmd', 'watch', 'fignore', 'signals', 'options', 'parameters', 'functions', 'aliases', 'galiases', 'saliases', 'builtins', 'commands', 'history', 'historywords', 'jobdirs', 'jobstates', 'jobtexts', 'modules', 'nameddirs', 'reswords', 'userdirs', 'usergroups', 'dirstack', 'funcstack', 'widgets', 'keymaps', 'zle', 'term', 'termcap', 'terminfo', 'errnos', 'sysparams', 'mapfile', 'langinfo', 'random', 'seconds', 'lineno', 'match', 'mbegin', 'mend', 'reply', 'precmd', 'preexec', 'chpwd', 'periodic'])
+const LOOP_NAME = /^[a-z][a-z0-9]{0,15}$/
+/** a loop's value that reads the same quoted or not, in zsh and bash: no space, glob, quote, `~`, `$` or `=` */
+const LOOP_VALUE = /^[A-Za-z0-9._@%+,:\/-]+$/
+const KEYWORD = /^(if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|coproc|\[\[|\]\]|repeat|foreach|end|in|time|!)$/
+
+/** `for NAME in WORDS; do BODY; done`, anywhere a command may start, as the shell runs it: BODY once per value with the
+ * value put in for `$NAME` / `${NAME}` (quoted or not: the value has no space or glob, so both read alike), the copies
+ * joined with `;`. Only plain loops: a name that is not a shell special, one or more plain values, a body of plain
+ * commands ending in `;` (no other keyword in it: no nested loop or `if`), and after `done` nothing or a separator
+ * (no redirect or pipe of the whole loop is folded). Anything else: null (asked). A line with no loop is unchanged. */
+function unrollLoops(toks: Tok[]): Tok[] | null {
+  const out: Tok[] = []
+  const word = (t: Tok | undefined, v?: string) => t?.t === 'w' && !t.w.quoted && (v === undefined || t.w.value === v)
+  let start = true
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i]!
+    if (!(start && word(t, 'for'))) {
+      out.push(t)
+      start = t.t === 'op'
+      continue
+    }
+    const nameTok = toks[i + 1]
+    if (!word(nameTok) || !word(toks[i + 2], 'in')) return null
+    const name = (nameTok as { w: Word }).w.value
+    if (!LOOP_NAME.test(name) || LOOP_NAME_REFUSED.has(name)) return null
+    let k = i + 3
+    const values: string[] = []
+    for (; k < toks.length; k++) {
+      const v = toks[k]!
+      if (v.t === 'op') break
+      if (v.t !== 'w' || v.w.glob || v.w.raw.includes(VAR_OPEN) || !LOOP_VALUE.test(v.w.value)) return null
+      values.push(v.w.value)
+    }
+    if (!values.length || toks[k]?.t !== 'op' || (toks[k] as { op: string }).op !== ';' || !word(toks[k + 1], 'do')) return null
+    // the body: up to the `done` that starts a command after a `;`
+    const body: Tok[] = []
+    let j = k + 2
+    let bodyStart = true
+    for (; j < toks.length; j++) {
+      const b = toks[j]!
+      if (bodyStart && word(b, 'done')) break
+      if (bodyStart && b.t === 'w' && !b.w.quoted && KEYWORD.test(b.w.value)) return null
+      body.push(b)
+      bodyStart = b.t === 'op'
+    }
+    if (j >= toks.length || body.length < 2) return null
+    const last = body.at(-1)!
+    if (last.t !== 'op' || last.op !== ';') return null
+    body.pop()
+    const after = toks[j + 1]
+    if (after && (after.t !== 'op' || after.op === '|' || after.op === '|&')) return null
+    const marker = VAR_OPEN + name + VAR_CLOSE
+    values.forEach((value, n) => {
+      if (n > 0) out.push({ t: 'op', op: ';' })
+      for (const b of body) {
+        if (b.t !== 'w' || !b.w.raw.includes(marker)) { out.push(b); continue }
+        out.push({ t: 'w', w: { ...b.w, raw: b.w.raw.split(marker).join(value), value: b.w.value.split(marker).join(value), quoted: true } })
+      }
+    })
+    i = j
+    start = false
   }
   return out
 }
@@ -1026,6 +1138,379 @@ function roTakesPath(n: Normal): boolean {
   return c === 'grep' ? ops.length > 1 : ops.length > 0
 }
 
+// ------------------------------------------------------------------ free reads (docs/decisions/20261210-free-reads-like-claude-code.md)
+
+/** Places in the home folder that hold keys, passwords, tokens, cookies or mail (relative to the home folder, `/`
+ * separated, compared case-folded on every system): a read of them, a walk that holds them, or a `cd` into them asks.
+ * One list for Mac, Linux and Windows (a path of another system's list is simply never there). */
+export const SECRET_PLACES: readonly string[] = [
+  '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.password-store', '.pki', '.mozilla', '.vault-token', '.terraform.d',
+  '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.pgpass', '.my.cnf', '.cargo/credentials', '.cargo/credentials.toml', '.gem/credentials',
+  '.claude/.credentials.json', '.codex/auth.json',
+  '.config/gcloud', '.config/gh', '.config/op', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.config/microsoft-edge', '.config/vivaldi',
+  '.local/share/keyrings',
+  // Mac
+  'Library/Keychains', 'Library/Cookies', 'Library/Mail', 'Library/Messages', 'Library/Safari', 'Library/Containers/com.apple.Safari',
+  'Library/Application Support/Google/Chrome', 'Library/Application Support/Chromium', 'Library/Application Support/BraveSoftware',
+  'Library/Application Support/Microsoft Edge', 'Library/Application Support/Arc', 'Library/Application Support/Firefox',
+  'Library/Application Support/Vivaldi', 'Library/Application Support/com.apple.TCC', 'Library/Application Support/1Password',
+  // Windows
+  'AppData/Local/Google/Chrome/User Data', 'AppData/Local/Chromium', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Local/BraveSoftware',
+  'AppData/Roaming/Mozilla', 'AppData/Roaming/Opera Software', 'AppData/Roaming/Microsoft/Credentials', 'AppData/Local/Microsoft/Credentials',
+  'AppData/Roaming/Microsoft/Protect', 'AppData/Local/Microsoft/Vault', 'AppData/Roaming/Microsoft/Crypto',
+]
+
+/** file names that hold secrets wherever they are: `.env` and `.env.*` (not the examples), credentials, keys and
+ * certificates with their private part, ssh keys, password files */
+const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|credentials([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
+
+const slashes = (p: string) => p.replace(/\\/g, '/')
+const fold = (p: string) => slashes(p).toLowerCase().replace(/\/+$/, '')
+/** `p` is `base` or under it, case-folded, `\` and `/` alike */
+const underFold = (p: string, base: string) => { const a = fold(p); const b = fold(base); return a === b || a.startsWith(b + '/') }
+
+/** the secret places as absolute paths for this home folder, and the extra ones (the app's own data folder) */
+export function secretRoots(home: string, extra: readonly string[] = []): string[] {
+  return [...SECRET_PLACES.map((s) => slashes(home).replace(/\/+$/, '') + '/' + s), ...extra]
+}
+
+/** Is `abs` a secret place, inside one, or a file with a secret's name? (by the path as given; callers check the
+ * real path too) */
+export function secretPath(abs: string, roots: readonly string[]): boolean {
+  if (roots.some((r) => underFold(abs, r))) return true
+  const last = slashes(abs).split('/').filter(Boolean).pop() ?? ''
+  return SECRET_NAME.test(last)
+}
+
+/** Does a walk that starts at `root` reach a secret place (one of them is inside it), or start at the home folder or
+ * above it? */
+function walkReachesSecret(root: string, home: string, roots: readonly string[]): boolean {
+  if (underFold(home, root)) return true
+  return roots.some((r) => underFold(r, root))
+}
+
+/** The real path of `abs`, or of its deepest folder that is there with the rest added (a file not there yet: a read
+ * fails on it anyway); null when it cannot be told. */
+function realOrAbove(abs: string): string | null {
+  let cur = abs
+  const rest: string[] = []
+  for (let guard = 0; guard < 256; guard++) {
+    try { return join(realpathSync(cur), ...rest.reverse()) } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT' && (e as NodeJS.ErrnoException)?.code !== 'ENOTDIR') return null
+    }
+    // something is there that does not resolve (a link to nothing, or to a place not there yet): where it would lead
+    // is not known here
+    try { lstatSync(cur); return null } catch { /* not there: its folder decides */ }
+    const up = dirname(cur)
+    if (up === cur) return null
+    rest.push(cur.slice(up.length).replace(/^[\\/]+/, ''))
+    cur = up
+  }
+  return null
+}
+
+/** A path a read may open with no click: in the home folder by its real path, and neither it (as written) nor its real
+ * path a secret place or a secret's file (a link `~/notes -> ~/.ssh` is read by where it goes). */
+function readablePath(abs: string, home: string, roots: readonly string[]): boolean {
+  if (secretPath(abs, roots)) return false
+  const real = realOrAbove(abs)
+  let realHome = home
+  try { realHome = realpathSync(home) } catch { /* as given */ }
+  if (!real || !within(real, realHome)) return false
+  return !secretPath(real, roots) && (realHome === home || !secretPath(real, secretRoots(realHome)))
+}
+
+/** the read commands that run anywhere in the home folder with no click (beside cd, echo, pwd, which, diff, git) */
+const FREE_READ = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'stat', 'file', 'du', 'pwd', 'echo', 'cd', 'which', 'diff', 'basename', 'dirname', 'realpath', 'sort', 'uniq', 'cut', 'tr', 'git'])
+/** the ones that name no file (their words are text, never opened) */
+const NO_FILES = new Set(['echo', 'pwd', 'which', 'basename', 'dirname', 'tr'])
+/** the flags the free reads may take, beside RO_FLAGS (ls, grep, du, wc, diff): what each is known to do, never "all
+ * but the bad ones". Not: rg -L/--follow (walks through links), -z/--search-zip and --pre (run programs); file -z
+ * (decompressors), -C (writes a file), -f (names from a file); sort -o, -T, --compress-program, --files0-from;
+ * find -L/-follow and every action (FIND_ACTIONS). */
+const FREE_FLAGS: Record<string, { short: string; valued?: string; long: RegExp }> = {
+  cat: { short: 'AbeEnstTuvl', long: /^--(show-all|number-nonblank|show-ends|number|squeeze-blank|show-tabs|show-nonprinting)$/ },
+  head: { short: 'qvz', valued: 'nc', long: /^--(lines=-?\d+[a-zA-Z]*|bytes=-?\d+[a-zA-Z]*|quiet|silent|verbose|zero-terminated)$/ },
+  tail: { short: 'qvzfFr', valued: 'nc', long: /^--(lines=\+?\d+[a-zA-Z]*|bytes=\+?\d+[a-zA-Z]*|quiet|silent|verbose|zero-terminated|follow(=(name|descriptor))?|retry|sleep-interval=\d+)$/ },
+  rg: { short: 'iSswxvnNlcoqFHIhapP0bjUu', valued: 'mMABCtTgefjEdr', long: /^--(ignore-case|smart-case|case-sensitive|word-regexp|line-regexp|invert-match|line-number|no-line-number|files-with-matches|files-without-match|count|count-matches|only-matching|quiet|fixed-strings|hidden|no-ignore|no-ignore-vcs|no-ignore-parent|no-heading|heading|with-filename|no-filename|vimgrep|json|files|type-list|multiline|multiline-dotall|pcre2|text|binary|stats|trim|null|column|no-messages|no-config|passthru|byte-offset|crlf|no-unicode|unrestricted|one-file-system|pretty|(sort|sortr)=[a-z]+|(max-count|max-depth|max-columns|context|after-context|before-context|threads)=\d+|(type|type-not)=[\w-]+|(glob|iglob|regexp|replace|colors)=.*|(color|encoding|max-filesize)=[\w-]+)$/ },
+  stat: { short: 'LlnqrsxF', valued: 'fct', long: /^--((format|printf)=.*|dereference|file-system|terse)$/ },
+  file: { short: 'bihLkNnprsD0', long: /^--(brief|mime|mime-type|mime-encoding|dereference|no-dereference|keep-going|raw|print0|no-pad|special-files|extension|apple)$/ },
+  realpath: { short: 'eEmLPqsz', long: /^--(canonicalize-existing|canonicalize-missing|logical|physical|quiet|strip|no-symlinks|zero)$/ },
+  sort: { short: 'bdfgiMhnRrVsuzc', valued: 'ktS', long: /^--(ignore-leading-blanks|dictionary-order|ignore-case|general-numeric-sort|ignore-nonprinting|month-sort|human-numeric-sort|numeric-sort|reverse|version-sort|stable|unique|zero-terminated|check|(key|field-separator)=.*|buffer-size=\w+|parallel=\d+)$/ },
+  uniq: { short: 'cdDuiz', valued: 'fsw', long: /^--(count|repeated|all-repeated(=\w+)?|unique|ignore-case|zero-terminated|(skip-fields|skip-chars|check-chars)=\d+|group(=\w+)?)$/ },
+  cut: { short: 'snz', valued: 'bcfd', long: /^--((bytes|characters|fields|delimiter|output-delimiter)=.*|only-delimited|complement|zero-terminated)$/ },
+  egrep: RO_FLAGS.grep!, fgrep: RO_FLAGS.grep!,
+}
+/** find's tests and options that take no value / one value (a pattern, a number, a type); `-newer` and its kin take a
+ * file, checked as a path */
+const FIND_PLAIN = new Set(['-print', '-print0', '-prune', '-depth', '-empty', '-true', '-false', '-xdev', '-mount', '-readable', '-writable', '-executable', '-nouser', '-nogroup', '-quit', '-ls', '-not', '-a', '-o', '-and', '-or', '-d', '-x', '-daystart', '-noleaf', '-ignore_readdir_race', '-P', '-E', '-s', '(', ')', '!', ','])
+const FIND_VALUED = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex', '-lname', '-ilname', '-type', '-xtype', '-size', '-mtime', '-mmin', '-atime', '-amin', '-ctime', '-cmin', '-Btime', '-Bmin', '-perm', '-user', '-group', '-uid', '-gid', '-links', '-inum', '-maxdepth', '-mindepth', '-printf', '-regextype', '-fstype', '-newermt', '-newerct', '-newerat', '-newerBt'])
+const FIND_FILE = new Set(['-newer', '-anewer', '-cnewer', '-samefile', '-newermm', '-newercm', '-neweram', '-newerBm'])
+
+/** flags of a free read are all on its lists (RO_FLAGS or FREE_FLAGS); commands with no list take any flag */
+function freeFlagsOk(cmd: string, words: Word[]): boolean {
+  if (RO_FLAGS[cmd]) return roFlagsOk(cmd, words)
+  const f = FREE_FLAGS[cmd]
+  if (!f) return true
+  for (const w of words) {
+    const v = w.value
+    if (v === '--') break
+    if (!v.startsWith('-') || v === '-') continue
+    if (v.startsWith('--')) { if (!f.long.test(v)) return false; continue }
+    for (let i = 1; i < v.length; i++) {
+      const ch = v[i]!
+      if (f.valued?.includes(ch)) break
+      if (/\d/.test(ch) && (cmd === 'head' || cmd === 'tail' || cmd === 'egrep' || cmd === 'fgrep')) continue
+      if (!f.short.includes(ch)) return false
+    }
+  }
+  return true
+}
+
+/** the words of a part that a free read opens as files (its operands, a flag's `=value`, paths inside words) and, for
+ * a walk, where it starts; null when it cannot be told */
+function readTargets(cmd: string, words: Word[]): { paths: string[]; walk: boolean; roots: string[] } | null {
+  const rest = words.slice(1)
+  const paths: string[] = []
+  const operands: string[] = []
+  let names = false
+  // grep and rg: the first operand is the pattern, unless it was given with -e / -f / --regexp (or rg --files)
+  const patternGiven = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && rest.some((w) => /^(-[a-zA-Z]*[ef]|--regexp(=|$)|--file(=|$)|--files$)/.test(w.value))
+  let skipPattern = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && !patternGiven
+  if (cmd === 'find') {
+    // start points first, then the expression
+    let k = 0
+    for (; k < rest.length; k++) {
+      const v = rest[k]!.value
+      if (v.startsWith('-') || v === '(' || v === ')' || v === '!' || v === ',') break
+      operands.push(v)
+    }
+    for (; k < rest.length; k++) {
+      const v = rest[k]!.value
+      if (FIND_ACTIONS.test(v) || /^-(L|H|follow)$/.test(v)) return null
+      if (FIND_PLAIN.has(v)) continue
+      if (FIND_VALUED.has(v)) { if (k + 1 >= rest.length) return null; k++; continue }
+      if (FIND_FILE.has(v)) { if (k + 1 >= rest.length) return null; paths.push(rest[++k]!.value); continue }
+      return null
+    }
+    return { paths: [...paths, ...operands], walk: true, roots: operands }
+  }
+  // a valued short flag's value (`-A 12`, `-m 5`, `-t ts`, `-e pat`, `-f file`) is the next word
+  const valued = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' ? RO_FLAGS.grep! : RO_FLAGS[cmd] ?? FREE_FLAGS[cmd])?.valued ?? ''
+  for (let k = 0; k < rest.length; k++) {
+    const w = rest[k]!
+    const v = w.value
+    if (!names && v === '--') { names = true; continue }
+    if (!names && v.startsWith('-') && v !== '-') {
+      const eq = v.indexOf('=')
+      if (v.startsWith('--')) {
+        if (eq > 0) paths.push(...embedded(v).paths, v.slice(eq + 1))
+        // rg --file / grep --file name a file; --regexp a pattern
+        if (/^--(file|regexp)$/.test(v) && rest[k + 1]) { if (v === '--file') paths.push(rest[k + 1]!.value); k++ }
+        continue
+      }
+      // -A12, -m5, -fFILE: the value in the word; -A 12: the next word
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch))
+      if (at >= 0) {
+        const own = v.slice(at + 2)
+        const value = own !== '' ? own : rest[++k]?.value ?? ''
+        // -f / --file: patterns from a file (opened); -e: a pattern; the rest: numbers, types, globs
+        if (v[at + 1] === 'f' && (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg')) paths.push(value)
+      }
+      continue
+    }
+    if (skipPattern) { skipPattern = false; continue }
+    operands.push(v)
+  }
+  const walks = cmd === 'rg' || cmd === 'du' || ((cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep') && rest.some((w) => /^-[a-zA-Z]*[rR]/.test(w.value) || w.value === '--recursive')) || (cmd === 'ls' && rest.some((w) => /^-[a-zA-Z]*R/.test(w.value) || w.value === '--recursive'))
+  // uniq's second operand is a file it WRITES
+  if (cmd === 'uniq' && operands.length > 1) return null
+  return { paths: [...paths, ...operands], walk: walks, roots: operands }
+}
+
+/** git's options before its subcommand that only change where it runs or how it prints */
+const GIT_FREE_GLOBAL = /^(--no-pager|-P|--no-optional-locks|--literal-pathspecs|--no-replace-objects|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs)$/
+/** the git reads that run anywhere in the home folder with no click (a repository whose own config starts no program:
+ * gitRunsPrograms; the run is sealed: gitSeal) */
+const GIT_FREE_READS = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse', 'rev-list', 'remote', 'ls-files', 'ls-tree', 'blame', 'describe', 'tag'])
+
+/** the folder of the repository git would use from `dir` (the nearest `.git` above it, never the home folder or above);
+ * null when there is none (outside a repository `git diff` compares any two files or folders: security review of this
+ * change) or it is not certain */
+function gitRootOf(dir: string, home: string): string | null {
+  let real: string
+  try { real = realpathSync(dir) } catch { return null }
+  for (let d = real; ; d = dirname(d)) {
+    if (bareLike(d)) return null
+    if (exists(join(d, '.git'))) return homeOrAbove(d, home) ? null : d
+    if (dirname(d) === d) return null
+  }
+}
+
+/** A git read anywhere in the home folder: `git [-C dir]… [plain options] <read> …`. The folder git runs in (after
+ * `-C`), or null when it is not a free read. */
+function gitFreeRead(w: Word[], cwd: string, home: string, roots: readonly string[], runsPrograms: (folder: string) => boolean): string | null {
+  let dir = cwd
+  let i = 1
+  while (i < w.length && w[i]!.value.startsWith('-')) {
+    const v = w[i]!.value
+    if (v === '-C') {
+      const t = w[i + 1]
+      if (!t || t.value === '' || t.glob) return null
+      dir = absOf(t.value, dir, home)
+      i += 2
+      continue
+    }
+    if (GIT_FREE_GLOBAL.test(v)) { i++; continue }
+    return null
+  }
+  const sub = w[i]?.value
+  if (!sub || !GIT_FREE_READS.has(sub)) return null
+  const args = w.slice(i + 1).map((x) => x.value)
+  if (!readablePath(dir, home, roots)) return null
+  if (args.some((v) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec|^--no-index$|^--open-files-in-pager|^-O/.test(v))) return null
+  // a signature check runs gpg (or ssh-keygen); ref-filter --sort/--format atoms can too (third review of #1035)
+  if (args.some((v) => /signature/i.test(v) || v.includes('%G'))) return null
+  if ((sub === 'branch' || sub === 'tag') && args.some((v) => /^--(sort|format)(=|$)/.test(v))) return null
+  if (sub === 'branch' && args.some((v) => GIT_BRANCH_WRITES.test(v) || !v.startsWith('-'))) return null
+  // tag: a list only (-l with patterns, or nothing); -v checks a signature, -d/-a/-s/-m/-f write
+  if (sub === 'tag' && (args.some((v) => v.startsWith('-') && !/^(-l|--list|-n\d*)$/.test(v)) || (args.some((v) => !v.startsWith('-')) && !args.some((v) => v === '-l' || v === '--list')))) return null
+  // remote: its names and addresses only (`remote show` and `remote update` reach the network; add, set-url, rm write)
+  if (sub === 'remote' && !(args.length === 0 || (args.length === 1 && /^(-v|--verbose)$/.test(args[0]!)) || (args[0] === 'get-url' && args.slice(1).every((v) => /^(--push|--all)$/.test(v) || /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(v))))) return null
+  // every path git is given (after `--`, a file for blame --contents or -S): in the home folder and no secret
+  for (const v of args) {
+    const inside = embedded(v.replace(/^~(?=\/|$)/, '').replace(/(^|\/)\.\.(?=\/|$)/g, '$1_'))
+    if (inside.unsure) return null
+    const eq = v.startsWith('-') && v.includes('=') ? [v.slice(v.indexOf('=') + 1)] : []
+    for (const x of [v, ...eq, ...inside.paths]) {
+      if (!x || x.startsWith('-')) continue
+      // every word that names something there or looks like a path, relative ones too (a link in the repository to a
+      // secret place is followed by git: `blame --contents link/config`), and a folder holds no secret place
+      if (!(isAbsolute(x) || x === '~' || x.startsWith('~/') || x.includes('/') || SECRET_NAME.test(x.split('/').pop() ?? '') || pathLike(x, dir))) continue
+      const abs = absOf(x, dir, home)
+      if (!readablePath(abs, home, roots)) return null
+      const real = realOrAbove(abs)
+      if (walkReachesSecret(abs, home, roots) || !real || walkReachesSecret(real, home, roots)) return null
+    }
+  }
+  const root = gitRootOf(dir, home)
+  if (!root || runsPrograms(root)) return null
+  return dir
+}
+
+export interface FreeReadAt {
+  home: string
+  /** the secret places as absolute paths (secretRoots) */
+  roots: readonly string[]
+  /** a git read in a repository: would its config start a program (gitRunsPrograms; tests give their own) */
+  gitRunsPrograms?: (folder: string) => boolean
+}
+
+/** Is this part a read that runs anywhere in the home folder with no click (Claude Code's Read, Grep and Glob, and its
+ * read-only Bash)? Every file it opens, and where a walk starts, is in the home folder by its real path and no secret
+ * place; a walk never starts at the home folder or above it, or in a folder that holds a secret place. Nothing it
+ * writes (no redirect but /dev/null and copies of stdout and stderr, no input from a file), no glob (it could expand
+ * to a flag, or through a link). The new folder for `cd` (its real path), '' for any other read, null: not a free
+ * read. */
+function freeRead(n: Normal, p: Part, cwd: string, at: FreeReadAt): string | null {
+  const w = n.words
+  if (!w.length || n.unsafeEnv) return null
+  const c = w[0]!
+  if (c.quoted || !FREE_READ.has(c.value)) return null
+  if (wrapperWrites(n)) return null
+  if (p.redirects.some((r) => r.target && r.target.value !== '/dev/null')) return null
+  if (p.redirects.some((r) => r.op.startsWith('<') && r.target)) return null
+  if (w.slice(1).some((x) => x.glob)) return null
+  if (never(n, p.piped, cwd)) return null
+  const cmd = c.value
+  const runs = at.gitRunsPrograms ?? gitRunsPrograms
+  if (cmd === 'git') return gitFreeRead(w, cwd, at.home, at.roots, runs) === null ? null : ''
+  if (!freeFlagsOk(cmd, w.slice(1))) return null
+  if (cmd === 'diff' && (w.slice(1).some((x) => /^-[a-zA-Z]*r|^--recursive$/.test(x.value)) || !diffOperandsOk(w.slice(1), cwd))) return null
+  if (cmd === 'which' && w.slice(1).some((x) => /^(-i|--read-alias|--read-functions|--tty-only)$/.test(x.value))) return null
+  if (cmd === 'cd') {
+    if (w.length !== 2 || w[1]!.value === '-' || w[1]!.value.startsWith('-')) return null
+    const to = absOf(w[1]!.value, cwd, at.home)
+    if (!readablePath(to, at.home, at.roots)) return null
+    try { return realpathSync(to) } catch { return null }
+  }
+  // the wrappers' own words (`timeout 5`, `nice -n 5`): no path among them
+  if (n.wrapperArgs.some((x) => pathLike(x.value, cwd))) return null
+  if (NO_FILES.has(cmd)) return ''
+  // where it runs is in the home folder too (`ls` alone lists it, a walk with no folder named starts there)
+  if (!readablePath(cwd, at.home, at.roots)) return null
+  const t = readTargets(cmd, w)
+  if (!t) return null
+  for (const v of t.paths) {
+    if (v === '' || v === '-') continue
+    // the word as a path (`~/x`, `../x` and links resolved: readablePath), then paths written inside it (`a:b`,
+    // `x=~/y`); a `~` or `..` inside a word, past its start, is not read here
+    if ((pathLike(v, cwd) || SECRET_NAME.test(v)) && !readablePath(absOf(v, cwd, at.home), at.home, at.roots)) return null
+    const inside = embedded(v.replace(/^~(?=\/|$)/, '').replace(/(^|\/)\.\.(?=\/|$)/g, '$1_'))
+    if (inside.unsure) return null
+    for (const x of inside.paths) {
+      if (!(isAbsolute(x) || pathLike(x, cwd) || SECRET_NAME.test(x))) continue
+      if (!readablePath(absOf(x, cwd, at.home), at.home, at.roots)) return null
+    }
+  }
+  if (t.walk) {
+    for (const r of t.roots.length ? t.roots : [cwd]) {
+      const abs = r === cwd ? cwd : absOf(r, cwd, at.home)
+      const real = realOrAbove(abs)
+      if (walkReachesSecret(abs, at.home, at.roots) || !real || walkReachesSecret(real, at.home, at.roots)) return null
+    }
+  }
+  return ''
+}
+
+/** Does a part name a secret place or a secret's file (as written or by its real path)? */
+function namesSecret(n: Normal, cwd: string, at: FreeReadAt): boolean {
+  for (const w of n.words.slice(1)) {
+    const v = w.value
+    for (const x of [v, ...(v.startsWith('--') && v.includes('=') ? [v.slice(v.indexOf('=') + 1)] : []), ...embedded(v).paths]) {
+      if (!x || (x.startsWith('-') && x === v)) continue
+      if (!pathLike(x, cwd) && !SECRET_NAME.test(x)) continue
+      const abs = absOf(x, cwd, at.home)
+      if (secretPath(abs, at.roots)) return true
+      const real = realOrAbove(abs)
+      if (real && secretPath(real, at.roots)) return true
+    }
+  }
+  return false
+}
+
+/** Is every part of the line a read (a command of the free-read set, git with a read subcommand), whatever its paths?
+ * Such a line never needs the chat's folder: it runs there when one is linked, else in the home folder, and the folder
+ * question is not asked (main/terminal.ts). Windows PowerShell: its read-only cmdlets and git reads. */
+export function readsOnly(command: string, o: { platform: NodeJS.Platform; shell: TermShell }): boolean {
+  if (o.platform === 'win32' && o.shell === 'powershell') {
+    const st = psLine(command, { discard: true })
+    if (!st) return false
+    return st.every((pipe) => pipe.every((words) => {
+      const cmd = psCommand(words[0]!.value)
+      if (cmd.kind === 'cmdlet') return ['Get-ChildItem', 'Get-Content', 'Select-String', 'Get-Location', 'Set-Location', 'Write-Output', 'Get-Item'].includes(cmd.name)
+      return cmd.name === 'git' && GIT_FREE_READS.has(words.slice(1).find((x) => !x.value.startsWith('-'))?.value ?? '')
+    }))
+  }
+  if (o.platform === 'win32' || o.shell !== 'posix') return false
+  const toks = tokenize(command)
+  const parts = toks ? partsOf(toks) : null
+  if (!parts) return false
+  return parts.every((p) => {
+    const n = normalize(p)
+    const c = n.words[0]
+    if (!c || c.quoted || n.unsafeEnv || !FREE_READ.has(c.value) || wrapperWrites(n)) return false
+    if (p.redirects.some((r) => (r.target && r.target.value !== '/dev/null') || (r.op.startsWith('<') && r.target))) return false
+    if (never(n, p.piped)) return false
+    // flags that write or run something (`sort -o`, `find -delete`, uniq's output file): not a read
+    if (c.value !== 'git') return freeFlagsOk(c.value, n.words.slice(1)) && (NO_FILES.has(c.value) || c.value === 'cd' || readTargets(c.value, n.words) !== null)
+    // git: its read subcommand after -C and the plain options
+    let i = 1
+    while (i < n.words.length && n.words[i]!.value.startsWith('-')) i += n.words[i]!.value === '-C' ? 2 : 1
+    return GIT_FREE_READS.has(n.words[i]?.value ?? '')
+  })
+}
+
 // ------------------------------------------------------------------ patterns
 
 /** Does the pattern match the part's text (Claude Code: `*` is any text, a trailing ` *` alone also matches the bare
@@ -1252,6 +1737,7 @@ export function decide(i: MatchInput): Decision {
   let allCovered = true
   let cwd = i.folder
   let movedCd = false
+  const free: FreeReadAt = { home: i.home, roots: secretRoots(i.home, i.secret ?? []), ...(i.gitRunsPrograms ? { gitRunsPrograms: i.gitRunsPrograms } : {}) }
   /** git reads the read-only set covered */
   const roGit: Normal[] = []
   /** a part before this one was not read-only (it may have changed the folder's files) */
@@ -1263,7 +1749,22 @@ export function decide(i: MatchInput): Decision {
     if (c.glob) { allCovered = false; why ??= 'form'; continue }
     // keywords of the shell's own grammar: not read here
     if (!c.quoted && /^(if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|coproc|\[\[|\]\]|repeat|foreach|end)$/.test(c.value)) { allCovered = false; why ??= 'form'; continue }
+    // a read anywhere in the home folder (docs/decisions/20261210-free-reads-like-claude-code.md): no click, in the
+    // chat's folder or out of it, as Claude Code's Read, Grep, Glob and read-only Bash. After a part that is not a read
+    // a read that names a path needs a rule of its own (a build may have made a link to a secret place: #1141)
+    const isGitPart = c.value === 'git' && !c.quoted
+    const fr = changedBefore && roTakesPath(n) ? null : freeRead(n, p, cwd, free)
+    if (fr !== null) {
+      if (fr) {
+        if (fr !== cwd) movedCd = true
+        cwd = fr
+      }
+      if (isGitPart) roGit.push(n)
+      continue
+    }
     if (never(n, p.piped, cwd)) { allCovered = false; why = 'never'; continue }
+    // a line that went out of the folder with `cd`: a rule of the folder never covers what runs there
+    if (!within(cwd, i.folder)) { allCovered = false; why ??= 'outside'; continue }
     // (grep, rg and diff use -C for lines of context)
     if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(c.value)))) { allCovered = false; why ??= 'outside'; continue }
     if (!pathsInside(n, p, cwd, i.folder, i.home)) { allCovered = false; why ??= 'outside'; continue }
@@ -1279,7 +1780,8 @@ export function decide(i: MatchInput): Decision {
     // read the whole home folder (keys, mail, other projects) without a question
     // (nor in a folder above it, such as /Users or /)
     // (after a part that is not read-only, a read-only command with a path needs its own rule: roTakesPath)
-    if (!homeOrAbove(i.folder, i.home) && !(changedBefore && roTakesPath(n)) && readOnly(n, p, gitAfterCd, cwd, isGit ? i.folder : cwd)) {
+    // (never a secret's file there either: `.env`, a key; the free reads above ask for those too)
+    if (!homeOrAbove(i.folder, i.home) && !(changedBefore && roTakesPath(n)) && !namesSecret(n, cwd, free) && readOnly(n, p, gitAfterCd, cwd, isGit ? i.folder : cwd)) {
       if (c.value === 'cd') {
         const to = absOf(n.words[1]!.value, cwd, i.home)
         let real = to
@@ -1324,6 +1826,22 @@ export function decide(i: MatchInput): Decision {
   if (why) return { kind: 'ask', offer: [], why }
   if (offers.length > OFFER_MAX) return { kind: 'ask', offer: [], why: 'too many' }
   return { kind: 'ask', offer: offers }
+}
+
+/** Does a PowerShell command's word name a secret place or a secret's file, from `cwd` (as written, or by the system's
+ * real path)? */
+function winNamesSecret(words: readonly PsWord[], cwd: string, roots: readonly string[], fs: WinFs): boolean {
+  for (const w of words) {
+    if (w.param) continue
+    for (const v of [w.value, ...w.value.split('=').slice(1)]) {
+      if (!v) continue
+      const abs = win32.resolve(cwd, v)
+      if (secretPath(abs, roots)) return true
+      const real = fs.realpath(abs)
+      if (real && secretPath(real, roots)) return true
+    }
+  }
+  return false
 }
 
 /** Windows PowerShell (docs/decisions/20261203-terminal-rules-powershell.md; lines of several commands:
@@ -1423,7 +1941,12 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
       const bound = bindReadOnly(cmd.name, words.slice(1))
       if (!bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')) return { kind: 'ask', why: 'form', cmdlet: true }
     }
-    if (!winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', why: 'outside', cmdlet: true }
+    // in the folder, or (a free read: docs/decisions/20261210-free-reads-like-claude-code.md) anywhere in the home folder
+    // from a folder in it, never a secret place or a secret's file (by the path written and its real path)
+    const inFolder = winPathsInside(words, i.folder, i.folder, fs)
+    const inHome = winWithin(i.folder, i.home) && winPathsInside(words, i.folder, i.home, fs)
+    if (!inFolder && !inHome) return { kind: 'ask', why: 'outside', cmdlet: true }
+    const secret = winNamesSecret(words.slice(1), i.folder, secretRoots(i.home, i.secret ?? []), fs)
     // a wildcard in a word bound as a path (`gc ?`, `gci -Path ?`), or in any word this cannot bind: it may match a
     // junction that points outside the folder; asked with no Always (a -Filter name pattern stays)
     if (words.slice(1).some((w) => w.glob)) {
@@ -1433,7 +1956,8 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
     // the paths were checked before the line runs: after a command that is not read-only (a build may turn `out` into
     // a junction outside the folder) a cmdlet with a path is not a no-click read; it needs its own exact rule (security
     // review of #1141)
-    if (roHere && !(at.changedBefore && psTakesPath(cmd.name, words)) && psReadOnly(cmd.name, words)) return { kind: 'ro', cmdlet: true }
+    if ((roHere || inHome) && !secret && !(at.changedBefore && psTakesPath(cmd.name, words)) && psReadOnly(cmd.name, words)) return { kind: 'ro', cmdlet: true }
+    if (!inFolder) return { kind: 'ask', why: 'outside', cmdlet: true }
     // anything else of theirs (another flag, the home folder): the exact line, never a ` *` rule
     const hit = rules.find((r) => !r.pattern.includes('*') && r.pattern === text)
     if (hit) return { kind: 'rule', rule: hit, cmdlet: true }
@@ -1443,6 +1967,8 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
   // installs, git's other repositories, ffmpeg's protocols, ...), on the words as PowerShell passes them
   // (`py` and `pythonw`, the Python launcher, are runners there too)
   if (never(n, at.piped, i.folder)) return { kind: 'ask', why: 'never' }
+  // a git read anywhere in the home folder (`git -C <dir> log`), as on POSIX
+  if (cmd.name === 'git' && !at.changedBefore && !words.some((w) => w.glob) && winWithin(i.folder, i.home) && gitFreeRead(n.words, i.folder, i.home, secretRoots(i.home, i.secret ?? []), fs.gitRunsPrograms) !== null) return { kind: 'ro', git: n }
   if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(cmd.name)))) return { kind: 'ask', why: 'outside' }
   if (!winPathsInside(words, i.folder, i.folder, fs, { program: true })) return { kind: 'ask', why: 'outside' }
   // git reads, as on POSIX (PowerShell passes no glob to a program: a `*` goes to git as written; still asked)

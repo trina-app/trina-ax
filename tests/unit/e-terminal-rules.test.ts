@@ -143,7 +143,9 @@ describe('the security review: forms that are always asked with no Always', () =
   })
   test('shell keywords', () => {
     form('if true; then ls; fi')
-    form('for x in a; do ls; done')
+    form('while true; do ls; done')
+    // (a plain `for` loop is read, unrolled: docs/decisions/20261210-free-reads-like-claude-code.md)
+    form('for x in a; do for y in b; do ls; done; done')
   })
   test('Windows and fish (and other shells) ask every time', () => {
     for (const o of [{ platform: 'win32' as const }, { shell: 'fish' as const }, { shell: 'powershell' as const }, { shell: 'other' as const }])
@@ -170,7 +172,10 @@ describe('never covered: asked every time, no Always', () => {
   })
   test('-C is lines of context for grep and diff, not another folder', () => {
     expect(d('grep -C 3 x src').kind).toBe('allow')
-    expect(d('git -C src status')).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    // a git read with -C is a read in a repository (docs/decisions/20261210-free-reads-like-claude-code.md; this folder
+    // is none); other git with -C asks
+    expect(d('git -C src status').kind).toBe('ask')
+    expect(d('git -C src commit -m x', [rule('git *')])).toEqual({ kind: 'ask', offer: [], why: 'outside' })
   })
   test('installs ask every time (a first run on a new computer asks once or twice)', () => {
     for (const c of ['brew install ffmpeg', 'npm i', 'npm install remotion', 'npm ci', 'pnpm add x', 'yarn', 'yarn add x', 'bun add x', 'pip install x', 'pip3 install x', 'python3 -m pip install x', 'uv pip install x', 'cargo install x', 'go install x@latest', 'gem install x', 'apt-get install x', 'npm exec x', 'pnpm dlx x', 'yarn dlx x'])
@@ -188,7 +193,7 @@ describe('paths and flags that leave the folder', () => {
       expect(d(c, [rule('npm run *'), rule('git *'), rule('make *'), rule('pnpm *'), rule('yarn *'), rule('cargo build *')]), c).toEqual({ kind: 'ask', offer: [], why: 'outside' })
   })
   test('a path argument outside the folder', () => {
-    for (const c of ['ffmpeg -i /etc/passwd out/a.mp4', 'ffmpeg -i in.mp4 ../x.mp4', 'ffmpeg -i in.mp4 ~/x.mp4', 'ffmpeg -i in.mp4 --out=/tmp/x', 'cat /etc/passwd', 'cat ../../x', 'ls /'])
+    for (const c of ['ffmpeg -i /etc/passwd out/a.mp4', 'ffmpeg -i in.mp4 ../x.mp4', 'ffmpeg -i in.mp4 ~/x.mp4', 'ffmpeg -i in.mp4 --out=/tmp/x', 'cat /etc/passwd', 'ls /'])
       expect(d(c, [rule('ffmpeg *'), rule('cat *'), rule('ls *')]).kind, c).toBe('ask')
     expect(allowed('ffmpeg -i in.mp4 out/a.mp4', [rule('ffmpeg *')])).toBe(true)
     // an address is not a path
@@ -270,9 +275,11 @@ describe("Claude Code's read-only set (inside the folder)", () => {
     for (const c of ['ls -la', 'pwd', 'cat package.json', 'head -5 package.json', 'grep -r x src', 'wc -l package.json', 'which node', 'du -sh out', 'git status', 'git log --oneline -5', 'cd src && ls', 'ls 2>/dev/null', 'ls *.json'])
       expect(d(c).kind, c).toBe(c === 'ls *.json' ? 'ask' : 'allow')
   })
-  test('not in the home folder (a chat without a project): it would read the whole home folder', () => {
+  test('in the home folder (a chat without a project): reads run, secret places and walks of it ask', () => {
+    // docs/decisions/20261210-free-reads-like-claude-code.md (it was: never in the home folder)
     expect(d('cat .ssh/id_rsa', [], { folder: home }).kind).toBe('ask')
-    expect(d('ls', [], { folder: home }).kind).toBe('ask')
+    expect(d('ls', [], { folder: home }).kind).toBe('allow')
+    expect(d('grep -r x .', [], { folder: home }).kind).toBe('ask')
   })
   test('a part that writes is never read-only', () => {
     for (const c of ['ls > out/x.txt', 'cat package.json >> out/x', 'echo x > package.json', 'git branch -D main', 'git log --output=out/x', 'which -i node'])
@@ -366,6 +373,7 @@ describe('re-audit 12-03: the read-only set stays in the folder, git reads run n
   })
   test('P3-2: a project folder above the home folder (/Users, /) is guarded like the home folder', () => {
     expect(d('cat home/.ssh/id_rsa', [], { folder: base }).kind).toBe('ask')
+    // (free reads run from a folder in the home folder, never from one above it)
     expect(d('ls', [], { folder: base }).kind).toBe('ask')
     expect(ruleHoldsIn({ folder: base }, base, home)).toBe(true)
     expect(ruleHoldsIn({ folder: base }, site, home)).toBe(false)
@@ -666,14 +674,16 @@ describe('redirects that only throw output away', () => {
   const owner = 'find ~ -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20'
   test("the owner's find line: Always offered (find *), and a later run with another discard redirect is covered", () => {
     // a chat without a project (the home folder): `~` is inside; the quoted `*` kept the exact line from being offered
-    expect(d(owner, [], { folder: home })).toEqual({ kind: 'ask', offer: ['find *', 'head -20'] })
+    // (head is a free read; find of the whole home folder still asks)
+    expect(d(owner, [], { folder: home })).toEqual({ kind: 'ask', offer: ['find *'] })
     const rules = [rule('find *', home), rule('head -20', home)]
     expect(d(owner, rules, { folder: home }).kind).toBe('allow')
     for (const c of ['find . -name x 2>/dev/null', 'find . -name x >/dev/null 2>&1', 'find ~ -type f &>/dev/null', 'find . -name "*.md" 2>&1 >/dev/null', 'find . -name x'])
       expect(d(c, rules, { folder: home }).kind, c).toBe('allow')
     // in a project folder `~` is outside it, as before
     expect(d(owner)).toEqual({ kind: 'ask', offer: [], why: 'outside' })
-    expect(d('find . -maxdepth 5 -type d -name ".git" 2>/dev/null | head -20')).toEqual({ kind: 'ask', offer: ['find *'] })
+    // in the folder: a read (docs/decisions/20261210-free-reads-like-claude-code.md)
+    expect(d('find . -maxdepth 5 -type d -name ".git" 2>/dev/null | head -20')).toEqual({ kind: 'allow', rules: [] })
   })
   test('find that runs or writes is never covered, with or without a discard redirect', () => {
     for (const c of ['find . -delete 2>/dev/null', 'find . -name x -exec rm -rf + 2>/dev/null', 'find . -fprint out/x 2>/dev/null', 'find . -execdir ls ; 2>/dev/null', 'find . -name x -ok rm >/dev/null 2>&1'])
@@ -719,9 +729,9 @@ describe('a ` *` rule never covers an unquoted glob argument', () => {
     expect(d('find . -de*', [rule('find . -de*', dir)], { folder: dir })).toEqual({ kind: 'ask', offer: [], why: 'never' })
     // an unquoted glob elsewhere: asked, no rule offered
     expect(d('find src*', r, { folder: dir })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })
-    // quoted patterns still get Always and are covered by find *
-    expect(d('find . -name "*.ts"', [], { folder: dir })).toEqual({ kind: 'ask', offer: ['find *'] })
-    expect(d('find . -name "*.ts" -type f', r, { folder: dir })).toEqual({ kind: 'allow', rules: r })
+    // quoted patterns: a read (docs/decisions/20261210-free-reads-like-claude-code.md)
+    expect(d('find . -name "*.ts"', [], { folder: dir })).toEqual({ kind: 'allow', rules: [] })
+    expect(d('find . -name "*.ts" -type f', r, { folder: dir })).toEqual({ kind: 'allow', rules: [] })
   })
   test('make build* with an --eval file present', () => {
     const dir = join(site, 'mk')
@@ -733,7 +743,8 @@ describe('a ` *` rule never covers an unquoted glob argument', () => {
     expect(d('nice make build*', r, { folder: dir }).kind).toBe('ask')
     expect(d('make build', r, { folder: dir })).toEqual({ kind: 'allow', rules: r })
   })
-  test("the owner's line still offers Always", () => {
-    expect(d('find . -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20')).toEqual({ kind: 'ask', offer: ['find *'] })
+  test("the owner's line runs as a read; with a name pattern that is not a read it still offers Always", () => {
+    expect(d('find . -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20')).toEqual({ kind: 'allow', rules: [] })
+    expect(d('find . -maxdepth 5 -type d -name ".git" -fprint0 x 2>/dev/null | head -20').kind).toBe('ask')
   })
 })

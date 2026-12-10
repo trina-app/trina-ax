@@ -70,22 +70,26 @@ test('first send asked in the folder panel; team changes received; pulled code a
     expect(ls.result.ok).toBe(true)
     expect(text(ls)).toContain('without a question')
 
-    // a team change: written into the folder, and the next run asks once, with the line and no Always
+    // a team change: written into the folder; a read still runs with no question (it runs none of the received files;
+    // docs/decisions/20261210-free-reads-like-claude-code.md)
     await fake('/test/sync-put', { path: 'src/scene2.js', text: 'export const b = 2\n' })
-    const pulled = await call(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
+    const read = await run(ACME, 'terminal_run', { command: 'ls src' }, { chatId: chat })
+    expect(read.result.ok).toBe(true)
+    expect(text(read)).toContain('without a question')
+    expect(text(read)).toContain('scene2.js')
+    await expect(term.getByTestId('term-ask')).toHaveCount(0)
+    // the next run that is not a read asks once, with the line and no Always; the editor line is on this card
+    const pulled = await call(ACME, 'terminal_run', { command: 'printf two' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene2.js')
     await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
-    // ls ran with no click before: asked once, and no word about Always allow (it never had one); the editor line is on
-    // this card
-    await expect(term.getByTestId('term-ask-pulled')).toContainText('그 코드가 실행될 수 있어서 이번 한 번은 물어봐요.')
-    await expect(term.getByTestId('term-ask-pulled')).not.toContainText(/Always allow|항상 허용/)
+    await expect(term.getByTestId('term-ask-pulled')).toContainText(/'Always allow' can't be used this time|'항상 허용'을 쓸 수 없어요/)
     await expect(term.getByTestId('term-ask-pulled')).toContainText('편집기')
     await expect(term.getByTestId('term-ask-why')).toHaveCount(0)
     expect(readFileSync(join(folder, 'src', 'scene2.js'), 'utf8')).toBe('export const b = 2\n')
     await settled(term)
     await term.getByTestId('term-ask-run-confirm').click()
     expect((await result(ACME, pulled.callId)).result.ok).toBe(true)
-    // answered: the read-only set holds again
+    // answered: the read-only set holds, as before
     const ls2 = await run(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
     expect(text(ls2)).toContain('without a question')
 

@@ -360,15 +360,22 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     const up = async (name: string, body: string) => (await fetch('http://127.0.0.1:19151/test/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, base64: Buffer.from(body).toString('base64') }) })).json()
     const home = realpathSync(homedir())
 
-    // a chat with no folder: the folder question; the home folder through the picker is for this run only
+    // a chat with no folder: a read needs none (docs/decisions/20261210-free-reads-like-claude-code.md): it runs in the
+    // home folder at once, with no question and nothing linked
     const loose = uuid7()
     await goChat(page, loose)
     const term = await card(app)
+    const read = await run(ACME, 'terminal_run', { command: 'pwd' }, { chatId: loose })
+    expect(read.result.ok).toBe(true)
+    expect(text(read)).toContain('(in ~)')
+    expect(text(read)).toContain('without a question')
+    await expect(term.getByTestId('term-ask')).toHaveCount(0)
+    // other work: the folder question; the home folder through the picker is for this run only
     await stubPicker(app, home)
-    const once = await call(ACME, 'terminal_run', { command: 'pwd' }, { chatId: loose })
+    const once = await call(ACME, 'terminal_run', { command: 'printf once' }, { chatId: loose })
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
     await press(term, 'term-folder-pick')
-    // pwd in the home folder: not a project folder, so the read-only set does not hold; asked
+    // a run in the home folder that is not a read: asked
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
     await expect(term.getByTestId('term-ask-where')).toHaveText('홈 폴더에서')
     await press(term, 'term-ask-run-confirm')
