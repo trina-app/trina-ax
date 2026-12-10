@@ -226,8 +226,8 @@ Untuk mengajak orang dari luar tim, pilih **Undang tamu** saat Anda menambahkan 
 
 Tombol **✦** di bagian atas percakapan membuka chat samping dengan Trina di sebelahnya. Hanya Anda yang melihat chat ini, dan AI
 menjawab dengan apa yang boleh Anda buka. Jika sebuah jawaban layak dibagikan, **Kirim** di bawahnya menaruhnya di percakapan sebagai pesan
-Anda (**Kirim ke utas** jika Anda bertanya tentang satu pesan). Jika sebagian orang di percakapan tidak bisa membuka file yang dipakai
-jawaban itu, aplikasi memberi tahu Anda dulu dan menunggu persetujuan Anda.
+Anda (**Kirim ke utas** jika Anda bertanya tentang satu pesan). Jawaban langsung terkirim, dan pemberitahuannya menawarkan **Urungkan**.
+File yang ditautkan tetap berupa tautan: orang yang tidak bisa membukanya tetap tidak bisa.
 
 Saat sebuah utas terbuka, **✦** membuka chat samping di sebelah utas itu, dan keduanya tetap terlihat (di jendela kecil,
 percakapan memberi tempat untuk keduanya). Kotak chat samping lalu bertuliskan **Melihat utas ini**: pertanyaan Anda

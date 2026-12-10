@@ -628,6 +628,19 @@ export function Toaster() {
             {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums opacity-70" data-testid="toast-count">×{x.count}</span>}
             {x.detail && <span className="block text-xs text-faint">{x.detail}</span>}
           </span>
+          {x.action2 && (
+            <button
+              type="button"
+              data-testid="toast-link-2"
+              className="shrink-0 rounded-md px-2 py-0.5 font-medium underline underline-offset-2"
+              onClick={() => {
+                x.action2!.run()
+                dismiss(x.id)
+              }}
+            >
+              {x.action2.label}
+            </button>
+          )}
           {x.action?.primary ? (
             <Button
               size="sm"

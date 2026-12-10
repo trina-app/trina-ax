@@ -3,7 +3,7 @@
 // tool reads it (tests/unit/b-looking-at-tool.test.ts).
 import { describe, expect, test } from 'bun:test'
 import { ClientFrame, LOOKING_SCREENS, type LookingFrame } from '@mycel/shared/api'
-import { Looking, LOOKING_FRAMES_PER_MIN, LOOKING_PAST_MS, LOOKING_PER_WINDOW, LOOKING_SNAPSHOT_MS, LOOKING_SNAPSHOTS_MAX, LOOKING_TTL_MS } from '../../server/src/realtime/looking'
+import { Looking, LOOKING_FRAMES_PER_MIN, LOOKING_PAST_MS, LOOKING_PER_WINDOW, LOOKING_SNAPSHOT_MS, LOOKING_SNAPSHOTS_MAX, LOOKING_TTL_MS, WATCHING_HEARD_MS } from '../../server/src/realtime/looking'
 
 const id = (n: number) => `01890000-0000-7000-8000-${String(n).padStart(12, '0')}`
 const room = (n: number, thread?: number): LookingFrame => ({ type: 'looking', screen: 'room', roomId: id(n), ...(thread ? { threadRootId: id(thread) } : {}) })
@@ -167,5 +167,40 @@ describe('a turn\'s snapshot', () => {
     expect(l.size.turns).toBe(LOOKING_SNAPSHOTS_MAX)
     l.sweep()
     expect(l.snapshotOf('old', 'u')).toBeUndefined()
+  })
+})
+
+// the work card's "who has it open now" (chat/people-messages.ts chatWatchers checks every id it gives)
+describe('Looking.onChat', () => {
+  test('ids of the people whose current place is the chat; a stale window does not count', () => {
+    let now = 1_000_000
+    const l = new Looking(() => now)
+    l.frame('u1', 'w1', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u2', 'w2', { type: 'looking', screen: 'chat', chatId: 'c2' })
+    // u3 opened c1, then went to Files: only its current place counts
+    l.frame('u3', 'w3', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u3', 'w3', { type: 'looking', screen: 'files' })
+    // u4 with two windows on c1: listed once
+    l.frame('u4', 'a', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u4', 'b', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    expect(l.onChat('c1').sort()).toEqual(['u1', 'u4'])
+    now += 6 * 60_000
+    l.heard('u4', 'a')
+    expect(l.onChat('c1')).toEqual(['u4'])
+  })
+
+  test('a window out of sight does not count; nor one silent for a minute (still in the AI\'s looking_at)', () => {
+    let now = 1_000_000
+    const l = new Looking(() => now)
+    l.frame('u1', 'w1', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    l.frame('u2', 'w2', { type: 'looking', screen: 'chat', chatId: 'c1', hidden: true })
+    expect(l.onChat('c1')).toEqual(['u1'])
+    // u2 comes back to the tab: counts again
+    l.frame('u2', 'w2', { type: 'looking', screen: 'chat', chatId: 'c1' })
+    expect(l.onChat('c1').sort()).toEqual(['u1', 'u2'])
+    now += WATCHING_HEARD_MS
+    l.heard('u2', 'w2')
+    expect(l.onChat('c1')).toEqual(['u2'])
+    expect(l.window('u1', 'w1')).not.toBeNull()
   })
 })
