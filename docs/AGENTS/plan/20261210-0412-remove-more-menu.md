@@ -1,0 +1,67 @@
+# Remove 더보기 (More): skills in Settings, scheduled tasks in the profile menu
+
+- Date (UTC): 2026-12-10 04:12
+- Branch: `feat/remove-more-menu`
+- Status: in progress
+- Where: web/ (rail, tabs, Settings, account menu), server/src/chat/app-map*, docs. Why: the owner wants the 더보기
+  place gone; the three rows it held move to where people already look (see docs/REPOSITORY-RULES.md)
+- Version impact: minor (a visible navigation change: a place leaves the rail and the phone's 나; no API or setting
+  removed)
+
+## Goal
+
+The owner dislikes the 더보기 rail item and page (lean UI). Members see 트리나 · 프로젝트 · 드라이브 · 알림 (+ 대화방 while
+team chat is on) and nothing else. What 더보기 held moves:
+
+- 스킬: a row in Settings (main group) that opens `/skills`, with the waiting-review count on it and on the account
+  menu's Settings item. The "/" composer menu is unchanged.
+- 예약 작업: a row in the profile (avatar) menu on a computer and in the phone's 나 list; opens `/scheduled`. Not in a
+  free-roam demo, not for a guest.
+- 대화방·DM while team chat is off: no entry point. DM and mention notices still come to 알림 and open the room;
+  `/rooms/...` keeps working. A general room's page lights 알림 on the rail (its list beside it), and on a phone its
+  list's back-parent is 알림.
+
+## Scope
+
+In:
+1. Delete `pages/More.tsx`, `panels/MorePanel.tsx`, the `/more` route (old links redirect to `/`), the `more` rail
+   item, the `more.*` i18n keys (6 languages).
+2. The phone photo (MeButton) opens `/settings` (the 나 list) again, as before 20261209; the list gains 예약 작업.
+3. `/scheduled` and `/skills` light 트리나 again (rail), as before More.
+4. Settings: a `skills` row (link to `/skills`; `/settings/skills` redirects there), count pill; not for guests.
+5. Admin › Team settings › Team chat description without 더보기 (6 languages).
+6. App map (`server/src/chat/app-map*.ts`): `설정 › 스킬` in place of `더보기 › 스킬`; regenerate labels; re-record
+   engine prompt pins.
+7. Docs: `docs/features.ts`, `docs/CONNECTIONS.md`, docs site scheduled-tasks / team-skills pages (6 languages).
+8. Tests: unit (rail, rail-badges, team-chat-nav, phone-me-files, screens) and e2e (rail, nav helpers, phone tabs,
+   phone back, scheduled page, skills review, trina panel, a11y, demo free-roam) updated; a new small e2e
+   `web/test/e2e/no-more-menu.spec.ts`.
+
+Out: re-shooting the docs site's screenshots (`bun run docs:reshoot`), which already show an older rail.
+
+## Steps
+
+1. Plan (this file), decision `docs/decisions/20261210-remove-more-menu.md` (supersedes the More part of
+   [20261209-simple-member-ui](../../decisions/20261209-simple-member-ui.md)), `changes/remove-more-menu.md`.
+2. Web code, i18n, app map, docs.
+3. Tests, screenshots at 1440/390 light and dark.
+
+## Decisions
+
+[docs/decisions/20261210-remove-more-menu.md](../../decisions/20261210-remove-more-menu.md).
+
+## Risks
+
+- Old `/more` bookmarks: redirect to `/`.
+- A rail entry state `{ rail: 'more' }` kept in history: no longer a RailItem, ignored.
+- Phone back labels that said "‹ 더보기" now say "‹ 나" (the 나 list).
+- No migration, no API change, no `entities.ts` change.
+
+## Tests
+
+`bun run typecheck`, `bun run check:prepush`, `bun run test:web`, engine-prompt-pin, the touched e2e specs and the new
+one, CI unit shards 2 and 6 (`bun scripts/ci/unit-shard.ts N 6`), all on Bun 1.3.12.
+
+## Result
+
+(filled in at the end)
