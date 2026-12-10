@@ -63,8 +63,9 @@ describe('the channels', () => {
     expect(r.items.map((c) => c.id).sort()).toEqual([C, R].sort())
     expect(r.items.find((c) => c.id === C)!.name).toBe('general')
   })
-  test('without a link: 409 slack_not_linked', async () => {
-    const e = await errOf(h.api('carol').call(API.slackChannels))
+  test('without a link: no channels, and sending is 409 slack_not_linked', async () => {
+    expect((await h.api('carol').call(API.slackChannels)).items).toEqual([])
+    const e = await errOf(send('carol', { channel: C, item: { kind: 'file', path: 'shared/glossary.md' } }))
     expect(e.status).toBe(409)
     expect(e.body.params?.reason).toBe('slack_not_linked')
   })

@@ -31,8 +31,8 @@ export const SLACK_SPECS: Record<string, Spec> = {
   recheckSlackReadScopes: { build: c => c.post('/api/admin/slack/read-scopes/recheck', {}), scope: 'byLevel' },
   startSlackInstall: { build: c => c.post('/api/admin/slack/official/install', {}), scope: 'byLevel' },
   cancelSlackInstall: { build: c => c.del('/api/admin/slack/install/flow'), scope: 'byLevel' },
-  // "슬랙에 보내기": the caller's own link only (no link here: 409 slack_not_linked after the permission check); what may be
-  // sent and the warning: tests/security/slack-share-card.test.ts
+  // "Send to Slack": the caller's own link only (no link here: no channels, and a send is 409 slack_not_linked after the
+  // permission check); what may be sent and the warning: tests/security/slack-share-card.test.ts
   slackChannels: { build: c => c.get('/api/slack/channels'), scope: 'self' },
   sendToSlack: { build: c => c.post('/api/slack/send', { channel: 'C0123456', item: { kind: 'file', path: 'shared/a.txt' } }), scope: 'self' },
 }

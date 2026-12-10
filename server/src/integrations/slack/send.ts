@@ -63,9 +63,11 @@ async function conversationsOf(s: SlackConnector, bot: string, user: string | nu
   return out
 }
 
-/** The channels the person and the app are both in (never Slack Connect), by name. */
+/** The channels the person and the app are both in (never Slack Connect), by name; none without a link (the action
+ * is not offered then: an empty list, as for a person in no channel with the app). */
 export async function slackChannels(s: SlackConnector, userId: string): Promise<SlackChannel[]> {
-  const me = sender(s, userId)
+  let me: ReturnType<typeof sender>
+  try { me = sender(s, userId) } catch { return [] }
   try {
     const [mine, bots] = await Promise.all([conversationsOf(s, me.bot, me.slackUser), conversationsOf(s, me.bot, null)])
     const botIn = new Set(bots.map((c) => c.id).filter((id): id is string => typeof id === 'string'))
