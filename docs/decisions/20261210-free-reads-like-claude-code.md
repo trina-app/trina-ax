@@ -40,7 +40,10 @@
   excludes (`grep --exclude=.env*`, `rg -g '!.env*'`), and the tree has at most 20 000 entries; else it asks. Hidden
   files count for rg too (`-u -u` or a `.ignore` with `!.env` bring them back), and any include (`grep --include`,
   `rg -g <glob>` without `!`, `-t`, `--type-add`) makes the excludes not count. Saved rules never cover such a walk
-  either (re-review of #1345). Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
+  either (re-review of #1345). What the tool skips by itself is skipped by the scan too (follow-up): rg in a git
+  repository reads only what git does not ignore and never `.git` (unless `-u`, `--no-ignore`, `--no-ignore-vcs`, or a
+  `.ignore`/`.rgignore` that could bring a file back); grep skips nothing but `--exclude-dir`. The scan looks at names
+  only and stops at the first file left in (400 000 entries, 2.5 s). Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
   has no free content walk (its read-only cmdlets take no `-Recurse`), so it is at least as strict.
 - **Rule, rules and secrets:** no Always rule ever covers a part that names a secret place or a secret's file, and none
   is offered for it. In the home folder (or above) only exact rules are offered and matched, never a ` *` rule.
