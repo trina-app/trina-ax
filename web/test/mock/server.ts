@@ -452,7 +452,7 @@ export class MockServer {
     | { kind: 'project_joined'; joinerId: string; projectId: string }
     // someone shared a chat with me (server/src/chat/people-share.ts): by name or through a group
     // a people message of a shared chat that mentions me (server/src/chat/message-notices.ts chatMessageNoticeOut)
-    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string }
+    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string; /** a question to Trina (/m/), not a people message */ question?: true }
     | { kind: 'chat_shared'; chatId: string; byId: string; named: boolean }
     // a file shared with me, an ask to open a file of mine, a decline, one of mine moved (server/src/files/shares.ts)
     | { kind: 'file_share'; code: 'file.shared' | 'file.access_requested' | 'file.access_answered' | 'file.unshared_by_move'; byId?: string; path?: string; linkId?: string; requestId?: string; batchId?: string }
@@ -1801,8 +1801,8 @@ export class MockServer {
       const base = { id: n.id, eventType: 'chat.message' as const, sourceId: n.peopleId, code: 'chat.message' as const, createdAt: n.createdAt, readAt: n.readAt, outcome: null }
       if (!sees) return { ...base, chatId: null, link: null }
       const who = this.users.find((x) => x.id === n.byId)
-      const p = this.peopleMsgs.find((x) => x.id === n.peopleId)
-      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, people: true, mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
+      const p = n.question ? (() => { const m = this.messages.find((x) => x.id === n.peopleId); return m ? { content: m.content, deleted: false } : undefined })() : this.peopleMsgs.find((x) => x.id === n.peopleId)
+      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, ...(n.question ? {} : { people: true as const }), mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
     }
     if (n.kind === 'project_joined') {
       // who, while the account is there; the project while the reader still sees it (link 'project' then)
@@ -4071,6 +4071,8 @@ export class MockServer {
       // a shared chat's quote (답장) and mentions (server: chat/people-messages.ts quotes)
       if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
       if (c.body.mentions?.length) user.mentions = c.body.mentions
+      // a mention in a question to Trina: its notice opens /c/<chat>/m/<id> (server chat/message-notices.ts chatMessagePath)
+      for (const uid of new Set((c.body.mentions ?? []) as string[])) if (uid !== c.user.id) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: user.id, byId: c.user.id, question: true })
       if (/^fail-send/.test(c.body.content)) fail('internal', 500, 'send failed on purpose')
       // the person's own new message closes their waiting approval cards here as not done (server chat/runtime.ts
       // createTurn movedOnBy): the card goes, its step says so, the waiting mark goes
@@ -10640,6 +10642,8 @@ export class MockServer {
       // a group chat's quote (답장) and mentions, as the server keeps them
       if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
       if (c.body.mentions?.length) user.mentions = c.body.mentions
+      // a mention in a question to Trina: its notice opens /c/<chat>/m/<id> (server chat/message-notices.ts chatMessagePath)
+      for (const uid of new Set((c.body.mentions ?? []) as string[])) if (uid !== c.user.id) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: user.id, byId: c.user.id, question: true })
       return started(user, this.sharedTurn(chat, c.user, c.body.content, user.id))
     })
     over('regenerate', (c, base) => {

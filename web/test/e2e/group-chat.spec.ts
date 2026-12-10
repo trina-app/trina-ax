@@ -695,6 +695,38 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
 // QA 12-10 (build 1b3997981a): a people message's "@" mention of me is a mention notice: listed under 나를 부른 것 with
 // who and its first line, counted on the rail at once; its row opens the chat at that people message (/c/<chat>/p/<id>),
 // never "That message is no longer here"
+test('1440: a mention inside a question to Trina, opened from 나를 부른 것 (/m/), lights that message (QA 12-10 on a real server)', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto('/')
+  await expect(page.getByTestId('rail-activity')).toBeVisible()
+  const b = await second(browser, BOB, { width: 1440, height: 900 })
+  // Bob's question to Trina that also mentions Olga: saved as a question, so its notice opens /c/<chat>/m/<id>
+  const sent = await b.page.request.post(`/api/chats/${chatId}/messages`, { headers: H, data: { content: '@Olga 위 파일 요약해 줘 @트리나', clientMessageId: uuidv7(), mentions: ['olga'] } })
+  expect(sent.status()).toBe(202)
+  const questionId = ((await sent.json()) as { userMessage: { id: string } }).userMessage.id
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '1')
+  await openRail(page, 'activity')
+  await page.getByTestId('activity-chip-calls').click()
+  const row = page.getByTestId('activity-panel-row').filter({ hasText: '위 파일 요약해 줘' })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await expect(page).toHaveURL(new RegExp(`/c/${chatId}/m/${questionId}$`))
+  const target = page.locator(`[data-testid="user-message"][data-message-id="${questionId}"], [data-message-id="${questionId}"]`).first()
+  await expect(target).toBeInViewport()
+  // lit for about 2 s, as a people message's mention (/p/) is; gone after
+  await expect(target).toHaveAttribute('data-flash', '')
+  expect(await target.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(target).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
+  // an ?answer= link (not a notice's) keeps no look: only the place (the owner's rule of 2026-11-21)
+  await page.goto(`/c/${chatId}?answer=${questionId}`)
+  const linked = page.locator(`[data-message-id="${questionId}"]`).first()
+  await expect(linked).toHaveAttribute('data-focused', '')
+  await expect(linked).not.toHaveAttribute('data-flash', '')
+  await b.ctx.close()
+})
+
 test('1440: a people message mentioning me: 나를 부른 것 with who and its words, the rail\'s number at once; opening it lands on the message', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const ko = DICTS.ko
