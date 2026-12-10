@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-09 23:44
 - Branch: `fix/answer-share-just-sends`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (answer-share, post-to-room, i18n), web (ShareToRoom, SendHere). Why: the owner's press is the approval (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: the send-to-room button sends on one press; no migration, no API shape change (old request fields are accepted and ignored)
 
@@ -41,4 +41,8 @@ docs/decisions/20261210-answer-share-just-sends.md
 
 ## Result
 
-(fill in at the end)
+Done as planned. The button and SendHere send on the press (Undo toast); post_to_room keeps its card without the
+sources line or the hidden refusal; old request fields are ignored. Removed: hiddenRefusal, madeHereOnly, the `direct`
+path, the attach/confirm UI, 20+ web and 14 server i18n keys, the ASKS.md rows `dialog.answer.room`, `ui.share.room`,
+`ui.share.roomSideChat`. Decisions 20261208-share-hidden-message and 20261120-send-to-room-who-can-see are marked
+superseded. The rooms-seen recording fix was dropped: nothing needs it now.
