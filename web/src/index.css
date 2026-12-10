@@ -507,3 +507,9 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
    img max-width of 100% made it 0 wide (QA TC-8342). It also drops "behind the text", so multiply keeps the words readable */
 .docx-host .docx-wrapper div[style*="width: 0px"] > img { max-width: none; mix-blend-mode: multiply; }
 
+
+/* A lit row of a run (a group chat's quote jump or mention, docs/decisions/20261210-group-chat-rooms-look.md): the row's
+   own rounded box only (messageRowClass pads it), so the light starts under the run's name and time line */
+[data-run-row][data-flash] { box-shadow: none; animation-name: flash-row; }
+@keyframes flash-row { 0%, 65% { background-color: var(--c-accent-soft); } 100% { background-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { [data-run-row][data-flash] { box-shadow: none; } }

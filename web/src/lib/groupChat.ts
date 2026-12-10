@@ -4,7 +4,7 @@
 //     (GET /api/chats/:id/people-messages) merged by time; an answer stays where it started;
 //   - where a send goes: shared/src/chat-send-route.ts ("@Trina" in the text asks her; docs/decisions/20261210-group-chat-at-only.md);
 //   - an "@name" of a teammate who cannot see the chat: plain text, and a hint to the sender alone.
-import { mentionCanStart, plainLine } from './rooms'
+import { mentionCanStart, plainLine, type RunItem } from './rooms'
 import type { MessageKey } from '../i18n/ko'
 import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
 
@@ -29,6 +29,37 @@ export function mergeTimeline<M extends { createdAt: string }>(messages: readonl
     out.push({ kind: 'message', m, i })
   })
   while (j < ps.length) out.push({ kind: 'people', p: ps[j++]! })
+  return out
+}
+
+/** One item of a group chat's runs (components/rooms/MessageRun.tsx MessageRuns, the rooms' own layout;
+ * docs/decisions/20261210-group-chat-rooms-look.md): a row of the timeline, or a line about who changed its people. */
+export type GroupRunItem<M, E> = RunItem & ({ kind: 'people' | 'message'; row: TimelineItem<M> } | { kind: 'event'; e: E })
+
+/** The timeline as run items, as a room's messages: a person's people messages and their questions to Trina are one
+ * author (a message to her starts no run of its own), each of her answers is the AI's, a who-sees line (`events`, oldest
+ * first) is an event line in its place by time. A quiet line under an answer (the answer to its cards, the server's
+ * continue after a restart) joins the run above it. `allHere`: nothing older is left to read (no line goes above the
+ * first row read before that). */
+export function groupRunItems<M extends { id: string; createdAt: string; role: string; author?: { id: string } | null; cardAnswer?: unknown; resumed?: unknown; local?: unknown }, E extends { at: string; kind: string; actor: string }>(timeline: readonly TimelineItem<M>[], events: readonly E[], allHere: boolean): GroupRunItem<M, E>[] {
+  const out: GroupRunItem<M, E>[] = []
+  const lines = (after: string | null, until: string | null) => {
+    for (const e of events) if ((after === null || e.at > after) && (until === null || e.at <= until)) out.push({ kind: 'event', e, id: `event:${e.at}:${e.kind}:${e.actor}`, createdAt: e.at, author: null, event: true })
+  }
+  let prevAt: string | null = null
+  timeline.forEach((x, k) => {
+    const at = x.kind === 'message' ? x.m.createdAt : x.p.createdAt
+    if (k > 0 || allHere) lines(prevAt, at)
+    prevAt = at
+    if (x.kind === 'people') return void out.push({ kind: 'people', row: x, id: x.p.id, createdAt: x.p.createdAt, author: x.p.author, authorKind: 'user' })
+    const m = x.m
+    const before = out.at(-1)
+    // a quiet line under an answer: in the run above (its time is that run's, so a long answer does not cut it off)
+    if (m.role === 'user' && (m.cardAnswer || m.resumed) && !m.local && before && !before.event)
+      return void out.push({ kind: 'message', row: x, id: m.id, createdAt: before.createdAt, author: before.author, authorKind: before.authorKind })
+    out.push({ kind: 'message', row: x, id: m.id, createdAt: m.createdAt, author: m.role === 'assistant' ? null : m.author ?? null, authorKind: m.role === 'assistant' ? 'ai' : 'user' })
+  })
+  if (timeline.length || allHere) lines(prevAt, null)
   return out
 }
 

@@ -63,6 +63,8 @@ import { ImageGroup } from '../ImageViewer'
 import { localItem, roomItem } from '../../lib/imageViewer'
 import { MENTION_ALL_WORDS, pickedInMessage, useEveryone, useMentionMenu } from './useMentionMenu'
 import { useFileDrop } from '../chat/ComposerFiles'
+import { AiCallButton } from '../chat/GroupChat'
+import { aiName } from '../../lib/tabs'
 import { withoutFolders } from '../../lib/fileDrop'
 import { useDropTarget } from '../FileDropZone'
 import { storagePlansUrl } from '../StoragePlansLink'
@@ -91,7 +93,10 @@ onRoomDraftElsewhere((key) => {
 })
 
 /** `above`: one quiet line over the box (a DM's status line, components/StatusMessage.tsx) */
-export function RoomComposer({ roomId, threadRootId = null, members, meId, onSent, autoFocus = false, above }: { roomId: string; threadRootId?: string | null; members: UserRef[]; meId: string | null; onSent: () => void; autoFocus?: boolean; above?: ReactNode }) {
+/** `onAskAi`: the box's ✦ (the group chat's button, components/chat/GroupChat.tsx AiCallButton; docs/decisions/
+ * 20261210-group-chat-rooms-look.md): opens my ✦ side chat beside the room, where the AI answers ("@Trina" in a room is
+ * plain text); absent where no side chat is offered */
+export function RoomComposer({ roomId, threadRootId = null, members, meId, onSent, autoFocus = false, above, onAskAi }: { roomId: string; threadRootId?: string | null; members: UserRef[]; meId: string | null; onSent: () => void; autoFocus?: boolean; above?: ReactNode; onAskAi?: () => void }) {
   const t = useT()
   const locale = useLocale()
   // the room's box and each thread's box keep their own draft
@@ -703,7 +708,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
         )}
       </>}
       field={field}
-      start={editing ? undefined : clip}
+      start={editing ? undefined : onAskAi ? <>{clip}<AiCallButton onCall={onAskAi} label={t('sideChat.open', { name: aiName(t) })} /></> : clip}
       send={{ can: canSend, onSend: () => submit(ask), testId: 'room-send' }}
       // an edit: ✕ and ✓ in place of the mic and send
       replaceEnd={editing ? editControls : undefined}

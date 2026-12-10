@@ -35,13 +35,13 @@
 // (lib/messageCopy.ts).
 import clsx from 'clsx'
 import { Download, FileX, FolderCheck, FolderInput, Play } from 'lucide-react'
-import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import { CHAT_FILES_FOLDER, chatFilesWord } from '@mycel/shared'
 import { parseMessageLinks, ROOM_QUOTE_EXCERPT_MAX, type Room, type RoomFile, type RoomMessage, type RoomQuote, type UserRef, type Locale } from '@mycel/shared/api'
 import { errorText, roomFileUrl, startDownload } from '../../lib/api'
 import { formatDateTime, formatSize } from '../../lib/format'
 import { copiedMessages } from '../../lib/messageCopy'
-import { ALL_MENTION_ID, allMentionNames, eventProjectOf, eventText, foldDeleted, groupRuns, highlightNow, lineBreaks, localDayKey, projectEventKey, projectRoomOf } from '../../lib/rooms'
+import { ALL_MENTION_ID, allMentionNames, eventProjectOf, eventText, foldDeleted, groupRuns, highlightNow, lineBreaks, projectEventKey, projectRoomOf } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { Markdown, PersonMarkdown } from '../LazyMarkdown'
 import { AppCardText } from './AppCard'
@@ -57,7 +57,7 @@ import { Button, cancelDialog, confirmDialog, useMediaQuery } from '../ui'
 import { useAutoGrow } from '../../lib/autoGrow'
 import { failedEdits, focusRoomBox, hasRoomBox, useRoomEdit } from '../../store/roomEdit'
 import { AiFaceInline } from './AiFace'
-import { DayLine, messageRowClass, RunFace, RunName, RunShell, sameTimeAsAbove, timeOf, WORDS } from './MessageRun'
+import { messageRowClass, MessageRuns, RunFace, RunName, sameTimeAsAbove, WORDS } from './MessageRun'
 import { ActionIcon, MessageActions, MessageActionSheet, ROOM_PRESS_SKIP, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { aiMadeFiles, openMessageFile } from '../../lib/messageFiles'
 import { reactable, ReactionChips, ReactionPanel, ReactionStrip } from './Reactions'
@@ -167,8 +167,7 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
   // a picture's or file's 트리나에게 묻기 (its right-click menu): where this list asks about a message, it asks about a
   // file too, in the same side chat (the room page's, or the image viewer's column: `onAskFile`)
   const askFile = useMemo(() => (onAskTrina ? (fileId: string, name: string) => void (onAskFile ? onAskFile(fileSeed(fileId, name)) : askTrinaInRoom(roomId, fileSeed(fileId, name))) : null), [onAskTrina, onAskFile, roomId])
-  const locale = useLocale()
-  const runs = useMemo(() => groupRuns(foldDeleted(messages)), [messages])
+  const folded = useMemo(() => foldDeleted(messages), [messages])
   const [editing, setEditing] = useState<string | null>(null)
   // a phone edits in the box at the bottom of the list's place (the room's, or the thread's), where it has one on
   // screen (store/roomEdit.ts, RoomComposer.tsx); a computer, and a place with no box, inside the message
@@ -217,60 +216,48 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
     mark(highlight)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlight, highlightKey, loaded])
-  const lastMine = runs.at(-1)?.messages[0]?.author?.id === meId && meId !== null && !runs.at(-1)?.messages[0]?.event
-  // phones: a run's time only when it differs from the run above it ("오전 11:56" once for four messages of that minute)
-  const repeats = useMemo(() => sameTimeAsAbove(runs, (iso) => timeOf(iso, locale)), [runs, locale])
+  // the last run is mine (its face and name above): my messages on their way go under it with no gap
+  const lastRun = useMemo(() => groupRuns(folded).at(-1)?.messages[0], [folded])
+  const lastMine = lastRun?.author?.id === meId && meId !== null && !lastRun?.event
   const where = useViewerWhere(roomId)
 
   return (
     <AskFile.Provider value={askFile}>
     <ViewerMeta where={where}>
     <div ref={list} data-testid="room-messages" onCopy={copyMessages}>
-      {runs.map((run, i) => {
-        const first = run.messages[0]!
-        return (
-          <Fragment key={run.key}>
-            {run.newDay && !(i === 0 && dayBefore && localDayKey(dayBefore) === localDayKey(first.createdAt)) && <DayLine at={first.createdAt} />}
-            {first.event ? <EventLine m={first} /> : first.deletedRun ? <DeletedLine m={first} ids={first.deletedRun} /> : (
-            <RunShell
-              face={first.app ? <AppTile service={serviceOf(first.app)} app={first.app} size="face" className="mt-0.5" /> : <RunFace user={first.author} ai={first.authorKind === 'ai'} />}
-              // an app's message: its name (who set it up, a tap away) and the "App" tag, never a person
-              name={first.app ? <AppSender roomId={roomId} app={first.app} /> : <RunName user={first.author} ai={first.authorKind === 'ai'} left={first.authorLeft} />}
-              at={first.createdAt}
-              repeat={repeats[i]}
-            >
-                {run.messages.map((m) => m.withheld ? (
-                  <WithheldRow key={m.id} m={m} highlighted={lit === m.id} onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined} />
-                ) : (
-                  <Fragment key={m.id}>
-                    <MessageRow
-                      roomId={roomId}
-                      m={m}
-                      mine={!!meId && m.author?.id === meId}
-                      names={names}
-                      members={members}
-                      meId={meId}
-                      editing={editing === m.id}
-                      inBox={phone && inBox[placeOf(m)] === m.id}
-                      highlighted={lit === m.id}
-                      onEdit={() => startEdit(m)}
-                      onEditDone={() => setEditing(null)}
-                      onEditAgain={() => setEditing((e) => e ?? m.id)}
-                      onThread={onThread}
-                      onAskTrina={onAskTrina}
-                      variant={variant}
-                      // the list's first message (the top of the room, a thread's root): its bar goes under it, where the
-                      // header above cannot cut it
-                      barBelow={variant !== 'reply' && m.id === messages[0]?.id}
-                      onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined}
-                    />
-                  </Fragment>
-                ))}
-            </RunShell>
-            )}
-          </Fragment>
-        )
-      })}
+      <MessageRuns
+        messages={folded}
+        dayBefore={dayBefore}
+        line={(first) => (first.event ? <EventLine m={first} /> : first.deletedRun ? <DeletedLine m={first} ids={first.deletedRun} /> : null)}
+        face={(first) => (first.app ? <AppTile service={serviceOf(first.app)} app={first.app} size="face" className="mt-0.5" /> : <RunFace user={first.author} ai={first.authorKind === 'ai'} />)}
+        // an app's message: its name (who set it up, a tap away) and the "App" tag, never a person
+        name={(first) => (first.app ? <AppSender roomId={roomId} app={first.app} /> : <RunName user={first.author} ai={first.authorKind === 'ai'} left={first.authorLeft} />)}
+        row={(m) => m.withheld ? (
+          <WithheldRow m={m} highlighted={lit === m.id} onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined} />
+        ) : (
+          <MessageRow
+            roomId={roomId}
+            m={m}
+            mine={!!meId && m.author?.id === meId}
+            names={names}
+            members={members}
+            meId={meId}
+            editing={editing === m.id}
+            inBox={phone && inBox[placeOf(m)] === m.id}
+            highlighted={lit === m.id}
+            onEdit={() => startEdit(m)}
+            onEditDone={() => setEditing(null)}
+            onEditAgain={() => setEditing((e) => e ?? m.id)}
+            onThread={onThread}
+            onAskTrina={onAskTrina}
+            variant={variant}
+            // the list's first message (the top of the room, a thread's root): its bar goes under it, where the
+            // header above cannot cut it
+            barBelow={variant !== 'reply' && m.id === messages[0]?.id}
+            onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined}
+          />
+        )}
+      />
       {pending.length > 0 && (
         <div className={clsx('pl-11', !lastMine && 'pt-2')} data-testid="room-pending">
           {pending.map((p) => (

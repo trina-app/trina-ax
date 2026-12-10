@@ -1,11 +1,10 @@
 // The parts a shared chat draws as a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md;
-// the page puts them together: pages/Chat.tsx, the rules: lib/groupChat.ts):
-//   - `GroupHead`: someone else's face, name and time above their message on the left, and the ✦ tag of a message to
-//     Trina (`AddressTag`); my own messages sit on the right with only the tag;
-//   - `PeopleMessageView`: a message people wrote to each other (store/peopleMessages.ts): its photos (thumbnails) and
-//     files (a file row) above its words, each opening the preview beside the chat (Messages.tsx AttachmentView), 답장 ·
-//     ⋯ (copy, edit, delete as the server allows), "(edited)", a "deleted message" stub, "read by N" on my newest one, a
-//     long press on a phone;
+// the page puts them together in the rooms' runs: pages/Chat.tsx, components/rooms/MessageRun.tsx MessageRuns; the
+// rules: lib/groupChat.ts; the look: docs/decisions/20261210-group-chat-rooms-look.md):
+//   - `PeopleMessageView`: a message people wrote to each other (store/peopleMessages.ts), a row of its writer's run:
+//     its quote, its words, its photos (thumbnails) and files (a file row), each opening the preview beside the chat
+//     (Messages.tsx AttachmentView), the hover bar 답장 · ⋯ (copy, edit, delete as the server allows), "(edited)", a
+//     "deleted message" stub, a long press on a phone;
 //   - `QuoteBlock`: the message a reply quotes, as the server renders it for me (withheld, deleted), a tap goes to it;
 //   - `ReplyChip`: the quote above the box while I write a reply;
 //   - `AiCallButton`: the box's ✦, which puts "@Trina" in the text ("@Trina" is the one way to ask her);
@@ -13,69 +12,33 @@
 import clsx from 'clsx'
 import { AlertTriangle, BellOff, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote, UserRef } from '@mycel/shared/api'
+import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 
 type TFunction = ReturnType<typeof useT>
 import { aiName } from '../../lib/tabs'
-import { formatTime } from '../../lib/format'
 import { mentionIds, quoteJumps, quoteLook, sentFilesText } from '../../lib/groupChat'
 export { sentFilesText }
 import { destructive } from '../../lib/destructive'
 import { api, API, errorText } from '../../lib/api'
 import { useAutoGrow } from '../../lib/autoGrow'
-import { useAvatarOf, useNameOf, usePeopleList } from '../../store/people'
+import { useNameOf, usePeopleList } from '../../store/people'
 import { usePeopleMessages, type ViewPeople } from '../../store/peopleMessages'
 import { useChats } from '../../store/chats'
 import { toast } from '../../store/ui'
-import { Avatar } from '../Avatar'
 import { AiMark } from '../rooms/AiFace'
 import { MenuButton } from '../rooms/MenuButton'
 import { MentionedText } from '../rooms/MessageText'
 import { Button, inputCls } from '../ui'
 import { Tooltip } from '../Tooltip'
 import { enterSends } from '../composer/keys'
-import { ActionIcon, MessageActionSheet, useActionItems, useMessagePress, type MessageAction } from '../messages/MessageActions'
+import { MessageActions, MessageActionSheet, ROOM_PRESS_SKIP, useMessagePress, type MessageAction } from '../messages/MessageActions'
+import { messageRowClass, WORDS } from '../rooms/MessageRun'
 import { AttachmentView } from './Messages'
 
 /** a quote's words: its text, or what a photo or a file sent alone was */
 const quoteWords = (t: TFunction, q: ReplyQuote, text: string) => text || (q.files ? sentFilesText(t, q.files) : '')
 
-/** quiet on a computer until the message is hovered or focused, as an AI chat's row (Messages.tsx ON_HOVER) */
-const ON_HOVER = 'transition [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
-/** a phone keeps a message's actions in its long-press sheet (Messages.tsx IN_SHEET) */
-const IN_SHEET = 'max-md:pointer-coarse:not-focus-within:sr-only'
-
-/** "✦ To Trina": the mark of a message addressed to her */
-export function AddressTag({ className }: { className?: string }) {
-  const t = useT()
-  return (
-    <span className={clsx('inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-accent-text', className)} data-testid="to-ai-tag">
-      <AiMark place="menu" />
-      {t('chat.group.toAi', { ai: aiName(t) })}
-    </span>
-  )
-}
-
-/** Above someone else's message on the left: their face, name and time, and the tag of a message to Trina. `mine`: my
- * own on the right, only the tag (my name and face are not repeated, as in KakaoTalk). */
-export function GroupHead({ author, at, mine, toAi }: { author: UserRef | null; at: string; mine: boolean; toAi?: boolean }) {
-  const t = useT()
-  const locale = useLocale()
-  usePeopleList()
-  const listed = useAvatarOf(author)
-  const nameOf = useNameOf()
-  if (mine) return toAi ? <div className="-mb-1 flex justify-end" data-testid="message-author-row"><AddressTag /></div> : null
-  const user = listed && { ...listed, name: nameOf(listed) ?? listed.name }
-  return (
-    <div className="-mb-1 flex max-w-full min-w-0 items-center gap-1.5" data-testid="message-author-row">
-      {user ? <Avatar user={user} size={22} /> : <span aria-hidden className="size-[22px] shrink-0 rounded-full bg-hover" />}
-      <span className="min-w-0 truncate text-sm font-medium text-ink" data-testid="message-author">{user ? user.name : t('rooms.goneUser')}</span>
-      <time dateTime={at} className="shrink-0 text-xs text-faint tabular-nums">{formatTime(at, locale)}</time>
-      {toAi && <AddressTag className="ml-1" />}
-    </div>
-  )
-}
 
 /** A quote above a message's words (the message a reply quotes), as the server rendered it for me: someone's words
  * (Trina's mark for one of her answers), "Deleted message", or the withheld-answer wording (rooms.withheldAnswer). `onJump`: a tap goes to the
@@ -130,11 +93,12 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
 }
 
 /** The box's ✦ (a group chat where Trina may be called): puts "@Trina " where the caret is, for whoever does not know
- * "@" (docs/decisions/20261210-group-chat-at-only.md) */
-export function AiCallButton({ onCall }: { onCall: () => void }) {
+ * "@" (docs/decisions/20261210-group-chat-at-only.md). A room's box has the same button (`label`: what it does there,
+ * opening my ✦ side chat: components/rooms/RoomComposer.tsx) */
+export function AiCallButton({ onCall, label: own }: { onCall: () => void; label?: string }) {
   const t = useT()
   const ai = aiName(t)
-  const label = t('chat.group.callAi', { ai })
+  const label = own ?? t('chat.group.callAi', { ai })
   return (
     <Tooltip label={label}>
       {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it) */}
@@ -166,12 +130,14 @@ export function FloatChip({ children, onClick, testId }: { children: ReactNode; 
   )
 }
 
-/** A people message. `mine`: on the right; else on the left under its writer's face and name. No read count, as in
+/** A people message, a row of its writer's run as a room's message (components/rooms/MessageRun.tsx; the run above
+ * has their face, name and time: docs/decisions/20261210-group-chat-rooms-look.md): its quote (a thin bar, the name
+ * above the words), its photos (thumbnails) and files (a file row), its words with no bubble and "(edited)" after them,
+ * the hover bar 답장 · ⋯ on a computer, a long press for the same as a sheet on a touch screen. No read count, as in
  * rooms (docs/decisions/20261210-group-chat-no-read-count.md). `onReply`: 답장; `onJump`: a tap on its quote. */
-export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meId, onReply, onJump }: {
+export function PeopleMessageView({ p, chatId, mentioned, people = [], meId, onReply, onJump }: {
   p: ViewPeople
   chatId: string
-  mine: boolean
   mentioned: { id: string; name: string }[]
   /** who may be mentioned now (the people who see the chat): an edit may add an "@name" of theirs */
   people?: readonly { id: string; name: string }[]
@@ -186,8 +152,11 @@ export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meI
   const [saving, setSaving] = useState(false)
   const editRef = useRef<HTMLTextAreaElement>(null)
   useAutoGrow(editRef, [draft, editing])
-  const press = useMessagePress(!p.local && !editing && !p.deleted)
+  const press = useMessagePress(!p.local && !editing && !p.deleted, ROOM_PRESS_SKIP)
   const store = usePeopleMessages.getState()
+  const mine = !!p.author && p.author.id === meId
+  // the directory: the names its mentions show (Chat.tsx mentionedOf) and the run's face and name
+  usePeopleList()
   const startEdit = () => { setDraft(p.content); setEditing(true) }
   const save = async () => {
     if (!draft.trim() || saving) return
@@ -216,86 +185,55 @@ export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meI
     ...(p.canEdit ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'people-edit', menuTestId: 'people-sheet-edit' }] : []),
     ...(p.canDelete ? [{ id: 'delete' as const, label: t('common.delete'), run: remove, danger: true, testId: 'people-delete', menuTestId: 'people-sheet-delete' }] : []),
   ]
-  const [reply, ...rest] = actions[0]?.id === 'reply' ? actions : [null, ...actions]
-  const side = mine ? 'items-end' : 'items-start'
   // its photos and files (a file from someone's computer I may not open is never sent to me: the server leaves it out)
   const files = p.deleted ? [] : (p.attachments ?? []).filter((a) => !(a.unavailable && a.source !== 'team'))
-  // the words' bubble: not for a photo or a file sent alone (nothing to put in it), unless it quotes a message
-  const bubble = !!p.content || !!p.replyTo || !files.length
+  const edited = p.editedAt && !p.deleted ? <span className="ml-1 text-xs text-faint select-none" data-testid="people-edited">{t('rooms.edited')}</span> : null
   return (
-    <div className={clsx('group flex min-w-0 flex-col gap-2', side, press.box)} data-testid="people-message" data-message-id={p.id} data-mine={mine ? '' : undefined} data-deleted={p.deleted ? '' : undefined} {...press.bind}>
-      <GroupHead author={p.author} at={p.createdAt} mine={mine} />
-      {files.length > 0 && (
-        <div className={clsx('flex max-w-[85%] flex-wrap items-end gap-2', mine ? 'justify-end' : 'justify-start', p.local && 'opacity-70')} data-testid="people-attachments">
-          {files.map((a) => <AttachmentView key={a.id} a={a} align={mine ? 'end' : 'start'} chatId={chatId} />)}
+    <div className={clsx(messageRowClass(false), press.box)} data-testid="people-message" data-message-id={p.id} data-run-row="" data-mine={mine ? '' : undefined} data-deleted={p.deleted ? '' : undefined} {...press.bind}>
+      {p.deleted ? (
+        <p className={clsx('text-reading leading-reading text-faint', WORDS)} data-testid="people-deleted">{t('rooms.deleted')}</p>
+      ) : editing ? (
+        <form className="my-1 w-full rounded-2xl border border-field-border bg-surface p-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
+          <textarea ref={editRef} aria-label={t('chat.editMessage')} className={clsx(inputCls, 'h-auto max-h-[min(24rem,50dvh)] min-h-16 resize-none overflow-y-auto border-0 py-2 focus:ring-0!')} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus data-testid="people-edit-input"
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(false) } else if (enterSends(e)) { e.preventDefault(); void save() } }} />
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{t('common.cancel')}</Button>
+            <Button size="sm" variant="primary" type="submit" disabled={!draft.trim() || saving} data-testid="people-edit-save">{t('common.save')}</Button>
+          </div>
+        </form>
+      ) : (
+        <div className={clsx('min-w-0', p.local && 'opacity-70')}>
+          {p.replyTo && <QuoteBlock q={p.replyTo} onJump={onJump} className="my-1" />}
+          {(p.content || (!files.length && p.editedAt)) && (
+            <p className={clsx('text-reading leading-reading break-words whitespace-pre-wrap [overflow-wrap:anywhere]', WORDS)} data-testid="people-text">
+              {p.content && <MentionedText text={p.content} mentioned={mentioned} meId={meId} />}
+              {edited}
+            </p>
+          )}
         </div>
       )}
-      {(p.deleted || editing || bubble || mine || !!p.editedAt) && (
-      <div className={clsx('flex max-w-[85%] min-w-0 items-end gap-1.5 sm:max-w-[80%]', mine && 'flex-row-reverse')}>
-        {p.deleted ? (
-          <p className="rounded-[1.125rem] border border-dashed border-line px-3.5 py-2 text-sm text-faint italic" data-testid="people-deleted">{t('rooms.deleted')}</p>
-        ) : editing ? (
-          <form className="w-[min(36rem,80vw)] rounded-2xl border border-field-border bg-surface p-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
-            <textarea ref={editRef} aria-label={t('chat.editMessage')} className={clsx(inputCls, 'h-auto max-h-[min(24rem,50dvh)] min-h-16 resize-none overflow-y-auto border-0 py-2 focus:ring-0!')} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus data-testid="people-edit-input"
-              onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(false) } else if (enterSends(e)) { e.preventDefault(); void save() } }} />
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{t('common.cancel')}</Button>
-              <Button size="sm" variant="primary" type="submit" disabled={!draft.trim() || saving} data-testid="people-edit-save">{t('common.save')}</Button>
-            </div>
-          </form>
-        ) : bubble ? (
-          <div className={clsx('min-w-0 rounded-[1.125rem] px-3.5 py-2.5 text-reading leading-reading', mine ? 'bg-bubble' : 'bg-subtle', p.local && 'opacity-70')} data-testid="people-text">
-            {p.replyTo && <QuoteBlock q={p.replyTo} onJump={onJump} className={p.content ? 'mb-1.5' : undefined} />}
-            {p.content && <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]"><MentionedText text={p.content} mentioned={mentioned} meId={meId} /></p>}
-          </div>
-        ) : null}
-        {/* beside the bubble, toward the middle: my time; "(edited)". (Someone else's photo or file sent alone has no row:
-            its time is in the head) */}
-        {!editing && !p.deleted && (
-          <span className={clsx('flex shrink-0 flex-col pb-0.5 text-micro leading-4 text-faint tabular-nums', mine ? 'items-end' : 'items-start')}>
-            {p.editedAt && <span data-testid="people-edited">{t('rooms.edited')}</span>}
-            {mine && !p.local && <time dateTime={p.createdAt}>{formatTime(p.createdAt, locale)}</time>}
-          </span>
-        )}
-      </div>
+      {files.length > 0 && (
+        <div className={clsx('mt-1 flex flex-wrap items-end gap-2', p.local && 'opacity-70')} data-testid="people-attachments">
+          {files.map((a) => <AttachmentView key={a.id} a={a} align="start" chatId={chatId} />)}
+        </div>
       )}
+      {files.length > 0 && !p.content && edited}
       {p.local?.state === 'sending' && (
         <span className="flex items-center gap-1 text-xs text-faint" role="status"><Loader2 size={12} className="animate-spin" aria-hidden /> {t('chat.sending')}</span>
       )}
       {p.local?.state === 'failed' && (
-        <span className="flex flex-wrap items-center justify-end gap-2 text-xs text-danger" role="alert" data-testid="people-send-failed">
+        <span className="flex flex-wrap items-center gap-2 text-xs text-danger" role="alert" data-testid="people-send-failed">
           <AlertTriangle size={13} aria-hidden /> {t('chat.notSent')}
-          {p.local.error && <span className="basis-full text-right">{p.local.error}</span>}
+          {p.local.error && <span className="basis-full">{p.local.error}</span>}
           <button type="button" className="font-medium underline" onClick={() => void store.sendAgain(chatId, p.local!.clientId)}>{t('chat.sendAgain')}</button>
           <button type="button" className="text-faint underline" onClick={() => store.dropLocal(chatId, p.local!.clientId)}>{t('common.delete')}</button>
         </span>
       )}
-      {actions.length > 0 && (
-        <div className={clsx('flex items-center gap-1 select-none', ON_HOVER, IN_SHEET)} data-testid="people-actions">
-          {reply && <ReplyButton label={reply.label} onClick={(reply as { run: () => void }).run} testId="people-reply" />}
-          {rest.length > 0 && <MoreMenu actions={rest as MessageAction[]} testId="people-more" />}
-        </div>
-      )}
+      {/* a computer: the hover bar (Reply and More, no reactions); a touch screen: the long press's one sheet */}
+      {actions.length > 0 && <MessageActions layout="float" actions={actions} moreTestId="people-more" />}
       <MessageActionSheet signal={press.signal} actions={actions} testId="people-sheet" />
     </div>
   )
-}
-
-/** 답장 as a word with its arrow (the most used action of a group chat's message, as in the mockup) */
-export function ReplyButton({ label, onClick, testId }: { label: string; onClick: () => void; testId: string }) {
-  return (
-    <button type="button" onClick={onClick} className="touch-hit inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted hover:bg-hover hover:text-ink" data-testid={testId} data-action="reply">
-      <ActionIcon id="reply" size={13} />
-      {label}
-    </button>
-  )
-}
-
-/** ⋯ with the rest of a message's actions (a computer; a phone has them in the long-press sheet) */
-export function MoreMenu({ actions, testId }: { actions: readonly MessageAction[]; testId: string }) {
-  const t = useT()
-  const items = useActionItems(actions)
-  return <MenuButton label={t('common.more')} items={items} testId={testId} buttonClassName="touch-hit size-7 p-0!" />
 }
 
 /** My notice level for a shared chat (the 대화방 rooms' rules: all, mentions, off), opened from the chat's title menu

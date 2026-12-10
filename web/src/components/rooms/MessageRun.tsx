@@ -1,15 +1,17 @@
-// The look of a list of messages, shared by a room's timeline and thread (RoomMessages.tsx) and by the thread under a
-// shared chat's AI answer (components/chat/ChatThreadPanel.tsx), so both read the same (Slack's): one author's messages
-// close together are one run (lib/rooms.ts groupRuns) under one face, name and time, each message a row that lights up
-// under the pointer with its hover bar (components/messages/MessageActions.tsx); a date line starts each day; on phones a run's time shows
-// only when it differs from the run above it.
+// The look of a list of messages, shared by a room's timeline and thread (RoomMessages.tsx), by the thread under a
+// shared chat's AI answer (components/chat/ChatThreadPanel.tsx) and by a shared group chat (pages/Chat.tsx;
+// docs/decisions/20261210-group-chat-rooms-look.md), so all read the same (Slack's): one author's messages close
+// together are one run (lib/rooms.ts groupRuns) under one face, name and time, each message a row that lights up under
+// the pointer with its hover bar (components/messages/MessageActions.tsx); a date line starts each day; on phones a
+// run's time shows only when it differs from the run above it. `MessageRuns` is the one place that lays them out.
 import clsx from 'clsx'
+import { Fragment, useMemo } from 'react'
 import { NATIVE_CALLOUT } from '../messages/MessageActions'
 import type { ReactNode } from 'react'
 import type { Locale, RoomMessage, UserRef } from '@mycel/shared/api'
 import { intlTag, timeTitle } from '../../lib/format'
 import { useMe } from '../../store/session'
-import type { MessageRun, RunItem } from '../../lib/rooms'
+import { groupRuns, localDayKey, type MessageRun, type RunItem } from '../../lib/rooms'
 import { useLocale, useT } from '../../i18n'
 import { useAvatarOf, useNameOf } from '../../store/people'
 import { Avatar } from '../Avatar'
@@ -113,5 +115,44 @@ export function LeftTag({ guest }: { guest: boolean }) {
     <span className="inline-flex shrink-0 items-center self-center rounded-full border border-line px-1.5 text-micro leading-4 font-medium text-muted" data-testid="left-tag">
       {t(guest ? 'rooms.authorLeftGuest' : 'rooms.authorLeft')}
     </span>
+  )
+}
+
+/** A list of messages in runs, the one layout of rooms, room threads, a chat answer's thread and a shared group chat:
+ * the messages (oldest first) cut into runs of one author (lib/rooms.ts groupRuns: an event line is a run of its own), a
+ * date line above a day's first run (none for the day of `dayBefore`, what is shown above the list), then each run under
+ * its face, name and time (`RunShell`; the phone's repeated time hidden), its messages drawn by `row`. `line`: what an
+ * item draws in place of a run (an event line, a folded "N deleted"), null for an ordinary one. `face` / `name`: a run's
+ * own (an app's tile and name), else the person's or the AI's (`RunFace`, `RunName`). */
+export function MessageRuns<M extends RunItem>({ messages, row, line, face, name, dayBefore = null, dayOf = localDayKey }: {
+  messages: readonly M[]
+  row: (m: M, run: MessageRun<M>) => ReactNode
+  line?: (first: M) => ReactNode | null
+  face?: (first: M) => ReactNode
+  name?: (first: M) => ReactNode
+  dayBefore?: string | null
+  dayOf?: (iso: string) => string
+}) {
+  const locale = useLocale()
+  const runs = useMemo(() => groupRuns(messages, dayOf), [messages, dayOf])
+  const repeats = useMemo(() => sameTimeAsAbove(runs, (iso) => timeOf(iso, locale)), [runs, locale])
+  return (
+    <>
+      {runs.map((run, i) => {
+        const first = run.messages[0]!
+        const instead = line?.(first) ?? null
+        const ai = first.authorKind === 'ai'
+        return (
+          <Fragment key={run.key}>
+            {run.newDay && !(i === 0 && dayBefore && dayOf(dayBefore) === dayOf(first.createdAt)) && <DayLine at={first.createdAt} />}
+            {instead ?? (
+              <RunShell face={face ? face(first) : <RunFace user={first.author as UserRef | null} ai={ai} />} name={name ? name(first) : <RunName user={first.author as UserRef | null} ai={ai} />} at={first.createdAt} repeat={repeats[i]}>
+                {run.messages.map((m) => <Fragment key={m.id}>{row(m, run)}</Fragment>)}
+              </RunShell>
+            )}
+          </Fragment>
+        )
+      })}
+    </>
   )
 }
