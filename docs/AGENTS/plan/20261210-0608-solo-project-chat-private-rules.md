@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 06:08
 - Branch: `feat/solo-project-chat-private-rules`
-- Status: in progress
+- Status: done
 - Where: server/src/chat, server/src/integrations/connections, shared/src/api, desktop/src/main, web/src. Why: the
   owner (2026-12-10): "클로드 코드는 자유롭게 보잖아. 왜 더 못한 길로 계속 가는걸까?" (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (fewer cards and Auto mode in more chats; one additive migration, older builds ignore it)
@@ -58,4 +58,9 @@ message or a guest ends it for good.
 
 ## Result
 
-(to fill in)
+Built as planned. Differences:
+- The address card part of item 7 (site cards in Auto) is left to the url-gate change (out of scope here).
+- The read card's yes holds for the place in the chat via chat_card_approvals `shared_read` (12 h), not with a guest.
+- The owner's Bright Data "Run Scraper" card was split into its own PR (#1346, fix/connector-reads-no-ask), merged
+  into this branch; here its "shared chat" rules apply only when the chat is not solo.
+- Older shared-chat tests whose subject is the strict rules mark their chats not solo (tests/lib/strict-shared.ts).

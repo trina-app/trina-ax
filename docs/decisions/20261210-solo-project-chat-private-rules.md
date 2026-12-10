@@ -19,7 +19,9 @@
   1. Auto mode for the AI's commands works there (server `terminal-auto.ts`, the desktop app through `shared.solo` on the
      call, the web pill through `Chat.shared.solo`). It stays off where someone else wrote or a guest is.
   2. Changes at a connected service use the private-chat rules: the connection's own rule, the person's Always, the
-     "you asked for it" skip and an earlier yes in the chat (`connections/tools.ts` `strictShared`).
+     "you asked for it" skip and an earlier yes in the chat (`connections/tools.ts` `strictShared`). Which calls are
+     reads and when a team card offers Always: [20261210-connector-reads-no-ask](20261210-connector-reads-no-ask.md); its
+     "shared chat" rules hold only where the chat is not solo.
   3. No read card ("The AI wants to read {sources}. {m} of the {n} people…", and its skill, copy and save forms). The
      read is recorded as the person's yes, as the own-folder skip of 20261123-do-then-undo: the people who see the chat
      now see the answer, someone added later does not. Where the card still shows, its yes holds for that place in the
