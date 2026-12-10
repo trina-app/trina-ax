@@ -120,7 +120,7 @@ export const POPUP_CLOSED = 'The page opened a new window after the AI ran a scr
 export async function tabInfo(tabId: number): Promise<{ url: string; title: string }> {
   const t = (await chrome.debugger.getTargets()).find((x) => x.tabId === tabId && x.type === 'page')
   if (!t) throw new ToolError(`Tab ${aiTabId(tabId)} is gone. Call tabs_context for the open tabs.`)
-  // the title without this profile's mark (title-mark.ts): the AI reads the page's own title
+  // the title without the AI's mark (title-mark.ts): the AI reads the page's own title
   return { url: t.url, title: stripMark(t.title) }
 }
 

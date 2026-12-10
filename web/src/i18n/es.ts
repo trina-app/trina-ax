@@ -8337,6 +8337,7 @@ export const es: Record<MessageKey, string> = {
   "notifications.event.chat.thread_mentionNamed": "{name} le mencionó en un hilo de “{title}”.",
   "notifications.event.chat.thread_replyLine": "Respondió en un hilo.",
   "notifications.event.chat.thread_mentionLine": "Le mencionó en un hilo.",
+  "notifications.event.chat.mentionLine": "Le mencionó.",
   "audit.act.chat.thread_reply_deleted": "Respuesta eliminada de un hilo de chat",
   "audit.act.chat.people_message_deleted": "Eliminó el mensaje de otra persona en un chat compartido",
   "fileShare.holdsFiles": "{n, plural, one {# archivo} other {# archivos}}",

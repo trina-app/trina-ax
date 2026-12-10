@@ -202,7 +202,7 @@ describe('a read-only connector tool in a shared chat', () => {
 // ask every time (a team account is everyone's). The card says why in plain words, and the app's code is behind
 // "자세히" only, never open on the card. (A personal connection's change gets Always for good: b-shared-chat-connections,
 // c-local-apps-always.)
-// Since 2026-12-10 (docs/decisions/20261210-solo-project-chat-private-rules.md) such a change that reaches nobody, deletes
+// Since 2026-12-10 (docs/decisions/20261210-connector-reads-no-ask.md) such a change that reaches nobody, deletes
 // nothing and opens nothing offers Always on a team connection too (per tool, per person, as Claude Code's "don't ask
 // again"); only a delete, a send to others or one that opens the account asks every time.
 describe("a team connection's change in a shared chat (AB4 F3; since 2026-12-10 Always unless it deletes, opens or reaches others)", () => {

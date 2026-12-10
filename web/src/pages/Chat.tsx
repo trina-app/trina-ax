@@ -107,18 +107,19 @@ import { useFolderWords } from '../lib/folderLabels'
 const SLOT = '\u0000'
 
 export default function ChatPage() {
-  const { chatId, messageId, target } = useParams()
+  const { chatId, messageId, target, people } = useParams()
   // ?answer= read again when it changes on the same chat (an answer of the widening list opened from this chat's own
   // Share dialog on a phone)
   const [params] = useSearchParams()
   // /c/:chatId/t/:messageId: the thread under that answer, beside the chat (the same view: the chat stays as it was)
   // /c/:chatId/m/:target: a notification's tap on a message of a chat shared with people (push paths carry no query):
   // the same as ?answer=
+  // /c/:chatId/p/:people: the same for a people message of a group chat (a mention's notice, its push; never a branch)
   const focus = target ?? params.get('answer')
-  return <ChatView key={`${chatId}:${focus ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={focus} />
+  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} />
 }
 
-function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: string | null; focus: string | null }) {
+function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null }) {
   // ?answer= (or /m/<id>): this view shows that message's branch; what is in memory for the chat may be another branch,
   // so it is read again (before the first read below)
   const [params] = useSearchParams()
@@ -511,6 +512,41 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusAnswer, loading, loadError, messages.length, groupView, peopleView.loaded])
+  // /c/<chat>/p/<id> (a mention's notice): the people message, read back to it if it is older than those read so far,
+  // then the conversation back to its time (the timeline starts where both are read); scrolled to and marked as above.
+  // Deleted, or the chat no longer mine to see as a group chat: said so
+  const focusedPeople = useRef(false)
+  useEffect(() => {
+    if (!focusPeople || focusedPeople.current || loading || (!loadError && groupView && !peopleView.loaded)) return
+    focusedPeople.current = true
+    const find = () => scroller.current?.querySelector<HTMLElement>(`[data-testid="people-message"][data-message-id="${CSS.escape(focusPeople)}"]`) ?? null
+    const item = () => usePeopleMessages.getState().byChat[chatId]?.items.find((x) => x.id === focusPeople)
+    void (async () => {
+      if (!loadError && groupView) {
+        for (let k = 0; k < 40 && !item(); k++) {
+          const v = usePeopleMessages.getState().byChat[chatId]
+          if (!v?.nextCursor) break
+          await usePeopleMessages.getState().loadOlder(chatId).catch(() => {})
+          if (usePeopleMessages.getState().byChat[chatId]?.nextCursor === v.nextCursor) break
+        }
+        const it = item()
+        if (it && !it.deleted) {
+          await nextFrame()
+          for (let k = 0; k < 40 && !find() && useChats.getState().threads[chatId]?.nextCursor; k++) { await loadOlder(chatId).catch(() => {}); await nextFrame() }
+        }
+      }
+      const it = item()
+      const el = it && !it.deleted ? find() : null
+      if (!el) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
+      stick.current = false
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ block: 'center' })
+        el.setAttribute('data-focused', '')
+        setTimeout(() => el.removeAttribute('data-focused'), 2400)
+      })
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
   // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group

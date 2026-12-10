@@ -192,7 +192,7 @@ export function panelPageSite(url: string | undefined): string[] {
 
 /** The wire shape, checked against the contract before it goes out. */
 export function toResult(callId: string, out: ToolOut): BrowserResult {
-  // the AI never reads this profile's title mark (title-mark.ts): a script's document.title, a page's own text
+  // the AI never reads its title mark (title-mark.ts): a script's document.title, a page's own text
   out = { ...out, content: out.content.map((c) => (c.type === 'text' ? { ...c, text: stripMark(c.text) } : c)) }
   let r = toBrowserResult(callId, out)
   if (out.needSite) r = { ...r, ok: false, error: `site_needed: ${out.needSite.host}`, needSite: out.needSite }

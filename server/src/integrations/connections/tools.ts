@@ -1103,11 +1103,12 @@ function guestShared(b: BuildCtx): boolean {
 /** The key a shared chat's card keeps the person's Always under (per tool, per person, like Claude Code's "don't ask
  * again" for an MCP tool): a call that reaches nobody else (Sent.ownAct: no recipient in the tool's schema or the call,
  * no sending word) with no team files and not an HTTP API request, on the person's own connection or a team one. Null
- * for a call that must ask every time where another person wrote or a guest is: one that reaches others, attaches team
- * files, or at a team connection deletes something (Sent.action 'delete', or the service marks it destructive) or opens the account or delivers out (not Sent.contained). The owner, 2026-11-30 (docs/decisions/
+ * for a call that must ask every time there: one that reaches others, attaches team files, or at a team connection
+ * deletes something (Sent.action 'delete', or the service marks it destructive) or opens the account or delivers out
+ * (not Sent.contained). MCP's "no mark" is not destructive. The owner, 2026-11-30 (docs/decisions/
  * 20261130-shared-notice-once-team-change-always.md) and 2026-12-10, on a team Bright Data "Run Scraper" that asked
- * every time with no Always ("나한테 계속 물어보는데? 이게 맞는거야?"; docs/decisions/
- * 20261210-solo-project-chat-private-rules.md): the person's own Always is final (Rule A). */
+ * every time with no Always ("진짜 스크래핑 왜 계속 묻지??"; docs/decisions/20261210-connector-reads-no-ask.md): the
+ * person's own Always is final (Rule A). */
 const sharedAlwaysKey = (row: Pick<Row, 'scope'>, sent: Sent): string | null =>
   (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && (row.scope === 'personal' || (!!sent.contained && sent.action !== 'delete')) ? sent.allowKey : null)
 
