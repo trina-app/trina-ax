@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 05:23
 - Branch: `feat/free-reads-like-claude-code`
-- Status: in progress
+- Status: done
 - Where: desktop/ (the command checker `common/terminal-rules.ts` and its PowerShell reader, the run path in
   `main/terminal.ts`, the AI tab's seal), server/ (one prompt line and the `terminal_run` description). Why: runs and
   their checks live only in the desktop app; the engine's words live on the team server (docs/REPOSITORY-RULES.md)
@@ -118,4 +118,14 @@ Out:
 
 ## Result
 
-(at the end)
+Built as planned. Differences and additions:
+- A read with a path needs its working folder in the home folder too (`ls` from a folder above the home folder asks).
+- git free reads need a repository (outside one `git diff` compares any two folders); every git word that looks like a
+  path, relative ones too, is checked against the deny list and as a walk root.
+- An independent security review found two bypasses, both fixed with tests: zsh modifiers after a loop variable
+  (`$d:s/X/-/` made `find … -delete`; a `$NAME` followed by `:` or `[` is now refused), and `git -C ~ diff .ssh x`
+  (relative paths and no repository; also on Windows, where the old home-folder git branch was put back to project
+  folders only).
+- A link to nothing (a dangling symlink) counts as not known and asks.
+- On Windows git reads from the home folder go only through the new check, which finds the repository on the real disk.
+- docs/ASKS.md rows for the run card, the folder question and received code say what reads do now.
