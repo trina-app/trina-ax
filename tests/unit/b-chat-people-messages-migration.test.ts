@@ -29,7 +29,8 @@ test('484: an older build reads messages as before; mutes become levels; the vie
   // the database as 483 left it
   const before = path.join(dir, 'before')
   fs.mkdirSync(before)
-  for (const f of fs.readdirSync(MIGRATIONS_DIR)) if (!f.startsWith('484_')) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(before, f))
+  // (484 and the B migrations after it, which build on its tables: 485 adds chat_people_messages.via)
+  for (const f of fs.readdirSync(MIGRATIONS_DIR)) if (!(/^4\d\d_/.test(f) && Number(f.slice(0, 3)) >= 484)) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(before, f))
   const db = openDb(path.join(dir, 'app.db'), { migrationsDir: before })
   seed(db)
   const at = (s: number) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString()
