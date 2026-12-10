@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 05:21
 - Branch: `fix/chrome-title-mark-plain`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src. Why: the mark lives in the extension (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, extension 0.16.8 → 0.16.9 (dev; last released 0.16.2): a shorter title prefix, no new feature, no format change
 
@@ -43,3 +43,7 @@ bun test ./tests/e2e/chrome-title-mark.test.ts`.
 
 ## Result
 
+Built as planned. `TITLE_MARK` is the one mark; `markedTitle` takes no prefix. The wake window sets its title from
+`TITLE_MARK` at once (no worker message, no retry). The bump script made 0.16.9 (dev was at 0.16.8, released 0.16.2)
+and moved the unreleased 0.16.8 protocol file to 0.16.9. Tests: typecheck, check:prepush, 613 chrome unit tests, the
+title-mark e2e in real Chromium (a labelled linked profile gets "[Trina] ").
