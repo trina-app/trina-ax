@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 05:56
 - Branch: `feat/people-message-attachments`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (people-messages, chat-files), server/src/uploads, shared/src/api, web chat. Why: chat and
   files are Team AX core (docs/REPOSITORY-RULES.md).
 - Version impact: minor (a visible new ability in shared chats; additive migration)
@@ -65,4 +65,7 @@ people-message-attachments, web e2e group-chat.
 
 ## Result
 
-(at the end)
+Built as planned. Also: the work card's file list includes people messages' files; a files-only message has no bubble,
+Copy or "Ask Trina"; the push line of a files-only reply says what was sent instead of the quote. Pre-existing guest
+rule confirmed by the security test: a guest of a project may upload into their own project chat while the project's
+folder is theirs to write, and loses it when narrowed to read.

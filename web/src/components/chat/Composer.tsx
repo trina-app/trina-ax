@@ -603,7 +603,7 @@ export default function Composer({
           data-testid="composer-input"
         />
       }
-      start={<>{toPeople ? null : attachControls}{group && !group.fixed && <AddressSwitch side={group.side} onSide={(s) => { group.onSide(s); taRef.current?.focus() }} reply={group.replySide} />}{tools}{autoPill}</>}
+      start={<>{attachControls}{group && !group.fixed && <AddressSwitch side={group.side} onSide={(s) => { group.onSide(s); taRef.current?.focus() }} reply={group.replySide} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }

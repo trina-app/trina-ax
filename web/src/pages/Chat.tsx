@@ -44,7 +44,7 @@ import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuest
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
 import { useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
-import { workCardRoom, workFiles, workFolder } from '../lib/workCard'
+import { workCardRoom, workFiles, workFolder, type WorkMessage } from '../lib/workCard'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -529,11 +529,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const [workFolded, setWorkFolded] = useWorkCardFolded()
   const workData = useMemo<WorkCardData | null>(() => {
     if (!chat || chat.deletedAt) return null
-    const files = workFiles(messages)
+    // (a group chat's people messages carry files too: in the time order of the timeline, mine on their way left out)
+    const files = workFiles(groupView ? timeline.flatMap((x): WorkMessage[] => (x.kind === 'message' ? [x.m] : x.p.id.startsWith('local:') || x.p.deleted ? [] : [{ id: x.p.id, role: 'user', author: x.p.author, createdAt: x.p.createdAt, attachments: x.p.attachments }])) : messages)
     const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
     if (!files.length && folder == null && !groupView) return null
     return { chatId, files, folder, shared: groupView, meId: me.user.id }
-  }, [chat, messages, project?.folderPath, groupView, chatId, me.user.id])
+  }, [chat, messages, timeline, project?.folderPath, groupView, chatId, me.user.id])
   const workRoom = workCardRoom(areaW)
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
@@ -794,12 +795,13 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const mentions = mentionIds(route.text, audience, me.user.id)
     const r = reply
     if (route.to === 'people') {
-      if (attachments.length) throw new Error(t('chat.group.noFilesToPeople', { ai }))
-      if (!route.text.trim()) return
+      // a photo or a file may go alone (docs/decisions/20261210-people-message-attachments.md): kept where this chat's
+      // uploads to Trina go, opened by everyone who sees the chat
+      if (!route.text.trim() && !attachments.length) return
       stick.current = true
       setReply(null)
       // (to people: no turn, so no provenance)
-      void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content: route.text, mentions, ...(r ? { replyTo: r.to, quote: r.quote } : {}) })
+      void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content: route.text.trim() ? route.text : '', mentions, ...(r ? { replyTo: r.to, quote: r.quote } : {}), ...(attachments.length ? { attachments } : {}) })
       return
     }
     sendExtra.current = { ...(r ? { replyTo: r.to, quote: r.quote } : {}), ...(mentions.length ? { mentions } : {}) }

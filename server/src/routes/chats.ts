@@ -52,7 +52,7 @@ import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
 import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
-import { chatWatchers, checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions } from '../chat/people-messages'
+import { chatWatchers, checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
 import { guestAiChoice, isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
@@ -895,7 +895,18 @@ export const chatsRoutes: RouteModule = {
     // the chat first, as for every chat route (chatFor: the one 404 for anyone who does not see it), then the module's
     // own gate; never a turn
     kit.handle(API.listPeopleMessages, ({ c, params, query, auth }) => listPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view', { deleted: true }).row.id, query, c.get('locale')))
-    kit.handle(API.sendPeopleMessage, ({ c, params, body, auth }) => sendPeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, body, c.get('locale')))
+    // its photos and files: the same steps as a message to Trina in this chat (sendAs below), so they are kept where the
+    // chat's Trina uploads go and opened by the same rule (docs/decisions/20261210-people-message-attachments.md)
+    const peopleFiles = (auth: AuthInfo, locale: Locale): PeopleFiles => ({
+      pick: async (a, ids) => {
+        const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, a.row.id, [...ids], locale))
+        if (picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', locale), { params: { reason: 'shared_chat_upload' } })
+        return picked
+      },
+      copy: (a, picked) => (a.kind === 'people' ? attachCopies(ctx, a.row, auth.user.id, picked, locale) : Promise.resolve(picked)),
+      discard: (picked, atts) => discardCopies(ctx, auth.user.id, picked, atts),
+    })
+    kit.handle(API.sendPeopleMessage, ({ c, params, body, auth }) => sendPeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, body, c.get('locale'), peopleFiles(auth, c.get('locale'))))
     kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
     kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
     kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))

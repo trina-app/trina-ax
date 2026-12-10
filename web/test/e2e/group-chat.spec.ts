@@ -461,3 +461,76 @@ test.describe('390, touch', () => {
     await audit(page, 'group chat 390')
   })
 })
+
+// Photos and files on a message to people (docs/decisions/20261210-people-message-attachments.md): with the switch on
+// 사람들에게, the + takes files from the computer as for Trina, a photo goes alone (no text), a file with words; Bob's
+// window shows the photo as a thumbnail and the file as a row on the left, and each opens the preview through the chat.
+const PEOPLE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+  test(`${label}: a photo and a file to people: thumbnails and a file row on both sides, the preview opens for the other person`, async ({ page, browser }) => {
+    await page.setViewportSize(size)
+    await signIn(page)
+    const { chatId } = await sharedChat(page)
+    await page.goto(`/c/${chatId}`)
+    const bob = await second(browser, BOB, size)
+    await bob.page.goto(`/c/${chatId}`)
+    await page.getByTestId('address-switch').click()
+    await page.getByTestId('address-people').click()
+    await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
+    // the + is there for people too: a photo alone
+    const chip = page.getByTestId('attachment-chip')
+    await page.getByTestId('file-input').setInputFiles({ name: '현장.png', mimeType: 'image/png', buffer: PEOPLE_PNG })
+    await expect(chip).toHaveAttribute('data-status', 'done')
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/people-messages`))
+    await page.getByTestId('send').click()
+    const body = (await sent).postDataJSON() as { content: string; attachmentIds: string[] }
+    expect(body.content).toBe('')
+    expect(body.attachmentIds).toHaveLength(1)
+    await expect(chip).toHaveCount(0)
+    const photo = await sentPeople(page)
+    await expect(photo).toHaveAttribute('data-mine', '')
+    await expect(photo.getByTestId('attachment-image')).toBeVisible()
+    await expect(photo.getByTestId('people-text')).toHaveCount(0)
+    // nothing to ask Trina with: no Ask chip under a photo alone
+    await expect(page.getByTestId('ask-ai-chip')).toHaveCount(0)
+    // then a file with words (still to people: the switch stays)
+    await page.getByTestId('file-input').setInputFiles({ name: '견적 메모.txt', mimeType: 'text/plain', buffer: Buffer.from('Quote memo: seal on page 2') })
+    await expect(chip).toHaveAttribute('data-status', 'done')
+    await write(page, '견적 메모예요')
+    await page.keyboard.press('Enter')
+    const memo = await sentPeople(page)
+    await expect(memo.locator('[data-source="chat"]')).toContainText('견적 메모.txt')
+    await expect(memo.getByTestId('people-text')).toHaveText('견적 메모예요')
+    await shot(page, `group-${label}-files-mine`)
+    await audit(page, `people files, mine (${label})`)
+
+    // Bob: both on the left under Olga's name, without a reload
+    const atBob = bob.page.getByTestId('people-message')
+    const photoAtBob = atBob.filter({ has: bob.page.getByTestId('attachment-image') }).last()
+    await expect(photoAtBob).not.toHaveAttribute('data-mine', '')
+    await expect(photoAtBob.getByTestId('message-author')).toHaveText('Olga')
+    await expect.poll(() => photoAtBob.getByTestId('attachment-image').locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
+    const memoAtBob = atBob.filter({ hasText: '견적 메모예요' }).last()
+    const row = memoAtBob.locator('[data-source="chat"]')
+    await expect(row).toContainText('견적 메모.txt')
+    await shot(bob.page, `group-${label}-files-bob`)
+    await audit(bob.page, `people files, the other side (${label})`)
+    // the photo opens the image viewer, the file the preview beside the chat (a sheet on a phone), read through the chat
+    await photoAtBob.getByTestId('attachment-image').click()
+    await expect(bob.page.getByTestId('image-viewer-original')).toHaveAttribute('data-state', 'shown')
+    await bob.page.keyboard.press('Escape')
+    await expect(bob.page.getByTestId('image-viewer-original')).toHaveCount(0)
+    const read = bob.page.waitForResponse((r) => new RegExp(`/api/chats/${chatId}/files/`).test(r.url()))
+    await row.click()
+    expect((await read).status()).toBe(200)
+    await expect(bob.page.getByText('Quote memo: seal on page 2')).toBeVisible()
+    await shot(bob.page, `group-${label}-files-preview`)
+    // Bob replies to the photo: its quote says what it was
+    if (label === '1440') {
+      await photoAtBob.hover()
+      await photoAtBob.getByTestId('people-reply').click()
+      await expect(bob.page.getByTestId('composer-reply')).toContainText('사진을 보냈어요')
+    }
+    await bob.ctx.close()
+  })
+}

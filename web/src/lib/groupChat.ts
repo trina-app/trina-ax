@@ -61,7 +61,8 @@ export function askAiTarget<M extends { createdAt: string; role: string; author?
     const it = items[k]!
     if (it.kind === 'people') {
       if (it.p.author?.id !== meId) return null
-      if (it.p.deleted || asked.has(it.p.id) || it.p.id.startsWith('local:')) return null
+      // (a photo or a file sent alone has no words to ask her with)
+      if (it.p.deleted || asked.has(it.p.id) || it.p.id.startsWith('local:') || !it.p.content.trim()) return null
       return now - Date.parse(it.p.createdAt) < ASK_AI_MS ? it.p : null
     }
     // a question someone else put to Trina after mine ends it; my own (or Trina's answer to me) does not count as
@@ -126,7 +127,10 @@ export function myLatestPeople(people: readonly PeopleMessage[], meId: string): 
 
 const cutQuote = (s: string) => (s.length > REPLY_QUOTE_MAX ? `${s.slice(0, REPLY_QUOTE_MAX)}…` : s)
 /** The quote of a people message, as the box's chip and the message on its way show it until the server's comes */
-export const quoteOfPeople = (p: Pick<PeopleMessage, 'id' | 'author' | 'content'>): ReplyQuote => ({ kind: 'people', id: p.id, author: p.author, text: cutQuote(p.content) })
+export const quoteOfPeople = (p: Pick<PeopleMessage, 'id' | 'author' | 'content' | 'attachments'>): ReplyQuote => {
+  const files = !p.content.trim() && p.attachments?.length ? { n: p.attachments.length, photos: p.attachments.every((a) => a.kind === 'image') } : undefined
+  return { kind: 'people', id: p.id, author: p.author, text: cutQuote(p.content), ...(files ? { files } : {}) }
+}
 /** The quote of a message of the conversation: one of Trina's answers (`ai`), or someone's question (their own words) */
 export function quoteOfMessage(m: { id: string; role: string; author?: { id: string; name: string } | null; content: string; ownText?: string; withheld?: boolean }): ReplyQuote {
   if (m.role === 'assistant') return { kind: 'message', id: m.id, author: null, ai: true, text: m.withheld ? '' : cutQuote(m.content), ...(m.withheld ? { withheld: true as const } : {}) }

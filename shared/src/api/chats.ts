@@ -116,13 +116,17 @@ export type ReplyTo = z.infer<typeof ReplyTo>
 const peopleText = z.string().max(PEOPLE_MESSAGE_MAX).refine((t) => t.trim().length > 0, { message: 'empty message' })
 /** POST /api/chats/:id/people-messages: a message to the people of a shared chat (never to Trina). */
 export const SendPeopleMessageBody = z.object({
-  content: peopleText,
+  /** may be empty when the message carries files (a photo sent alone) */
+  content: z.string().max(PEOPLE_MESSAGE_MAX).default(''),
   /** client-made id: sending the same one again returns the first message */
   clientId: z.string().min(8).max(64),
   /** the people picked with "@" (ids). The server keeps only those who see the chat now, never the sender */
   mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
   replyTo: ReplyTo.optional(),
-}).strict()
+  /** its photos and files: uploads of mine in this chat (POST /api/attachments, the same as a message to Trina here), or
+   * team files I attached. Kept where the chat's messages to Trina keep theirs */
+  attachmentIds: z.array(Uuid7).max(MESSAGE_ATTACHMENTS_MAX).default([]),
+}).strict().refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
 /** PATCH /api/chats/:id/people-messages/:messageId: its author changes the text (and the mentions it keeps) */
 export const EditPeopleMessageBody = z.object({ content: peopleText, mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional() }).strict()
 /** GET /api/chats/:id/people-messages: without a cursor the newest `limit`, oldest first; nextCursor fetches older ones */
@@ -920,7 +924,7 @@ export const CHATS = {
   markChatThreadRead: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/thread/read', auth: 'user', owner: 'B', body: MarkChatThreadReadBody, response: empty, status: 204, summary: 'I read a thread I follow up to this reply: its notice counts as read; my other windows hear it. Never past the thread\'s own replies.' }),
   // a shared chat as a group chat with Trina (server/src/chat/people-messages.ts)
   listPeopleMessages: endpoint({ method: 'GET', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', query: ListPeopleMessagesQuery, response: PeopleMessagesPage, summary: 'The people messages of a shared chat I see (people talking to each other; never a turn), newest page first, oldest first within it; the apps merge them with the conversation by time. Quotes are rendered for me now (an answer hidden from me reads as withheld, a deleted message as deleted). A chat I do not see: the 404 of a missing chat.' }),
-  sendPeopleMessage: endpoint({ method: 'POST', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', status: 201, body: SendPeopleMessageBody, response: PeopleMessage, summary: 'A message to the people of a shared chat I may continue, as myself: saved at once, even while Trina works (no turn, no busy check, no queue, no AI budget), and never a "no" to a card of mine. Not to Trina: she reads it only as other people\'s words in the next turn of whoever asks her. A chat of one person: 409 people_messages_shared_only. The same clientId again returns the first message. Mentions are kept only for people who see the chat now; a reply quotes a message of this chat I see (else 404).' }),
+  sendPeopleMessage: endpoint({ method: 'POST', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', status: 201, body: SendPeopleMessageBody, response: PeopleMessage, summary: 'A message to the people of a shared chat I may continue, as myself: saved at once, even while Trina works (no turn, no busy check, no queue, no AI budget), and never a "no" to a card of mine. Not to Trina: she reads it only as other people\'s words in the next turn of whoever asks her. A chat of one person: 409 people_messages_shared_only. The same clientId again returns the first message. Mentions are kept only for people who see the chat now; a reply quotes a message of this chat I see (else 404). Photos and files (attachmentIds, text then optional) are my uploads or team files of this chat, kept where its messages to Trina keep theirs: whoever sees the chat opens them, nobody else.' }),
   editPeopleMessage: endpoint({ method: 'PATCH', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', body: EditPeopleMessageBody, response: PeopleMessage, summary: 'Its author changes a people message, any time ("(edited)"); what Trina was given before is not changed. Anyone else: 403 people_message_not_yours. A deleted one: 409.' }),
   deletePeopleMessage: endpoint({ method: 'DELETE', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', response: PeopleMessage, summary: 'Delete a people message for everyone (a "deleted message" stub stays; its notices go): its author, or whoever moderates the chat (its creator; a project chat\'s project editors). A moderator\'s delete is audited with ids only.' }),
   chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none.' }),
