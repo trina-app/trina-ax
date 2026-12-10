@@ -29,6 +29,8 @@ export function registerChatAccountCleanup(ctx: AppContext): void {
       // a shared chat as a group chat (chat/people-messages.ts, migration 484): their notices of people messages and their
       // levels; their people messages stay (KEPT_WITH_ACCOUNT), and their id leaves every mention list (after)
       'chat_people_notices.user_id', 'chat_notify_levels.user_id',
+      // where they read each answer's comments to (migration 489)
+      'chat_comment_reads.user_id',
       // "Ask for access" on a chat's or project's link (chat/access-requests.ts): their asks and their Activity rows
       'access_requests.requester_id', 'access_request_notices.user_id',
       // what their AI read in chats (chat/carried-reads.ts): paths and hashes of their turns

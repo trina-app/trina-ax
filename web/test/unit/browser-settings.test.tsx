@@ -56,10 +56,10 @@ describe('where Settings > AI browser shows', () => {
     expect(browserSettingsBridge()).toBeNull()
     expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual([...MAIN, ...ADVANCED])
   })
-  test('inside the desktop app: the Browser tab, in 고급 after the allowances', () => {
+  test('inside the desktop app: the Browser tab, in the main list after Connectors (docs/decisions/20261210-settings-ai-browser-general.md)', () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = fakeBridge(true)
     expect(browserSettingsBridge()).not.toBeNull()
-    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual([...MAIN, 'export', 'allowances', 'browser', 'ai-apps'])
+    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'browser', 'memory', 'usage', 'about', ...ADVANCED])
   })
   test('a desktop app from before this addition (no browserSettings): no tab', () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = fakeBridge(false)
@@ -75,17 +75,17 @@ describe('where Settings > AI browser shows', () => {
     expect(settingsTabs(false, true).filter((x) => x.group === 'main').map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
     expect(settingsTabs(false, false).some((x) => x.id === 'providers')).toBe(false)
   })
-  test('two groups: the main list (8 sections) and 고급 (export, allowances, browser, AI apps, dev environment sites)', () => {
+  test('two groups: the main list (9 sections, the browser after Connectors) and 고급 (export, allowances, AI apps, dev environment sites)', () => {
     expect(SETTINGS_GROUPS).toEqual(['main', 'advanced'])
     const by = (g: string) => settingsTabs(true, true, true).filter((x) => x.group === g).map((x) => x.id)
-    expect(by('main')).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
-    expect(by('advanced')).toEqual(['export', 'allowances', 'browser', 'ai-apps', 'dev-env-sites'])
+    expect(by('main')).toEqual(['profile', 'security', 'notifications', 'connectors', 'browser', 'providers', 'memory', 'usage', 'about'])
+    expect(by('advanced')).toEqual(['export', 'allowances', 'ai-apps', 'dev-env-sites'])
     for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(translate(l, 'settings.group.advanced')).not.toBe('settings.group.advanced')
     // 스킬 is no section: the 트리나 list's row (docs/decisions/20261210-remove-more-menu.md)
     expect(settingsTabs(false).some((x) => x.id === 'skills')).toBe(false)
     expect(translate('ko', 'settings.group.advanced')).toBe('고급')
   })
-  test('a guest: their account, notices, usage and AI sign-in, the app; nothing of 고급 (no export, allowances, browser or AI apps)', () => {
+  test('a guest: their account, notices, usage and AI sign-in, the app; no browser, nothing of 고급 (no export, allowances or AI apps)', () => {
     expect(settingsTabs(true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'providers', 'usage', 'about'])
     expect(settingsTabs(true, true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'about'])
   })

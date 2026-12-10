@@ -1,11 +1,11 @@
 // The sections of the personal Settings dialog (components/settings/SettingsDialog.tsx, pages/Settings.tsx), in two
 // groups (docs/decisions/20261209-simple-member-ui.md, Phase 1b): the main list (profile, security, notices, Connectors:
 // the AI using other services with your accounts, pages/Connectors.tsx, its pages under it at /settings/connectors/<id>;
-// AI providers: your own AI accounts, while the team lets members add their own or one is still there; what the AI
+// the AI's browser (since docs/decisions/20261210-settings-ai-browser-general.md); AI providers: your own AI accounts, while the team lets members add their own or one is still there; what the AI
 // remembers about you, your own usage, and 앱 받기·정보 (the apps to install, then about; one section since
 // docs/decisions/20261210-remove-more-menu.md, its old address /settings/apps opens it) and a folded **고급** (advanced) group: a ZIP of your
 // own chats (export), what you allowed the AI in advance (트리나에게 허용한 것, components/settings/AiAllowances.tsx, with
-// the Auto switch), the browser, AI apps (outside AI apps such as Claude using this server: <app> MCP) and "Dev
+// the Auto switch), AI apps (outside AI apps such as Claude using this server: <app> MCP) and "Dev
 // environment sites" (the sites the person allowed for her own dev-environment commands, and her Full internet switch;
 // there while the dev environment on srt is on for her). Every section is just for you (Admin is the team's).
 // "Browser" is there inside a desktop app that offers it (the AI has the browser only there, server/src/chat/turn.ts);
@@ -39,6 +39,9 @@ const TABS: SettingsTab[] = [
   { id: 'notifications', label: 'notifications.title', find: 'settings.find.notifications', icon: Bell, group: 'main' },
   // the person's own connections (Google Drive, Gmail, Slack, MCP services): everyone's, with its pages under it
   { id: 'connectors', label: 'integrations.title', find: 'settings.find.services', icon: Cable, group: 'main', keywords: ['Google', 'Drive', 'Gmail', 'Slack', 'Notion', 'MCP'] },
+  // the AI's browser (the desktop app's own, the person's Chrome; "Allow all websites"): in the main list since
+  // docs/decisions/20261210-settings-ai-browser-general.md (it was 고급's); a phone folds it into 트리나에게 허용한 것
+  { id: 'browser', label: 'settings.browser', find: 'settings.find.browser', icon: Globe, group: 'main' },
   { id: 'providers', label: 'settings.providers', find: 'settings.find.credentials', icon: KeyRound, group: 'main', keywords: ['Claude', 'Codex', 'ChatGPT', 'AI'] },
   { id: 'memory', label: 'settings.memory', find: 'settings.find.memory', icon: Brain, group: 'main' },
   { id: 'usage', label: 'settings.usage', find: 'settings.find.usage', icon: Gauge, group: 'main' },
@@ -48,7 +51,6 @@ const TABS: SettingsTab[] = [
   { id: 'export', label: 'settings.export', find: 'settings.find.export', icon: FileArchive, group: 'advanced' },
   // named after the AI where the product is (트리나에게 허용한 것), else "AI에게 허용한 것"
   { id: 'allowances', label: PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi', find: 'settings.find.allowances', icon: ShieldCheck, group: 'advanced' },
-  { id: 'browser', label: 'settings.browser', find: 'settings.find.browser', icon: Globe, group: 'advanced' },
   { id: 'ai-apps', label: 'aiApps.title', find: 'settings.find.connectors', icon: Bot, group: 'advanced', keywords: ['MCP', 'Claude', 'Claude Code'] },
   { id: 'dev-env-sites', label: 'settings.devEnvSites', find: 'settings.find.devEnvSites', icon: Network, group: 'advanced' },
 ]

@@ -89,7 +89,7 @@ test('answers have nothing beside them, and only the newest keeps its actions in
   await older.getByTestId('regenerate').focus()
   await expect(older).toHaveCSS('opacity', '1')
   // a chat that has started says "Reply"; a new chat keeps its own hint
-  await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', '답장하기')
+  await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', '트리나에게 물어보세요 · /로 스킬')
   await page.goto('/')
   await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', '무엇이든 물어보세요')
 })

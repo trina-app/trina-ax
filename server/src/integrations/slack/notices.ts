@@ -201,7 +201,11 @@ export async function noticeReply(s: SlackConnector, q: Question, row: NoticeDmR
   let rt: ReturnType<typeof getChatRuntime>
   try { rt = getChatRuntime(s.ctx) } catch { await tell(say('noticeReplyRefused', locale), locale); return }
   const clientId = `slack-${sha(`${q.team}:${q.channel}:${q.ts}`).slice(0, 40)}`
-  const send = (withQuote: boolean) => sendPeople(s.ctx, rt, row.user_id, n.chat_id, { content, clientId, ...(withQuote ? { replyTo: { kind: n.source_kind === 'people' ? 'people' as const : 'message' as const, id: n.source_id } } : {}) }, locale, { via: 'slack' })
+  // the reply goes where the notice's message is: under that answer, under the answer of the comment it is about (its
+  // answer_id), or on the chat for a chat-level comment (sendPeople checks the answer is theirs to see)
+  const answerId = n.source_kind === 'answer' ? n.source_id
+    : (s.ctx.db.query('SELECT answer_id FROM chat_people_messages WHERE id = ? AND chat_id = ?').get(n.source_id, n.chat_id) as { answer_id: string | null } | null)?.answer_id ?? null
+  const send = (withQuote: boolean) => sendPeople(s.ctx, rt, row.user_id, n.chat_id, { content, clientId, answerId, ...(withQuote ? { replyTo: { kind: n.source_kind === 'people' ? 'people' as const : 'message' as const, id: n.source_id } } : {}) }, locale, { via: 'slack' })
   try {
     // quoting what the notice was about; a message they can no longer quote (deleted, hidden from them): without it
     try { await send(true) } catch (e) { if (e instanceof HttpError && e.code === 'not_found') await send(false); else throw e }
