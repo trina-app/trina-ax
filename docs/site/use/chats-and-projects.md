@@ -229,8 +229,8 @@ To bring in someone from outside the team, choose **Invite a guest** when you ad
 
 The **✦** button at the top of a conversation opens a side chat with Trina next to it. Only you see this chat, and the AI
 answers with what you may open. When an answer is worth sharing, **Send** under it puts it in the conversation as your
-message (or in the thread when you asked about one message). If some people in the conversation cannot open a file the answer
-used, the app tells you first and waits for your yes.
+message (or in the thread when you asked about one message). It goes at once, and the notice offers **Undo**. A linked
+file stays a link: people who cannot open it still cannot.
 
 With a thread open, **✦** opens the side chat beside the thread, and both stay on screen (in a small window the
 conversation makes way for the two). The side chat's box then says **Looking at this thread**: your question is about that
