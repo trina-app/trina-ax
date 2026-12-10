@@ -1,0 +1,253 @@
+// Comments under Trina's answers (docs/decisions/20261211-comments-under-answers.md; option D, the owner-reviewed
+// mockup proto-d): in a shared chat the box always asks Trina, and people talk to each other only here.
+//   - `CommentLine`: under an answer, a grey "N comments" with the faces of who commented; orange with "N new" only
+//     while there are comments I have not read (Message.comments). With none, "댓글 달기" as text there on hover (a
+//     phone: in the long-press sheet);
+//   - `ChatCommentsCard`: the comments on the chat itself (a shared chat with no answer yet), one line at the top;
+//   - `CommentsPanel`: one answer's comments (or the chat's) in the thread column beside the chat (the whole screen on a
+//     phone): the answer's first line on top, the comments in the rooms' runs (rooms/MessageRun.tsx MessageRuns, each a
+//     PeopleMessageView: @mentions, photos and files, edit, delete), and the comment box (Composer as a comment box);
+//     what is in sight is marked read (POST …/comments/read);
+//   - `AllComments`: the header ⋯'s "이 채팅의 댓글": every comment grouped by answer, the newest first; a click goes to
+//     the answer and opens its comments;
+//   - `chatterHint`: whether the box's words look like talk to people ("댓글로 남길까요?" above the box).
+import clsx from 'clsx'
+import { MessageCircle, X } from 'lucide-react'
+import { useEffect, useMemo, useRef } from 'react'
+import { API, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
+import { useT } from '../../i18n'
+import { api } from '../../lib/api'
+import { aiName } from '../../lib/tabs'
+import { useStickToBottom } from '../../lib/stickToBottom'
+import { useChats } from '../../store/chats'
+import { commentsOf, usePeopleMessages, type ViewPeople } from '../../store/peopleMessages'
+import { useNameOf } from '../../store/people'
+import type { ViewMessage } from '../../store/thread'
+import { Avatar } from '../Avatar'
+import { IconButton, Modal } from '../ui'
+import { AiMark } from '../rooms/AiFace'
+import { MessageRuns } from '../rooms/MessageRun'
+import { MentionedText } from '../rooms/MessageText'
+import Composer from './Composer'
+import { composerInset } from './composerBox'
+import { PeopleMessageView } from './GroupChat'
+
+const NO_PEOPLE: readonly UserRef[] = []
+/** a comment panel shows no date lines (the mockup): every comment counts as one day */
+const ONE_DAY = () => ''
+
+/** Words that read like talk to people, not a request to Trina: a short line asking when, where, who, lunch, a meeting, a
+ * laugh or a thanks (the mockup's own rule; Enter still asks Trina, the line only offers a comment) */
+const CHATTER = /(언제|어디서|어디야|누가|몇 ?시|점심|회의|ㅋㅋ|ㅎㅎ|고마워요|감사해요|lunch|meeting|thanks|thank you|lol|haha|when are|who is)/i
+export function chatterHint(text: string): boolean {
+  const s = text.trim()
+  return s.length > 0 && s.length <= 24 && !s.startsWith('/') && CHATTER.test(s)
+}
+
+/** Above the box while its words look like talk to people: "Talking to people? [Leave as a comment] · Enter asks Trina".
+ * Enter still asks Trina; the click posts the words as a comment (the newest answer's, else the chat's). */
+export function ChatterHint({ onComment }: { onComment: () => void }) {
+  const t = useT()
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-2.5 -mb-1 text-xs text-faint" data-testid="chatter-hint">
+      <span>{t('chat.comments.hint')}</span>
+      <button type="button" onClick={onComment} className="touch-hit inline-flex items-center gap-1 font-medium text-accent-text hover:underline" data-testid="chatter-hint-comment">
+        <MessageCircle size={12} aria-hidden />{t('chat.comments.hintAction')}
+      </button>
+      <span>· {t('chat.comments.hintEnter')}</span>
+    </p>
+  )
+}
+
+/** Under an answer: "N comments" (orange with "N new" while some are unread), the faces of who commented. With none
+ * yet, "댓글 달기" as text in the same place, in sight while the answer is hovered or it has focus (a computer; a phone has
+ * it in the long-press sheet). */
+export function CommentLine({ summary, onOpen }: { summary: CommentSummary | undefined; onOpen: () => void }) {
+  const t = useT()
+  if (!summary?.count) {
+    return (
+      <button type="button" onClick={onOpen} className="touch-hit mt-1 -ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint transition hover:bg-hover hover:text-ink max-md:hidden [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" data-testid="comment-add">
+        <MessageCircle size={13} aria-hidden className="shrink-0" />
+        <span>{t('chat.comments.add')}</span>
+      </button>
+    )
+  }
+  const fresh = summary.unread > 0
+  return (
+    <button type="button" onClick={onOpen} className={clsx('touch-hit group/c mt-1 -ml-1 flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs hover:bg-hover', fresh ? 'font-medium text-accent-text' : 'text-faint hover:text-ink')} data-testid="comment-line" data-unread={fresh ? '' : undefined}>
+      <MessageCircle size={13} aria-hidden className="shrink-0" />
+      <span className="shrink-0 group-hover/c:underline">{t('chat.comments.count', { n: summary.count })}</span>
+      {fresh && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="comment-new">{t('chat.comments.new', { n: summary.unread })}</span>}
+      {summary.people.length > 0 && (
+        <span className="flex shrink-0 -space-x-1" aria-hidden>
+          {summary.people.map((u) => <Avatar key={u.id} user={u} size={16} />)}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** The comments on the chat itself, at its top: "Chat comments N · who: the newest" */
+export function ChatCommentsCard({ items, onOpen, meId }: { items: readonly ViewPeople[]; onOpen: () => void; meId: string }) {
+  const t = useT()
+  const nameOf = useNameOf()
+  const last = [...items].reverse().find((p) => !p.deleted)
+  if (!items.length) return null
+  return (
+    <button type="button" onClick={onOpen} className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm hover:bg-hover" data-testid="chat-comments-card">
+      <MessageCircle size={14} aria-hidden className="shrink-0 text-muted" />
+      <span className="shrink-0 font-medium text-ink">{t('chat.comments.chat', { n: items.length })}</span>
+      {last && (
+        <span className="min-w-0 truncate text-muted">
+          {nameOf(last.author) ?? last.author?.name}: <MentionedText text={last.content} mentioned={[]} meId={meId} />
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** One answer's comments (or the chat's: `answer` null) with their box. `writable`: I may comment now; `people`: who "@"
+ * may mention (the people who see the chat). */
+export function CommentsPanel({ chat, answer, meId, people, writable, mentionedOf, onClose }: {
+  chat: Chat
+  answer: ViewMessage | null
+  meId: string
+  people: readonly UserRef[]
+  writable: boolean
+  mentionedOf: (ids: readonly string[]) => { id: string; name: string }[]
+  onClose: () => void
+}) {
+  const t = useT()
+  const chatId = chat.id
+  const answerId = answer?.id ?? null
+  const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
+  const items = useMemo(() => commentsOf(all ?? [], answerId), [all, answerId])
+  const runItems = useMemo(() => items.map((p) => ({ ...p, authorKind: 'user' as const })), [items])
+  const list = useStickToBottom()
+  const { scroller, content } = list
+  const last = items.at(-1)
+  useEffect(() => { list.follow() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [last?.id, items.length])
+  // every comment of the chat read (a panel shows an answer's whole list; the chat holds only the newest page at first)
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      for (let k = 0; k < 20 && live; k++) {
+        const v = usePeopleMessages.getState().byChat[chatId]
+        if (!v?.nextCursor) break
+        await usePeopleMessages.getState().loadOlder(chatId).catch(() => {})
+        if (usePeopleMessages.getState().byChat[chatId]?.nextCursor === v.nextCursor) break
+      }
+    })()
+    return () => { live = false }
+  }, [chatId])
+  // what I see is read: the line under the answer turns grey again (mine, and in this window at once)
+  const lastRead = useRef<string | null>(null)
+  useEffect(() => {
+    const id = last?.id
+    if (!id || id.startsWith('local:') || lastRead.current === id) return
+    lastRead.current = id
+    void api.call(API.readComments, { params: { id: chatId }, body: { answerId } }).catch(() => {})
+    if (answerId) useChats.setState((st) => {
+      const th = st.threads[chatId]
+      return th ? { threads: { ...st.threads, [chatId]: { ...th, messages: th.messages.map((m) => (m.id === answerId && m.comments ? { ...m, comments: { ...m.comments, unread: 0 } } : m)) } } } : {}
+    })
+  }, [last?.id, chatId, answerId])
+  // Esc closes it, as ✕ does (not while a menu or a dialog of its own is open)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"][aria-modal="true"]')) onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  const firstLine = answer ? answer.content.replace(/[#*_`>|[\]()!~-]+/g, ' ').replace(/\s+/g, ' ').trim() : ''
+  const send = async (text: string, attachments: Attachment[], _p: unknown, plain?: string) => {
+    const words = (plain ?? text).trim() ? plain ?? text : ''
+    if (!words && !attachments.length) return
+    list.stick.current = true
+    void usePeopleMessages.getState().send({ author: { id: meId, name: '' }, chatId, content: words, mentions: mentionIdsIn(words, people, meId), answerId, ...(attachments.length ? { attachments } : {}) })
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="comments-panel" data-answer-id={answerId ?? ''}>
+      <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-2.5">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-title-sm font-semibold text-ink">{t('chat.comments.title')}</h2>
+          <p className="flex min-w-0 items-center gap-1 text-xs text-faint" data-testid="comments-panel-where">
+            {answer ? <><AiMark place="menu" /><span className="truncate">{firstLine || aiName(t)}</span></> : <span className="truncate">{t('chat.comments.onChat')}</span>}
+          </p>
+        </div>
+        <IconButton tip label={t('common.close')} onClick={onClose} className="touch-hit shrink-0" data-testid="comments-panel-close">
+          <X size={16} aria-hidden />
+        </IconButton>
+      </div>
+      <div ref={scroller} onScroll={list.onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="comments-scroller">
+        <div ref={content} className="px-4 pt-1 pb-6">
+          {items.length === 0 && <p className="py-8 text-center text-sm text-muted" data-testid="comments-empty">{t('chat.comments.none')}</p>}
+          <MessageRuns messages={runItems} dayOf={ONE_DAY} dayBefore="-" row={(p) => <PeopleMessageView p={p} chatId={chatId} mentioned={mentionedOf(p.mentions)} people={people} meId={meId} onJump={() => {}} />} />
+        </div>
+      </div>
+      {writable && (
+        <div className={clsx('shrink-0 pb-[var(--box-bottom)]', composerInset)} data-testid="comments-foot">
+          <Composer draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={t('chat.comments.placeholder')}
+            group={{ people, meId, comment: true, placeholder: t('chat.comments.placeholder') }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The ids of the people an "@name" of the text names (people who see the chat, never me), the longest name first */
+export function mentionIdsIn(text: string, people: readonly UserRef[], meId: string): string[] {
+  if (!text.includes('@')) return []
+  const names = people.filter((p) => p.name && p.id !== meId).slice().sort((a, b) => b.name.length - a.name.length)
+  const out: string[] = []
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '@' || (i > 0 && !/\s/.test(text[i - 1]!))) continue
+    const hit = names.find((p) => text.startsWith(p.name, i + 1))
+    if (hit && !out.includes(hit.id)) out.push(hit.id)
+  }
+  return out
+}
+
+/** "이 채팅의 댓글": every comment I see grouped by answer (the chat's own as one group), the newest group first; a click
+ * goes to that answer and opens its comments. */
+export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedOf }: { chatId: string; answers: readonly ViewMessage[]; onPick: (answerId: string | null) => void; onClose: () => void; meId: string; mentionedOf: (ids: readonly string[]) => { id: string; name: string }[] }) {
+  const t = useT()
+  const nameOf = useNameOf()
+  const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
+  const groups = useMemo(() => {
+    const by = new Map<string | null, ViewPeople[]>()
+    for (const p of all ?? []) {
+      if (p.deleted) continue
+      const k = p.answerId ?? null
+      ;(by.get(k) ?? by.set(k, []).get(k)!).push(p)
+    }
+    return [...by.entries()].sort((a, b) => b[1].at(-1)!.createdAt.localeCompare(a[1].at(-1)!.createdAt))
+  }, [all])
+  return (
+    <Modal open onClose={onClose} title={t('chat.comments.all')}>
+      <div data-testid="all-comments">
+      {groups.length === 0 ? <p className="py-6 text-center text-sm text-muted" data-testid="all-comments-empty">{t('chat.comments.allEmpty')}</p> : (
+        <ul className="space-y-3" data-testid="all-comments-list">
+          {groups.map(([answerId, ps]) => {
+            const a = answerId ? answers.find((m) => m.id === answerId) : null
+            const head = a ? a.content.replace(/[#*_`>|[\]()!~-]+/g, ' ').replace(/\s+/g, ' ').trim() : t('chat.comments.onChat')
+            return (
+              <li key={answerId ?? 'chat'}>
+                <button type="button" onClick={() => onPick(answerId)} className="w-full rounded-lg border border-line px-3 py-2 text-left hover:bg-hover" data-testid="all-comments-group" data-answer-id={answerId ?? ''}>
+                  <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{a && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0">{t('chat.comments.count', { n: ps.length })}</span></span>
+                  {[...ps].slice(-2).map((p) => (
+                    <span key={p.id} className="mt-1 block truncate text-sm text-ink">
+                      <span className="font-medium">{nameOf(p.author) ?? p.author?.name}</span> <MentionedText text={p.content} mentioned={mentionedOf(p.mentions)} meId={meId} />
+                    </span>
+                  ))}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      </div>
+    </Modal>
+  )
+}
+
+export { NO_PEOPLE }

@@ -135,8 +135,8 @@ export function* ownChats(db: Database, req: OwnChatsRequest): Generator<{ chat:
     .filter((c) => !c.shared_at || !!req.sharedVisible?.(c.id))
   const q = db.query('SELECT id, parent_id, role, content, created_at, status, engine, model, attachments, reply_kind, reply_id, reply_quote FROM messages WHERE chat_id = ?')
   // the chat's people messages (chat/people-messages.ts), by time with the conversation, marked as people's words; a
-  // deleted one is left out
-  const pq = db.query('SELECT p.id, p.content, p.created_at, p.reply_kind, p.reply_id, p.reply_quote, p.attachments, COALESCE(u.name, p.author_id, \'?\') AS author FROM chat_people_messages p LEFT JOIN users u ON u.id = p.author_id WHERE p.chat_id = ? AND p.deleted_at IS NULL ORDER BY p.created_at, p.id')
+  // deleted one is left out, and so is a comment under an answer hidden from the person (its answer_id)
+  const pq = db.query('SELECT p.id, p.answer_id, p.content, p.created_at, p.reply_kind, p.reply_id, p.reply_quote, p.attachments, COALESCE(u.name, p.author_id, \'?\') AS author FROM chat_people_messages p LEFT JOIN users u ON u.id = p.author_id WHERE p.chat_id = ? AND p.deleted_at IS NULL ORDER BY p.created_at, p.id')
   const quotes = dbQuoteStore(db)
   const L = req.locale ?? DEFAULT_LOCALE
   const others = db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1")
@@ -154,7 +154,8 @@ export function* ownChats(db: Database, req: OwnChatsRequest): Generator<{ chat:
       return x ? `> ↩ ${quotePreview(x, { withheld: tr('replyQuoteWithheld', L), deleted: tr('replyQuoteDeleted', L) })}\n\n${text}` : text
     }
     const path = (chatPath(q.all(chat.id) as (MsgRow & Q)[], chat.active_leaf_id) as (MsgRow & Q)[]).map((m) => (m.role === 'user' ? { ...m, content: quoted(m, m.content) } : m))
-    const people = (pq.all(chat.id) as ({ id: string; content: string; created_at: string; author: string; attachments: string } & Q)[])
+    const people = (pq.all(chat.id) as ({ id: string; answer_id: string | null; content: string; created_at: string; author: string; attachments: string } & Q)[])
+      .filter((p) => !p.answer_id || !withheld(p.answer_id))
       .map((p): MsgRow => ({ id: p.id, parent_id: null, role: 'user', content: quoted(p, p.content), created_at: p.created_at, status: 'done', engine: null, model: null, people: { author: p.author, ...peopleFiles(p.attachments) } }))
     const msgs: MsgRow[] = []
     let i = 0

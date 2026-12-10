@@ -257,6 +257,8 @@ describe('translations', () => {
       // and the parts of the world that lead a zone's label in Korean when Intl names it in Latin letters (zoneLead AREA)
       'lib/time-zones.ts': /^  ko: \{ (?:'Asia\/Seoul': '서울'|America: '아메리카'),/,
       'lib/teamFiles.ts': /^const (brandFolder|PERSONAL_KO|PERSONAL_WHOLE|KEEP_WORDS) = /,
+      // the chatter hint's word list, matched in what the person types (not screen text; docs/decisions/20261211-comments-under-answers.md)
+      [path.join('components', 'chat', 'Comments.tsx')]: /^const CHATTER = /,
     }
     const files = fs.readdirSync(src, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f) && f !== path.join('i18n', 'ko.ts'))
     for (const f of files) {
