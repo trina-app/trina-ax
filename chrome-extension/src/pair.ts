@@ -12,6 +12,7 @@ import { FAILURE_TEXT, nativeFailure, type PairFailure } from './pair-errors'
 import { profileEmail, redeem, teamOrigin } from './pairing'
 import { loadLink, rememberedLocale } from './state'
 import type { PopupStatus } from './worker'
+import { TITLE_MARK } from './title-mark'
 
 const app = document.getElementById('app')!
 
@@ -122,7 +123,8 @@ async function wakePage() {
   history.replaceState(null, '', location.pathname)
   show(t('wakeTitle'), t('wakeBody'))
   void chrome.runtime.sendMessage({ type: 'status' }).catch(() => {})
-  void markWakeTitle()
+  // the wake window as Chrome's Window menu lists it: "[Trina] Kept open for the AI" (title-mark.ts)
+  document.title = `${TITLE_MARK}${t('wakeTab')}`
   const tab = await chrome.tabs.getCurrent().catch(() => undefined)
   const me = await chrome.windows.getCurrent().catch(() => null)
   if (tab?.id === undefined || me?.id === undefined) return
@@ -130,16 +132,6 @@ async function wakePage() {
   const others = (await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])).filter((w) => w.id !== me.id)
   if (mine.length > 1 || others.length) return void chrome.tabs.remove(tab.id).catch(() => {})
   await chrome.windows.update(me.id, { state: 'minimized' }).catch(() => {})
-}
-
-/** The wake window as Chrome's Window menu lists it: "[Trina|Work] Kept open for the AI" (title-mark.ts). Asked again
- * a moment later: a worker that just woke may not know the profile's name yet. */
-async function markWakeTitle() {
-  for (const wait of [0, 3000]) {
-    await new Promise((r) => setTimeout(r, wait))
-    const mark = await chrome.runtime.sendMessage<string>({ type: 'titleMark' }).catch(() => '')
-    if (typeof mark === 'string' && mark) document.title = `${mark}${t('wakeTab')}`
-  }
 }
 
 async function localPage() {

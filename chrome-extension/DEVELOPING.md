@@ -61,12 +61,12 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
   ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
   stops that task.
-- **Title mark.** A tab the AI acts on says whose it is in its title, `[<brand>|<profile name>] <title>` (brand: the
-  first word of `PRODUCT.shortName`; the name: team link label, else the standalone name, else the profile's own name or
-  account; just `[<brand>]` when it is the person's only profile), so Chrome's Window menu on a Mac shows the AI's
-  windows. A script in an isolated world keeps it while the site rewrites its title; a panel run's tabs get their real
-  title back when it ends (or 11 minutes after their last call). The wake window (`pair.html#wake`) is marked too. Tool
-  results, history search and the panel's page strip it (`src/title-mark.ts`; plan
+- **Title mark.** A tab the AI acts on says so in its title, `[<brand>] <title>` (brand: the first word of
+  `PRODUCT.shortName`; never a profile name since 0.16.10, `docs/decisions/20261210-chrome-title-mark-plain.md`), so
+  Chrome's Window menu on a Mac shows the AI's windows. A script in an isolated world keeps it while the site rewrites
+  its title; a panel run's tabs get their real title back when it ends (or 11 minutes after their last call). The wake
+  window (`pair.html#wake`) is marked too. Tool results, history search and the panel's page strip it, the
+  `[<brand>|<name>] ` form of 0.15.0–0.16.9 too (`src/title-mark.ts`; plan
   `docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md`).
 - **What a page can tell.** The extension adds as little as it can to what a site sees (a bot check reads it): no page
   script is injected into the page's own world (the page script runs in an isolated world, and nothing is added to the
