@@ -462,6 +462,12 @@ test.describe('390, touch', () => {
     expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     // a short word beside the mark says the side
     await expect(sw.getByTestId('address-switch-short')).toHaveText('트리나')
+    // the engine picker beside it shows only its mark (the name keeps the words), and the two never overlap
+    const picker = page.getByTestId('engine-picker')
+    await expect(picker).toHaveText('')
+    await expect(picker).toHaveAccessibleName(/Claude/)
+    const [a, b] = [(await sw.boundingBox())!, (await picker.boundingBox())!]
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x)
     // one people icon in the header: the Share icon at the right, no people mark beside the title
     await expect(page.getByTestId('chat-share')).toBeVisible()
     await expect(page.getByTestId('chat-shared')).toHaveCount(0)

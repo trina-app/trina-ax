@@ -29,6 +29,7 @@ import { AiMark } from '../rooms/AiFace'
 import { MenuButton } from '../rooms/MenuButton'
 import { MentionedText } from '../rooms/MessageText'
 import { Button, inputCls, useMediaQuery } from '../ui'
+import { Tooltip } from '../Tooltip'
 import { enterSends } from '../composer/keys'
 import { ActionIcon, MessageActionSheet, useActionItems, useMessagePress, type MessageAction } from '../messages/MessageActions'
 
@@ -377,9 +378,11 @@ export function ChatNotifyMark({ chat }: { chat: Pick<Chat, 'notifyLevel' | 'not
   if (!own || level === 'all') return null
   const label = t('rooms.notify.button', { level: t(`rooms.notify.${level}`) })
   return (
-    <span role="img" aria-label={label} title={label} className="inline-flex shrink-0 text-faint" data-testid="chat-notify-mark" data-level={level}>
-      {level === 'off' ? <BellOff size={14} aria-hidden /> : <AtSign size={14} aria-hidden />}
-    </span>
+    <Tooltip label={label}>
+      <span role="img" aria-label={label} className="inline-flex shrink-0 text-faint" data-testid="chat-notify-mark" data-level={level}>
+        {level === 'off' ? <BellOff size={14} aria-hidden /> : <AtSign size={14} aria-hidden />}
+      </span>
+    </Tooltip>
   )
 }
 

@@ -13,7 +13,8 @@
   - A tapped quote's original is lit with a soft background for about 1.5 s (`[data-flash]` in web/src/index.css), as
     the group chat decision says ("jumps and highlights"). An answer a link, a notice or a thread opens keeps no look,
     only the place (`data-focused`, the owner's rule of 2026-11-21, kept).
-  - The box's switch at phone width shows a short word beside its mark: the AI's name, or "사람들" / "People".
+  - The box's switch at phone width shows a short word beside its mark: the AI's name, or "사람들" / "People". To make
+    room, the engine picker in a phone's group chat shows only the maker's mark (its accessible name keeps the model).
   - The notice menu lists the three levels, the one in force ticked and the default's level marked "기본값". Picking the
     default's level goes back to the default (it follows Settings again). A toast says the new level, and the title
     shows a bell crossed out (끄기) or "@" (멘션만) while my own level is one of those.

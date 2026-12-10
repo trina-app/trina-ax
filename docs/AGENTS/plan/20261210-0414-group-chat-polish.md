@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 04:14
 - Branch: `fix/group-chat-polish`
-- Status: in progress
+- Status: done
 - Where: web (chat page, group chat parts, title menu). Why: the group chat (3b) as people saw it on qa.trina.app
 - Version impact: patch: fixes and trims of a feature that shipped in this cycle; no new API
 
@@ -50,4 +50,13 @@ group-chat, shared-project-chats and chat title e2e specs.
 
 ## Result
 
-(at the end)
+- All five items done; what left the title menu is in docs/decisions/20261210-group-chat-polish.md and
+  changes/group-chat-polish.md.
+- The light is on a tapped quote's original only (`data-flash`). An answer a link opens keeps no look (`data-focused`,
+  owner 2026-11-21), which chat-threads.spec checks.
+- Found on the way: at 390 the switch's short word ran under the engine picker. In a phone's group chat the picker now
+  shows only the maker's mark.
+- Tests: typecheck, web unit (5287 pass), check:prepush, e2e group-chat, share-chat-people, shared-chat-header-sharer,
+  chat-threads, shared-menus, chat-copy-link, phone-ai-chat-header, chat-fork, share-existing-chat,
+  shared-project-chats, composer-align, chat-look, engine-choice. One test, "the sharer's account turned off" at 390,
+  fails on dev too (two `who-sees` lines), so it is not from this change.
