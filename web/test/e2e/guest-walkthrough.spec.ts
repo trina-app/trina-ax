@@ -215,7 +215,7 @@ test.describe("the guest's invite page", () => {
     const member = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
     const m = await signedOutPage(browser, { locale: 'en-US' })
     await m.page.goto(`/invite/${member.token}`)
-    await expect(m.page.getByRole('heading', { level: 1 })).toContainText('invited you')
+    await expect(m.page.getByRole('heading', { level: 1 })).toHaveText('Join Acme')
     await expect(m.page.getByTestId('invite-browser-language')).toHaveCount(0)
     await m.ctx.close()
   })
