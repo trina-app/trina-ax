@@ -72,7 +72,7 @@ beforeEach(() => {
   useSession.setState({ status: { kind: 'signed-in', me: me('재무 매니저') } } as never)
 })
 
-test('나 is no tab: the photo at the right of a tab\'s top bar opens 더보기 (a push: its rows, then Settings), not the profile', async () => {
+test('나 is no tab: the photo at the right of a tab\'s top bar opens 나\'s list (/settings, a push; no 더보기: docs/decisions/20261210-remove-more-menu.md), not the profile', async () => {
   const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/rooms']}><BottomTabs /></MemoryRouter>)
   expect(html).not.toContain('data-testid="tab-me"')
   let seen = null as { path: string; type: string } | null
@@ -86,7 +86,7 @@ test('나 is no tab: the photo at the right of a tab\'s top bar opens 더보기 
     const photo = m.get('me-open')
     expect(photo.getAttribute('aria-label')).toBe(translate('ko', 'tabs.me'))
     await act(async () => void photo.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true })))
-    expect(seen).toEqual({ path: '/more', type: 'PUSH' })
+    expect(seen).toEqual({ path: '/settings', type: 'PUSH' })
   } finally {
     await m.unmount()
   }
