@@ -31,7 +31,8 @@ export type WorkFile = {
   at: string
 }
 
-type MessageLike = {
+/** what the card reads of a message (a message of the conversation, or a group chat's people message) */
+export type WorkMessage = {
   id: string
   role: 'user' | 'assistant'
   author: UserRef | null
@@ -43,7 +44,7 @@ type MessageLike = {
 const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 
 /** The chat's newest files, newest first (each once). */
-export function workFiles(messages: readonly MessageLike[], max = WORK_FILES_MAX): WorkFile[] {
+export function workFiles(messages: readonly WorkMessage[], max = WORK_FILES_MAX): WorkFile[] {
   const out: WorkFile[] = []
   const seen = new Set<string>()
   for (let i = messages.length - 1; i >= 0 && out.length < max; i--) {

@@ -90,7 +90,10 @@ export const replyAsksAi = (q: Pick<ReplyQuote, 'kind' | 'ai'> | null | undefine
 
 const cutQuote = (s: string) => (s.length > REPLY_QUOTE_MAX ? `${s.slice(0, REPLY_QUOTE_MAX)}…` : s)
 /** The quote of a people message, as the box's chip and the message on its way show it until the server's comes */
-export const quoteOfPeople = (p: Pick<PeopleMessage, 'id' | 'author' | 'content'>): ReplyQuote => ({ kind: 'people', id: p.id, author: p.author, text: cutQuote(p.content) })
+export const quoteOfPeople = (p: Pick<PeopleMessage, 'id' | 'author' | 'content' | 'attachments'>): ReplyQuote => {
+  const files = !p.content.trim() && p.attachments?.length ? { n: p.attachments.length, photos: p.attachments.every((a) => a.kind === 'image') } : undefined
+  return { kind: 'people', id: p.id, author: p.author, text: cutQuote(p.content), ...(files ? { files } : {}) }
+}
 /** The quote of a message of the conversation: one of Trina's answers (`ai`), or someone's question (their own words) */
 export function quoteOfMessage(m: { id: string; role: string; author?: { id: string; name: string } | null; content: string; ownText?: string; withheld?: boolean }): ReplyQuote {
   if (m.role === 'assistant') return { kind: 'message', id: m.id, author: null, ai: true, text: m.withheld ? '' : cutQuote(m.content), ...(m.withheld ? { withheld: true as const } : {}) }

@@ -6,7 +6,7 @@
 // and go by themselves; a refusal keeps them with "send again"), edits and deletes, and the live changes (chat.people:
 // a new one, an edit, a delete, my "read by N").
 import { create } from 'zustand'
-import { uuidv7, type PeopleMessage, type ReplyQuote, type ReplyTo, type ServerEventData } from '@mycel/shared/api'
+import { uuidv7, type Attachment, type PeopleMessage, type ReplyQuote, type ReplyTo, type ServerEventData } from '@mycel/shared/api'
 import { api, API, ApiError, errorText, isNetworkError } from '../lib/api'
 import { connectionDown, whenConnected } from '../lib/connectionWait'
 import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
@@ -14,6 +14,9 @@ import { currentLocale, t } from '../i18n'
 
 /** a people message as the page shows it: one from the server, or mine on its way (`local`) */
 export type ViewPeople = PeopleMessage & { local?: { clientId: string; state: 'sending' | 'failed'; error?: string; replyTo?: ReplyTo } }
+
+/** the ids a message's files go by (uploads of mine in the chat, team files: the same as a message to Trina) */
+const idsOf = (atts: readonly Attachment[] | undefined) => (atts ?? []).map((a) => a.id)
 
 export interface PeopleView {
   items: ViewPeople[]
@@ -31,6 +34,8 @@ interface SendInput {
   replyTo?: ReplyTo
   /** the quote as I see it now, shown on the message while it is on its way */
   quote?: ReplyQuote
+  /** its photos and files (uploaded already: the box sends once they are); shown on the message while it is on its way */
+  attachments?: Attachment[]
 }
 
 interface State {
@@ -59,7 +64,8 @@ export const usePeopleMessages = create<State>((set, get) => {
   const post = async (chatId: string, m: ViewPeople): Promise<void> => {
     const clientId = m.local!.clientId
     try {
-      const sent = await api.call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: m.content, clientId, ...(m.mentions.length ? { mentions: m.mentions } : {}), ...(m.local!.replyTo ? { replyTo: m.local!.replyTo } : {}) } })
+      const ids = idsOf(m.attachments)
+      const sent = await api.call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: m.content, clientId, ...(m.mentions.length ? { mentions: m.mentions } : {}), ...(m.local!.replyTo ? { replyTo: m.local!.replyTo } : {}), ...(ids.length ? { attachmentIds: ids } : {}) } })
       patch(chatId, (v) => ({ ...v, items: withOne(v.items, sent, clientId) }))
     } catch (e) {
       if (!localOf(chatId, clientId)) return
@@ -115,7 +121,7 @@ export const usePeopleMessages = create<State>((set, get) => {
       const clientId = `pm-${uuidv7()}`
       const m: ViewPeople = {
         id: `local:${clientId}`, chatId: o.chatId, author: { id: o.author.id, name: o.author.name }, content: o.content, mentions: o.mentions ?? [],
-        ...(o.quote ? { replyTo: o.quote } : {}), createdAt: new Date().toISOString(), editedAt: null, canEdit: false, canDelete: false,
+        ...(o.quote ? { replyTo: o.quote } : {}), ...(o.attachments?.length ? { attachments: o.attachments } : {}), createdAt: new Date().toISOString(), editedAt: null, canEdit: false, canDelete: false,
         local: { clientId, state: 'sending', ...(o.replyTo ? { replyTo: o.replyTo } : {}) },
       }
       patch(o.chatId, (v) => ({ ...v, items: [...v.items, m] }))

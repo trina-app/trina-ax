@@ -2,8 +2,10 @@
 // the page puts them together: pages/Chat.tsx, the rules: lib/groupChat.ts):
 //   - `GroupHead`: someone else's face, name and time above their message on the left, and the ✦ tag of a message to
 //     Trina (`AddressTag`); my own messages sit on the right with only the tag;
-//   - `PeopleMessageView`: a message people wrote to each other (store/peopleMessages.ts): 답장 · ⋯ (copy, edit, delete
-//     as the server allows), "(edited)", a "deleted message" stub, "read by N" on my newest one, a long press on a phone;
+//   - `PeopleMessageView`: a message people wrote to each other (store/peopleMessages.ts): its photos (thumbnails) and
+//     files (a file row) above its words, each opening the preview beside the chat (Messages.tsx AttachmentView), 답장 ·
+//     ⋯ (copy, edit, delete as the server allows), "(edited)", a "deleted message" stub, "read by N" on my newest one, a
+//     long press on a phone;
 //   - `QuoteBlock`: the message a reply quotes, as the server renders it for me (withheld, deleted), a tap goes to it;
 //   - `ReplyChip`: the quote above the box while I write a reply;
 //   - `AiCallButton`: the box's ✦, which puts "@Trina" in the text ("@Trina" is the one way to ask her);
@@ -13,6 +15,8 @@ import { AlertTriangle, BellOff, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote, UserRef } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
+
+type TFunction = ReturnType<typeof useT>
 import { aiName } from '../../lib/tabs'
 import { formatTime } from '../../lib/format'
 import { mentionIds, quoteJumps, quoteLook } from '../../lib/groupChat'
@@ -31,6 +35,14 @@ import { Button, inputCls } from '../ui'
 import { Tooltip } from '../Tooltip'
 import { enterSends } from '../composer/keys'
 import { ActionIcon, MessageActionSheet, useActionItems, useMessagePress, type MessageAction } from '../messages/MessageActions'
+import { AttachmentView } from './Messages'
+
+/** "Sent a photo", "Sent 3 files": what a photo or a file sent alone says where its words would be (a quote of it) */
+export function sentFilesText(t: TFunction, f: NonNullable<ReplyQuote['files']>): string {
+  return f.photos ? (f.n > 1 ? t('chat.group.sentPhotos', { n: f.n }) : t('chat.group.sentPhoto')) : f.n > 1 ? t('chat.group.sentFiles', { n: f.n }) : t('chat.group.sentFile')
+}
+/** a quote's words: its text, or what a photo or a file sent alone was */
+const quoteWords = (t: TFunction, q: ReplyQuote, text: string) => text || (q.files ? sentFilesText(t, q.files) : '')
 
 /** quiet on a computer until the message is hovered or focused, as an AI chat's row (Messages.tsx ON_HOVER) */
 const ON_HOVER = 'transition [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
@@ -76,7 +88,7 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
   const nameOf = useNameOf()
   const look = quoteLook(q)
   const who = q.ai ? aiName(t) : q.author ? nameOf(q.author) ?? q.author.name : t('rooms.goneUser')
-  const words = look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')
+  const words = look.state === 'text' ? quoteWords(t, q, look.text) : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')
   const body = (
     <>
       <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
@@ -111,7 +123,7 @@ export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCance
           {q.ai && toAi && <AiMark place="menu" />}
           <span className="truncate" data-testid="composer-reply-to">{q.ai && !toAi ? t('chat.group.reply') : t('chat.group.replyingTo', { name: who })}</span>
         </span>
-        <span className="truncate text-xs text-muted">{look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
+        <span className="truncate text-xs text-muted">{look.state === 'text' ? quoteWords(t, q, look.text) : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
       </span>
       <button type="button" onClick={onCancel} aria-label={t('chat.group.replyCancel')} className="touch-hit inline-flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-ink" data-testid="composer-reply-cancel">
         <span aria-hidden className="text-base leading-none">×</span>
@@ -205,15 +217,25 @@ export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meI
   })
   const actions: MessageAction[] = p.local || p.deleted || editing ? [] : [
     ...(onReply ? [{ id: 'reply' as const, label: t('chat.group.reply'), run: () => onReply(p), testId: 'people-reply', menuTestId: 'people-sheet-reply' }] : []),
-    { id: 'copy' as const, label: t('common.copy'), copy: { text: () => p.content }, testId: 'people-copy', menuTestId: 'people-sheet-copy' },
+    ...(p.content ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => p.content }, testId: 'people-copy', menuTestId: 'people-sheet-copy' }] : []),
     ...(p.canEdit ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'people-edit', menuTestId: 'people-sheet-edit' }] : []),
     ...(p.canDelete ? [{ id: 'delete' as const, label: t('common.delete'), run: remove, danger: true, testId: 'people-delete', menuTestId: 'people-sheet-delete' }] : []),
   ]
   const [reply, ...rest] = actions[0]?.id === 'reply' ? actions : [null, ...actions]
   const side = mine ? 'items-end' : 'items-start'
+  // its photos and files (a file from someone's computer I may not open is never sent to me: the server leaves it out)
+  const files = p.deleted ? [] : (p.attachments ?? []).filter((a) => !(a.unavailable && a.source !== 'team'))
+  // the words' bubble: not for a photo or a file sent alone (nothing to put in it), unless it quotes a message
+  const bubble = !!p.content || !!p.replyTo || !files.length
   return (
     <div className={clsx('group flex min-w-0 flex-col gap-2', side, press.box)} data-testid="people-message" data-message-id={p.id} data-mine={mine ? '' : undefined} data-deleted={p.deleted ? '' : undefined} {...press.bind}>
       <GroupHead author={p.author} at={p.createdAt} mine={mine} />
+      {files.length > 0 && (
+        <div className={clsx('flex max-w-[85%] flex-wrap items-end gap-2', mine ? 'justify-end' : 'justify-start', p.local && 'opacity-70')} data-testid="people-attachments">
+          {files.map((a) => <AttachmentView key={a.id} a={a} align={mine ? 'end' : 'start'} chatId={chatId} />)}
+        </div>
+      )}
+      {(p.deleted || editing || bubble || mine || !!p.editedAt) && (
       <div className={clsx('flex max-w-[85%] min-w-0 items-end gap-1.5 sm:max-w-[80%]', mine && 'flex-row-reverse')}>
         {p.deleted ? (
           <p className="rounded-[1.125rem] border border-dashed border-line px-3.5 py-2 text-sm text-faint italic" data-testid="people-deleted">{t('rooms.deleted')}</p>
@@ -226,13 +248,14 @@ export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meI
               <Button size="sm" variant="primary" type="submit" disabled={!draft.trim() || saving} data-testid="people-edit-save">{t('common.save')}</Button>
             </div>
           </form>
-        ) : (
+        ) : bubble ? (
           <div className={clsx('min-w-0 rounded-[1.125rem] px-3.5 py-2.5 text-reading leading-reading', mine ? 'bg-bubble' : 'bg-subtle', p.local && 'opacity-70')} data-testid="people-text">
-            {p.replyTo && <QuoteBlock q={p.replyTo} onJump={onJump} className="mb-1.5" />}
-            <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]"><MentionedText text={p.content} mentioned={mentioned} meId={meId} /></p>
+            {p.replyTo && <QuoteBlock q={p.replyTo} onJump={onJump} className={p.content ? 'mb-1.5' : undefined} />}
+            {p.content && <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]"><MentionedText text={p.content} mentioned={mentioned} meId={meId} /></p>}
           </div>
-        )}
-        {/* beside the bubble, toward the middle: my time; "(edited)" */}
+        ) : null}
+        {/* beside the bubble, toward the middle: my time; "(edited)". (Someone else's photo or file sent alone has no row:
+            its time is in the head) */}
         {!editing && !p.deleted && (
           <span className={clsx('flex shrink-0 flex-col pb-0.5 text-micro leading-4 text-faint tabular-nums', mine ? 'items-end' : 'items-start')}>
             {p.editedAt && <span data-testid="people-edited">{t('rooms.edited')}</span>}
@@ -240,6 +263,7 @@ export function PeopleMessageView({ p, chatId, mine, mentioned, people = [], meI
           </span>
         )}
       </div>
+      )}
       {p.local?.state === 'sending' && (
         <span className="flex items-center gap-1 text-xs text-faint" role="status"><Loader2 size={12} className="animate-spin" aria-hidden /> {t('chat.sending')}</span>
       )}
