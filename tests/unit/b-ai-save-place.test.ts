@@ -183,12 +183,12 @@ describe('the card in fewer words (QA TC-4815)', () => {
     expect(sameRoomOnly(exec({ shared: { kind: 'people' } }), roomId)).toBe(false)
   })
 
-  test('my own message asked to save it there and named the place: no card, saved (docs/decisions/20261210-asks-person-already-asked.md)', async () => {
+  test('my own message named the place: after a room read the card still asks (a room message is another person\'s words; security review of #1347)', async () => {
     const roomId = await groupChat('alice', ['bob'])
     const chat = await newChat('alice', { sideRoomId: roomId })
     const r = await run('alice', chat, `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-asked.md'))}`, () => 'skip')
-    expect(r.cards).toHaveLength(0)
-    expect(fs.existsSync(at('shared/side-asked.md'))).toBe(true)
+    expect(r.cards).toHaveLength(1)
+    expect(fs.existsSync(at('shared/side-asked.md'))).toBe(false)
   })
 
   test('a side chat that read another room: the card asks, with no room line (my own chat has no room card)', async () => {
@@ -203,8 +203,7 @@ describe('the card in fewer words (QA TC-4815)', () => {
   })
 
   // wherever other people's words came in, the wider-audience card still asks; my own chat has no room line
-  // (docs/decisions/20261201-no-taint-cards.md). The person's own line here names no place ("Write it up"): a place in
-  // their own words skips the card (docs/decisions/20261210-asks-person-already-asked.md), one in other people's never
+  // (docs/decisions/20261201-no-taint-cards.md)
   const keeps = (r: { cards: Card[]; content?: string }) => {
     const c = r.cards.find((x) => x.options?.some((o) => o.value === 'save'))!
     expect(c).toBeDefined()

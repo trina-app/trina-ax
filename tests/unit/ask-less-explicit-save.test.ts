@@ -10,6 +10,7 @@ import path from 'node:path'
 import { API, CARD_ALWAYS_KINDS, LOCALE_ORDER, uuidv7, type Locale } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '../../server/src/chat/explicit-place'
+import { saysChange } from '../../server/src/chat/explicit-change'
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -137,17 +138,15 @@ describe('placeFacts and explicitPlaceAsk: the place and the exclusions', () => 
   test('the person\'s own chat, or a project or shared chat only they wrote in: skipped; every exclusion keeps the card', () => {
     const said = '팀원들도 볼 수 있게 저장해줘'
     expect(explicitPlaceAsk(execOf(said), 'shared')).toBe(true)
-    // a project or shared chat nobody else wrote in, and content someone else wrote (a page, a teammate's file): the place
-    // is still the person's own words (docs/decisions/20261210-asks-person-already-asked.md)
+    // a project or shared chat nobody else wrote in: the person's own words (docs/decisions/
+    // 20261210-asks-person-already-asked.md); content someone else wrote (a page, a teammate's file) keeps the card
     expect(explicitPlaceAsk(execOf(said, { shared: true }), 'shared')).toBe(true)
-    expect(explicitPlaceAsk(execOf(said, { othersWords: true }), 'shared')).toBe(true)
+    expect(explicitPlaceAsk(execOf(said, { othersWords: true }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { shared: true, guest: true }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { otherAuthors: true }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { askedIn: true }), 'shared')).toBe(false)
-    // a room read: only a save may opt in (its file is the one the person asked for)
+    // a room read: a room message is another person's words (security review of #1347)
     expect(explicitPlaceAsk(execOf(said, { roomsSeen: true }), 'shared')).toBe(false)
-    expect(explicitPlaceAsk(execOf(said, { roomsSeen: true }), 'shared', { afterRooms: true })).toBe(true)
-    expect(explicitPlaceAsk(execOf(said, { roomsSeen: true, otherAuthors: true }), 'shared', { afterRooms: true })).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { clientKind: 'schedule' }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { clientKind: 'slack' }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { restricted: true }), 'shared')).toBe(false)
@@ -372,5 +371,26 @@ describe('many renames in a shared folder: no card (docs/decisions/20261201-undo
     await makeHandler(h.ctx.files, h.ctx.db, tc)({ jsonrpc: '2.0', id: 9002, method: 'tools/call', params: { name: 'rename_files', arguments: { folder: 'shared/bulk-s122', find: 'g', replace: 'f' } } })
     expect(questions).toEqual([])
     expect(fs.existsSync(abs('shared/bulk-s122/f14.txt'))).toBe(true)
+  })
+})
+
+describe('saysChange: the typed words ask for this very action and level (chat/explicit-change.ts, security review of #1347)', () => {
+  test('add, remove, change; the level typed', () => {
+    expect(saysChange('give Bob view access to "Archive"', 'add', 'view')).toBe(true)
+    expect(saysChange('give Bob view access to "Archive"', 'add', 'edit')).toBe(false)
+    expect(saysChange('give Bob edit access to "Archive"', 'add', 'edit')).toBe(true)
+    expect(saysChange('give Bob edit access to "Archive"', 'add', 'view')).toBe(false)
+    expect(saysChange('give Bob access to "Archive"', 'add', 'view')).toBe(true)
+    expect(saysChange('give Bob access to "Archive"', 'add', 'edit')).toBe(false)
+    expect(saysChange('take Bob off "Archive"', 'add', 'view')).toBe(false)
+    expect(saysChange('take Bob off "Archive"', 'remove')).toBe(true)
+    expect(saysChange('give Bob access to "Archive"', 'remove')).toBe(false)
+    expect(saysChange('make a summary of "Archive" for Bob', 'add', 'view')).toBe(false)
+    expect(saysChange('let Bob see "Archive"', 'add', 'view')).toBe(false)
+    expect(saysChange('change Bob to edit on "Archive"', 'change', 'edit')).toBe(true)
+    expect(saysChange('change Bob to view on "Archive"', 'change', 'view')).toBe(true)
+    expect(saysChange('change Bob on "Archive"', 'change', 'view')).toBe(false)
+    expect(saysChange('Bob\uC5D0\uAC8C "Archive" \uD3B8\uC9D1 \uAD8C\uD55C \uC918', 'add', 'edit')).toBe(true)
+    expect(saysChange('Bob \uBE7C\uC918', 'remove')).toBe(true)
   })
 })

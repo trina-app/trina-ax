@@ -65,5 +65,7 @@ folder access, project members, file moves), `tests/security`, touched e2e (exfi
 
 Built as planned. Differences: the explicit skip never applies to a name another account or group also goes by (the
 AI picked one by id; security tests of project members), and the save card's skip never covers an instruction file
-(CLAUDE.md, AGENTS.md). The marked address card's line says "If you don't recognize it, don't open it." PR: see the
+(CLAUDE.md, AGENTS.md). After the security review of #1347: no skip after a room read or content someone else wrote
+(the save card too), or in a tainted session (access and members); the typed words must ask for the action and level.
+The marked address card's line says "If you don't recognize it, don't open it." PR: see the
 pull request linked from this branch.

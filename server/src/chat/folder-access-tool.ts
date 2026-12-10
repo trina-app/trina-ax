@@ -71,7 +71,7 @@ import { neutralizeTags } from './prompt'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { LIVE_CLIENTS, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesFolder, namesGroup, othersWordsIn } from './shared-actions'
-import { explicitChangeWords } from './explicit-change'
+import { explicitChangeWords, saysChange } from './explicit-change'
 import { placeFacts } from './explicit-place'
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
@@ -312,7 +312,7 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     // the person's choice is only ever theirs on the card ----
     const card = cardOf(p, L, readRooms(exec) ? tr(seenWhy(exec, 'roomsSeenWhy'), L) : null)
     const requestId = uuidv7()
-    const explicit = !alwaysOn && askedFor(path, subject, L)
+    const explicit = !alwaysOn && askedFor(path, subject, L, p.action, p.access)
     const base = { subjectType: subject.subjectType, gained: p.gainedCount, lost: p.lostCount, requestId, ...(alwaysOn ? { always: true } : {}), ...(explicit ? { explicit: true } : {}) }
     // "Always allow" answers yes; where the card would ask about file links, that yes keeps them
     const yes = p.linkPeople > 0 ? 'change_keep' : 'change'
@@ -458,7 +458,7 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     const requestId = uuidv7()
     const alwaysOn = alwaysHere(exec.alwaysPlace?.(), 'folder_access') === 'on'
     // every change of the call in the asker's own message (askedFor): no card
-    const explicit = !alwaysOn && todo.every((g) => g.items.every((it) => askedFor(g.path, it.subject, L)))
+    const explicit = !alwaysOn && todo.every((g) => g.items.every((it) => askedFor(g.path, it.subject, L, it.action, it.access)))
     const base = { changes: list.length, folders: todo.map((g) => g.path), requestId, ...(alwaysOn ? { always: true } : {}), ...(explicit ? { explicit: true } : {}) }
     let missing: Awaited<ReturnType<FolderExec['askPerson']>>['missing'] = null
     let raw: unknown = explicit ? (linkPeople > 0 ? 'change_keep' : 'change') : undefined
@@ -558,12 +558,13 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
   }
 
   /** The asker's own message of this turn asked for this change (chat/explicit-change.ts: a request word, nobody else's
-   * words in the chat, no guest, no room read) and names the folder (its path, place, quoted name or app mention, or
+   * words in the chat, no guest, no room read, no content someone else wrote), asks for this action and level (saysChange) and names the folder (its path, place, quoted name or app mention, or
    * its own name as a place when no other folder they see has it: "to Brand") and the person or group in full. */
-  function askedFor(path: string, subject: Subject, L: Locale): boolean {
+  function askedFor(path: string, subject: Subject, L: Locale, action: 'add' | 'change' | 'remove', access?: 'view' | 'edit'): boolean {
     try {
       const said = explicitChangeWords(exec)
-      if (!said) return false
+      // the words ask for this very action and level ("view access" never lets an edit through: security review of #1347)
+      if (!said || !saysChange(said, action, access)) return false
       const folderNamed = namesFolder(said, path, { place: placeWords(db, path, L, spec.userId), attached: attachedPaths(db, askerMessageId(exec)) })
         || namedInFull(said, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
       // (a name another account or group goes by too never skips: the AI picked one of them by its id)

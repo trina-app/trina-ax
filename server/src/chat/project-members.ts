@@ -65,7 +65,7 @@ import { quietRun } from './explicit-send'
 import { askerMessageId } from './asked-in'
 import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { askerText, guestInShared, namedInFull, namesGroup, othersWordsIn, ownWords as asked } from './shared-actions'
-import { explicitChangeWords } from './explicit-change'
+import { ADD_ASK, REMOVE_ASK, explicitChangeWords } from './explicit-change'
 
 export const PROJECT_MEMBERS_TOOL = 'change_project_members'
 
@@ -500,7 +500,9 @@ export function projectMembersTool(exec: MembersExec): Tool {
     const mineSaid = underAlways ? null : explicitChangeWords(exec)
     const mineFolded = mineSaid ? foldName(mineSaid) : ''
     // (a name another account or group goes by too never skips: the card's "같은 이름 N명" is how the person tells them apart)
-    const explicit = !!mineSaid && (found.own || said(mineFolded, r.name)) && [...p.adds, ...p.removes].every((x) => sameNames(x, p.everyone) === 1) && [...p.adds, ...p.removes].every((x) => x.subjectType === 'group'
+    const explicit = !!mineSaid && (found.own || said(mineFolded, r.name))
+      // (an add word for an add, a remove word for a removal: security review of #1347)
+      && (!p.adds.length || ADD_ASK.test(mineSaid)) && (!p.removes.length || REMOVE_ASK.test(mineSaid)) && [...p.adds, ...p.removes].every((x) => sameNames(x, p.everyone) === 1) && [...p.adds, ...p.removes].every((x) => x.subjectType === 'group'
       ? namesGroup(mineSaid, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
       : namedInFull(mineSaid, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n)))
     const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }

@@ -24,13 +24,14 @@
 //     person, outside the link budget. Every address of the site: one with a long random-looking part (opaqueParts),
 //     a long name before the site (longSubdomain), a user name or password, or an echo (below) too, like Claude Code's
 //     "don't ask again for this domain" (docs/decisions/20261207-loosen-web-gates.md; before that those always asked).
-//     Never in a confidential chat. With nothing allowed, such an address shows on the card with its parts highlighted
-//     and the card offers no Always;
+//     Never in a confidential chat. With nothing allowed, such an address shows on the card with its parts highlighted,
+//     and the card offers "Always allow this site" first there too (not on an echo; docs/decisions/
+//     20261210-asks-person-already-asked.md);
 //   ①f a site the person typed themselves in a short message of this chat, as a link or a bare name ("ai.jdrtour.com"),
 //     not pasted text (docs/decisions/20261129-connect-for-non-developers.md): its plain addresses (the ①b rules: no
 //     random-looking part, no long name before the site, no user name, never an echo), on that site and its subdomains,
-//     open with no card for the rest of this chat, in a turn the person watches, while this server knows its exit
-//     address (else only the typed address itself: ①); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
+//     open with no card for the rest of this chat, in a turn the person watches (also while the exit address is unknown,
+//     for an address with a public site name: docs/decisions/20261210-asks-person-already-asked.md); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
 //     address could be steered); the person's Chrome keeps its own per-chat site answers (chat/tools.ts askChromeSite);
 //   ①d "Allow all websites" for the AI's web reads (tools/web-allow-all.ts; docs/DECISIONS.md "Allow all websites covers
 //     the AI's web reads"): the person's own switch, while the team allows it, opens every address ①b would on any
@@ -1052,7 +1053,8 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // answer, or a web page / search result: their own wording)
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
   } else if (noEgress && (!long || !unattended)) {
-    // the exit address not known yet (tools/egress.ts): only ①d, the person's own switch, opens a plain address without
+    // the exit address not known yet (tools/egress.ts), and this address has no site name or a local name, or nobody
+    // watches the run (noEgress above; an address with a public site name took the branch before): only ①d, the person's own switch, opens a plain address without
     // the card (docs/decisions/20261116-always-allow-more-cards.md). A plain address has a site name, never a number
     // (siteOf), and private and local addresses stay refused on every hop after the lookup (web-fetch.ts); what it
     // cannot refuse while the address is unknown is a public name that leads back to this server's own exit address
@@ -1074,8 +1076,8 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // inside the network still asks. Private addresses stay refused on every hop after the lookup (web-fetch.ts)
     if (!long && from?.conn && from.origin === 'learned' && site && !userinfo && staticPrivateHost(parsed.hostname) !== true
       && (!unattended || !!person?.scheduledRun?.()) && chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'conn'
-    // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
-    // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
+    // not ①f here: for these addresses only the exact address the person typed opens, never another address on its
+    // site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
     if (allAllowed()) return 'all'
   }
   // a call in the person's own browser profile, in a turn they watch: a plain address (as an MCP app's call has it,
@@ -1112,11 +1114,11 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   if (o.profile) lines.push(TEXT.inProfile[L].replace('{profile}', () => o.profile!.label))
   if (longName.length) lines.push(TEXT.longName[L])
   if (opaque.length) lines.push(TEXT.opaque[L])
-  // "이 사이트 항상 허용": only where an allowance could ever apply (not while the exit address is
-  // unknown, never in a confidential chat or without a chat and person to keep it for), and never on
-  // the card of an address that looks like it carries data (a marked part, a user name or password): that is the card
-  // an AI's first try to send something out raises, and one click there would trust the whole site for the rest of the
-  // chat. The next plain address of the site offers it.
+  // "이 사이트 항상 허용": only where an allowance could ever apply (not on the exit-address card, which has no site;
+  // never in a confidential chat or without a chat and person to keep it for), and never on an echo of what the AI sent.
+  // On an address that looks like it carries data (a marked part, a user name or password) it is offered too, with the
+  // parts highlighted: an accepted risk (docs/decisions/20261210-asks-person-already-asked.md), since one click there
+  // trusts the whole site for good.
   // For good in every chat (Rule A, B3), a shared chat with a guest too; not offered where it cannot be kept (the team's
   // switch off, a Slack question, a draft): there is no site for this chat only (docs/decisions/20261123-one-always-allow.md)
   // (since 2026-12-10 also on an address with a random-looking part, a long name or a user name, like Claude Code's

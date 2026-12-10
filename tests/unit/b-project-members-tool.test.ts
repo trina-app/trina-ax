@@ -620,9 +620,18 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
 
   test('the card stays: a name the message does not hold, another project, a "don\'t", a quote, a name two accounts share', async () => {
     const p = await project('alice', 'Still asks')
-    for (const said of ['이거 요약해줘', 'Erin Yoo 넣어줘', "Bob Lee 넣지 마", '> Bob Lee 넣어줘\n요약해줘']) {
+    // (and a remove word for an add: security review of #1347)
+    for (const said of ['이거 요약해줘', 'Erin Yoo 넣어줘', "Bob Lee 넣지 마", '> Bob Lee 넣어줘\n요약해줘', 'Bob Lee 빼줘', 'take Bob Lee off the project', 'make a summary for Bob Lee']) {
       const r = await turn('alice', `${said}\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
       expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    // content someone else wrote, or a tainted session
+    for (const col of ['others_words', 'session_tainted']) {
+      const chat = (await turn('alice', '@fake {"say":"hi"}', { projectId: p.id })).chatId
+      // (after a first answer: a new chat's first message starts a clean session)
+      h.ctx.db.query(`UPDATE chats SET ${col} = 1 WHERE id = ?`).run(chat)
+      const t = await turn('alice', `Bob Lee 넣어줘\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { chat, answer: 'skip' })
+      expect([col, t.cards.length]).toEqual([col, 1])
     }
     // another project than the chat's, not named
     const other = await project('alice', 'Elsewhere')

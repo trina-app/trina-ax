@@ -4,9 +4,10 @@
 // skipped when the asker's own message of this turn asks to save, move, copy or put something there and names that
 // place. The same exclusions as share_files and share_folder (chat/share-with-person.ts, since docs/decisions/
 // 20261123-do-then-undo.md): deterministic, from the person's own typed words only (quoted lines left out, no "don't"),
-// never in a chat another person wrote in, with a guest among a shared chat's people, after a room read (a save may
-// opt in: it names only the place, the room's words choose no file), in a scheduled run, Slack, a restricted or
-// template run, a confidential chat, a message the app sent for them, or while a waiting call runs again. A project or
+// never in a chat another person wrote in, with a guest among a shared chat's people, after a room read or content
+// someone else wrote (a page, a file shared with them: their words could have picked the place or the content), in a
+// scheduled run, Slack, a restricted or template run, a confidential chat, a message the app sent for them, or while a
+// waiting call runs again. A project or
 // shared chat nobody else wrote in is the person's own words like a private chat. When unsure, the card stays. Korean
 // and other non-Latin words as escapes (no Korean text outside the language tables).
 import { askerMessageId, askerSpec } from './asked-in'
@@ -163,16 +164,15 @@ type PlaceExec = Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt' | '
 /**
  * The asker's own message of this turn asked to save, move or copy into the folder `dir` and named it (asksToPlaceIn),
  * and nobody else may have chosen it: no other person wrote in the chat, no guest among a shared chat's people, no room
- * read (unless `o.afterRooms`: a save, whose file the person asked for), not a scheduled run, Slack, a restricted or
- * template run or a confidential chat (actionOff), not a message the app sent for them, not a waiting call run again,
- * not a skill folder or a hidden one. A project or shared chat only the person wrote in, and content someone else wrote
- * (a page, a teammate's file), do not stop it: the place is in the person's own words. Fails closed.
+ * read and no content someone else wrote (TurnExec.othersWords), not a scheduled run, Slack, a restricted or template
+ * run or a confidential chat (actionOff), not a message the app sent for them, not a waiting call run again, not a
+ * skill folder or a hidden one. A project or shared chat only the person wrote in does not stop it. Fails closed.
  */
-export function explicitPlaceAsk(exec: PlaceExec, dir: string, o: { afterRooms?: boolean } = {}): boolean {
+export function explicitPlaceAsk(exec: PlaceExec, dir: string): boolean {
   try {
     const path = dir.split('/').filter(Boolean)
     if (!path.length || path.some((s) => s.startsWith('.') || s === '..') || inSkills(path.join('/')) || inSkills(`${path.join('/')}/x`)) return false
-    if (exec.askedIn || exec.otherAuthors || guestInShared(exec) || (!o.afterRooms && readRooms(exec)) || actionOff(exec, null)) return false
+    if (exec.askedIn || exec.otherAuthors || exec.othersWords || guestInShared(exec) || readRooms(exec) || actionOff(exec, null)) return false
     const db = exec.rt.db
     const m = db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM messages m WHERE m.id = ?`).get(askerMessageId(exec)) as (TypedRow & { auto_sent: number | null }) | null
     if (!m || m.auto_sent) return false

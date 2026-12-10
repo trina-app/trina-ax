@@ -423,6 +423,10 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     const g = await turn('carol', `give the finance group view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'finance' }, access: 'view' })}`, { answer: 'no' })
     expect(g.cards).toHaveLength(0)
     expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(true)
+    // an add word with a removal call: the card
+    const wrong = await turn('carol', `give the finance group view access to "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'finance' } })}`, { answer: 'no' })
+    expect(wrong.cards).toHaveLength(1)
+    expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(true)
     const offG = await turn('carol', `remove the finance group from "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'finance' } })}`, { answer: 'no' })
     expect(offG.cards).toHaveLength(0)
     expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
@@ -441,9 +445,28 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
       // another person wrote in this chat, or it read a room
       [`give Bob Lee view access to "Archive"\n`, (chatId) => { h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'alice', 'hi', 'done')").run(uuidv7(), chatId) }],
       [`give Bob Lee view access to "Archive"\n`, (chatId) => { h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chatId) }],
+      // words that are not an add request
+      [`make a summary of "Archive" for Bob Lee\n`, undefined],
+      [`let Bob Lee know about "Archive"\n`, undefined],
+      [`take Bob Lee off "Archive"\n`, undefined],
     ]
     for (const [said, before] of cases) {
       const r = await turn('carol', `${said}${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no', ...(before ? { before } : {}) })
+      expect([said, r.cards.length]).toEqual([said, 1])
+      expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    }
+    // content someone else wrote, or a tainted session (security review of #1347; set after a first answer: a new
+    // chat's first message starts a clean session)
+    for (const col of ['others_words', 'session_tainted']) {
+      const first = await turn('carol', '@fake {"say":"hi"}')
+      h.ctx.db.query(`UPDATE chats SET ${col} = 1 WHERE id = ?`).run(first.chatId)
+      const r = await turn('carol', `give Bob Lee view access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { chat: first.chatId, answer: 'no' })
+      expect([col, r.cards.length]).toEqual([col, 1])
+      expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+    }
+    // the level typed is not the call's: "view access" with an edit call, an edit word with a view call
+    for (const [said, access] of [[`give Bob Lee view access to "Archive"\n`, 'edit'], [`give Bob Lee edit access to "Archive"\n`, 'view']] as const) {
+      const r = await turn('carol', `${said}${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access })}`, { answer: 'no' })
       expect([said, r.cards.length]).toEqual([said, 1])
       expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
     }

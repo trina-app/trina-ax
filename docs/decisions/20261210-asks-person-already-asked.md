@@ -10,23 +10,30 @@
 - **Ask:** the owner, 2026-12-10, after counting how often Trina asks compared with Claude Code: "왜 더 못한 길로 계속
   가는걸까?" (why do we keep taking the worse road?). Claude Code asks once per tool, command prefix or domain and
   offers "don't ask again"; a tool call the user asked for does not ask again once the tool is allowed. Trina asked
-  again for things the person had just typed ("add Mina to the Spring project", "summarize #sales and save it to
-  Company"), and asked for every web address while the server's own address was unknown.
+  again for things the person had just typed ("add Mina to the Spring project", "move report.md to Company-wide"), and
+  asked for every web address while the server's own address was unknown.
 - **Rule, "you asked for it" (folder access, project members, move and copy, the save card):** no card when the asker's
   own typed message of this turn asks for the action and names its target in their words:
-  - `change_folder_access`: a request word (give, add, remove, take … off, 추가해줘, 빼줘, 권한 줘 …; no "don't"), the
+  - `change_folder_access`: a request word for this very action (an add word such as give, grant, add, invite, 추가해줘,
+    권한 줘 for an add; remove, revoke, take … off, 빼줘 for a removal; change or set with the level for a level change;
+    never make, let, put or the like, which are as often about something else) and the level as typed (edit only with
+    an edit word and no view word; "view access" never lets an edit through), no "don't", the
     folder (its path, its place in words, its name in quotes, or its own name as a place, "to Brand", when no other
     folder they can see has that name) and the person or group in full. Several changes in one call: every one named.
-  - `change_project_members`: a request word, the project (or it is the chat's own) and everyone added or taken off.
+  - `change_project_members`: an add word for an add and a remove word for a removal, the project (or it is the chat's
+    own) and everyone added or taken off.
   - Both: a name another account or group also goes by never skips (the AI picked one by id; the card's
     "같은 이름 N명" is how the person tells them apart). Removing file links is never decided without the card: the
     skip keeps them, as "Always allow" does.
   - `move_files` / `copy_files` (the existing skip, `chat/explicit-place.ts`) and the wider-audience save card
     ("Save {file} to {area}, where {n} people can see it?", `turn.ts` confirmWidening): the message asks to save, move
-    or copy there and names the place (and, for a move or copy, the files, or the AI made them in this answer). The save
-    card skips after a room read too: the room's words only went into a file the person asked to save where they said.
-  - Never: in a chat another person wrote in, with a guest among a shared chat's people, after a room read (except the
-    save card), in a scheduled run, Slack, a restricted or template run, a confidential chat, a message the app sent
+    or copy there and names the place (and, for a move or copy, the files, or the AI made them in this answer). Not
+    after a room read or content someone else wrote: a room message or a shared file is another person's words, and
+    they could have picked the content or the place (security review of #1347), so "summarize #sales and save it to
+    Company-wide" keeps its card.
+  - Never: in a chat another person wrote in, with a guest among a shared chat's people, after a room read or content
+    someone else wrote (a page, a file shared with them; for folder access and members also a tainted session), in a
+    scheduled run, Slack, a restricted or template run, a confidential chat, a message the app sent
     for the person, or while a waiting call runs again. A project or shared chat only the person wrote in counts as
     their own words, as share_files and share_folder already did (decision 20261123-do-then-undo). When unsure, the
     card stays.
@@ -34,6 +41,11 @@
   - "Always allow this site" is the first answer and is offered on every address of a site the person can keep one
     for, also one with a random-looking part, a long name or a user name (an echo of what the AI sent still gets none).
     The allowance already covered such addresses (decision 20261207-loosen-web-gates); now the card offers it there.
+    Accepted risk: the echo guard only catches an address that repeats what the AI sent to a tool; an address the AI
+    built itself with the person's data in it (an injected page asking for it) is not an echo, and one click on "Always
+    allow this site" there trusts that site for good. What keeps the person informed is the card itself: the marked
+    part stays highlighted under the address, with the line "If you don't recognize it, don't open it." The owner
+    chose Claude Code's per-domain prompt over a card that could never be made permanent.
   - Plain words: "The AI wants to open this page." instead of "Check that it holds none of your information" (a check
     a non-developer cannot make). The marked part's line says "If you don't recognize it, don't open it."
   - While the server's own exit address is unknown: an address with a public site name follows the same rules as with
