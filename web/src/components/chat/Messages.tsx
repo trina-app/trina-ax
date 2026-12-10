@@ -417,7 +417,21 @@ function CardAnswerLine({ m, showAuthor, busy, onSelectBranch }: { m: ViewMessag
 export function UserMessage(props: { m: ViewMessage; chatId: string; busy: boolean; onEdit: (m: ViewMessage, text: string) => void; onSelectBranch: (id: string) => void; showAuthor?: boolean; canEdit?: boolean; sideChat?: boolean; group?: { mine: boolean }; onReply?: (m: ViewMessage) => void; onJump?: (q: ReplyQuote) => void }) {
   const { m } = props
   if (m.cardAnswer && !m.local) return <CardAnswerLine m={m as ViewMessage & { cardAnswer: NonNullable<ViewMessage['cardAnswer']> }} showAuthor={!!props.showAuthor} busy={props.busy} onSelectBranch={props.onSelectBranch} />
+  if (m.resumed && !m.local) return <ResumedLine m={m} busy={props.busy} onSelectBranch={props.onSelectBranch} />
   return <WrittenMessage {...props} />
+}
+
+/** The continue the server sent after a restart cut the answer above off (Message.resumed; docs/decisions/
+ * 20261210-answers-survive-updates.md): one quiet line under that answer, never a bubble of the person's words. */
+function ResumedLine({ m, busy, onSelectBranch }: { m: ViewMessage; busy: boolean; onSelectBranch: (id: string) => void }) {
+  const t = useT()
+  return (
+    <div className="-mt-3 flex min-w-0 items-start gap-1.5 text-xs leading-5 text-muted" data-testid="resumed-line" data-message-id={m.id} data-cause={m.resumed}>
+      <Play size={12} className="mt-1 shrink-0 text-faint" aria-hidden />
+      <span className="min-w-0 break-words">{t(m.resumed === 'update' ? 'chat.resumed.update' : 'chat.resumed.restart')}</span>
+      {m.branch.count > 1 && <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />}
+    </div>
+  )
 }
 
 function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = false, canEdit = true, sideChat = false, group, onReply, onJump }: Parameters<typeof UserMessage>[0]) {
@@ -750,6 +764,8 @@ export function AssistantMessage({
   const thinking = streaming && !m.content && !waitingForYou && !deck
   const known = m.error ? ERROR_MESSAGES[m.error.code] : undefined
   const reason = m.error ? chatErrorReason(m.error) : null
+  // a server stop cut it off (Message.cutOff): a neutral note with 이어서 하기, never the red "send it again"
+  const cutOff = m.status === 'error' && !m.withheld ? m.cutOff : undefined
   // by who reads it (lib/chatErrors.ts): "no AI" with its button for the owner and admins while no AI answers them
   // (another engine's connection, or one added since, keeps the per-engine words); where to fix it for the owner and
   // admins; what happened and who to tell for everyone else. Never the provider's HTTP status (params.status)
@@ -967,7 +983,27 @@ export function AssistantMessage({
             {isLast && guestOwn && isNoAiReason(reason) && <span className="ml-auto flex"><AiAccessButton /></span>}
           </div>
         )}
-        {m.status === 'error' && !atLimit && !guestNoAnswer && (
+        {cutOff && (isLast ? (
+          // a server stop (an update, a restart) cut it off: its text and steps stand, the work goes on from here; the
+          // server continues it by itself after the restart, so this shows only where it did not (or not yet)
+          <div role="status" className="mt-3 flex flex-wrap items-start gap-2 rounded-xl border border-line bg-subtle px-3 py-2 text-sm" data-testid="answer-cut-off" data-cause={cutOff}>
+            <CirclePause size={16} className="mt-1.5 shrink-0 text-muted" aria-hidden />
+            <span className="min-w-0 flex-[1_1_12rem] py-1 leading-6">
+              <span className="font-medium text-ink">{t(cutOff === 'update' ? 'chat.cutOff.update' : 'chat.cutOff.restart')}</span> <span className="text-muted">{t('chat.cutOff.tip')}</span>
+            </span>
+            {onContinue && (
+              <Button size="sm" variant="primary" className="ml-auto" disabled={busy} onClick={onContinue} data-testid="continue">
+                <Play size={13} aria-hidden /> {t('chat.limit.continue')}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-faint" data-testid="answer-cut-off" data-cause={cutOff}>
+            <CirclePause size={11} className="shrink-0" aria-hidden />
+            {t(cutOff === 'update' ? 'chat.cutOff.update' : 'chat.cutOff.restart')}
+          </p>
+        ))}
+        {m.status === 'error' && !atLimit && !guestNoAnswer && !cutOff && (
           <div role="alert" className="mt-3 flex flex-wrap items-start gap-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" data-testid="answer-error">
             <AlertTriangle size={16} className="mt-2 shrink-0" aria-hidden />
             {/* at least ~12rem for the text: on a phone the buttons go to their own line instead of squeezing it; one

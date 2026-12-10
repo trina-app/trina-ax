@@ -67,6 +67,7 @@ import { folderLinkOf } from '../files/shared-folder-reads'
 import { folderSharesOf } from '../files/folder-shares'
 import { SERVER_OWN_FOLDERS } from '../files/own-folders'
 import { CONTEXT_RECOVER_MAX, contextRecoverBlock } from './context-recover'
+import { cutOffReason, restartContinuationBlock } from './restart-resume'
 import { apiTimeContext, buildSubagentPrompt, buildTurnContext, contextBaseline, type ContextBaseline, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
 import { sessionPicturesKept, setApiVisionTurn, textTokens, turnImageCaps } from '../files/vision'
 import { sideRoomOf } from './side-room'
@@ -1843,10 +1844,15 @@ export class TurnExec {
     // else) is read knowing the work was cut off there (the session or the history has what it did)
     // (not an answer hidden from this person: they never saw it, chat/shared-answers.ts)
     const cutOff = before?.role === 'assistant' && !this.sharedWithheld.has(before.id) ? stopReasonOf(before.stop_reason) : null
-    const continued = cutOff ? `${continuationBlock(cutOff)}\n\n` : ''
+    // the previous answer was cut off by a server stop (an update, a restart, a crash; chat/restart-resume.ts): the AI
+    // learns why, what it already did (the steps) and what the person sees, and goes on from there, in its resumed
+    // session or a fresh one. Its text goes in this block, so not again as a stopped answer below
+    const cutByStop = before?.role === 'assistant' && before.status === 'error' && !this.sharedWithheld.has(before.id) ? cutOffReason(before.error) : null
+    const continued = cutOff ? `${continuationBlock(cutOff)}\n\n`
+      : cutByStop ? `${restartContinuationBlock({ text: before!.content, steps: before!.steps, reason: cutByStop, resumed: resume })}\n\n` : ''
     // the previous answer was stopped (or failed) mid-answer: the engine was killed before it saved that text in its
     // session, so a resumed session is told what the person saw (QA AP-030). A fresh session has it in its history.
-    const unfinished = before?.role === 'assistant' && (before.status === 'stopped' || before.status === 'error') && before.content.trim() && !this.sharedWithheld.has(before.id)
+    const unfinished = !cutByStop && before?.role === 'assistant' && (before.status === 'stopped' || before.status === 'error') && before.content.trim() && !this.sharedWithheld.has(before.id)
       ? `${stoppedAnswerBlock(before.content, before.status)}\n\n` : ''
     // the skill list is cut (more skills than fit): the few whose words match this message go in front of it, so the
     // AI does not miss one only because it is listed by name only (not for a "/name" message: that skill is given)
@@ -2188,7 +2194,7 @@ export class TurnExec {
           // ...and only when the user message holds the person's own words: replayed tool output (<answered_cards>, the
           // earlier cards' results), room names, the answer so far after a recovery, or a stopped answer's text sit in it
           // otherwise, and the review would read them as the person's (security review of #1167 M2): today's dontAsk
-          const notOwnWords = !!ranAgain || !!earlierQ || !!refs || (!!recoveries && !resume && !continueNote) || (resume && !!unfinished && !continueNote)
+          const notOwnWords = !!ranAgain || !!earlierQ || !!refs || (!!recoveries && !resume && !continueNote) || (resume && !!unfinished && !continueNote) || (!!cutByStop && !continueNote)
           this.autoAttempt = !!this.terminalAuto && managed && autoConnectionKind(attemptKind) && !notOwnWords
           if (this.terminalAuto && !this.autoAttempt) this.terminalAutoOff = notOwnWords ? 'shared' : 'connection'
           const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? `${sinceForInstructions(resume, sid)}\n\n${TERMINAL_AUTO_RULE}` : '')

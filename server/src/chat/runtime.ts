@@ -29,6 +29,7 @@ import { ChatStore, type ChatRow, type MessageRow } from './store'
 import { LocalEngines, safeModel, type EngineProvider } from './engines'
 import { STALL_TIMEOUT_MS, TurnExec, composeMessage, settleWaitingStep, type LauncherStop, type TurnSpec } from './turn'
 import { engineError, tr } from './i18n'
+import { cutOffReason, RESUME_CHAIN_MAX, RESUME_WINDOW_MS, resumeCause, resumeCid, resumedOf } from './restart-resume'
 import { forgetPurgedChats, launcherSockOf, retryPendingForgets } from './forget'
 import { effectiveConcurrency, memoryAdmission } from '../system/limits'
 import { getSetting, setSetting, teamTimeZone } from '../admin/settings'
@@ -48,7 +49,7 @@ import { isConversationRow, noteSharedMessage, unreadByUser, type Ring } from '.
 import { isInternalChat } from './internal-chats'
 import { unsharePeopleChecked } from './people-guard'
 import { emptyAnswerText } from './step-record'
-import { Audiences, chatView, chatWriters, liveChat, isSharedRow, labelName, labelledTranscript, peopleFor, messageFor, recordOlderAnswers, severalAuthors, unshareUncheckedChats } from './shared'
+import { Audiences, chatFor, chatView, chatWriters, liveChat, isSharedRow, labelName, labelledTranscript, peopleFor, messageFor, recordOlderAnswers, severalAuthors, unshareUncheckedChats } from './shared'
 import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
 import { SharedWaiting } from './shared-waiting'
@@ -795,6 +796,9 @@ export class ChatRuntime {
       // runs on the new version); one of root files only ('update-root') goes on as soon as the launcher is back
       if ((back && (h.stop !== 'update' || held >= this.updateHoldMs)) || held >= LAUNCHER_HOLD_MAX_MS) {
         this.endLauncherHold(back ? 'launcher back' : 'launcher not back in time')
+        // the launcher's own stop (an update of root files only, a launcher restart) cut answers off while this server
+        // stayed up: they go on now, as after a server restart (resumeCutOff)
+        if (back) { try { this.resumeCutOff() } catch (err) { this.log.warn('continuing the answers cut off by the launcher stop failed', { err }) } }
         this.schedule()
       } else this.pollLauncherHold()
     }, this.launcherHoldPollMs)
@@ -1172,6 +1176,9 @@ export class ChatRuntime {
     typed?: true | string
     /** started by start-up recovery (TurnSpec.recovered) */
     recovered?: true
+    /** the server sent the user message for the person (the continue after a restart: resumeCutOff): messages.auto_sent,
+     * so none of it counts as their words, it closes none of their cards and tells nobody of a new message */
+    autoSent?: true
   }): TurnStarted {
     // A resend is a read even during drain or at capacity. It never gets a new ticket.
     if (typeof o.chat !== 'function' && o.user) {
@@ -1213,7 +1220,7 @@ export class ChatRuntime {
       this.sharedWaiting.turnStarted(chat.id)
       if (o.user) {
         userMessageId = this.store.insertMessage({ chatId: chat.id, parentId: typeof o.user.parentId === 'function' ? o.user.parentId(chat) : o.user.parentId, role: 'user', authorId: o.userId, content: o.user.content,
-          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled, reply: o.user.reply ?? null, mentions: o.user.mentions ?? [] })
+          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled || !!o.autoSent, reply: o.user.reply ?? null, mentions: o.user.mentions ?? [] })
         if (o.answered?.length) saveAnswered(this.db, userMessageId, o.answered)
         else if (typeof o.typed === 'string') saveTypedOnly(this.db, userMessageId, o.typed)
       }
@@ -1222,7 +1229,7 @@ export class ChatRuntime {
       // typing instead of answering a permission prompt does in Claude Code (docs/decisions/20261128-stale-approval-
       // cards.md). Not an answer to a card (a press), a scheduled run, a question from Slack or a turn the server starts:
       // nobody moved on there. Another person's message in a shared chat leaves them: only the asker decides their card
-      const movedOnBy = o.user && !o.scheduled && !o.answered?.length && !questionsWaitInCall(o.clientKind) ? o.userId : null
+      const movedOnBy = o.user && !o.scheduled && !o.autoSent && !o.answered?.length && !questionsWaitInCall(o.clientKind) ? o.userId : null
       closedQuestions = closeChatQuestions(this.db, chat.id, userMessageId || null, movedOnBy)
       assistantId = this.store.insertMessage({ chatId: chat.id, parentId: userMessageId, role: 'assistant', authorId: null, content: '', status: 'streaming',
         turnId, engine, model })
@@ -1278,7 +1285,7 @@ export class ChatRuntime {
     // a person's message in a chat shared with people or a project's shared chat tells the others (chat/message-notices.ts), before the chat.updated
     // below carries their unread number. Only what the person wrote: never a scheduled run's, the answer to the AI's
     // question or card (`answered`: their pick, written for the AI), or a question asked from Slack
-    const told = o.user && !o.scheduled && !o.answered?.length && o.clientKind !== 'slack' ? noteSharedMessage(this.ctx, chat, userMessageId, o.userId) : undefined
+    const told = o.user && !o.scheduled && !o.autoSent && !o.answered?.length && o.clientKind !== 'slack' ? noteSharedMessage(this.ctx, chat, userMessageId, o.userId) : undefined
     // Admission is already durable. Notification failure must not leave it outside the live queue.
     this.enqueue(spec)
     // a pause for an answer that stopped or failed: the person's own new turn (an Edit, a Regenerate) takes it off, they
@@ -1476,8 +1483,9 @@ export class ChatRuntime {
   }
 
   // ---------------- start / stop ----------------
-  /** Server start: turns that were running are interrupted (never re-run: tools may have written files);
-   * queued turns start again in order (tab 3 "서버 재시작"). */
+  /** Server start: turns that were running are interrupted (never run again from the start: tools may have written
+   * files; their answers go on from where they stopped instead, resumeCutOff); queued turns start again in order
+   * (tab 3 "서버 재시작"). */
   async recover() {
     // A blocked startup retries only the launcher status, never the DB recovery writes or ticket repair.
     if (this.recovering) return this.recoveryTask ?? Promise.resolve()
@@ -1577,9 +1585,65 @@ export class ChatRuntime {
     this.sendQueue.start()
   }
 
-  /** after start-up recovery: answers given while their answer was ending, cut off by the restart (startAnsweredTurns) */
+  /** after start-up recovery: answers given while their answer was ending, cut off by the restart (startAnsweredTurns),
+   * then the answers the stop cut off go on (resumeCutOff) */
   private answeredAfterRecovery() {
     try { this.startAnsweredTurns(undefined, true) } catch (err) { this.log.warn('starting answered turns after recovery failed', { err }) }
+    try { this.resumeCutOff() } catch (err) { this.log.warn('continuing the answers cut off by the restart failed', { err }) }
+  }
+
+  /**
+   * After start-up recovery: each answer a server stop cut off (an update, a restart, a crash: chat/restart-resume.ts,
+   * docs/decisions/20261210-answers-survive-updates.md) that is still the newest of its chat goes on by itself. The
+   * server sends the continue for its asker (the words of 이어서 하기, a server message shown as one quiet line) as that
+   * answer's own person, app and sign-in; the turn resumes the engine session the stop handed back, and the AI is told
+   * where it stopped (turn.ts restartContinuationBlock). Not when the chat went on, it is gone or read-only, the person
+   * cannot write there any more, it was cut off long ago (RESUME_WINDOW_MS), a Slack question or a scheduled run (the
+   * person continues it with 이어서 하기), or after RESUME_CHAIN_MAX continues in a row. Returns the turns started.
+   */
+  resumeCutOff(now = Date.now()): string[] {
+    const since = new Date(now - RESUME_WINDOW_MS).toISOString()
+    const rows = this.db.query(`SELECT t.id, t.chat_id, t.user_id, t.message_id, t.user_message_id, t.window_id, t.client_kind, t.engine, t.model, t.effort, t.session_id, m.error
+      FROM turns t JOIN messages m ON m.id = t.message_id JOIN chats c ON c.id = t.chat_id JOIN users u ON u.id = t.user_id
+      WHERE t.status = 'interrupted' AND m.status = 'error' AND c.deleted_at IS NULL AND c.active_leaf_id = t.message_id
+        AND u.status = 'active' AND u.deleted_at IS NULL AND t.ended_at >= ?
+        AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.parent_id = t.message_id)
+      ORDER BY t.ended_at, t.id`).all(since) as { id: string; chat_id: string; user_id: string; message_id: string; user_message_id: string | null; window_id: string | null
+        client_kind: string | null; engine: string; model: string | null; effort: string | null; session_id: string | null; error: string | null }[]
+    const started: string[] = []
+    for (const t of rows) {
+      const reason = cutOffReason(t.error)
+      if (!reason || t.client_kind === 'slack' || t.client_kind === 'schedule') continue
+      if (this.activeTurn(t.chat_id) || this.endingUnconfirmed(t.chat_id)) continue
+      if (this.resumeChain(t.user_message_id) >= RESUME_CHAIN_MAX) { this.log.info('answer cut off again: left for the person to continue', { turn: t.id }); continue }
+      const cause = resumeCause(reason)
+      try {
+        // the same gate as the person's own send (not in the trash, not read-only, they still see it)
+        const chat = chatFor(this, t.user_id, t.chat_id, 'continue').row
+        const locale = this.userLocale(t.user_id)
+        const r = this.createTurn({ chat, userId: t.user_id, locale, windowId: t.window_id, clientKind: t.client_kind, sessionId: t.session_id,
+          engine: t.engine === 'codex' || t.engine === 'api' ? t.engine : 'claude-code', model: t.model, effort: effortOf(t.effort),
+          user: { parentId: t.message_id, content: tr('resumeMessage', locale), attachments: [], clientMessageId: resumeCid(t.id, cause) },
+          recovered: true, autoSent: true })
+        started.push(r.turnId)
+        this.log.info('answer cut off by a server stop continues', { turn: t.id, next: r.turnId, cause })
+      } catch (err) { this.log.warn('the answer cut off by the restart could not continue (이어서 하기 stays)', { err, turn: t.id }) }
+    }
+    return started
+  }
+  /** how many server continues in a row end at this user message (its own included) */
+  private resumeChain(userMessageId: string | null): number {
+    let n = 0
+    let id = userMessageId
+    while (id && n < RESUME_CHAIN_MAX) {
+      const m = this.db.query('SELECT parent_id, client_message_id, auto_sent FROM messages WHERE id = ?').get(id) as { parent_id: string | null; client_message_id: string | null; auto_sent: number | null } | null
+      if (!m?.auto_sent || !resumedOf(m.client_message_id)) break
+      n++
+      // the answer above it, then its question
+      const a = m.parent_id ? this.db.query('SELECT parent_id FROM messages WHERE id = ?').get(m.parent_id) as { parent_id: string | null } | null : null
+      id = a?.parent_id ?? null
+    }
+    return n
   }
 
   private async checkRecoveryLauncher(): Promise<void> {
