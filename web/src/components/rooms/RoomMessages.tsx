@@ -532,7 +532,9 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
           )}
           {/* the messages it links to, as this viewer may see them (MessageLinkCard.tsx) */}
           {cards.map((p) => <MessageLinkCard key={p.messageId} p={p} nested={previews} onRemove={mayRemovePreview ? () => removePreview(p.messageId) : undefined} />)}
-          {shared && <SharedAnswer text={m.body.slice(shared.at)} openable={openable} attached={attached} from={m.sharedFrom} />}
+          {/* "View in chat" in the thread panel only: the timeline card is the room's message, its thread the place that
+              belongs to the answer (the UX review of #1368) */}
+          {shared && <SharedAnswer text={m.body.slice(shared.at)} openable={openable} attached={attached} from={variant === 'timeline' ? undefined : m.sharedFrom} />}
           {m.files.length > 0 && <Files roomId={roomId} files={m.files} aiMade={aiMadeFiles(m)} />}
           {!m.body && m.editedAt && <p className="leading-5">{meta}</p>}
         </>

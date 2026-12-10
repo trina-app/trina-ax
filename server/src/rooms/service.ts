@@ -1489,7 +1489,7 @@ export function roomsOf(ctx: AppContext): Rooms {
     services.set(ctx, s)
     // an AI answer's file links: shown as links only to people who may open the file now (store.ts openableFor)
     setRoomPathCheck(ctx.db, (userId) => fileOpener(ctx, userId))
-    setRoomSharedFrom(ctx.db, (viewer, ids) => sharedFromFor(ctx, ids, viewer, (chatId) => chatVisibleTo(ctx, viewer, chatId)))
+    setRoomSharedFrom(ctx.db, (viewer, ids) => sharedFromFor(ctx, ids, viewer, (chatId) => !!ctx.db.query('SELECT 1 FROM chats WHERE id = ?').get(chatId) && chatVisibleTo(ctx, viewer, chatId)))
     // a project room's files kept in the team folder, as each viewer may see them now (rooms/file-refs.ts)
     roomFileRefsOf(ctx)
   }

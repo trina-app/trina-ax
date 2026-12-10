@@ -1970,8 +1970,17 @@ export class TurnExec {
     if (userMsg.parent_id && !this.restricted) {
       try {
         const answers = rt.store.pathTo(userMsg.parent_id).filter((m) => m.role === 'assistant').map((m) => m.id)
-        const t = roomThreadsForPrompt(rt.ctx, spec.chatId, spec.userId, answers, this.sharedWithheld, (id) => labelName(rt.store, id))
-        if (t.block) { threadsQ = t.block; if (t.others) { this.taint(); this.markOthersWords() } }
+        // a shared chat: her answer reaches everyone who sees it, so only what every one of them sees in that room
+        // (docs/decisions/20261126-shared-chat-everything.md); the asker's own chat: as they see it
+        const t = roomThreadsForPrompt(rt.ctx, spec.chatId, spec.userId, answers, this.sharedWithheld, (id) => labelName(rt.store, id), this.shared ? this.sharedAudience() : null)
+        if (t.block) {
+          threadsQ = t.block
+          // a room read, as room_read's: the chat counts as having read rooms (the later-change card), and the rooms go
+          // into its read scope (a wider audience later is asked about them)
+          this.markRoomsSeen()
+          addSources(rt.db, spec.chatId, t.seen.map((x): ReadSource => ({ type: 'room', id: x.roomId, fromSeq: x.fromSeq })))
+          if (t.others) { this.taint(); this.markOthersWords() }
+        }
       } catch (e) { rt.log.warn('room threads for the turn failed', { err: e, turn: this.id }) }
     }
     const answered = (threadsQ ? `${threadsQ}\n\n` : '') + (quoteQ ? `${quoteQ}\n\n` : '') + (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')

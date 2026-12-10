@@ -188,6 +188,10 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       const line = page.getByTestId('room-thread-line')
       await expect(line).toHaveText(/대화방에서 이야기 중/)
       await expect(line).not.toContainText('답글')
+      // (the toast is checked once its 200 ms entrance has ended: mid-fade its text is drawn translucent, and axe measured
+      // that, not the toast's colours, which pass: #1d6b3a on #e5f3e9)
+      const sent = page.getByTestId('toast').filter({ hasText: '마케팅팀에 보냈어요' })
+      await expect(sent).toHaveCSS('opacity', '1')
       await shot('chat-line')
       await audit(page, `chat line (${label})`)
       // it opens the thread, the answer card on top

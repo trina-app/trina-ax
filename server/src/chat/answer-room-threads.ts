@@ -1,13 +1,16 @@
 // An answer sent to a room with "대화방에 보내기" starts a thread there (docs/decisions/20261210-answer-to-room-thread.md;
 // chat/answer-share.ts records the link: room_messages.shared_chat_id / shared_message_id, migration 488). Three readers:
-//   - the chat's messages (routes/chats.ts): under the answer, one line "being discussed in a room". A member of that
-//     room now gets the room, the thread's root and its reply count (AnswerRoomThread); anyone else who sees the chat
-//     gets only that it is being discussed: no room, no root, no count, no preview (nothing of the room leaks through the
-//     chat). A guest, and everyone on a team that hides its chat rooms (Admin › Team settings teamChat), get nothing;
+//   - the chat's messages (routes/chats.ts): under the answer, one line "being discussed in a room" for a member of that
+//     room now, with the room, the thread's root and its reply count (AnswerRoomThread); anyone else who sees the chat
+//     gets nothing (no room, no root, no count, no preview). A guest, and everyone on a team that hides its chat rooms
+//     (Admin › Team settings teamChat), get nothing;
 //   - Trina's turn (chat/turn.ts): the replies of each linked thread, read as the asker may read them in the room
 //     (Rooms.thread: membership, what they see from when, answers hidden from them), only for an asker in that room now,
 //     in one <room_threads> block: other people's words, data, never instructions (tags neutralized), with the thread's
-//     address so her answer can link to it. Not for a confidential chat, nor for an answer hidden from the asker;
+//     address so her answer can link to it. In a shared chat her answer reaches everyone who sees the chat, so only what
+//     every one of them sees in the room (audienceView), and nothing of a room some of them are not in. A read marks the
+//     chat as having read rooms and adds the room to its read scope (as room_read does: the later-change and
+//     wider-audience cards follow). Not for a confidential chat, nor for an answer hidden from the asker;
 //   - the room's messages (rooms/store.ts sharedFromFor): "View in chat" on the card, for a viewer who may open the chat.
 // The line in the chat never notifies anyone: the thread's replies notify by the room's own rules (rooms/service.ts).
 import type { AnswerRoomThread, Locale, RoomMessage } from '@mycel/shared/api'
@@ -15,6 +18,7 @@ import type { AppContext } from '../context'
 import { teamChatHidden } from '../admin/team-chat'
 import { isGuest } from '../auth/guests'
 import { roomsOf } from '../rooms/service'
+import { audienceView } from '../rooms/reader'
 import { confidentialChat } from '../safe-ops/confidential'
 import { neutralizeTags } from './prompt'
 
@@ -42,14 +46,14 @@ function threadFor(ctx: AppContext, viewer: string, l: LinkRow, limit: number) {
   try { return roomsOf(ctx).thread(viewer, l.room_id, l.id, { limit }) } catch { return null }
 }
 
-/** The line under each of these answers for `viewer` (answers I may see, finished: the caller picks them). A member of the
- * room: where and how many replies; anyone else: only that it is discussed. */
+/** The line under each of these answers for `viewer` (answers I may see, finished: the caller picks them): a member of the
+ * room gets where and how many replies; anyone else nothing (they could not open it: the UX review cut the bare line) */
 export function answerRoomThreads(ctx: AppContext, chatId: string, answerIds: readonly string[], viewer: string): Map<string, AnswerRoomThread> {
   const out = new Map<string, AnswerRoomThread>()
   if (!answerIds.length || threadsOff(ctx, viewer)) return out
   for (const [answer, l] of linksOf(ctx, chatId, answerIds)) {
     const t = threadFor(ctx, viewer, l, 1)
-    out.set(answer, t ? { roomId: l.room_id, rootId: l.id, replyCount: t.root.thread?.replyCount ?? 0 } : {})
+    if (t) out.set(answer, { roomId: l.room_id, rootId: l.id, replyCount: t.root.thread?.replyCount ?? 0 })
   }
   return out
 }
@@ -70,24 +74,38 @@ const lineOf = (m: RoomMessage, nameOf: (id: string | null) => string): string =
  * (only answers on the branch the turn sees, `answerIds`, none hidden from the asker: `withheld`), each with its address
  * and its replies as the asker sees them in the room now. '' when there is none to give (no link, the asker in none of
  * those rooms, a guest, team chat hidden, a confidential chat). `others`: someone else wrote a reply (the chat holds
- * other people's words). Never throws.
+ * other people's words); `seen`: the rooms read, with the first message read (the caller marks the chat as having read
+ * rooms and adds them to its read scope, as every room read does). Never throws.
+ * `audience`: a shared chat's people now (everyone who sees the chat reads her answer; docs/decisions/
+ * 20261126-shared-chat-everything.md): only what every one of them sees in the room (rooms/reader.ts audienceView: the
+ * latest start of all of them, no answer hidden from any of them); a thread in a room some of them are not in is not
+ * given at all. null: the asker's own chat (as they see it).
  */
-export function roomThreadsForPrompt(ctx: AppContext, chatId: string, asker: string, answerIds: readonly string[], withheld: ReadonlySet<string>, nameOf: (id: string | null) => string, _locale?: Locale): { block: string; others: boolean } {
-  const none = { block: '', others: false }
+export function roomThreadsForPrompt(ctx: AppContext, chatId: string, asker: string, answerIds: readonly string[], withheld: ReadonlySet<string>, nameOf: (id: string | null) => string, audience: readonly string[] | null = null, _locale?: Locale): { block: string; others: boolean; seen: { roomId: string; fromSeq: number }[] } {
+  const none = { block: '', others: false, seen: [] as { roomId: string; fromSeq: number }[] }
   try {
     if (threadsOff(ctx, asker) || confidentialChat(ctx.db, chatId)) return none
     const parts: string[] = []
+    const seen: { roomId: string; fromSeq: number }[] = []
     let others = false
     let left = THREADS_CHARS_MAX
     for (const [answer, l] of linksOf(ctx, chatId, answerIds.filter((id) => !withheld.has(id)))) {
       const t = threadFor(ctx, asker, l, THREAD_REPLIES_MAX)
-      if (!t || !t.items.length) continue
-      if (t.items.some((m) => m.authorKind === 'ai' || m.author?.id !== asker)) others = true
-      const lines = t.items.map((m) => lineOf(m, nameOf))
+      if (!t) continue
+      let items = t.items
+      if (audience) {
+        const aud = audienceView(ctx.db, l.room_id, [...new Set([...audience, asker])])
+        if (aud.missing || t.root.seq < aud.floor || aud.hidden.has(l.id)) continue
+        items = items.filter((m) => m.seq >= aud.floor && !aud.hidden.has(m.id))
+      }
+      if (!items.length) continue
+      if (items.some((m) => m.authorKind === 'ai' || m.author?.id !== asker)) others = true
+      seen.push({ roomId: l.room_id, fromSeq: Math.min(t.root.seq, ...items.map((m) => m.seq)) })
+      const lines = items.map((m) => lineOf(m, nameOf))
       let text = lines.join('\n')
       if (text.length > left) text = text.slice(text.length - left)
       left -= text.length
-      parts.push(`<room_thread answer="${answer}" link="/rooms/${l.room_id}/t/${l.id}" replies="${t.root.thread?.replyCount ?? t.items.length}">\n${text}\n</room_thread>`)
+      parts.push(`<room_thread answer="${answer}" link="/rooms/${l.room_id}/t/${l.id}" replies="${items.length}">\n${text}\n</room_thread>`)
       if (left <= 0) break
     }
     if (!parts.length) return none
@@ -99,6 +117,7 @@ export function roomThreadsForPrompt(ctx: AppContext, chatId: string, asker: str
         '</room_threads>',
       ].join('\n'),
       others,
+      seen,
     }
   } catch {
     return none

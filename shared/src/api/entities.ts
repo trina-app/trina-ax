@@ -849,13 +849,13 @@ export type Usage = z.infer<typeof Usage>
  * same parentId; the chat shows one path (chats.active_leaf_id). `branch` lets the UI show "< 2/3 >".
  */
 /** An answer sent to a team chat room starts a thread there (docs/decisions/20261210-answer-to-room-thread.md): the
- * line under the answer in the chat. A member of that room now: the room, the thread's root (its first message, the
- * answer card) and how many replies they see; anyone else who sees the chat: an empty object (only "being discussed in
- * a room": no room, no root, no count). Absent: no thread, or not for me (a guest; a team that hides its chat rooms). */
+ * line under the answer in the chat, for a member of that room now: the room, the thread's root (its first message, the
+ * answer card) and how many replies they see. Absent: no thread, or not for me (not in that room, a guest, a team that
+ * hides its chat rooms). */
 export const AnswerRoomThread = z.object({
-  roomId: Uuid7.optional(),
-  rootId: Uuid7.optional(),
-  replyCount: z.number().int().nonnegative().optional(),
+  roomId: Uuid7,
+  rootId: Uuid7,
+  replyCount: z.number().int().nonnegative(),
 })
 export type AnswerRoomThread = z.infer<typeof AnswerRoomThread>
 
