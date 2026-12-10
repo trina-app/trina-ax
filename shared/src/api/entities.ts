@@ -876,6 +876,9 @@ export const ReplyQuote = z.object({
   withheld: z.literal(true).optional(),
   deleted: z.literal(true).optional(),
   static: z.literal(true).optional(),
+  /** the quoted people message's files when it has no text (a photo or a file sent alone): how many, and whether all
+   * are pictures, so the quote can say "Sent a photo" in the viewer's words */
+  files: z.object({ n: z.number().int().positive(), photos: z.boolean() }).optional(),
 })
 export type ReplyQuote = z.infer<typeof ReplyQuote>
 /** A message people write to each other in a shared chat (server/src/chat/people-messages.ts): it never starts Trina
@@ -889,6 +892,9 @@ export const PeopleMessage = z.object({
   content: z.string(),
   mentions: z.array(UserId),
   replyTo: ReplyQuote.optional(),
+  /** its photos and files (docs/decisions/20261210-people-message-attachments.md), as this viewer may see them: kept
+   * where the chat's messages to Trina keep theirs. Absent: none (an older server, a deleted one) */
+  attachments: z.array(Attachment).optional(),
   createdAt: IsoTime,
   editedAt: IsoTime.nullable(),
   deleted: z.literal(true).optional(),

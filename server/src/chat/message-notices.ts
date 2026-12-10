@@ -29,7 +29,8 @@ import { isPeopleRow, isSharedRow } from './chat-audience'
 import { Audiences, messageView } from './shared'
 import { answerHiddenFrom } from './shared-answers'
 import type { ChatRow } from './store'
-import { ROOM_WORDS } from '../notifications/text'
+import { PUSH_FILE_WORDS, ROOM_WORDS } from '../notifications/text'
+import { chatFilesOf } from './chat-files'
 import { activeName, chatPlace, previewFiles, previewOf, pushPreview, unsafeForPush } from '../notifications/push-preview'
 import { safeOpsEnabled } from '../safe-ops/runner'
 import { confidentialChat } from '../safe-ops/confidential'
@@ -346,7 +347,8 @@ function withQuote(ctx: AppContext, chatId: string, r: ReplyCols, text: string, 
     const hidden = (id: string) => { if (view === null) view = messageView(rt, row, reader, locale); return view?.withheld?.(id) ?? false }
     const q = quoteFor(ctx.db, rt.store, chatId, r, reader, hidden)
     if (!q) return text
-    return `↩ ${quotePreview(q, { withheld: tr('replyQuoteWithheld', locale), deleted: tr('replyQuoteDeleted', locale) })} · ${text}`
+    const files = (f: { n: number; photos: boolean }) => (f.photos ? (f.n > 1 ? PUSH_FILE_WORDS.photos[locale].replace('{n}', String(f.n)) : PUSH_FILE_WORDS.photo[locale]) : f.n > 1 ? PUSH_FILE_WORDS.files[locale].replace('{n}', String(f.n)) : PUSH_FILE_WORDS.file[locale])
+    return `↩ ${quotePreview(q, { withheld: tr('replyQuoteWithheld', locale), deleted: tr('replyQuoteDeleted', locale), files })}${text ? ` · ${text}` : ''}`
   } catch { return text }
 }
 
@@ -371,7 +373,7 @@ export function chatNoticeParts(ctx: AppContext, notificationId: string, locale:
   const n = noticeOf(ctx.db, notificationId)
   if (!n || !chatMessageWanted(ctx, notificationId, Date.now(), o)) return null
   const m = n.source_kind === 'people'
-    ? ctx.db.query("SELECT 'people' AS role, content, '[]' AS attachments, reply_kind, reply_id, reply_quote FROM chat_people_messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL").get(n.source_id, n.chat_id) as { role: 'people'; content: string; attachments: string } & ReplyCols | null
+    ? ctx.db.query("SELECT 'people' AS role, content, attachments, reply_kind, reply_id, reply_quote FROM chat_people_messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL").get(n.source_id, n.chat_id) as { role: 'people'; content: string; attachments: string } & ReplyCols | null
     : ctx.db.query('SELECT role, content, attachments, reply_kind, reply_id, reply_quote FROM messages WHERE id = ? AND chat_id = ?').get(n.source_id, n.chat_id) as { role: 'user' | 'assistant'; content: string; attachments: string } & ReplyCols | null
   if (!m) return null
   // an answer of Trina's (a scheduled run's) may have become hidden from the reader since its notice was made (a place
@@ -380,7 +382,8 @@ export function chatNoticeParts(ctx: AppContext, notificationId: string, locale:
   const who = n.by_user ? activeName(ctx.db, n.by_user) : m.role === 'assistant' ? ROOM_WORDS[locale].ai : null
   const place = chatPlace(ctx, n.chat_id, n.user_id, { preview, locale })
   if (!who && !place) return null
-  const text = m.role === 'assistant' ? plainMarkdown(m.content) : withQuote(ctx, n.chat_id, m, m.content, n.user_id, locale)
-  const body = pushPreview(ctx, { preview, text, files: previewFiles(m.attachments), writer: n.by_user, reader: n.user_id, locale, chatId: n.chat_id })
+  // (a photo or a file sent alone, a reply or not: "Sent a photo", from its files below)
+  const text = m.role === 'assistant' ? plainMarkdown(m.content) : m.content.trim() ? withQuote(ctx, n.chat_id, m, m.content, n.user_id, locale) : ''
+  const body = pushPreview(ctx, { preview, text, files: previewFiles(m.attachments, (id) => { const f = chatFilesOf(ctx); return f.has(id) && f.kCarried({ id, chat_id: n.chat_id }) }), writer: n.by_user, reader: n.user_id, locale, chatId: n.chat_id })
   return { who, place, body, mention: n.mention === 1, chatId: n.chat_id, sourceId: n.source_id, sourceKind: n.source_kind, userId: n.user_id }
 }

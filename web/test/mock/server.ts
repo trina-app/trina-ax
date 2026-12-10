@@ -1090,7 +1090,7 @@ export class MockServer {
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
   // level. Every window of the mock hears every chat.people event. No read count (as the server).
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true }[] = []
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[] }[] = []
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
    * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
@@ -1102,7 +1102,8 @@ export class MockServer {
       const p = this.peopleMsgs.find((x) => x.id === ref.id && x.chatId === chatId)
       if (!p) return null
       const u = this.users.find((x) => x.id === p.authorId)
-      return { kind: 'people' as const, id: p.id, author: u ? { id: u.id, name: u.name } : null, text: p.deleted ? '' : cut(p.content), ...(p.deleted ? { deleted: true as const } : {}) }
+      const files = !p.deleted && !p.content.trim() && p.attachments?.length ? { n: p.attachments.length, photos: p.attachments.every((a) => a.kind === 'image') } : undefined
+      return { kind: 'people' as const, id: p.id, author: u ? { id: u.id, name: u.name } : null, text: p.deleted ? '' : cut(p.content), ...(p.deleted ? { deleted: true as const } : {}), ...(files ? { files } : {}) }
     }
     const m = this.messages.find((x) => x.id === ref.id && x.chatId === chatId)
     if (!m) return null
@@ -1124,7 +1125,7 @@ export class MockServer {
     const mine = p.authorId === viewer
     if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
   }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
@@ -3790,7 +3791,10 @@ export class MockServer {
       if (replyTo && !this.quoteOf(chat.id, replyTo)) fail('not_found', 404)
       const allowed = new Set(this.mentionPeople(c.user.id, chat.id).map((u) => u.id))
       const mentions = [...new Set((c.body.mentions ?? []) as string[])].filter((id) => allowed.has(id))
-      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null }
+      // its photos and files: the sender's uploads of this chat (server: the same steps as a message to Trina there)
+      const attachments = ((c.body.attachmentIds ?? []) as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest as Attachment })
+      if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}) }
       this.peopleMsgs.push(p)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
       // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
@@ -3814,6 +3818,7 @@ export class MockServer {
       p.content = ''
       p.mentions = []
       delete p.replyTo
+      delete p.attachments
       this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'deleted', message: this.peopleOut(p, '-') } })
       return this.peopleOut(p, c.user.id)
     },

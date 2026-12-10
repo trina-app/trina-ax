@@ -182,6 +182,34 @@ describe('drawing', () => {
   })
 })
 
+// photos and files on a people message (docs/decisions/20261210-people-message-attachments.md)
+describe('photos and files to people', () => {
+  const photo = { id: uuidv7(), name: '현장.png', path: '', size: 70, mime: 'image/png', kind: 'image' as const, source: 'chat' as const }
+  const memo = { id: uuidv7(), name: '견적 메모.txt', path: '', size: 26, mime: 'text/plain', kind: 'text' as const, source: 'chat' as const }
+  test('the quote of a photo or a file sent alone says what it was', async () => {
+    expect(quoteOfPeople(people({ createdAt: at(1), content: '', attachments: [photo] })).files).toEqual({ n: 1, photos: true })
+    expect(quoteOfPeople(people({ createdAt: at(1), content: '', attachments: [photo, memo] })).files).toEqual({ n: 2, photos: false })
+    // words: the words, never the files
+    expect(quoteOfPeople(people({ createdAt: at(1), content: '메모', attachments: [memo] })).files).toBeUndefined()
+    const one = await html(<QuoteBlock q={{ kind: 'people', id: uuidv7(), author: BEN, text: '', files: { n: 1, photos: true } }} onJump={() => {}} />)
+    expect(one).toContain('사진을 보냈어요')
+    const three = await html(<QuoteBlock q={{ kind: 'people', id: uuidv7(), author: BEN, text: '', files: { n: 3, photos: false } }} onJump={() => {}} />)
+    expect(three).toContain('파일 3개를 보냈어요')
+  })
+  test('drawn: the photo as a thumbnail and the file as a row above the words; a photo alone has no bubble and no Copy', async () => {
+    const both = await html(<PeopleMessageView p={people({ createdAt: at(1), author: BEN, content: '견적 메모예요', attachments: [photo, memo], canEdit: false, canDelete: false })} chatId={CHAT} mine={false} mentioned={[]} meId={ME.id} onReply={() => {}} onJump={() => {}} />)
+    expect(both).toContain('data-testid="people-attachments"')
+    expect(both).toContain('data-testid="attachment-image"')
+    expect(both).toContain('견적 메모.txt')
+    expect(both.indexOf('people-attachments')).toBeLessThan(both.indexOf('people-text'))
+    const alone = await html(<PeopleMessageView p={people({ createdAt: at(1), content: '', attachments: [photo] })} chatId={CHAT} mine mentioned={[]} meId={ME.id} onReply={() => {}} onJump={() => {}} />)
+    expect(alone).toContain('data-testid="attachment-image"')
+    expect(alone).not.toContain('data-testid="people-text"')
+    expect(alone).not.toContain('data-testid="people-copy"')
+    expect(alone).toContain('items-end')
+  })
+})
+
 describe('the notice level (QA of build 1b3997981a)', () => {
   const people = { shared: { kind: 'people' as const, by: BEN, audience: 2, answering: null, mine: true, canDelete: false }, projectId: null }
   const project = { shared: { kind: 'project' as const, by: BEN, audience: 2, answering: null, mine: true, canDelete: false }, projectId: 'p1' }

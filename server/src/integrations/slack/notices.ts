@@ -204,7 +204,7 @@ export async function noticeReply(s: SlackConnector, q: Question, row: NoticeDmR
   const send = (withQuote: boolean) => sendPeople(s.ctx, rt, row.user_id, n.chat_id, { content, clientId, ...(withQuote ? { replyTo: { kind: n.source_kind === 'people' ? 'people' as const : 'message' as const, id: n.source_id } } : {}) }, locale, { via: 'slack' })
   try {
     // quoting what the notice was about; a message they can no longer quote (deleted, hidden from them): without it
-    try { send(true) } catch (e) { if (e instanceof HttpError && e.code === 'not_found') send(false); else throw e }
+    try { await send(true) } catch (e) { if (e instanceof HttpError && e.code === 'not_found') await send(false); else throw e }
   } catch (e) {
     if (!(e instanceof HttpError)) s.log.error('slack reply could not be posted', { err: String(e) })
     await tell(say('noticeReplyRefused', locale), locale)
