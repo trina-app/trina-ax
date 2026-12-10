@@ -18,11 +18,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DENIED_NAMES, DENIED_RANGES, devenvPaths, devPlatform, hostLists, RUN_ID_RE, serverFilesOutsideBase, SRT_PATHS, type DevPlatform, type ScopeLimits } from '../srt/config'
 import type { SrtSystem } from '../srt/system'
-import { LOCKS_DIR, pinOf, type CatalogEntry, type Pin, type ToolPlatform } from './catalog'
+import { catalogEntry, LOCKS_DIR, pinOf, type CatalogEntry, type Pin, type ToolPlatform } from './catalog'
 
-/** at most this much unpacked per installed version (an env var on self-host may lower or raise it) */
+/** at most this much unpacked per installed version (InstallContext.maxToolBytes overrides it) */
 export const MAX_TOOL_BYTES = 400 * 1024 * 1024
-/** all team tools together */
+/** all team tools together (InstallContext.maxAllBytes overrides it) */
 export const MAX_ALL_BYTES = 2048 * 1024 * 1024
 /** one install run: the download, the unpacking or npm ci and the signature check */
 export const INSTALL_LIMITS: ScopeLimits = { cpus: 1, memoryMiB: 1024, pids: 256, runtimeMaxSec: 15 * 60 }
@@ -40,18 +40,24 @@ export function readExit(file: string): number | null {
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 const VERSION_RE = /^\d+\.\d+\.\d+$/
 
+/** A catalog tool's id, or a throw: every path below is built from it, and Remove deletes `tool(id)` */
+const catalogId = (id: string) => {
+  if (!catalogEntry(id)) throw new Error(`not a catalog tool: ${String(id).slice(0, 40)}`)
+  return id
+}
+
 export const teamToolPaths = (base: string) => {
   const root = path.join(devenvPaths(base).root, 'team-tools')
   return {
     root,
     /** staging folders of installs in progress (one per install run; removed after) */
     staging: path.join(root, '.staging'),
-    tool: (id: string) => path.join(root, id),
+    tool: (id: string) => path.join(root, catalogId(id)),
     version: (id: string, version: string) => {
       if (!VERSION_RE.test(version)) throw new Error(`not a pinned version: ${version.slice(0, 40)}`)
-      return path.join(root, id, version)
+      return path.join(root, catalogId(id), version)
     },
-    current: (id: string) => path.join(root, id, 'current'),
+    current: (id: string) => path.join(root, catalogId(id), 'current'),
   }
 }
 
@@ -119,6 +125,8 @@ export function installCommand(e: CatalogEntry, pin: Pin, platform: ToolPlatform
     'set -eu',
     'cd "$TRINA_STAGE"',
     `curl -fsSL --proto '=https' --max-filesize ${MAX_TOOL_BYTES} -o archive.tar.gz ${sq(asset.url)}`,
+    // the pinned sha256 before anything reads the archive (the server checks it again after the run)
+    `echo ${sq(`${asset.sha256}  archive.tar.gz`)} | sha256sum -c --quiet -`,
     'mkdir pkg',
     // no owner, no permissions beyond the umask's, no absolute names, nothing outside pkg
     'tar -xzf archive.tar.gz -C pkg --no-same-owner --no-same-permissions --no-overwrite-dir',
@@ -261,7 +269,13 @@ export async function installTool(ctx: InstallContext, e: CatalogEntry, pin: Pin
   const p = teamToolPaths(ctx.base)
   const dest = p.version(e.id, pin.version)
   const maxTool = ctx.maxToolBytes ?? MAX_TOOL_BYTES
-  if (fs.existsSync(dest)) { const { bytes } = checkTree(dest, Number.MAX_SAFE_INTEGER); switchCurrent(ctx.base, e.id, pin.version); return { dir: dest, version: pin.version, bytes } }
+  if (fs.existsSync(dest)) {
+    // an earlier install of this version: checked again (links, setuid bits, size, the program) before it is used
+    const { bytes, problems } = checkTree(dest, maxTool)
+    if (problems.length || !fs.lstatSync(path.join(dest, binOf(e, pin, platform)), { throwIfNoEntry: false })) throw new Error(`${e.id}: the installed ${pin.version} is not safe to use; remove it and add the tool again`)
+    switchCurrent(ctx.base, e.id, pin.version)
+    return { dir: dest, version: pin.version, bytes }
+  }
   const runId = (ctx.runId ?? rid)()
   const staging = path.join(p.staging, `${e.id}-${runId}`)
   const stage = path.join(staging, 'stage'), home = path.join(staging, 'home'), tmp = path.join(devenvPaths(ctx.base).runTmp, runId)

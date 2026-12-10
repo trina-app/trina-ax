@@ -44,11 +44,15 @@ if (entry.source.type === 'npm') {
   const manifest = { name: `team-cli-${id}`, private: true, version: '0.0.0', dependencies: { [pkg]: version } }
   fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
   sh('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], tmp)
-  const lock = JSON.parse(fs.readFileSync(path.join(tmp, 'package-lock.json'), 'utf8')) as { packages: Record<string, { version?: string; integrity?: string }> }
+  const lock = JSON.parse(fs.readFileSync(path.join(tmp, 'package-lock.json'), 'utf8')) as { packages: Record<string, { version?: string; integrity?: string; resolved?: string; link?: boolean }> }
   const root = lock.packages[`node_modules/${pkg}`]
   if (root?.version !== version || root.integrity !== want) throw new Error(`the lockfile's ${pkg} is ${root?.version} ${root?.integrity}, the registry's ${version} ${want}`)
-  const noIntegrity = Object.entries(lock.packages).filter(([k, v]) => k && !(v as { link?: boolean }).link && !v.integrity).map(([k]) => k)
-  if (noIntegrity.length) throw new Error(`packages with no integrity in the lockfile: ${noIntegrity.join(', ')}`)
+  // every package: a sha512 integrity (no sha1) and a tarball on the registry the install profile reaches
+  const entries = Object.entries(lock.packages as Record<string, { integrity?: string; resolved?: string; link?: boolean }>).filter(([k, v]) => k && !v.link)
+  const weak = entries.filter(([, v]) => !/^sha512-/.test(v.integrity ?? '')).map(([k]) => k)
+  if (weak.length) throw new Error(`packages without a sha512 integrity in the lockfile: ${weak.join(', ')}`)
+  const elsewhere = entries.filter(([, v]) => !(v.resolved ?? '').startsWith('https://registry.npmjs.org/')).map(([k, v]) => `${k} (${v.resolved})`)
+  if (elsewhere.length) throw new Error(`packages not from https://registry.npmjs.org/: ${elsewhere.join(', ')}`)
   checked.push(`${pkg}@${version} integrity ${want} (registry = lockfile)`, `${Object.keys(lock.packages).length - 1} packages, each with an integrity`)
   sh('npm', ['ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund'], tmp)
   const sig = sh('npm', ['audit', 'signatures'], tmp)

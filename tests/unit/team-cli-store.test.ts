@@ -11,7 +11,7 @@ import path from 'node:path'
 import { openDb } from '../../server/src/db'
 import { CATALOG, LOCKS_DIR, PINS_FILE, TOOL_PLATFORMS, catalogEntry, pins, toolPolicy, type Pin } from '../../server/src/devenv/team-cli/catalog'
 import { addTool, deleteTool, getTool, listTools, setFailed, setInstalled } from '../../server/src/devenv/team-cli/store'
-import { binOf, checkTree, installCommand, installSettings, installSettingsProblems, installTool, teamToolPaths, toolPlatform, verifyStaging, type InstallContext } from '../../server/src/devenv/team-cli/install'
+import { binOf, checkTree, installCommand, installSettings, installSettingsProblems, installTool, teamToolPaths, toolPlatform, uninstallTool, verifyStaging, type InstallContext } from '../../server/src/devenv/team-cli/install'
 import type { SpawnSpec, SrtSystem } from '../../server/src/devenv/srt/system'
 // @ts-expect-error a plain .mjs module (installed next to srt's cli.js); bun imports it
 import { ambiguousTarget, filterFor, patternRe, toolDecision } from '../../scripts/dev-env/srt/srt-tool.mjs'
@@ -31,9 +31,14 @@ describe('catalog and pins', () => {
         expect(pin!.integrity).toMatch(/^sha512-/)
         const lock = fs.readFileSync(path.join(LOCKS_DIR, e.id, 'package-lock.json'))
         expect(sha256(lock)).toBe(pin!.lockSha256!)
-        const l = JSON.parse(lock.toString()) as { packages: Record<string, { version?: string; integrity?: string; link?: boolean }> }
+        const l = JSON.parse(lock.toString()) as { packages: Record<string, { version?: string; integrity?: string; resolved?: string; link?: boolean }> }
         expect(l.packages[`node_modules/${e.source.package}`]).toMatchObject({ version: pin!.version, integrity: pin!.integrity })
-        for (const [k, v] of Object.entries(l.packages)) if (k && !v.link) expect(v.integrity, `${e.id} ${k}`).toMatch(/^sha(512|1)-/)
+        for (const [k, v] of Object.entries(l.packages)) {
+          if (!k || v.link) continue
+          // sha512 only (no sha1), and every tarball from the registry the install profile may reach
+          expect(v.integrity, `${e.id} ${k}`).toMatch(/^sha512-[A-Za-z0-9+/]+={0,2}$/)
+          expect(v.resolved, `${e.id} ${k}`).toStartWith('https://registry.npmjs.org/')
+        }
         const manifest = JSON.parse(fs.readFileSync(path.join(LOCKS_DIR, e.id, 'package.json'), 'utf8')) as { dependencies: Record<string, string> }
         expect(manifest.dependencies).toEqual({ [e.source.package]: pin!.version })
       } else {
@@ -98,7 +103,10 @@ describe('the HTTP decision (srt-tool.mjs)', () => {
     for (const [m, p] of [['POST', '/gists'], ['GET', '/gists/1'], ['POST', '/user/keys'], ['PUT', '/repos/a/b/actions/secrets/X'], ['GET', '/repos/a/b/actions/variables'], ['POST', '/repos/a/b/hooks'], ['DELETE', '/repos/a/b'], ['POST', '/repos/a/b/actions/workflows/1/dispatches'], ['GET', '/repos/a/b/actions/runs/1/logs']] as const) expect(at('gh', m, p), `${m} ${p}`).toBe('deny')
     for (const [m, p] of [['GET', '/v9/env'], ['POST', '/v10/projects/p/env'], ['GET', '/v3/user/tokens'], ['DELETE', '/v3/user/tokens/x']] as const) expect(at('vercel', m, p), `${m} ${p}`).toBe('deny')
     for (const [m, p] of [['GET', '/client/v4/user/tokens'], ['POST', '/client/v4/user/tokens'], ['PUT', '/client/v4/accounts/a/workers/scripts/s/secrets'], ['GET', '/client/v4/accounts/a/workers/scripts/s/secrets/k']] as const) expect(at('wrangler', m, p), `${m} ${p}`).toBe('deny')
-    for (const [m, p] of [['GET', '/v1/projects/r/api-keys'], ['POST', '/v1/projects/r/secrets'], ['POST', '/v1/projects/r/database/query']] as const) expect(at('supabase', m, p), `${m} ${p}`).toBe('deny')
+    for (const [m, p] of [['GET', '/v1/projects/r/api-keys'], ['POST', '/v1/projects/r/secrets'], ['GET', '/v1/projects/r/secrets'], ['POST', '/v1/projects/r/database/query']] as const) expect(at('supabase', m, p), `${m} ${p}`).toBe('deny')
+    for (const [m, p] of [['GET', '/repos/o/r/actions/runs/1/attempts/2/logs'], ['GET', '/repos/o/r/environments/prod/secrets'], ['PUT', '/repos/o/r/environments/prod/secrets/K'], ['GET', '/repos/o/r/actions/organization-secrets']] as const) expect(at('gh', m, p), `${m} ${p}`).toBe('deny')
+    // review of #1373: encodings, letter case and matrix parameters that an upstream may read as a denied path
+    for (const [id, p] of [['vercel', '/v9/projects/p/%65nv'], ['vercel', '/v9/projects/p/ENV'], ['vercel', '/v9/projects/p/env;x'], ['gh', '/repos/o/r/actions/%73ecrets'], ['gh', '/repos/o/r/Actions/secrets'], ['wrangler', '/client/v4/accounts/a/workers/scripts/s/%73ecrets'], ['wrangler', '/client/v4/accounts/a/workers/scripts/s/SECRETS']] as const) expect(at(id, 'GET', p), `${id} ${p}`).toBe('deny')
   })
 
   test('allowed paths get the header; unlisted, plain HTTP and ambiguous paths do not', () => {
@@ -177,6 +185,24 @@ describe('install', () => {
     expect(g).toContain('--no-same-owner')
     expect(toolPlatform('x64', 'linux')).toBe('linux-x64')
     expect(toolPlatform('arm64', 'darwin')).toBeNull()
+  })
+
+  test('paths are built only from catalog ids', () => {
+    const p = teamToolPaths('/srv/x/data')
+    for (const bad of ['../..', '..', 'gh/../..', '', 'curl']) {
+      expect(() => p.tool(bad), bad).toThrow(/not a catalog tool/)
+      expect(() => p.current(bad), bad).toThrow(/not a catalog tool/)
+      expect(() => uninstallTool('/srv/x/data', bad), bad).toThrow(/not a catalog tool/)
+    }
+    expect(p.tool('gh')).toBe('/srv/x/data/devenv/team-tools/gh')
+  })
+
+  test('the binary install checks the pinned sha256 before it unpacks', () => {
+    const g = installCommand(catalogEntry('gh')!, pins().gh!, 'linux-x64')
+    const sum = g.indexOf('sha256sum -c'), tar = g.indexOf('tar -xzf')
+    expect(sum).toBeGreaterThan(0)
+    expect(sum).toBeLessThan(tar)
+    expect(g).toContain(pins().gh!.assets!['linux-x64']!.sha256)
   })
 
   test('the tree check refuses links out, setuid bits and devices, and counts the size', () => {

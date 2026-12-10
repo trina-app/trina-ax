@@ -17,21 +17,24 @@ import { appendFileSync, readFileSync } from 'node:fs'
 
 /** A path pattern as a RegExp: `*` within a segment is any run of characters but `/` (at least one when it is the
  * whole segment), a trailing `/**` is one or more further segments. */
-export function patternRe(pattern) {
+export function patternRe(pattern, flags = '') {
   const rest = pattern.endsWith('/**')
   const segs = (rest ? pattern.slice(0, -3) : pattern).split('/')
   const body = segs.map((s) => (s === '*' ? '[^/]+' : s.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*'))).join('/')
-  return new RegExp(`^${body}${rest ? '(?:/[^/]+)+' : ''}/?$`)
+  return new RegExp(`^${body}${rest ? '(?:/[^/]+)+' : ''}/?$`, flags)
 }
 
-const ruleHits = (rules, method, p) => rules.some((r) => (r.method === '*' || r.method === method) && patternRe(r.path).test(p))
+/** Allow rules match as spelled; deny rules match in any letter case (an upstream that reads /Actions/secrets as
+ * /actions/secrets must not get the header) */
+const ruleHits = (rules, method, p, flags = '') => rules.some((r) => (r.method === '*' || r.method === method) && patternRe(r.path, flags).test(p))
 
-/** A request target we refuse to judge: dot segments, empty segments, backslashes, encoded slashes, dots or
- * backslashes, or anything outside printable ASCII. */
+/** A request target we refuse to judge: any percent-encoding (an upstream decodes %73ecrets to secrets after the
+ * check), a ';' (matrix parameters: /env;x is /env to many servers), dot segments, empty segments, backslashes, or
+ * anything outside printable ASCII. The CLIs of the catalog send none of these on the paths they need. */
 export function ambiguousTarget(target) {
   const p = String(target ?? '').split('?')[0]
   if (!p.startsWith('/') || /[^\x21-\x7e]/.test(p)) return true
-  if (/\\|%2f|%5c|%2e|\/\/|(^|\/)\.\.?(\/|$)/i.test(p)) return true
+  if (/[%;\\]|\/\/|(^|\/)\.\.?(\/|$)/.test(p)) return true
   return false
 }
 
@@ -48,7 +51,7 @@ export function toolDecision(policy, req) {
   if (req.scheme !== 'https') return { action: 'deny', reason: 'the team token is sent over HTTPS only' }
   if (ambiguousTarget(target)) return { action: 'deny', reason: 'an ambiguous request path' }
   const p = target.split('?')[0]
-  if (ruleHits(policy.httpDeny, method, p)) return { action: 'deny', reason: `${method} ${p} is not allowed for this team tool` }
+  if (ruleHits(policy.httpDeny, method, p, 'i')) return { action: 'deny', reason: `${method} ${p} is not allowed for this team tool` }
   if (ruleHits(policy.httpAllow, method, p)) return { action: 'inject' }
   return { action: 'deny', reason: `${method} ${p} is not on this team tool's list` }
 }
@@ -94,6 +97,11 @@ if (isMain && process.argv[2] !== '--self-test') {
     [{ host: 'api.github.com', method: 'GET', target: '/repos/a/b/pulls', scheme: 'http' }, 'deny'],
     [{ host: 'api.github.com', method: 'GET', target: '/v3/user', scheme: 'https' }, 'inject'],
     [{ host: 'example.com', method: 'GET', target: '/', scheme: 'https' }, 'plain'],
+    [{ host: 'api.github.com', method: 'GET', target: '/repos/a/b/actions/%73ecrets/X', scheme: 'https' }, 'deny'],
+    [{ host: 'api.github.com', method: 'GET', target: '/repos/a/b/Actions/secrets/X', scheme: 'https' }, 'deny'],
+    [{ host: 'api.github.com', method: 'GET', target: '/repos/a/b/actions/SECRETS/X', scheme: 'https' }, 'deny'],
+    [{ host: 'api.github.com', method: 'GET', target: '/repos/a/b/actions/secrets;x/X', scheme: 'https' }, 'deny'],
+    [{ host: 'api.github.com', method: 'GET', target: '/repos/a/b/pulls%20', scheme: 'https' }, 'deny'],
   ]
   const bad = cases.filter(([r, want]) => toolDecision(policy, r).action !== want).map(([r]) => `${r.method} ${r.host}${r.target}`)
   console.log(bad.length ? `bad: ${bad.join(', ')}` : 'ok')
