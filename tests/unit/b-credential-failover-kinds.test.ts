@@ -253,7 +253,9 @@ describe('the turn-side skip', () => {
     const done = await run()
     expect(done.status).toBe('error')
     expect(hits).toEqual([T(1), T(2), T(3)]) // C4 never tried in this turn
-    expect(done.steps.filter((s) => s.tool === 'engine').length).toBe(2)
+    // two switches for the same reason (refused): one line under the answer (QA 12-10, chat/turn.ts switchSaid); the cap
+    // is the hits above (C4 never tried)
+    expect(done.steps.filter((s) => s.tool === 'engine').length).toBe(1)
     for (const l of ['C1', 'C2', 'C3']) unmarked(l)
   })
   test('a tool already ran in the attempt: no switch after a sign-in error or an unexplained 403 (the tool never runs twice)', async () => {
