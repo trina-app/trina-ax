@@ -33,9 +33,9 @@ import { useForkItems } from './forkItems'
 
 type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean
+export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean
   /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
-  linkInShare?: boolean; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
+  linkInShare?: boolean; /** a shared chat's "이 채팅의 댓글" (docs/decisions/20261211-comments-under-answers.md) */ onComments?: () => void; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
   const t = useT()
   const me = useMe()
   const forkItems = useForkItems(chat, { testId: 'chat', onFork, onDetach })
@@ -46,6 +46,7 @@ export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin
   const appHref = chat.id && !chat.deletedAt && !chat.shared ? pageOpenInAppHref({ scheme: PRODUCT.linkScheme, origin: typeof location === 'undefined' ? '' : location.origin, path: `/c/${chat.id}`, platform: platform(), client: clientKind(), phone }) : null
   // the one list's order (components/menus/entityMenu.tsx), as the row's "···"
   const items = orderMenu([
+    ...(chat.id && onComments ? [menuItem(t, 'comments', { onSelect: onComments, testId: 'chat-comments-all' })] : []),
     ...(chat.id && onPin ? [menuItem(t, chat.pinnedAt ? 'unpin' : 'pin', { onSelect: onPin, testId: chat.pinnedAt ? 'chat-unpin' : 'chat-pin' })] : []),
     // a shared chat is a group chat: "Notifications" opens my level for it, all, mentions or off (docs/decisions/
     // 20261210-shared-chat-group-chat.md; GroupChat.tsx ChatNotifyMenu), in place of Mute; also a project's chat

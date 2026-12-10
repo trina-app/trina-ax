@@ -122,10 +122,13 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
           <ul>
             {data.files.map((f) => (
               <li key={f.key}>
-                <button type="button" onClick={() => open(f)} className={clsx('flex w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-ink hover:bg-hover', row)} title={f.name} data-testid="work-card-file">
+                {/* the file's name, and under it who made it: neither cut to fit the other (QA 12-10: "QA Membe…") */}
+                <button type="button" onClick={() => open(f)} className={clsx('flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-ink hover:bg-hover', row)} title={`${f.name} · ${byWords(f)}`} data-testid="work-card-file">
                   <FileKindIcon name={f.name} size={15} />
-                  <span className="min-w-0 truncate">{f.name}</span>
-                  <span className="ml-auto max-w-[40%] shrink-0 truncate pl-1.5 text-meta text-faint" data-testid="work-card-file-by">{byWords(f)}</span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="min-w-0 truncate">{f.name}</span>
+                    <span className="min-w-0 truncate text-meta text-faint" data-testid="work-card-file-by">{byWords(f)}</span>
+                  </span>
                 </button>
               </li>
             ))}

@@ -22,7 +22,7 @@ import clsx from 'clsx'
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
+import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type CommentSummary, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
 import { chatFileUrl, fileUrl, startDownload, thumbnailUrl } from '../../lib/api'
 import { answerHtml } from '../LazyMarkdown'
 import { formAnswers } from '../../lib/skillForm'
@@ -103,6 +103,7 @@ import { RoomThreadLine, ThreadLine } from '../ThreadLine'
 import { navigateTo } from '../../lib/nav'
 import { capBlankLines } from '../../lib/blankLines'
 import { QuoteBlock } from './GroupChat'
+import { CommentLine } from './Comments'
 import { messageRowClass, WORDS } from '../rooms/MessageRun'
 import { aiName } from '../../lib/tabs'
 
@@ -770,8 +771,12 @@ export function AssistantMessage({
   onThread,
   reportConversation = false,
   group,
+  resumedAfter = false,
 }: {
   m: ViewMessage
+  /** the server's own continue follows this answer (Message.resumed): its quiet line says it, so this answer shows no
+   * cut-off line of its own (one line, not two) */
+  resumedAfter?: boolean
   chatId: string
   isLast: boolean
   busy: boolean
@@ -807,7 +812,7 @@ export function AssistantMessage({
    * Trina's run, as a room's message (her face, name and time are the run's: docs/decisions/20261210-group-chat-rooms-look.md),
    * under it 복사 · 다시 만들기 as in any chat, and the hover bar 답장 · ⋯ (싫어요, 새 채팅으로 and the rest). `onReply`: a
    * reply to this answer (to people unless it calls Trina); `onNewChat`: a chat only I see that goes on from this answer */
-  group?: { onReply?: () => void; onNewChat?: () => void }
+  group?: { onComment?: () => void; comments?: CommentSummary; onNewChat?: () => void }
   /** 👎's sheet may offer "이 답변과 질문 함께 보내기": my own question in my own chat of one person (not shared, not in a
    * project, not a side chat; docs/decisions/20261126-problem-reports.md). The server checks it again. */
   reportConversation?: boolean
@@ -919,7 +924,9 @@ export function AssistantMessage({
   // ones with the same icons (components/messages/MessageActions.tsx); the sheet leaves out what cannot run now
   const copyAction: MessageAction[] = m.content ? [{ id: 'copy', label: t('chat.copyAnswer'), copy: { text: () => m.content, html: () => answerHtml(m.content) }, menuTestId: 'side-answer-copy' }] : []
   // a group chat: 답장 (it asks Trina) on a finished answer, and a chat only I see that goes on from it
-  const replyAction: MessageAction[] = group?.onReply && !streaming && !m.local ? [{ id: 'reply', label: t('chat.group.reply'), run: group.onReply, testId: 'answer-reply', menuTestId: 'answer-sheet-reply' }] : []
+  // a shared chat: 댓글 달기 (docs/decisions/20261211-comments-under-answers.md): text under the answer (CommentLine), and
+  // in a phone's long press
+  const replyAction: MessageAction[] = group?.onComment && !streaming && !m.local ? [{ id: 'comment', label: t('chat.comments.add'), run: group.onComment, testId: 'answer-comment', menuTestId: 'answer-sheet-comment' }] : []
   const newChatAction: MessageAction[] = group?.onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: group.onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
@@ -940,8 +947,8 @@ export function AssistantMessage({
   const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...slackAction, ...suggestAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
   const sheetActions: MessageAction[] = streaming ? [] : group
-    // a phone's long press in a group chat: 답장 · 새 채팅으로 · 복사 first (the mockup), then the rest
-    ? [...replyAction, ...newChatAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...[...reportAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction].filter((a) => !a.disabled)]
+    // a phone's long press in a shared chat: 댓글 달기 · 복사 · 다시 만들기 only (the mockup)
+    ? [...replyAction, ...copyAction, ...retryAction.filter((a) => !a.disabled)]
     : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
 
   // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
@@ -984,9 +991,10 @@ export function AssistantMessage({
   return (
     <div className={clsx(group ? messageRowClass(false) : 'group', press.box)} data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} data-selecting={press.selecting ? '' : undefined} data-run-row={group ? '' : undefined} {...press.bind}>
       {/* the model that answered is the sheet's title */}
-      <MessageActionSheet signal={press.signal} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
-      {/* a group chat: Reply and More on the hover bar, as a room's message (a finished answer) */}
-      {group && !streaming && replyAction.length + groupMore.length > 0 && <MessageActions layout="float" actions={[...replyAction, ...groupMore]} moreTestId="answer-more" moreFooter={answeredBy ? <p className="border-t border-line px-2 pt-1.5 pb-1 text-xs text-faint" data-testid="answer-model-line">{answeredBy}</p> : undefined} />}
+      {/* (a shared chat's sheet has no title: Comment, Copy and Regenerate only) */}
+      <MessageActionSheet signal={press.signal} actions={sheetActions} title={group ? undefined : answeredBy ?? undefined} testId="side-message-menu" />
+      {/* a group chat: More on the hover bar, as a room's message (a finished answer); Comment is under the answer */}
+      {group && !streaming && groupMore.length > 0 && <MessageActions layout="float" actions={groupMore} moreTestId="answer-more" moreFooter={answeredBy ? <p className="border-t border-line px-2 pt-1.5 pb-1 text-xs text-faint" data-testid="answer-model-line">{answeredBy}</p> : undefined} />}
       {/* a group chat's row turns selection off (a long press opens its sheet on a touch screen): a mouse selects the
           answer's words again (rooms/MessageRun.tsx WORDS) */}
       <div className={clsx('min-w-0 text-reading', group && WORDS)}>
@@ -1071,7 +1079,7 @@ export function AssistantMessage({
               </Button>
             )}
           </div>
-        ) : (
+        ) : !resumedAfter && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-faint" data-testid="answer-cut-off" data-cause={cutOff}>
             <CirclePause size={11} className="shrink-0" aria-hidden />
             {t(cutOff === 'update' ? 'chat.cutOff.update' : 'chat.cutOff.restart')}
@@ -1130,6 +1138,9 @@ export function AssistantMessage({
             </span>
           </p>
         )}
+        {/* a shared chat: right under the answer, the comments under it (grey; orange while some are unread), or Comment
+            on hover with none; the line opens them */}
+        {group && !streaming && !m.local && group.onComment && <CommentLine summary={group.comments} onOpen={group.onComment} />}
         {!streaming && (
           // phones: an older answer's actions and model name are in its long-press sheet, its branch switch stays in sight;
           // without one the row takes no room

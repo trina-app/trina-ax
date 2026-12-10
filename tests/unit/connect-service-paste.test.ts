@@ -207,7 +207,7 @@ describe('connect_service pasted', () => {
 
     const cli = await start('alice', 'npm i -g cowsay', { name: 'cowsay', pasted: 'npm i -g cowsay' })
     // (this harness runs no dev environment: an install line has nowhere to go; tests/unit/connect-paste-cli.test.ts)
-    expect((await doneOf(cli.messageId)).content).toContain('own dev environment')
+    expect((await doneOf(cli.messageId)).content).toContain('this server has no working dev environment now')
     expect(cards(cli.turnId)).toHaveLength(0)
   })
 

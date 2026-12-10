@@ -100,7 +100,9 @@
   (TurnExec.forgetLiveViewers starts the live copy for a turn whose chat became shared) and the whole chat when they
   open it. That turn keeps no engine session once the chat is shared (its instructions held the creator's private
   memories; stashSession drops it, as the share itself drops the stash), and its answer is "not all known" in the record
-  (what it reads after the share is not in it), so people added later do not get it by default. A change of the chat
+  (what it reads after the share is not in it), so people added later do not get it by default. That running answer
+  still finishes with what it started with: the creator's private reads and memories of before the share, and the
+  people just added see that remainder of it live. A change of the chat
   between the check and the save (a new message) is still refused with `chat_busy` (one save, one state).
 - **Files:** "Share the files too" lists the files from `GET …/audience` (now also before the first share), unticked
   until its owner ticks it; the save carries that list's key (or a preview's), and a changed list is shown again. The

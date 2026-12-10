@@ -913,8 +913,20 @@ export const PeopleMessage = z.object({
   canDelete: z.boolean(),
   /** written as a reply in a notice's Slack DM thread ("from Slack"; migration 485); absent: written in Trina */
   via: z.literal('slack').optional(),
+  /** the answer this comment is under (docs/decisions/20261211-comments-under-answers.md); null: a comment on the chat
+   * itself. Absent: an older server */
+  answerId: Uuid7.nullable().optional(),
 })
 export type PeopleMessage = z.infer<typeof PeopleMessage>
+/** The comments under one of Trina's answers as I see them (docs/decisions/20261211-comments-under-answers.md): how
+ * many, how many I have not read (others' comments after my last look; the line turns orange), up to 3 people who
+ * commented (the latest first). Absent: none. */
+export const CommentSummary = z.object({
+  count: z.number().int().positive(),
+  unread: z.number().int().nonnegative(),
+  people: z.array(UserRef),
+})
+export type CommentSummary = z.infer<typeof CommentSummary>
 export const ChatThreadReply = z.object({
   id: Uuid7,
   chatId: Uuid7,
@@ -987,7 +999,10 @@ export const Message = z.object({
   withheld: z.literal(true).optional(),
   /** a finished answer of a shared chat with replies under it that I may see: the thread's summary (absent: none) */
   thread: ChatThreadSummary.optional(),
-  /** a finished answer that someone sent to a team chat room, where it started a thread (AnswerRoomThread) */
+  /** a shared chat's answer with comments under it that I may see (CommentSummary) */
+  comments: CommentSummary.optional(),
+  /** a finished answer of a shared project chat sent to its project's room: its comments are that room's thread
+   * (AnswerRoomThread), for a member of the room now */
   roomThread: AnswerRoomThread.optional(),
   /** questions only: this message is the person's answer on the AI's cards (its questions, a website, a delete, a
    * share: chat/open-questions.ts), picked with the cards' buttons, not typed. Each card's choice in words, null for

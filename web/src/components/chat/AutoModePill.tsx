@@ -8,12 +8,14 @@
 // there is saved as the person's value. The app itself asks each person once (the one-time question, just before the first
 // run card) while they have not chosen (Me.user.autoModeSet); the page never asks for it.
 // `tag` (docs/decisions/20261209-simple-member-ui.md): a box without the AI picker shows no Ask/Auto pill, only a small
-// "자동" tag while Auto is on, so Auto is never on unseen; the tag is the same switch (a tap turns Auto off, and a toast says
-// where it is turned on again: Settings › 고급 › 트리나에게 허용한 것). With the picker the pill is in the picker's footer.
+// "자동" tag while Auto is on, so Auto is never on unseen; the tag is the same switch both ways: a tap turns Auto off, the
+// tag then stays as a quiet "묻기" in this browser (TAG_KEPT_KEY) and a tap turns Auto on again (QA 0.47.1-dev: off from the
+// tag had no way back in the box); once Auto is on again the key is cleared, so the tag goes with Auto as before. With the picker the pill is in the picker's footer.
+// `visibleTo` (a chat only I wrote in that others see): the count is a visible line beside the pill or tag, not only its
+// tooltip, which a touch screen never shows (QA 0.47.1-dev).
 import clsx from 'clsx'
 import { Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import { desktop } from '../../lib/desktop'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
@@ -25,6 +27,11 @@ import { confirmDialog } from '../ui'
 const SEEN_KEY = 'autoMode.introSeen'
 const seen = (): boolean => { try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return false } }
 const markSeen = () => { try { localStorage.setItem(SEEN_KEY, '1') } catch { /* private window: asked again next time */ } }
+/** the tag was turned off here: it stays (as 묻기) so the same tap turns Auto on again */
+const TAG_KEPT_KEY = 'autoMode.tagKept'
+const tagKept = (): boolean => { try { return localStorage.getItem(TAG_KEPT_KEY) === '1' } catch { return false } }
+const keepTag = () => { try { localStorage.setItem(TAG_KEPT_KEY, '1') } catch { /* private window: the tag goes with Auto */ } }
+const dropKeptTag = () => { try { localStorage.removeItem(TAG_KEPT_KEY) } catch { /* nothing kept */ } }
 
 /** the person's value being saved after the app's sheet answered: a message sent meanwhile waits for it, so its turn
  * starts with the mode just chosen (final QA 12-07: the first command right after switching to 자동 still asked) */
@@ -48,6 +55,9 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
   const locale = useLocale()
   const me = useMe()
   const [busy, setBusy] = useState(false)
+  const [kept, setKept] = useState(tagKept)
+  /** Auto as the last render showed it: the kept 묻기 tag is cleared only when Auto comes back on, not while it goes off */
+  const wasOn = useRef<boolean | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const sheet = desktop()?.terminalChat?.autoMode
   const chosen = me?.user?.autoModeSet === true
@@ -84,8 +94,11 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
   // (a chat only I wrote in is `shared` false here: Chat.shared.solo), whatever the mode
   const sharedOff = !!sheet && !!shared
   const on = sharedOff ? false : sheet && appAuto !== null ? appAuto : saved
-  // the tag: only while Auto is on here
-  if (tag && !on) return null
+  // Auto on again (from the tag or anywhere else): the tag is back to its usual self, gone with Auto next time
+  if (on && kept && wasOn.current === false) { dropKeptTag(); setKept(false) }
+  wasOn.current = on
+  // the tag: while Auto is on here, and after it was turned off from the tag (to turn it on again)
+  if (tag && !on && !kept) return null
   const change = async () => {
     if (busy) return
     if (sharedOff) { toast({ level: 'info', text: t('autoMode.pill.sharedOff') }); return }
@@ -118,15 +131,16 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
     try {
       await api.call(API.setAutoMode, { body: { on: !on, via: 'pill' } })
       await useSession.getState().refreshMe()
-      // the tag goes with Auto: say where it comes back
-      if (tag && on) toast({ level: 'info', text: t('autoMode.tag.offToast', { allowances: t(PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi') }) })
+      // the tag stays as 묻기: say that the same tap turns it on again
+      if (tag && on) { keepTag(); setKept(true); toast({ level: 'info', text: t('autoMode.tag.offToast') }) }
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally { setBusy(false) }
   }
   const base = sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')
-  const label = !sharedOff && visibleTo && visibleTo > 1 ? `${base}. ${t('autoMode.pill.visible', { n: visibleTo })}` : base
-  return (
+  const visible = !sharedOff && visibleTo && visibleTo > 1 ? t('autoMode.pill.visible', { n: visibleTo }) : null
+  const label = visible ? `${base}. ${visible}` : base
+  const control = (
     <button
       ref={button}
       type="button"
@@ -136,7 +150,7 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
       title={label}
       disabled={busy}
       className={clsx(tag
-        ? 'touch-hit inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-accent/10 px-1.5 text-xs font-medium text-accent transition hover:bg-accent/15'
+        ? clsx('touch-hit inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium transition', on ? 'bg-accent/10 text-accent hover:bg-accent/15' : 'text-muted hover:bg-subtle hover:text-ink')
         : clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition',
           on ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink'), busy && 'opacity-60')}
       data-testid={tag ? 'auto-mode-tag' : 'auto-mode-pill'}
@@ -144,5 +158,13 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
       <Zap size={tag ? 12 : 13} aria-hidden />
       <span>{on ? t('autoMode.pill.auto') : t('autoMode.pill.ask')}</span>
     </button>
+  )
+  if (!visible) return control
+  // (aria-hidden: the button's own label already says it)
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      {control}
+      <span className="min-w-0 text-xs leading-4 break-keep text-muted" aria-hidden data-testid="auto-mode-visible">{visible}</span>
+    </span>
   )
 }

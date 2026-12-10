@@ -417,6 +417,8 @@ export const SPECS: Record<string, Spec> = {
   // her send is refused as not shared (409); everyone else gets the 404 of a missing chat, and nothing is posted,
   // edited or deleted. The roles x states of a shared chat: tests/security/shared-chat-people-messages.test.ts
   listPeopleMessages: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/people-messages`), scope: 'own-alice-chat' },
+  // where I read an answer's comments to (docs/decisions/20261211-comments-under-answers.md): the chat's 'view' gate
+  readComments: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/comments/read`, { answerId: null }), scope: 'own-alice-chat' },
   sendPeopleMessage: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/people-messages`, { content: 'hi from intruder', clientId: cm() }), scope: 'own-alice-chat',
     check: (r, _w, who) => {
       if (r.status < 300) throw new Error(`${who} wrote a people message in alice's own chat`)

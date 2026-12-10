@@ -53,7 +53,7 @@ import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
 import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
-import { chatWatchers, checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
+import { chatWatchers, checkReply, commentSummaries, deletePeople, editPeople, listPeople, mentionPeople, readComments, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
 import { isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
@@ -261,10 +261,12 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
   // threads under the finished answers I see (chat/threads.ts): their summaries, read once for the page
   const finished = items.filter((m) => m.role === 'assistant' && !m.withheld && (m.status === 'done' || m.status === 'stopped')).map((m) => m.id)
   const threads = threadSummaries(rt.db, finished, viewer)
-  // answers sent to a room, where they started a thread (chat/answer-room-threads.ts): a member sees where and how many
-  // replies, anyone else only that it is discussed, a guest nothing
-  const roomThreads = answerRoomThreads(rt.ctx, chat.id, finished, viewer)
-  const out = threads.size || roomThreads.size ? items.map((m) => { const th = threads.get(m.id); const rth = roomThreads.get(m.id); return th || rth ? { ...m, ...(th ? { thread: th } : {}), ...(rth ? { roomThread: rth } : {}) } : m }) : items
+  // the comments under the answers I see (a shared chat: docs/decisions/20261211-comments-under-answers.md)
+  const comments = view ? commentSummaries(rt, chat.id, items.filter((m) => m.role === 'assistant' && !m.withheld).map((m) => m.id), viewer) : new Map()
+  // answers sent to their project's room, whose comments are that room's thread (chat/answer-room-threads.ts): the room,
+  // for a member of it now (the comment panel's chip); anyone else nothing
+  const roomThreads = view ? answerRoomThreads(rt.ctx, chat.id, finished, viewer) : new Map()
+  const out = threads.size || comments.size || roomThreads.size ? items.map((m) => { const th = threads.get(m.id); const cs = comments.get(m.id); const rth = roomThreads.get(m.id); return th || cs || rth ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}), ...(rth ? { roomThread: rth } : {}) } : m }) : items
   return { items: out, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
 }
 
@@ -829,7 +831,7 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.shareChat, ({ c, params, body, auth }) => shareChat(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view'), body, c.get('locale')))
     // Share for a chat outside projects (chat/people-share.ts): who sees it, its creator's save, a recipient's "Hide
     // from my list". Anyone who cannot see the chat gets the 404 of a missing chat first (chatFor)
-    kit.handle(API.getChatAudience, ({ c, params, auth }) => chatAudienceView(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view')))
+    kit.handle(API.getChatAudience, ({ c, params, query, auth }) => chatAudienceView(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view'), { files: query.files !== false }))
     // the Share dialog's check while picking (QA TC-3092): the dry-run limit (60 a minute), as the project dry run
     kit.handle(API.previewChatAudience, ({ c, params, body, auth }) => {
       previewLimit(ctx, auth.user.id)
@@ -902,6 +904,7 @@ export const chatsRoutes: RouteModule = {
       discard: (picked, atts) => discardCopies(ctx, auth.user.id, picked, atts),
     })
     kit.handle(API.sendPeopleMessage, ({ c, params, body, auth }) => sendPeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, body, c.get('locale'), { files: peopleFiles(auth, c.get('locale')) }))
+    kit.handle(API.readComments, ({ c, params, body, auth }) => readComments(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, body.answerId, c.get('locale')))
     kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
     kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
     kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))

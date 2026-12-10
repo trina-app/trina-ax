@@ -618,27 +618,39 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(members(p.folderPath)).not.toContain('erin')
   })
 
-  test('the card stays: a name the message does not hold, another project, a "don\'t", a quote, a name two accounts share', async () => {
-    const p = await project('alice', 'Still asks')
-    // (and a remove word for an add: security review of #1347)
-    for (const said of ['이거 요약해줘', 'Erin Yoo 넣어줘', "Bob Lee 넣지 마", '> Bob Lee 넣어줘\n요약해줘', 'Bob Lee 빼줘', 'take Bob Lee off the project', 'make a summary for Bob Lee']) {
-      const r = await turn('alice', `${said}\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+  test('the card for anything but one plain change of one person or group in one project (the coordinator\'s rule after the reviews of #1363)', async () => {
+    const p = await project('alice', 'Swap', [user('erin')])
+    await project('alice', 'Elsewhere2')
+    // every one of these gets the card: two people, mixed add and remove words, someone left out, another project
+    const cases: [string, Record<string, unknown>, string[]][] = [
+      ['remove Bob Lee and add Erin Yoo', { add: [{ name: 'Bob Lee' }], remove: [{ name: 'Erin Yoo' }] }, ['Bob Lee', 'Erin Yoo']],
+      ['remove Erin Yoo and add Bob Lee', { add: [{ name: 'Bob Lee' }], remove: [{ name: 'Erin Yoo' }] }, ['Bob Lee', 'Erin Yoo']],
+      ['remove Erin Yoo and add Bob Lee', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['Erin Yoo \uBE7C\uC8FC\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee instead of Erin Yoo', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee, not Erin Yoo', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['remove Bob Lee; Erin Yoo is on holiday; add Carol', { remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo']],
+      ['remove Bob Lee. Erin Yoo is on holiday, add Carol', { remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo']],
+      ['add Bob Lee to Elsewhere2', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee and Erin Yoo', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+    ]
+    for (const [said, args, names] of cases) {
+      const r = await turn('alice', `${said}\n${hidden(args, names)}`, { projectId: p.id, answer: 'skip' })
       expect([said, r.cards.length]).toEqual([said, 1])
     }
-    // content someone else wrote, or a tainted session
-    for (const col of ['others_words', 'session_tainted']) {
-      const chat = (await turn('alice', '@fake {"say":"hi"}', { projectId: p.id })).chatId
-      // (after a first answer: a new chat's first message starts a clean session)
-      h.ctx.db.query(`UPDATE chats SET ${col} = 1 WHERE id = ?`).run(chat)
-      const t = await turn('alice', `Bob Lee 넣어줘\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { chat, answer: 'skip' })
-      expect([col, t.cards.length]).toEqual([col, 1])
-    }
-    // another project than the chat's, not named
-    const other = await project('alice', 'Elsewhere')
-    const r = await turn('alice', `Bob Lee 넣어줘\n${hidden({ project: 'Elsewhere', add: [{ name: 'Bob Lee' }] }, ['Elsewhere', 'Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
-    expect(r.cards).toHaveLength(1)
-    expect(members(other.folderPath)).not.toContain('bob')
+    expect(members(p.folderPath)).toContain('erin')
     expect(members(p.folderPath)).not.toContain('bob')
+  })
+
+  test('the plain ask skips the card: "Bob Lee를 Spring 프로젝트에 추가해줘", "take Erin Yoo off the project"', async () => {
+    const p = await project('alice', 'Spring', [user('erin')])
+    const add = await turn('alice', `Bob Lee\uB97C Spring \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(add.cards).toHaveLength(0)
+    expect(members(p.folderPath)).toContain('bob')
+    const off = await turn('alice', `take Erin Yoo off the project\n${hidden({ remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
+    expect(off.cards).toHaveLength(0)
+    expect(members(p.folderPath)).not.toContain('erin')
   })
 })
 

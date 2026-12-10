@@ -131,8 +131,10 @@ const groupsOfIn = (db: AppContext['db'], userId: string, groups: readonly strin
 const scheduledRun = (ctx: AppContext, r: Pick<ChatRow, 'id' | 'title_source'>): boolean =>
   r.title_source === 'schedule' || !!ctx.db.query('SELECT 1 FROM turns WHERE chat_id = ? AND schedule_id IS NOT NULL LIMIT 1').get(r.id)
 
-/** GET /api/chats/:id/audience. `a`: the chat as chatFor found it for the caller ('view'). */
-export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess): ChatAudience {
+/** GET /api/chats/:id/audience. `a`: the chat as chatFor found it for the caller ('view'). `files: false`: a private
+ * chat's files list and its key are not built (the chat's lines and names ask with files=0; reading and hashing every
+ * file the chat made is for the Share dialog only) */
+export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess, o: { files?: boolean } = {}): ChatAudience {
   const db = ctx.db
   const r = a.row
   const by = rt.store.userRef(r.user_id) ?? { id: r.user_id, name: r.user_id }
@@ -151,8 +153,8 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
   if (!isPeopleRow(r)) {
     const events = a.creator && !r.project_id && !r.side_room_id ? chatEventsOf(ctx, r.id, userId, true) : []
     // the files this chat made in my own folder, for "Share the files too" on the first share (no preview asks for them
-    // any more: docs/decisions/20261210-answer-share-just-sends.md)
-    const made = a.creator && !r.project_id && !r.side_room_id ? madeFilesOf(ctx, r) : []
+    // any more: docs/decisions/20261210-answer-share-just-sends.md); only when asked (not for the chat's lines)
+    const made = o.files !== false && a.creator && !r.project_id && !r.side_room_id ? madeFilesOf(ctx, r) : []
     const files = made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}
     return { kind: 'private', canEdit: a.creator && !r.project_id && (!r.side_room_id || !!room), by, subjects: [], ...roomOut, ...files, ...(events.length ? { events } : {}) }
   }
@@ -186,7 +188,7 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
   }
   const groups = subjects.some((s) => s.type === 'group')
   // the creator: the files this chat made in my own folder that are not in the chat yet (the already-shared step)
-  const made = a.creator ? madeFilesOf(ctx, r) : []
+  const made = o.files !== false && a.creator ? madeFilesOf(ctx, r) : []
   const files = made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}
   // the people who see it now but me (`mentionable`; the Files screen's restore confirm names them). A group's people only
   // for the creator and admins (S8, as above) and in the groups I am in myself: anyone else sees the creator, the people

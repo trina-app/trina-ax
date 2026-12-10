@@ -132,6 +132,10 @@ export interface RunQuestion {
   folder: string
   name: string
   home: boolean
+  /** a run whose line starts with `cd`: the folder it works in after them, for "In the … folder" (lineFolder; desktop
+   * walk 12-10: `cd ~/x/envdir && cat .env` said "In your home folder"). `folder`, `name` and `home` stay the start
+   * folder (what an Always rule holds for) */
+  where?: { name: string; home: boolean } | { unknown: true }
   /** the question is for a chat that is not the one shown: its title, for "Asked in the chat '…'" with a link */
   otherChat: boolean
   otherChatTitle?: string
@@ -445,26 +449,91 @@ const WALKERS = new Set(['find', 'du', 'tree', 'rg', 'fd', 'locate', 'mdfind', '
 const WALK_WITH_R = new Set(['grep', 'egrep', 'ls', 'cp', 'rsync', 'chmod', 'chown', 'select-string', 'sls'])
 const recursiveFlag = (x: string) => /^-[a-zA-Z]*[rR]/.test(x) || x === '--recursive' || /^-recurse$/i.test(x)
 
+/** a `cd` (pushd, chdir, Set-Location, sl, Push-Location) */
+const CD = /^(?:cd|pushd|chdir|set-location|sl|push-location)$/i
+
 /** Does the line look through the whole home folder (`find ~`, `du -sh ~`, `grep -r x ~`, `ls -R ~`, `tree ~`, or a walk
- * with no folder named that starts in the home folder)? Never run with no click and always said on the card (B7). */
-export function homeWalk(command: string, o: { home: string; folderIsHome: boolean }): boolean {
+ * with no folder named that starts in the home folder)? Never run with no click and always said on the card (B7).
+ * A `cd` earlier in the line moves where a walk with no folder starts (`cd ~/x/envdir && grep -r SECRET .` looks
+ * through envdir, desktop walk 12-10); a `cd` it cannot follow (a variable, `-`, a glob) counts as the home folder.
+ * `folder`: the folder the line starts in (a `cd ..` is followed from it). */
+export function homeWalk(command: string, o: { home: string; folderIsHome: boolean; folder?: string }): boolean {
+  let here = workFolder(command, o)
   for (const part of command.split(/&&|\|\||[;|\n]/)) {
     const w = lineWords(part.trim())
     const prog = (w[0] ?? '').replace(/^.*[\\/]/, '').toLowerCase()
     if (!prog) continue
+    if (CD.test(prog)) { here = cdOnce(w.slice(1), here, o); continue }
     const flags = w.slice(1).filter((x) => x.startsWith('-'))
     if (!WALKERS.has(prog) && !(WALK_WITH_R.has(prog) && flags.some(recursiveFlag))) continue
     const args = w.slice(1).filter((x) => !x.startsWith('-'))
     if (args.some((x) => homeWord(x, o.home))) return true
-    // a walk with no folder named (or `.`) that starts in the home folder
-    if (o.folderIsHome && (args.length === 0 || args.some((x) => x === '.' || x === './'))) return true
+    // a walk with no folder named (or `.`) that starts in the home folder (or above it)
+    if (here.atHome && (args.length === 0 || args.some((x) => x === '.' || x === './'))) return true
   }
   return false
 }
 
+type Here = { path: string | null; atHome: boolean }
+const slash = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+/** `base` joined with `rel`, `.` and `..` read (no node:path: the run card's page loads this file too) */
+const joinPath = (base: string, rel: string) => {
+  const out: string[] = []
+  for (const seg of `${base}/${rel}`.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') out.pop()
+    else out.push(seg)
+  }
+  const drive = /^[A-Za-z]:$/.test(out[0] ?? '')
+  return drive ? out.join('/') : '/' + out.join('/')
+}
+const homeOrAboveP = (p: string, home: string) => { const a = slash(p), h = slash(home); return a === h || h.startsWith(a === '/' ? '/' : a + '/') }
+const workFolder = (_command: string, o: { home: string; folderIsHome: boolean; folder?: string }): Here => ({ path: o.folder ?? (o.folderIsHome ? o.home : null), atHome: o.folderIsHome })
+
+/** where one `cd` goes from `here` (null path: not known) */
+function cdOnce(args: string[], here: Here, o: { home: string }): Here {
+  const a = args.filter((x) => !/^-(?:L|P|e|@|LiteralPath|Path)$/i.test(x))
+  if (a.length !== 1) return { path: null, atHome: true }
+  const t = a[0]!
+  if (t === '-' || /[$`*?%]/.test(t) || /^~[^/\\]/.test(t)) return { path: null, atHome: true }
+  if (homeWord(t, o.home)) return { path: o.home, atHome: true }
+  const abs = t.startsWith('~/') || t.startsWith('~\\') ? joinPath(slash(o.home), t.slice(2).replace(/\\/g, '/'))
+    : /^(?:\/|[A-Za-z]:[\\/])/.test(t) ? joinPath('', t.replace(/\\/g, '/'))
+    : here.path !== null ? joinPath(slash(here.path), t.replace(/\\/g, '/'))
+    : null
+  if (abs === null) return { path: null, atHome: true }
+  return { path: abs, atHome: homeOrAboveP(abs, o.home) }
+}
+
+/** The folder a line's work happens in, for the run card's "In the … folder": after the `cd`s it starts with
+ * (`cd ~/x/envdir && cat .env` reads in envdir, desktop walk 12-10), each followed by `&&`, `;` or a new line. `folder`
+ * when it moves nowhere, or when what comes after a `cd` runs only if it failed or in a pipe of its own (`cd x || ls`,
+ * `cd x | ls`); null when a `cd` cannot be followed (`cd "$X"`, `cd -`, a glob): the card says it does not know. */
+export function lineFolder(command: string, folder: string, home: string): string | null {
+  let here: Here = { path: folder, atHome: false }
+  const re = /&&|\|\||\||;|\n/g
+  let from = 0
+  for (;;) {
+    const m = re.exec(command)
+    const part = command.slice(from, m ? m.index : command.length)
+    const w = lineWords(part.trim())
+    const prog = (w[0] ?? '').replace(/^.*[\\/]/, '').toLowerCase()
+    if (prog) {
+      if (!CD.test(prog)) break
+      // what runs after it does not run where the cd went: the start folder
+      if (m && (m[0] === '||' || m[0] === '|')) return folder
+      here = cdOnce(w.slice(1), here, { home })
+      if (here.path === null) return null
+    }
+    if (!m) break
+    from = m.index + m[0].length
+  }
+  return here.path ?? folder
+}
+
 /** The app's own words for a line: what kind of work it is (the step words' SHELL_KIND_WORDS), or a walk through the
  * whole home folder. Never the AI's description (B1). */
-export function runWords(command: string, o: { home: string; folderIsHome: boolean }): ShellKind | 'homeWalk' {
+export function runWords(command: string, o: { home: string; folderIsHome: boolean; folder?: string }): ShellKind | 'homeWalk' {
   return homeWalk(command, o) ? 'homeWalk' : shellKind(command)
 }
 
