@@ -126,13 +126,13 @@ export const SlackLinkPreview = z.object({
 })
 export type SlackLinkPreview = z.infer<typeof SlackLinkPreview>
 
-/** A Slack channel "슬랙에 보내기" may post to: one I am in and the team's Slack app was invited to (docs/SLACK.md
+/** A Slack channel "Send to Slack" may post to: one I am in and the team's Slack app was invited to (docs/SLACK.md
  * "Send to Slack"). A channel shared with another organization (Slack Connect) is never listed. */
 export const SlackChannel = z.object({ id: z.string(), name: z.string(), private: z.boolean() })
 export type SlackChannel = z.infer<typeof SlackChannel>
 export const SlackChannels = z.object({ items: z.array(SlackChannel) })
 export type SlackChannels = z.infer<typeof SlackChannels>
-/** What "슬랙에 보내기" sends as a card: a finished answer of a chat I see, or a team file I may open. */
+/** What "Send to Slack" sends as a card: a finished answer of a chat I see, or a team file I may open. */
 export const SlackSendItem = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('answer'), chatId: Uuid7, messageId: Uuid7 }).strict(),
   z.object({ kind: z.literal('file'), path: RelPath }).strict(),
@@ -141,7 +141,7 @@ export type SlackSendItem = z.infer<typeof SlackSendItem>
 export const SlackSendBody = z.object({
   channel: z.string().regex(/^[CG][A-Z0-9]{2,40}$/),
   item: SlackSendItem,
-  /** "그래도 보내기": the key of the notice I was shown (it binds what it said, the item, the channel and me) */
+  /** "Send anyway": the key of the notice I was shown (it binds what it said, the item, the channel and me) */
   confirmKey: z.string().max(200).optional(),
 }).strict()
 export type SlackSendBody = z.infer<typeof SlackSendBody>
@@ -175,7 +175,7 @@ export const SLACK = {
   startSlackInstall: endpoint({ method: 'POST', path: '/api/admin/slack/official/install', auth: 'admin', owner: 'C', body: z.object({ origin: z.string().max(200).optional() }), response: z.object({ authorizationUrl: z.string().url() }), summary: '"Add to Slack": Slack\'s install page of the hosting service\'s official app (10 minutes, this owner or admin only). `origin`: the address the page is open at, where links in Slack open.' }),
   cancelSlackSignIn: endpoint({ method: 'DELETE', path: '/api/slack/signin/flow', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Cancel my "Sign in with Slack" of this session that is still waiting: a window left open cannot finish it afterwards.' }),
   cancelSlackInstall: endpoint({ method: 'DELETE', path: '/api/admin/slack/install/flow', auth: 'admin', owner: 'C', response: empty, status: 204, summary: 'Cancel my "Add to Slack" of this session that is still waiting: a window left open cannot finish it afterwards.' }),
-  slackChannels: endpoint({ method: 'GET', path: '/api/slack/channels', auth: 'user', owner: 'C', response: SlackChannels, summary: '"슬랙에 보내기": the Slack channels my linked Slack account is in and the team\'s Slack app was invited to (no Slack Connect channel). Not linked: 409 slack_not_linked.' }),
+  slackChannels: endpoint({ method: 'GET', path: '/api/slack/channels', auth: 'user', owner: 'C', response: SlackChannels, summary: '"Send to Slack": the Slack channels my linked Slack account is in and the team\'s Slack app was invited to (no Slack Connect channel). Not linked: 409 slack_not_linked.' }),
   sendToSlack: endpoint({ method: 'POST', path: '/api/slack/send', auth: 'user', owner: 'C', body: SlackSendBody, response: SlackSendResult, summary: 'Post a card of a finished answer I see, or a team file I may open, to a Slack channel I and the app are in: title, a short excerpt, a picture when the app may upload files, and an "Open in Trina" link that opens only through Trina\'s own access. First the check of sharing wider: what it used that not everyone on the team can see answers `confirm` (post again with its key). A confidential chat: 409 slack_confidential; Slack Connect or a channel not shared with the app: 409 slack_channel; not linked: 409 slack_not_linked. Nothing about who may open it in Trina changes.' }),
   cancelSlackLink: endpoint({ method: 'POST', path: '/api/slack/link/cancel', auth: 'user', owner: 'C', body: SlackLinkBody, response: empty, status: 204, summary: 'Throw this one-time link away without linking.' }),
 } as const
