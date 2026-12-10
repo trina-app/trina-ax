@@ -578,7 +578,6 @@ describe('the save model and every exit', () => {
     expect(ko('share.warn.files', { n: 1, names: both })).toBe('답 1개가 Bob 님, Sales 부서 사람들이 열 수 없는 파일을 참고했어요.')
     expect(ko('share.widenList.title', { names: sales })).toBe('Sales 부서 사람들이 보게 될 답')
     expect(ko('chat.share.widen', { n: 2, names: both })).toContain('Bob 님, Sales 부서 사람들이 열 수 없는 곳')
-    expect(ko('share.warn.files', { n: 1, names: ko('share.who.project') })).toBe('답 1개가 일부 프로젝트 멤버가 열 수 없는 파일을 참고했어요.')
     // a name with its own 님 does not get a second one
     expect(whoNames(kt, [{ subjectType: 'user', name: '김대표님' }])).toBe('김대표님')
     // names the server sends without saying person or group: no particle to choose

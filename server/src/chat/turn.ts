@@ -680,7 +680,7 @@ export class TurnExec {
   private oldRoomSession = false
   private slackMemo: boolean | null = null
   /** a chat of a Slack thread (slack_threads, or a turn asked from Slack): its answers may be posted to a channel
-   * (integrations/slack/post-check.ts), so the names the AI saw count as read (noteReads) */
+   * (and the chat may be shared later), so the names the AI saw count as read (noteReads) */
   private get slackChat(): boolean {
     return this.slackMemo ??= this.spec.clientKind === 'slack' || !!this.rt.db.query('SELECT 1 FROM slack_threads WHERE chat_id = ? LIMIT 1').get(this.spec.chatId)
   }
