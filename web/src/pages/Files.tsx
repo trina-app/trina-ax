@@ -25,7 +25,7 @@
 // projects and files"); a question the server asks (who would lose or gain sight of it) is asked with the row already
 // moved, and a no puts it back.
 import clsx from 'clsx'
-import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Search, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
+import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Search, Send, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { artifactDocUrl, type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
@@ -71,6 +71,7 @@ import FileUploads from '../components/FileUploads'
 import FolderPicker from '../components/FolderPicker'
 import { FolderAccessChip, FolderAccessPanel, offersFolderAccess } from '../components/FolderAccess'
 import { openFileShare, useCopyTeamFileLink } from '../components/FileShareDialog'
+import { openSendToSlack, useSlackLinked } from '../components/SendToSlack'
 import { isOwnPath, offersFolderShare, useOwnFolderShare } from '../lib/folder-share'
 import { uploadPlans, type UploadClash, type UploadPlan } from '../lib/uploadPlans'
 import FolderUploads, { startFolderUpload, useFolderUploadsSettled } from '../components/FolderUploads'
@@ -1615,6 +1616,8 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
   // folder (only people who may open it can)
   const copyLink = useCopyFileLink()
   const copyFileLink = useCopyTeamFileLink()
+  // "슬랙에 보내기" (components/SendToSlack.tsx): a file, for someone with a linked Slack account
+  const slackLinked = useSlackLinked()
   const picture = !folder && previewKind(e.name) === 'image' && canCopyImage() ? { src: serverPreview(e.name) ? api.url(API.preview, { query: { path: e.path } }) : fileUrl(e.path, 'inline'), thumb: false } : null
   const items: MenuItem[] = [
     ...(pressSelect && !selecting && !dim ? [{ label: t('files.selectRow'), icon: icon(SquareCheck), onSelect: () => onCheck(false), testId: 'file-select' }] : []),
@@ -1634,6 +1637,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
     ...(folder && onFolderHistory ? [{ label: t('files.history'), icon: icon(History), onSelect: run(onFolderHistory), testId: 'folder-history' }] : []),
     ...(onSuggest ? [{ label: t('suggest.button'), icon: icon(BookmarkPlus), onSelect: run(onSuggest), testId: 'suggest-skill-file' }] : []),
     ...(!folder ? [{ label: t('files.share'), icon: icon(Copy), onSelect: run(onShare), testId: 'share-file' }] : []),
+    ...(!folder && slackLinked ? [{ label: t('slackSend.action'), icon: icon(Send), onSelect: run(() => openSendToSlack({ item: { kind: 'file', path: e.path }, title: e.name })), testId: 'file-send-to-slack' }] : []),
     // rename, move and trash: off on a fixed folder, with the reason under the items (QA TC-224)
     { label: t('chat.rename'), icon: icon(Pencil), onSelect: run(onRename), disabled: !changeable, describedBy: fixedWhy, testId: 'file-rename' },
     { label: t('files.move'), icon: icon(FolderInput), onSelect: run(onMove), disabled: !changeable, describedBy: fixedWhy, testId: 'file-move' },

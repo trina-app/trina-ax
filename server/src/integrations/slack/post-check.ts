@@ -14,7 +14,7 @@
 // them (the asker cannot see what is at stake for them).
 import type { AnswerSharePlace, Locale } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
-import { branchUse, confirmMac, provenanceChecker } from '../../chat/answer-share'
+import { branchUse, confirmMac, provenanceChecker, type BranchUse } from '../../chat/answer-share'
 import { confidentialChat } from '../../safe-ops/confidential'
 import { sourceKey } from '../../chat/read-scope'
 import { say, type TextKey } from './text'
@@ -32,19 +32,33 @@ export interface PostCheck {
   otherPlaces: boolean
   /** the key "Post anyway" carries: what the notice said, for this request and this asker */
   key: string
+  /** the team's people who miss some of it (ids: inside the server only, counted for the notice) */
+  missing: ReadonlySet<string>
 }
 
 /** The check of one answer asked in Slack (`r`: its request row), as the asker sees it now. */
 export async function postCheck(ctx: AppContext, r: { id: string; user_id: string; slack_user_id: string; chat_id: string; message_id: string }): Promise<PostCheck> {
+  const channel = (ctx.db.query('SELECT channel_id FROM slack_requests WHERE id = ?').get(r.id) as { channel_id: string } | null)?.channel_id ?? null
+  return useCheck(ctx, r.user_id, branchUse(ctx.db, r.chat_id, r.message_id), channel, r.chat_id, { kind: 'slack.post', v: 1, request: r.id, userId: r.user_id, slackUser: r.slack_user_id, message: r.message_id })
+}
+
+/** "Send to Slack" (send.ts): the same check for a finished answer (`answer`) or one team file (`file`, a path the
+ * sender may open), bound to the sender, the channel and the item. */
+export async function sendCheck(ctx: AppContext, me: string, item: { kind: 'answer'; chatId: string; messageId: string } | { kind: 'file'; path: string }, channel: string): Promise<PostCheck> {
+  const use: BranchUse = item.kind === 'answer' ? branchUse(ctx.db, item.chatId, item.messageId) : { answers: [], files: [{ path: item.path, sha256: null }], other: [], known: true, roomsUnseen: false }
+  return useCheck(ctx, me, use, channel, item.kind === 'answer' ? item.chatId : null, { kind: 'slack.send', v: 1, userId: me, channel, item })
+}
+
+/** What `full` used, against every active member of the team but `me`. `channel`: the Slack conversation it goes to
+ * (Slack messages read from it are seen there already); `chatId`: the chat of an answer (a confidential one is refused);
+ * `bind`: what the key binds besides what the notice says. */
+async function useCheck(ctx: AppContext, me: string, full: BranchUse, channel: string | null, chatId: string | null, bind: Record<string, unknown>): Promise<PostCheck> {
   const db = ctx.db
-  const me = r.user_id
   // the whole team: every account that may read now, but the asker (a disabled or deleted account reads nothing)
   const audience = (db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL AND id <> ? ORDER BY id").all(me) as { id: string }[]).map((u) => u.id)
-  const full = branchUse(db, r.chat_id, r.message_id)
   // Slack messages it read (read.ts, the asker's own token): those of the conversation the answer is posted back to are
   // seen there already; any other conversation (another channel, a DM, a search result) is not team-wide, and is named
   // like a team connection. Neither goes through the team's file check (nobody here is known to see Slack content)
-  const channel = (db.query('SELECT channel_id FROM slack_requests WHERE id = ?').get(r.id) as { channel_id: string } | null)?.channel_id ?? null
   const use = { ...full, other: full.other.filter((s) => s.type !== 'slack') }
   const slackElsewhere = full.other.filter((s) => s.type === 'slack' && s.id !== channel)
   const pc = provenanceChecker(ctx, me, audience, use.answers)
@@ -76,11 +90,11 @@ export async function postCheck(ctx: AppContext, r: { id: string; user_id: strin
   const ownList = (['folder', 'browser', 'connection'] as const).filter((k) => own.has(k))
   const placeList = [...places.values()].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
   const key = confirmMac(ctx, {
-    kind: 'slack.post', v: 1, request: r.id, userId: me, slackUser: r.slack_user_id, message: r.message_id,
+    ...bind,
     sources: prov.keys, outside: outside.map(sourceKey).sort(), places: placeList, own: ownList, otherPlaces, unknown: prov.unknown, hidden, alone,
   })
-  const refused = confidentialChat(db, r.chat_id) ? 'confidential' as const : hidden ? 'hidden' as const : null
-  return { refused, teamWide, places: placeList, own: ownList, otherPlaces, key }
+  const refused = chatId && confidentialChat(db, chatId) ? 'confidential' as const : hidden ? 'hidden' as const : null
+  return { refused, teamWide, places: placeList, own: ownList, otherPlaces, key, missing: prov.missing }
 }
 
 const OWN: Record<OwnPlace, TextKey> = { folder: 'placeMine', browser: 'placeBrowser', connection: 'placeConnection' }
