@@ -2,11 +2,9 @@
 // the rules the chat page draws by, with no React, so they are unit tested (test/unit/group-chat.test.ts).
 //   - the timeline: the conversation with the AI (its branch, `messages`) and the people messages
 //     (GET /api/chats/:id/people-messages) merged by time; an answer stays where it started;
-//   - the box's switch ("✦ to Trina / to people"), remembered per chat on this device, starting on Trina;
-//   - "Ask Trina" under my fresh people message, until someone else writes or a minute passes;
+//   - where a send goes: shared/src/chat-send-route.ts ("@Trina" in the text asks her; docs/decisions/20261210-group-chat-at-only.md);
 //   - an "@name" of a teammate who cannot see the chat: plain text, and a hint to the sender alone.
 import { mentionCanStart } from './rooms'
-import { readDraft, writeDraft } from './localData'
 import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
 
 /** one row of the merged timeline: a message of the conversation (its index in `messages`) or a people message */
@@ -41,35 +39,6 @@ export function olderToLoad(firstMessageAt: string | null, convCursor: string | 
   const oldestPeople = people[0]?.createdAt
   if (!oldestPeople || !firstMessageAt) return 'conversation'
   return oldestPeople > firstMessageAt ? 'people' : 'conversation'
-}
-
-export type Side = 'trina' | 'people'
-
-const sideKey = (chatId: string) => `addr:${chatId}`
-/** The switch's side for this chat, as I left it on this device (a new chat: Trina) */
-export const readSide = (userId: string, chatId: string): Side => (readDraft(userId, sideKey(chatId)) === 'people' ? 'people' : 'trina')
-/** Kept with the drafts (gone at sign-out); Trina, the default, is not stored */
-export const writeSide = (userId: string, chatId: string, side: Side) => writeDraft(userId, sideKey(chatId), side === 'people' ? 'people' : '')
-
-/** how long "Ask Trina" stays under my fresh people message */
-export const ASK_AI_MS = 60_000
-
-/** The people message "Ask Trina" stands under now: my newest people message, if nobody else wrote after it (a people
- * message or a question to Trina of someone else's), it is less than a minute old, not deleted, and not asked already. */
-export function askAiTarget<M extends { createdAt: string; role: string; author?: { id: string } | null; local?: unknown }>(items: readonly TimelineItem<M>[], meId: string, now: number, asked: ReadonlySet<string>): PeopleMessage | null {
-  for (let k = items.length - 1; k >= 0; k--) {
-    const it = items[k]!
-    if (it.kind === 'people') {
-      if (it.p.author?.id !== meId) return null
-      if (it.p.deleted || asked.has(it.p.id) || it.p.id.startsWith('local:')) return null
-      return now - Date.parse(it.p.createdAt) < ASK_AI_MS ? it.p : null
-    }
-    // a question someone else put to Trina after mine ends it; my own (or Trina's answer to me) does not count as
-    // "someone else wrote"
-    if (it.m.role === 'user' && it.m.author && it.m.author.id !== meId) return null
-    if (it.m.role === 'user' && it.m.author?.id === meId && !it.m.local) return null
-  }
-  return null
 }
 
 /** "@name" of a teammate in the text who cannot see this chat (not in `audience`, not me): their names, for the
