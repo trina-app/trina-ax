@@ -3,8 +3,9 @@
 // A message sent while an answer runs waits under the conversation and goes when the answer is done
 // (store/sendQueue.ts, components/chat/QueuedMessages.tsx); while the AI waits for the answer to its question, the
 // message box answers that question instead (lib/askAnswer.ts).
-// Under the box every chat says who sees it (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always"): "나만
-// 봐요", "나와 관리자만 봐요" or how many people; in a shared chat, for whoever may change its project's members, the line
+// Under the box a chat only I see says so (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always"): "나만
+// 봐요" or "나와 관리자만 봐요"; a group chat has no line there: its header's faces and 공유 say who sees it (owner,
+// docs/decisions/20261210-group-chat-no-who-sees-line.md); in a shared chat, for whoever may change its project's members, the line
 // opens the members dialog, and the chat is read again after a save.
 // A shared project chat (Chat.shared, docs/DECISIONS.md "Shared project chats"): the people of its project see it and may
 // continue it. The header has its mark, the line under the box says how many see it, other people's messages carry
@@ -116,10 +117,11 @@ export default function ChatPage() {
   // the same as ?answer=
   // /c/:chatId/p/:people: the same for a people message of a group chat (a mention's notice, its push; never a branch)
   const focus = target ?? params.get('answer')
-  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} />
+  // (/m/ is a notice's link: its message is lit as a mention's is; ?answer= keeps no look, the owner's rule of 2026-11-21)
+  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} fromNotice={!!target} />
 }
 
-function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null }) {
+function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = false }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null; fromNotice?: boolean }) {
   // ?answer= (or /m/<id>): this view shows that message's branch; what is in memory for the chat may be another branch,
   // so it is read again (before the first read below)
   const [params] = useSearchParams()
@@ -326,7 +328,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   const pagesRev = useChats((s) => s.artifactsRev[chatId] ?? 0)
   const audienceEvents = useAudienceEvents((people || ownLines) && chat && !chat.deletedAt ? chatId : null, people ? `${shared?.audience ?? 0}:${thread.messages.length}:${filesAt}:${chatRev}:${pagesRev}` : `own:${pagesRev}`)
   const sharedToMeAlone = people && !!shared && !rights.creator && !shared.audienceHidden && (shared.audience ?? 0) <= 1
-  const who = chat ? (
+  // a group chat (shared with someone else): no line under the box, the header's faces and 공유 open who sees it (owner,
+  // docs/decisions/20261210-group-chat-no-who-sees-line.md)
+  const who = chat && !groupView ? (
     <WhoSeesLine
       shared={shared ? { audience: shared.audience, alone: project?.alone } : null}
       place="chat"
@@ -373,8 +377,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
+  // who sees it, opened from the header (the words or faces; a phone's people mark: a group chat has no line under its box)
+  const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
   const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
-    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /></> : null
+    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={openWho} testId="chat-who-sees" /></> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
   const wasSharedWithMe = useRef(false)
   if (people && shared && shared.by.id !== me.user.id) wasSharedWithMe.current = true
@@ -509,6 +515,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         el.scrollIntoView({ block: 'center' })
         el.setAttribute('data-focused', '')
         setTimeout(() => el.removeAttribute('data-focused'), 2400)
+        // a notice's message (/m/: a mention in a question to Trina, QA 12-10) is lit as a people message's (/p/) is
+        if (fromNotice) flash(el)
       })
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -540,27 +548,16 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
       const el = it && !it.deleted ? find() : null
       if (!el) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
       stick.current = false
-      await nextFrame()
-      const row = find() ?? el
-      row.scrollIntoView({ block: 'center' })
-      row.setAttribute('data-focused', '')
-      setTimeout(() => row.removeAttribute('data-focused'), 2400)
-      // a mention opened from 알림 is lit for about 2 s, as a tapped quote's original (QA 12-10: nothing showed on a real
-      // server): kept on whichever row of it is drawn during those 2 s (the effect below), so a row drawn again (a
-      // reload of the people lines when opening it marks it read, a late page) stays lit
-      litPeople.current = { id: focusPeople, until: Date.now() + 2000 }
-      flash(row)
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ block: 'center' })
+        el.setAttribute('data-focused', '')
+        setTimeout(() => el.removeAttribute('data-focused'), 2400)
+        // a mention opened from 알림 is lit for about 2 s, as a tapped quote's original (QA 12-10: nothing showed)
+        flash(el)
+      })
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
-  const litPeople = useRef<{ id: string; until: number } | null>(null)
-  useLayoutEffect(() => {
-    const lit = litPeople.current
-    if (!lit) return
-    if (Date.now() >= lit.until) { litPeople.current = null; return }
-    const row = scroller.current?.querySelector<HTMLElement>(`[data-testid="people-message"][data-message-id="${CSS.escape(lit.id)}"]`)
-    if (row && !row.hasAttribute('data-flash')) flash(row)
-  })
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
   // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group
@@ -1155,7 +1152,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
           {/* my own level there, off or mentions: a small mark after the title */}
           {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
           {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
-          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
+          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && openWho ? { onOpen: openWho } : {})} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}

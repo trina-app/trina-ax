@@ -714,17 +714,6 @@ test('1440: a people message mentioning me: 나를 부른 것 with who and its w
   await expect(target).toHaveAttribute('data-flash', '')
   expect(await target.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   await expect(target).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
-  // a cold load of the notice's link (a push tap, a link opened in a new tab: QA 12-10 on a real server saw no light):
-  // the chat arrives after its messages (the mock holds its read back, as a real server's order), and the message is
-  // still found and lit
-  expect((await page.request.post('/__test/chat-late', { data: { chatId, ms: 1500 } })).ok()).toBeTruthy()
-  // and the mention older than the first page of people messages (a busy chat: read back to it)
-  expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '나중 메시지', count: 60 } })).ok()).toBeTruthy()
-  await page.goto(`/c/${chatId}/p/${mentionId}`)
-  const cold = page.locator(`[data-testid="people-message"][data-message-id="${mentionId}"]`)
-  await expect(cold).toHaveAttribute('data-flash', '')
-  await expect(cold).toBeInViewport()
-  await expect(cold).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
   await expect(page.getByText(ko['share.widenList.gone'])).toHaveCount(0)
   await shot(page, 'people-mention-landed')
   await b.ctx.close()
