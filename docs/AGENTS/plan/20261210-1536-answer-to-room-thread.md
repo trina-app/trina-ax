@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10
 - Branch: `feat/answer-to-room-thread`
-- Status: in progress
+- Status: done
 - Where: server/ + shared/ + web/ (Trina AX core, public repo). Why: chat, rooms and the AI's context are core.
 - Version impact: minor (a visible new link between a chat answer and a room thread; additive migration)
 
@@ -53,4 +53,7 @@ typecheck, check:prepush, web unit, engine-prompt-pin, unit + security tests, e2
 
 ## Result
 
-(filled in at the end)
+Built as planned: https://github.com/trina-app/trina-ax/pull/1368. Differences:
+- Migration 488, not 710: component B's range.
+- The Chrome extension moved to 0.16.15 (`chrome:bump patch`), because the shared API it is built from changed.
+- The line's count is read when the chat's messages load. It is not live.
