@@ -27,8 +27,7 @@ In:
   stop, Slack Connect refusal, audit rows.
 - Dead code, i18n keys (server and 6 web locales where any), tests, docs; the 20261210 decision gets the two paths.
 
-Out: the Share dialog with people and groups (people-share.ts) keeps its check (not part of the owner's OK);
-post_to_room unchanged (done in #1330).
+Out: post_to_room unchanged (done in #1330). (Send to Slack and the people/groups share were added later: Result.)
 
 ## Steps
 
@@ -50,3 +49,8 @@ posts; older notices' Post anyway / Cancel still answered; text keys postCheck, 
 the notice's place words removed; web key share.who.project removed in 6 locales. The Share dialog with people and
 groups (people-share.ts) keeps its check (not in the owner's OK), so `chatShareHidden` stays for it. turn.ts left
 untouched (a parallel PR). Decision appended to docs/decisions/20261210-answer-share-just-sends.md.
+
+Follow-up (same day, owner's rule extended by the coordinator): Send to Slack (send.ts) sends on the press (no
+slack_hidden, no warning, `SlackSendResult` is `sent` only), post-check.ts deleted; the people/groups share
+(people-share.ts) no longer refuses with share_hidden (chatShareHidden removed; its in-place warning and key unchanged);
+the stale post-check comment in turn.ts fixed (one line).

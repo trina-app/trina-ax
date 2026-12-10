@@ -1,7 +1,6 @@
-// "슬랙에 보내기", the security side (server/src/integrations/slack/send.ts, post-check.ts sendCheck; docs/SLACK.md "Send
-// to Slack"): what used something narrower than the whole team warns before anything is posted (the key binds the
-// sender, the channel and the item: another person, channel or item cannot reuse it); a confidential chat is refused
-// even with a key; an answer or a file the sender cannot open is refused; a channel the sender is not in, one the app
+// "슬랙에 보내기", the security side (server/src/integrations/slack/send.ts; docs/SLACK.md "Send to Slack"): the
+// sender's press sends (no check of what it used: docs/decisions/20261210-answer-share-just-sends.md); a confidential
+// chat is refused even with an old key; an answer or a file the sender cannot open is refused; a channel the sender is not in, one the app
 // is not in, or one shared with another organization is refused; nothing in the card but plain text and our own link.
 // Against the fake Slack; no real Slack.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -53,39 +52,19 @@ beforeAll(async () => {
 })
 afterAll(async () => { await h?.close(); fake?.close() })
 
-describe('narrower sources warn first', () => {
-  test('an answer that read a place not everyone may open: a warning, nothing posted; only the key posts it', async () => {
+describe('the press sends (docs/decisions/20261210-answer-share-just-sends.md)', () => {
+  test('an answer that read a place not everyone may open: sent on the press, an old key ignored; the card holds nothing of the place', async () => {
     const a = await answer('alice', 'NARROW-ANSWER')
     addSources(db(), a.chatId, [{ type: 'user', id: 'alice' } as never])
     const before = posted()
-    const r = await send('alice', { channel: C, item: { kind: 'answer', ...a } })
-    expect(r.status).toBe('confirm')
-    expect(posted()).toBe(before)
-    if (r.status !== 'confirm') return
-    // the key is bound: another person, another channel, another item, a made-up key: asked again, nothing posted
-    expect((await send('alice', { channel: C, item: { kind: 'answer', ...a }, confirmKey: 'k'.repeat(43) })).status).toBe('confirm')
-    const other = await answer('alice', 'OTHER-ANSWER')
-    addSources(db(), other.chatId, [{ type: 'user', id: 'alice' } as never])
-    expect((await send('alice', { channel: C, item: { kind: 'answer', ...other }, confirmKey: r.key })).status).toBe('confirm')
-    expect(posted()).toBe(before)
-    expect(await send('alice', { channel: C, item: { kind: 'answer', ...a }, confirmKey: r.key })).toEqual({ status: 'sent' })
+    expect(await send('alice', { channel: C, item: { kind: 'answer', ...a } })).toEqual({ status: 'sent' })
+    expect(await send('alice', { channel: C, item: { kind: 'answer', ...a }, confirmKey: 'k'.repeat(43) })).toEqual({ status: 'sent' })
+    expect(posted()).toBe(before + 2)
   })
 
-  test('a file only I may open: a warning naming my folder; the warning tells counts and places, never who', async () => {
-    const r = await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' } })
-    expect(r.status).toBe('confirm')
-    if (r.status !== 'confirm') return
-    expect(r.own).toContain('folder')
-    expect(JSON.stringify(r)).not.toMatch(/bob|Bob Lee|U0BOB/)
-  })
-
-  test('bob cannot use alice\'s key for the same item', async () => {
-    const r = await send('alice', { channel: C, item: { kind: 'file', path: 'shared/glossary.md' } })
-    expect(r.status).toBe('sent')
-    const own = await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' } })
-    if (own.status !== 'confirm') throw new Error('expected a confirm')
-    // bob cannot even open alice's file: refused, whatever key he brings
-    const e = await errOf(send('bob', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' }, confirmKey: own.key }))
+  test('bob cannot send alice\'s own file, whatever he brings', async () => {
+    expect((await send('alice', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' } })).status).toBe('sent')
+    const e = await errOf(send('bob', { channel: C, item: { kind: 'file', path: 'users/alice/todo.md' }, confirmKey: 'k'.repeat(43) }))
     expect([403, 404]).toContain(e.status)
   })
 })

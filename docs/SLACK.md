@@ -344,17 +344,14 @@ someone with a linked Slack account (`server/src/integrations/slack/send.ts`, `w
   asked of Slack again (with `conversations.info`) right before posting.
 - **Limits:** per person in 15 minutes, 60 channel lists and 30 sends (429 past them; the sign-in limiter's table, as
   the Chrome pairing), so one account cannot spend the workspace's Slack rate on the app's token.
-- **The check:** `POST /api/slack/send` runs the check of sharing wider (`post-check.ts` `sendCheck`, the same as *Post
-  to channel*: what the answer used, or the file itself, against every active member). Narrower → `confirm` with the
-  places I may look myself and how many people of the channel cannot open it in Trina (members not linked, and linked
-  ones who miss it); it posts only with the key that warning carried (bound to me, the channel, the item and what the
-  warning said). A confidential chat (409 `slack_confidential`), a room read with old answers hidden from someone (409
-  `slack_hidden`), an answer or file I cannot open (404) are never posted.
+- **The press sends** (docs/decisions/20261210-answer-share-just-sends.md): `POST /api/slack/send` does not check what
+  the answer used against the team and asks nothing again (an older app's `confirmKey` is ignored). A confidential chat
+  (409 `slack_confidential`) and an answer or file I cannot open (404) are never posted.
 - **The card:** "<me> shared", the title (the chat's as a push names it, or the file's name), a short excerpt of an
   answer (never a secret), a thumbnail of a picture file only when the bot token has `files:write` (uploaded as the app's
   own file, not shared into the channel by itself), and "Open in Trina" to the item's own address (`/c/…/m/…`, a file's
   `/f/<id>`). Plain text only. It shares nothing in Trina: someone without access gets the sign-in or no-access page.
-  Audit `slack.posted` (`{ channel, kind, confirmed }`).
+  Audit `slack.posted` (`{ channel, kind }`).
 
 ## Limits
 
@@ -430,7 +427,7 @@ after 1, 2, 4 … seconds (at most a minute).
 
 `server/src/integrations/slack/` (`home.ts` the Home tab, `read.ts` the AI's Slack tools, the thread given with a question and its section of
 the instructions, `api.ts` the Web API, `socket.ts` Socket Mode, `broker.ts` the official app through
-the hosting service, `envelope.ts` the shapes, `manifest.ts`, `post-check.ts` what an answer used before it is posted,
+the hosting service, `envelope.ts` the shapes, `manifest.ts`,
 `service.ts`, `text.ts`, `notices.ts` and `notice-delivery.ts` notices by Slack DM, `send.ts` Send to Slack), `server/src/routes/slack.ts`, migrations `server/migrations/335_c_slack.sql`,
 `345_c_slack_official.sql`, `348_c_slack_read.sql` (the earlier user tokens) and `350_c_slack_bot_reading.sql`
 (`bot_scopes`), the wire contract with the hosting service `shared/src/cloud-protocol/slack-broker.ts` (MIT),
