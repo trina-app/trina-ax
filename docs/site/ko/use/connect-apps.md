@@ -36,7 +36,7 @@ Trina AX에는 두 가지를 연결해요.
 - **관리자**(팀의 연결, 팀장과 관리자용): 왼쪽 막대 맨 위의 팀 로고를 누르고 **관리자**를 골라요. [관리자](admin.md)를
   참고해요.
 
-![내 사진을 누르면 나오는 메뉴: 내 이름과 역할, 자리 비움으로 표시(Show me as away), 상태 설정(Set your status), 설정(Settings), 로그아웃(Sign out)](../../images/settings/account-menu.webp "내 사진 메뉴")
+![내 사진을 누르면 나오는 메뉴: 내 이름과 역할, 상태 설정(Set your status), 설정(Settings), 로그아웃(Sign out)](../../images/settings/account-menu.webp "내 사진 메뉴")
 
 ![Acme 멤버의 설정 › 커넥터(Settings › Connectors): 둘러보기(Discover)에 Google Drive, Notion, Linear 같은 앱이 + 버튼과 함께 있고, 목록 아래에 "Not listed? Ask an admin to add it."이 있어요](../../images/connect/member-connectors.webp "설정 › 커넥터")
 

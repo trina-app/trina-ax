@@ -9,11 +9,10 @@ Everything about your own account is one click away: your photo at the bottom of
 
 Click your photo at the bottom of the bar on the left. On a phone, open the **Me** tab.
 
-![The account menu: your name, username and role, then Show me as away, Set your status, Settings and Sign out](../images/settings/account-menu.webp "The account menu")
+![The account menu: your name, username and role, then Set your status, Settings and Sign out](../images/settings/account-menu.webp "The account menu")
 
 | Item | Does |
 |---|---|
-| **Show me as away** | Others see you as away until you turn it back |
 | **Set your status** | A short status with an emoji, shown next to your name |
 | **Settings** | Opens the Settings window, at your profile |
 | **Sign out** | Ends this session |

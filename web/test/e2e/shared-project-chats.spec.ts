@@ -397,13 +397,22 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(shared).toHaveAccessibleName(/^(?!.*Bob.*Bob)(?!.*Olga)출시 일정.*공유 채팅 · 내가 시작함 · 참여: Bob\s*\S/)
       // two others (the list as a server with Eve writing too answers it): two faces, the most recent first, no name, no
       // "+N"
-      const projectList = /\/api\/chats\?.*projectId=/
+      // every chat list (the row shows the chats store's live copy, which the main list fills, over the project's list)
+      const chatLists = /\/api\/chats(\/groups)?(\?.*)?$/
       const others = async (people: { id: string; name: string }[], peopleCount: number) => {
-        await page.unroute(projectList)
-        await page.route(projectList, async (r) => {
+        const put = (x: unknown): void => {
+          if (Array.isArray(x)) return x.forEach(put)
+          if (!x || typeof x !== 'object') return
+          const o = x as { id?: string; shared?: object }
+          if (o.id === chatId && o.shared) o.shared = { ...o.shared, people, peopleCount }
+          for (const v of Object.values(o)) put(v)
+        }
+        await page.unroute(chatLists)
+        await page.route(chatLists, async (r) => {
+          if (r.request().method() !== 'GET') return r.fallback()
           const res = await r.fetch()
-          const body = (await res.json()) as { items: { id: string; shared?: object }[] }
-          for (const c of body.items) if (c.id === chatId) c.shared = { ...c.shared, people, peopleCount }
+          const body = (await res.json()) as unknown
+          put(body)
           await r.fulfill({ response: res, json: body })
         })
         await page.reload()
@@ -462,7 +471,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(shared.getByTestId('project-chat-people-label')).toHaveText('공유 채팅 · 내가 시작함 · 참여: Eve, Dev, Cho 외 2명')
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       if (vp.phone) expect(await shared.getByTestId('project-row-title').evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true)
-      await page.unroute(projectList)
+      await page.unroute(chatLists)
 
       // Bob's page: Olga's face (he never sees his own); a chat only he wrote in: the people icon, no face
       const solo = await sharedChat(b, id, '회의록 요약해 줘')
@@ -533,7 +542,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(one.getByTestId('chat-row-project')).toHaveCount(0)
       await expect(one.getByTestId('chat-row-by')).toHaveCount(0)
       await expect(one.getByTestId('shared-icon')).toBeVisible()
-      await expect(one.getByRole('link')).toHaveAccessibleName(/^(?!.*Bob.*Bob)출시 일정과 안내 문구.*공유 채팅 · 내가 시작함 · 참여: Bob/)
+      await expect(one.getByRole('link')).toHaveAccessibleName(/^(?!.*Bob.*Bob)공유 채팅 출시 일정과 안내 문구.*공유 채팅 · 내가 시작함 · 참여: Bob( · Launch)?$/)
       const alone = await rowOf(onlyMe)
       await expect(alone.getByTestId('shared-icon')).toBeVisible()
       await expect(alone.getByTestId('chat-row-people')).toHaveCount(0)
