@@ -264,6 +264,10 @@ export function sharedSection(sh: SharedPrompt, locale: Locale = 'en', post = fa
   ].filter(Boolean).join('\n')
 }
 
+/** Where artifact_doc is offered (artifacts PR 13, docs/design/artifacts.md §4.4): a new free-form page is a Drive
+ * artifact (template "page"), and the person's own words decide between a template and none. */
+export const FREEFORM_DRIVE_RULE = 'A new page the user will look at, keep or share (a web page, a diagram, an interactive page or calculator, a poster, a document draft, code) is an artifact: make it with artifact_doc, template "page" (free-form: {type, source}), not with the artifact tool and not as long code in the answer; it is saved in Drive (My files › Artifacts, or the project\'s folder), opens at its link, and is shared and versioned like a template artifact. Slides, reports and dashboards use a template unless the user asks for none ("without a template", in any language, means template "page"; "use the report template" means that template): the user\'s words decide. To change a free-form artifact, read it and edit it with edits [{old, new}] on its source.'
+
 const roomLine = (s: string) => oneLine(s).replace(/[<>]/g, ' ').slice(0, 120)
 
 /** Where "continue in a chat only you see" is, as the AI tells it (QA TC-7041: the AI translated the label and sent the
@@ -1548,7 +1552,7 @@ export const PARENT_ONLY_WORDS: Readonly<Record<string, string>> = {
   move_skill: 'moving skills', skill_files: 'changing skill folders', delete_files: 'putting files in the trash',
   change_project_members: 'project members', change_folder_access: 'folder access',
   schedule_create: 'schedules', schedule_list: 'schedules', schedule_delete: 'schedules',
-  generate_video: 'videos', promo_video: 'videos', promo_video_versions: 'videos', save_promo_video: 'videos', artifact_doc: 'slides, documents and dashboards made from templates', box_shell: 'running commands in the dev environment',
+  generate_video: 'videos', promo_video: 'videos', promo_video_versions: 'videos', save_promo_video: 'videos', artifact_doc: 'slides, documents and dashboards made from templates, and free-form pages saved in Drive', box_shell: 'running commands in the dev environment',
   save_room_file: 'saving room files to the team folder', post_to_room: 'posting to a room',
   chat_file: 'files attached to this chat', save_chat_file: 'files attached to this chat', restore_chat_file: 'files attached to this chat', save_work_file: 'running commands in the dev environment', share_with_person: 'sharing with people', stop_sharing: 'sharing with people', share_folder: 'sharing with people',
   who_can_open: 'checking who can open something', looking_at: 'what the user has open', my_folders: 'the folders the user can open',
@@ -1930,7 +1934,10 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
     tools.has(DOCS_TOOL) ? docsRule(PRODUCT.displayName) : '',
     tools.has('change_project_members') ? PROJECT_MEMBERS_RULE : '',
     tools.has('change_folder_access') ? FOLDER_ACCESS_RULE : '',
-    tools.has('artifact') ? 'For things the user will look at or reuse (a web page, a diagram, a document draft, code), use the artifact tool instead of pasting long code in the answer. To change a page of this chat ("make the text bigger"), also one made for someone else here, read it with the artifact tool and save the change with the same key (update or rewrite): a new key makes a second, separate card. To show an earlier version ("show the version before Junho\'s change"), read it with its version number, say what differs, and tell the person it opens in the page\'s panel with the version arrows; restore it only when they ask to go back to it. A web page is opened in a browser after each save: fix the errors the result names before you say it is done. When the person asks for an image or a picture, make a picture file (an SVG saved as PNG with make_file), not a web page.' : '',
+    // free-form artifacts are Drive artifacts where artifact_doc is offered (docs/design/artifacts.md §4.4, PR 13): the
+    // artifact tool then only changes the pages a chat already has
+    tools.has('artifact_doc') ? FREEFORM_DRIVE_RULE : '',
+    tools.has('artifact') ? (tools.has('artifact_doc') ? 'Pages already made in this chat (in <chat_pages>) stay in the chat panel: change them with the artifact tool instead of making new ones there. To change' : 'For things the user will look at or reuse (a web page, a diagram, a document draft, code), use the artifact tool instead of pasting long code in the answer. To change') + ' a page of this chat ("make the text bigger"), also one made for someone else here, read it with the artifact tool and save the change with the same key (update or rewrite): a new key makes a second, separate card. To show an earlier version ("show the version before Junho\'s change"), read it with its version number, say what differs, and tell the person it opens in the page\'s panel with the version arrows; restore it only when they ask to go back to it. A web page is opened in a browser after each save: fix the errors the result names before you say it is done. When the person asks for an image or a picture, make a picture file (an SVG saved as PNG with make_file), not a web page.' : '',
     tools.has('save_url') ? SAVE_URL_RULE : '',
     tools.has('box_shell') ? LOOK_AND_HAND_OVER_RULE : '',
     ACT_FIRST_RULE,

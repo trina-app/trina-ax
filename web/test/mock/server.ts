@@ -61,6 +61,9 @@
 // small slide pictures from GET /api/intro-decks/builds/:id/slides/:n; "deck-fail" in the message stops it after three
 // slides. POST /__test/deck-pace {ms, thumbs?: false, tier?: 'standard' | 'deep'} sets the time per step (default 40 ms),
 // whether pictures exist and the budget (the longer ones read the site first: phase "reading"), until the next reset.
+// The artifact viewer's request box (server/src/artifacts/edit-session.ts): POST /api/artifact-docs/:id/edits runs one
+// edit at a time per artifact (at most 3 waiting); each takes POST /__test/artifact-edit-pace {ms} (default 1500 ms),
+// then saves a new version whose first slide's title is the request, named after the asker.
 // 팀장 넘기기 (shared/src/api/handover.ts, like server/src/admin/handover.ts): an invite with leadFor (the owner only) is a
 // member in the team group for 72 hours, the open one before it revoked; joining with it makes the owner's card, an
 // Inbox notice and the realtime owner_lead_joined; only the owner revokes a lead invite; the transfer ends the
@@ -259,8 +262,15 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
-interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[] }
-interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; kind?: 'slides' | 'document' | 'dashboard'; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
+/** `free`: a free-form artifact's version (kind page, PR 13): its source and type, which the viewer runs in the sandbox */
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; free?: MockFree }
+interface MockArtifactEdit { id: string; userId: string; request: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
+type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'code'; source: string; language: string | null }
+/** the brand kit's base a free-form page gets (server/src/artifacts/page.ts brandVars): colours and the font */
+const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font': '"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif' }
+/** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
+const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
@@ -527,6 +537,8 @@ export class MockServer {
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
+  /** how long one AI edit of an artifact takes here (POST /__test/artifact-edit-pace) */
+  artifactEditMs = 1500
   deckThumbs = true
   deckTier: DeckBuild['tier'] = 'quick'
   projects: Project[] = []
@@ -881,6 +893,7 @@ export class MockServer {
     this.artifactDocs = []
     this.deckBuilds = []
     this.deckPaceMs = 40
+    this.artifactEditMs = 1500
     this.deckThumbs = true
     this.deckTier = 'quick'
     this.allConfidential = false
@@ -1954,8 +1967,34 @@ export class MockServer {
   /** an artifact from a template the caller made (the team server opens it for whoever can read its file) */
   mockDoc(c: Ctx): MockArtifactDoc {
     const d = this.artifactDocs.find((x) => x.id === c.params.id)
-    if (!d || d.userId !== c.user.id) return fail('not_found', 404)
+    // its maker, or someone its file is shared with (never a guest): everyone else the 404 of a missing one
+    if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || !this.grantedFile(d.path, c.user)))) return fail('not_found', 404)
     return d
+  }
+  editView(e: MockArtifactEdit, viewer: string, position: number | null) {
+    const u = this.users.find((x) => x.id === e.userId)
+    const mine = e.userId === viewer
+    return { id: e.id, status: e.status, mine, askedBy: u ? { id: u.id, name: u.name } : null, request: mine ? e.request : null, position, version: e.version, reply: mine ? e.reply : null, error: e.error, createdAt: e.createdAt }
+  }
+  /** the next waiting edit starts when none runs; after artifactEditMs it saves a version (the first slide's title: the request) */
+  pumpEdits(d: MockArtifactDoc) {
+    const edits = d.edits ?? []
+    if (edits.some((e) => e.status === 'running')) return
+    const next = edits.find((e) => e.status === 'queued')
+    if (!next) return
+    next.status = 'running'
+    setTimeout(() => {
+      if (!this.artifactDocs.includes(d) || next.status !== 'running') return
+      const u = this.users.find((x) => x.id === next.userId)
+      const last = d.versions[d.versions.length - 1]!
+      const title = next.request.replace(/[<>&"]/g, ' ').slice(0, 60)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true })
+      next.status = 'done'
+      next.version = d.versions.length
+      // in the language of the request, as the real edit turn answers (artifacts/edit-session.ts)
+      next.reply = /[가-힣]/.test(next.request) ? '표지 제목을 바꿨어요.' : 'Changed the cover title.'
+      this.pumpEdits(d)
+    }, this.artifactEditMs)
   }
   stubDownload(id: string, key: string, ext: string, type: string) {
     const a = this.artifacts.find((x) => x.id === id && x.key === key) ?? fail('not_found', 404)
@@ -2894,6 +2933,46 @@ export class MockServer {
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       return
     }
+    if (/^\/tpick\b/.test(prompt)) {
+      // like ask_user with template ids (server/src/chat/tools.ts, artifacts/catalogue.ts templatePicker): the template
+      // picker; a template's pick goes on as "/tdeck" (the deck from that template), "템플릿 없이" as a plain answer
+      const title = prompt.replace(/^\/tpick\s*/, '').trim() || '주간 영업 보고'
+      const requestId = 'tp1', turnId = assistant.turnId!
+      const request: TurnRequest = {
+        kind: 'ask_user', requestId, question: '보고·발표와 주간 보고 둘 다 맞아요. 어떤 템플릿으로 만들까요?', allowText: false,
+        options: [{ label: '보고·발표', value: 'S1' }, { label: '주간 보고', value: 'S3' }, { label: '템플릿 없이 (자유 형식)', value: 'free' }],
+        templates: [
+          { id: 'S1', kind: 'slides', name: '보고·발표', layouts: ['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing'] },
+          { id: 'S3', kind: 'slides', name: '주간 보고', layouts: ['cover', 'update', 'status', 'timeline', 'closing'] },
+        ],
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
+      this.openAsks.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      if (answer === 'S1' || answer === 'S3') prompt = `/tdeck ${title}`
+      else {
+        const said = answer === 'free' ? '템플릿 없이 자유 형식으로 만들게요.' : '알겠어요.'
+        assistant.content += said
+        pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: said } })
+      }
+    }
+    if (/^\/tpage\b/.test(prompt)) {
+      // like artifact_doc with template "page" (server/src/artifacts/page.ts): a free-form artifact saved in My files ›
+      // Artifacts as a .tpage file, opened by the viewer in the sandbox frame
+      const title = prompt.replace(/^\/tpage\s*/, '').trim() || '대출 이자 계산기'
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'P1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create page · ${title}` })
+      put(s1)
+      await sleep(80)
+      const docPath = `users/${user.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${user.id}`, `users/${user.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId: user.id, title, path: docPath, createdAt: now(), kind: 'page', versions: [{ version: 1, messageId: assistant.id, askedBy: me, request: `${title} 템플릿 없이 만들어 줘`, restoredFrom: null, createdAt: now(), slides: [], free: { type: 'react', source: MOCK_FREE_PAGE, language: null } }] })
+      put({ ...s1, status: 'ok', endedAt: now() })
+    }
     if (/^\/tdeck\b/.test(prompt)) {
       // like the artifact_doc tool (server/src/artifacts/tool.ts): a deck from a template saved in My files › Artifacts,
       // three slides; a second "/tdeck" in the same chat saves version 2 of it
@@ -2909,7 +2988,12 @@ export class MockServer {
       const slides = [title, v > 1 ? `이번 주 요약 (v${v})` : '이번 주 요약', '다음 주 계획'].map((x, i) => mockSlidePage(title, x, i))
       const ver = { version: v, messageId: assistant.id, askedBy: me, request: v > 1 ? '요약 제목 고쳐 줘' : `${title} 만들어 줘`, restoredFrom: null, createdAt: now(), slides }
       if (found) found.versions.push(ver)
-      else this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: `users/${userId}/Artifacts/${title}.tslides`, createdAt: now(), versions: [ver] })
+      else {
+        const docPath = `users/${userId}/Artifacts/${title}.tslides`
+        for (const f of ['users', `users/${userId}`, `users/${userId}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+        this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title }))
+        this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: docPath, createdAt: now(), versions: [ver] })
+      }
       put({ ...s1, status: 'ok', endedAt: now() })
     }
     if (/artifact|react/i.test(prompt)) {
@@ -4766,35 +4850,123 @@ export class MockServer {
       return { items: keys.map((key) => ({ key, versions: this.artifacts.filter((a) => a.chatId === c.params.id && a.key === key).sort((a, b) => b.version - a.version).map(({ content, ...s }) => ({ ...s, size: content.length })) })) }
     },
     getArtifact: (c) => this.artifacts.find((a) => a.id === c.params.id) ?? fail('not_found', 404),
+    // Drive에 저장 (server/src/artifacts/chat-page.ts): this version of a chat page becomes a free-form artifact, v1; the
+    // same page again answers the one already made
+    saveArtifactToDrive: (c) => {
+      const a = this.artifacts.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      const source = `${a.chatId}/${a.key}`
+      const before = this.artifactDocs.find((d) => d.sourceArtifact === source && d.userId === c.user.id)
+      if (before) {
+        // the same content answers it; newer content is its next version (server/src/artifacts/chat-page.ts)
+        const last = before.versions.at(-1)!
+        if (last.free?.source === a.content && last.free?.type === a.type) return { id: before.id, created: false, updated: false, version: last.version }
+        const me = this.users.find((u) => u.id === c.user.id)!
+        before.versions.push({ version: last.version + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } })
+        return { id: before.id, created: false, updated: true, version: last.version + 1 }
+      }
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const title = a.title || a.key
+      const docPath = `users/${me.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: a.chatId, userId: me.id, title, path: docPath, createdAt: now(), kind: 'page', sourceArtifact: source, versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } }] })
+      return { id, created: true, updated: false, version: 1 }
+    },
     // artifacts from templates (server/src/routes/artifact-docs.ts): the person who made one opens it, nobody else
     getArtifactDoc: (c) => {
       const d = this.mockDoc(c)
       const latest = d.versions.length
-      return { id: d.id, title: d.title, kind: 'slides' as const, template: { id: 'S3', version: 1, name: '주간 보고' }, latest, path: d.path, canEdit: true, confidential: false, outside: false, sourceChatId: d.chatId, exports: [], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+      const own = d.userId === c.user.id
+      const page = d.kind === 'page'
+      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
     },
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
-      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, ...v }) => ({ ...v, kept: true })) }
+      // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, free: _f, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id || v.all ? v.request : null, kept: true })).map(({ all: _a, ...v }) => v) }
     },
     getArtifactDocPages: (c) => {
       const d = this.mockDoc(c)
       const n = c.query.version ? Number(c.query.version) : d.versions.length
       const v = d.versions[n - 1] ?? fail('not_found', 404)
+      if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
       return { version: n, layout: 'fit' as const, pages: v.slides.map((html, i) => ({ label: `slide ${i + 1}`, html })) }
     },
     restoreArtifactDoc: (c) => {
       const d = this.mockDoc(c)
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      // the artifact's lock (artifacts/edit-session.ts withRestoreLock): busy while an AI edit runs or waits
+      if ((d.edits ?? []).some((e) => e.status === 'running' || e.status === 'queued')) fail('conflict', 409, undefined, undefined, { reason: 'busy' })
       const want = Number(c.body.version)
       const old = d.versions[want - 1] ?? fail('not_found', 404)
       if (want === d.versions.length) fail('conflict', 409)
       const me = this.users.find((u) => u.id === c.user.id)
-      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides })
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides, ...(old.free ? { free: old.free } : {}) })
       return { version: d.versions.length, restoredFrom: want }
+    },
+    // 사본 만들기: the version into the caller's own My files › Artifacts, its own history from v1 (artifacts/http.ts)
+    copyArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.body.version ? Number(c.body.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const docPath = `users/${me.id}/Artifacts/${d.title} (copy).tslides`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title: d.title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title: d.title, path: docPath, createdAt: now(), versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: v.slides }] })
+      return { id, version: 1 as const }
+    },
+    // the request box (artifacts/http.ts startArtifactDocEdit / artifactDocEdits): editors only, one at a time, 3 waiting
+    listArtifactDocEdits: (c) => {
+      const d = this.mockDoc(c)
+      const edits = d.edits ?? []
+      let q = 0
+      const view = (e: MockArtifactEdit) => this.editView(e, c.user.id, e.status === 'queued' ? ++q : null)
+      const active = [...edits.filter((e) => e.status === 'running'), ...edits.filter((e) => e.status === 'queued')].map(view)
+      const own = edits.filter((e) => e.userId === c.user.id && (e.status === 'done' || e.status === 'failed')).slice(-3).reverse().map((e) => this.editView(e, c.user.id, null))
+      return { items: [...active, ...own], queueMax: 3 }
+    },
+    startArtifactDocEdit: (c) => {
+      const d = this.mockDoc(c)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      const edits = (d.edits ??= [])
+      if (edits.filter((e) => e.status === 'queued').length >= 3) fail('conflict', 409, undefined, undefined, { reason: 'queue_full' })
+      const e: MockArtifactEdit = { id: uuidv7(), userId: c.user.id, request: String(c.body.request).trim(), status: 'queued', version: null, reply: null, error: null, createdAt: now() }
+      edits.push(e)
+      this.pumpEdits(d)
+      const pos = e.status === 'queued' ? edits.filter((x) => x.status === 'queued').indexOf(e) + 1 : null
+      return { edit: this.editView(e, c.user.id, pos) }
+    },
+    // Request access on the link page: the same answer for any id (artifacts/http.ts requestArtifactDocAccess)
+    requestArtifactDocAccess: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const d = this.artifactDocs.find((x) => x.id === c.params.id)
+      if (d && d.userId !== c.user.id && !this.grantedFile(d.path, c.user) && !this.fileRequests.some((r) => r.path === d.path && r.userId === c.user.id && r.state === 'pending')) {
+        const linkId = this.fileLinkOf(d.path)
+        const r = { id: uuidv7(), linkId, path: d.path, userId: c.user.id, ownerId: d.userId, note: null, at: now(), state: 'pending' as const }
+        this.fileRequests.push(r)
+        this.note(d.userId, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      }
+      return { status: 'sent' as const, askedAt: now() }
+    },
+    // a download (server/src/artifacts/export.ts): a few bytes under the server's name "<title> v<n>.<ext>"
+    exportArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      if (!d.versions[n - 1]) fail('not_found', 404)
+      const f = c.params.format
+      if (f !== 'pptx' && f !== 'pdf') fail('not_found', 404)
+      const type = f === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf'
+      return new Response(`mock ${f}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${d.title} v${n}.${f}`)}` } })
     },
     listChatArtifactDocs: (c) => {
       if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
       // one card per artifact and answer: the newest version that answer saved (server/src/artifacts/http.ts)
-      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: 'slides' as const, version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
+      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: d.kind ?? 'slides', version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
     },
     // a promo video's state (server/src/promo-video/render.ts): the mock never makes the MP4, so no button
     getPromoVideo: (c) => {
@@ -7388,6 +7560,7 @@ export class MockServer {
       this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
     }
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
+    else if (p === '/__test/artifact-edit-pace') this.artifactEditMs = Number(body.ms ?? 1500)
     else if (p === '/__test/deck-pace') {
       this.deckPaceMs = Number(body.ms ?? 40)
       this.deckThumbs = body.thumbs !== false
@@ -7602,12 +7775,12 @@ export class MockServer {
       const path = String(body.path)
       const parts = path.split('/')
       for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() }) }
-      const kind = (['slides', 'document', 'dashboard'] as const).find((k) => k === body.kind) ?? 'slides'
+      const kind = (['slides', 'document', 'dashboard', 'page'] as const).find((k) => k === body.kind) ?? 'slides'
       const title = String(body.title ?? parts[parts.length - 1]!.replace(/\.[^.]+$/, ''))
       this.putFile(path, JSON.stringify({ format: 1, kind, title }))
       const me = this.users.find((u) => u.username === String(body.username ?? 'olga')) ?? this.users[0]!
       const n = Math.max(1, Number(body.versions ?? 1))
-      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)) }))
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
       this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}) })
       return Response.json({ id })
@@ -8335,7 +8508,7 @@ export class MockServer {
   // FILE_LINK_ASK, a pending request from Bob on Olga's users/olga/report.md, and an Activity row of each other kind);
   // {off: true}: members' sharing off; {limit: n}: the n+1th request answers 429.
   fileLinks = new Map<string, string>()
-  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string }[]>()
+  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string; /** an artifact's file only (migration 372) */ edit?: boolean }[]>()
   fileCreators = new Map<string, string>()
   /** who added each grant and when ("<path>\u0000<type>:<id>"), for Shared with me's "who · when" */
   fileGrantMeta = new Map<string, { by: string; at: string }>()
@@ -8723,18 +8896,25 @@ export class MockServer {
     // taking people off: whoever may share, and the file's owner always (files/shares.ts shareRight `stop`)
     const canStop = canShare || (u.role !== 'guest' && ownerId === u.id)
     const rows = (this.fileGrants.get(path) ?? []).flatMap((x): FileShareRow[] => {
-      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const }]
-      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name }] : [] }
+      const lvl = x.edit ? { edit: true as const } : {}
+      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const, ...lvl }]
+      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name, ...lvl }] : [] }
       const p = this.users.find((y) => y.id === x.subjectId)
-      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}) }] : []
+      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}), ...lvl }] : []
     })
+    const art = this.artifactDocs.find((d) => d.path === path)
     const linkId = [...this.fileLinks].find(([, p]) => p === path)?.[0]
     return {
       path, link: linkId ? { id: linkId, url: fileLinkUrl(linkId) } : null, canShare, canStop,
       owner: owner ? { id: owner.id, name: owner.name } : null, mine: ownerId === u.id, teamFile: !path.startsWith('users/'),
       ...(u.role === 'member' && ownerId === u.id && !this.settings.memberFileShares ? { off: true as const } : {}),
       people: canShare || this.grantedFile(path, u) || ownerId === u.id ? rows : [],
+      ...(art ? { artifact: { id: art.id } } : {}),
     }
+  }
+  /** an edit grant reaching `u` on the file at `path` (files/shares.ts: an artifact's file only) */
+  editGrant(path: string, u: User): boolean {
+    return u.role !== 'guest' && (this.fileGrants.get(path) ?? []).some((x) => x.edit && (x.subjectType === 'user' ? x.subjectId === u.id : x.subjectId === FILE_SHARE_EVERYONE ? u.status === 'active' : u.groupIds.includes(x.subjectId)))
   }
 
   private installFileShares() {
@@ -8767,11 +8947,16 @@ export class MockServer {
       }
       const list = [...(this.fileGrants.get(path) ?? [])]
       const key = (x: { subjectType: string; subjectId: string }) => `${x.subjectType}:${x.subjectId}`
-      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string }[]) {
+      // the edit level: an artifact's file only (files/shares.ts change)
+      const art = this.artifactDocs.some((d) => d.path === path)
+      const levels = (c.body.levels ?? []) as { subjectType: string; subjectId: string; edit: boolean }[]
+      if (!art && (levels.length || (c.body.add as { edit?: boolean }[]).some((x) => x.edit))) fail('validation', 400, 'Only an artifact can be shared with edit access. Other files are shared to view.', undefined, { reason: 'edit_artifact_only' })
+      for (const l of levels) { const i = list.findIndex((y) => key(y) === key(l)); if (i >= 0) list[i] = { ...list[i]!, edit: l.edit } }
+      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string; edit?: boolean }[]) {
         const u = x.subjectType === 'user' ? this.users.find((y) => y.id === x.subjectId) : null
         if (x.subjectType === 'user' && (!u || u.role === 'guest')) fail('validation', 400, undefined, undefined, { reason: 'unknown_subject' })
         if (list.some((y) => key(y) === key(x))) continue
-        list.push({ subjectType: x.subjectType, subjectId: x.subjectId })
+        list.push({ subjectType: x.subjectType, subjectId: x.subjectId, ...(art && x.edit ? { edit: true } : {}) })
         this.fileGrantMeta.set(`${path}\u0000${key(x)}`, { by: c.user.id, at: now() })
         const to = x.subjectType === 'user' ? [x.subjectId] : x.subjectId === FILE_SHARE_EVERYONE ? this.users.filter((y) => y.role !== 'guest' && y.status === 'active').map((y) => y.id) : this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []
         for (const id of to) if (id !== c.user.id) { if (c.quiet) c.quiet.add(id); else this.note(id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path, linkId: this.fileLinkOf(path) }) }

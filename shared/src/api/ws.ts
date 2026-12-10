@@ -197,6 +197,9 @@ export const ConfirmDetail = z.object({
 })
 export type ConfirmDetail = z.infer<typeof ConfirmDetail>
 
+/** The template picker's free-form option (AskUserRequest.templates): "템플릿 없이", the free-form artifact tool */
+export const ASK_TEMPLATE_FREE = 'free'
+
 export const AskUserRequest = z.object({
   kind: z.literal('ask_user'),
   requestId: z.string(),
@@ -214,6 +217,17 @@ export const AskUserRequest = z.object({
     allowText: z.boolean().optional(),
   })).max(4).optional(),
   intro: z.string().optional(),
+  /** the AI asks which artifact template to use (docs/decisions/20261209-artifacts-template-picker.md): every option's
+   * value is a template id the server knows (or `free`, "템플릿 없이"), and the server adds each template's card here
+   * so the app shows a picker (name, kind, a small preview, its layouts) in place of plain buttons. Presentation only:
+   * the options stay what the answer binds to. A client that does not know this shows the options as before. */
+  templates: z.array(z.object({
+    id: z.string().max(60),
+    kind: z.enum(['slides', 'document', 'dashboard']),
+    name: z.string().max(120),
+    /** the template's layout names (slides and dashboards; a document's blocks are the same for every template) */
+    layouts: z.array(z.string().max(60)).max(40),
+  })).max(12).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people
