@@ -505,6 +505,12 @@ test('a guest whose AI is off writes to people in their own project chat: no ✦
   await expect(box(guest.page)).toHaveAttribute('placeholder', '메시지 보내기')
   // the + as for anyone writing to people (what it offers follows the guest's upload rule: Chat.shared.canUpload)
   await expect(guest.page.getByTestId('attach-button')).toBeVisible()
+  // her header's people mark is a plain mark, no button: a project chat's members dialog offers her nothing to do
+  // (docs/decisions/20261210-group-chat-no-who-sees-line.md)
+  const mark = guest.page.getByTestId('chat-shared')
+  await expect(mark).toBeVisible()
+  expect(await mark.evaluate((e) => e.tagName)).toBe('SPAN')
+  await expect(guest.page.getByRole('button', { name: /공유 채팅/ })).toHaveCount(0)
   // the no-AI band is not in a group chat: she still talks to people
   await expect(guest.page.getByTestId('ai-access-banner')).toHaveCount(0)
   // "@" lists no Trina for her (the team's people only); typed anyway, she is told before the send
@@ -537,6 +543,28 @@ test.describe('390, touch', () => {
     await el.dispatchEvent('pointerup', at)
     await page.waitForTimeout(450)
   }
+
+  test('390: someone a chat is shared with: the header\'s people mark is a 44 px button named for who sees it, opening the dialog with 나가기', async ({ page, browser }) => {
+    await signIn(page)
+    const { chatId } = await sharedChat(page)
+    const bob = await second(browser, BOB, { width: 390, height: 844 })
+    await bob.page.goto(`/c/${chatId}`)
+    await expect(box(bob.page)).toBeVisible()
+    // no Share for him, no who-sees line under his box: the mark is his way to who sees it
+    await expect(bob.page.getByTestId('chat-share')).toHaveCount(0)
+    await expect(bob.page.getByTestId('who-sees')).toHaveCount(0)
+    const mark = bob.page.getByRole('button', { name: '공유 채팅 · 2명이 볼 수 있어요' })
+    await expect(mark).toBeVisible()
+    await expect(mark).toHaveAttribute('data-testid', 'chat-shared')
+    const b = (await mark.boundingBox())!
+    expect(b.width).toBeGreaterThanOrEqual(44)
+    expect(b.height).toBeGreaterThanOrEqual(44)
+    await mark.click()
+    await expect(bob.page.getByTestId('chat-share-leave')).toBeVisible()
+    await bob.page.keyboard.press('Escape')
+    await expect(bob.page.getByRole('dialog')).toHaveCount(0)
+    await bob.ctx.close()
+  })
 
   test('390: the ✦ in the box, a long press on a people message: 답장 · 복사 · 수정 · 삭제; on an answer: 답장 first', async ({ page }) => {
     await signIn(page)

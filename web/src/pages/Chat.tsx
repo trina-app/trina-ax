@@ -376,7 +376,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
-  // who sees it, opened from the header (the words or faces; a phone's people mark: a group chat has no line under its box)
+  // who sees it, opened from the header (the words or faces). A phone's people mark opens it only for a chat shared with
+  // people and groups: its Share dialog lists them and has 나가기; a shared project chat's read-only members dialog offers
+  // nothing to do there, so its mark stays a plain mark
   const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
   const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
     : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={openWho} testId="chat-who-sees" /></> : null
@@ -1149,7 +1151,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
           {/* my own level there, off or mentions: a small mark after the title */}
           {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
           {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
-          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && openWho ? { onOpen: openWho } : {})} />}
+          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && people && !chat?.deletedAt ? { onOpen: () => openChatShare(chat!) } : {})} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}
