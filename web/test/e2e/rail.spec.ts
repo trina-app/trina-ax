@@ -53,11 +53,11 @@ test('the rail replaces the sidebar; five places in order (no 더보기); each h
   await expect(page.getByTestId('rail-activity')).toContainText(t['inbox.title'])
   await expect(page.getByTestId('rail-ai')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('trina-panel')).toBeVisible()
-  // the old sidebar's rows: ask and search on top of 트리나's list (삭제한 기록 in 최근 기록's "⋯"); 예약 작업 is in
-  // the photo's menu and 스킬 in Settings (docs/decisions/20261210-remove-more-menu.md); Projects, Files and Activity are places
+  // the old sidebar's rows: ask, search, scheduled and team skills on top of 트리나's list (삭제한 기록 in 최근 기록's "⋯";
+  // 예약 작업 and 팀 스킬 back there since docs/decisions/20261210-remove-more-menu.md); Projects, Files and Activity are places
   await expect(page.getByTestId('trina-panel').getByTestId('new-chat')).toContainText('트리나에게 묻기')
   await expect(page.getByTestId('trina-panel').getByTestId('nav-search')).toBeVisible()
-  for (const row of ['nav-scheduled', 'nav-skills']) await expect(page.getByTestId('trina-panel').getByTestId(row)).toHaveCount(0)
+  for (const row of ['nav-scheduled', 'nav-skills']) await expect(page.getByTestId('trina-panel').getByTestId(row)).toBeVisible()
   await expect(page.getByTestId('trina-panel').getByTestId('trina-all-projects')).toHaveCount(0)
   await expect(page.getByTestId('nav-files')).toHaveCount(0)
   await expect(page.getByTestId('nav-inbox')).toHaveCount(0)
@@ -99,9 +99,8 @@ test('the rail replaces the sidebar; five places in order (no 더보기); each h
 
 test('each place opens what was open in it; the lit place again goes to its start', async ({ page }) => {
   await start(page, 1440)
-  // 예약 작업 (the photo's menu: docs/decisions/20261210-remove-more-menu.md) is 트리나's: 트리나 opens it again
-  await page.getByTestId('account-menu').click()
-  await page.getByTestId('account-scheduled').click()
+  // 예약 작업 is 트리나's row (docs/decisions/20261210-remove-more-menu.md): 트리나 opens it again
+  await page.getByTestId('trina-panel').getByTestId('nav-scheduled').click()
   await expect(page).toHaveURL(/\/scheduled$/)
   await expect(page.getByTestId('rail-ai')).toHaveAttribute('aria-current', 'page')
   await openRail(page, 'chats')

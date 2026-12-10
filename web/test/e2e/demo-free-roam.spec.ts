@@ -15,7 +15,6 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoInfo } from '@mycel/shared/api'
 import { reset } from './helpers'
-import { trinaRowLink } from './nav'
 
 /** the mock's member account, shown as the snapshot's person (scripts/demo/steepling: Mina at Steepling) */
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -118,6 +117,12 @@ for (const width of [1440, 390] as const) {
         if (width === 1440) await expect(page.getByTestId('sidebar-team')).toHaveText('Steepling')
         // no mic in the box (voice is fenced), though the team's voice input is on
         await expect(page.getByTestId('voice-button')).toHaveCount(0)
+        // no Scheduled in the Trina panel (a computer; a phone's drawer has the same condition; back there since
+        // docs/decisions/20261210-remove-more-menu.md)
+        if (width === 1440) {
+          await expect(page.getByTestId('trina-panel').getByTestId('nav-skills')).toBeVisible()
+          await expect(page.getByTestId('nav-scheduled')).toHaveCount(0)
+        }
         // the suggestions: on Home, not in the bar (owner, QA 2026-11-22 F9)
         await expect(page.getByTestId('free-roam-chip')).toHaveCount(3)
         await expect(bar.getByTestId('free-roam-chip')).toHaveCount(0)
@@ -157,10 +162,6 @@ for (const width of [1440, 390] as const) {
         await page.goto('/files')
         await expect(page.getByTestId('free-roam-bar')).toBeVisible()
         await expect(page.getByTestId('free-roam-chip')).toHaveCount(0)
-        // no 예약 작업 in 나 (docs/decisions/20261210-remove-more-menu.md); 스킬 stays
-        await expect(await trinaRowLink(page, 'skills')).toBeVisible()
-        await expect(page.getByTestId('settings-scheduled')).toHaveCount(0)
-        await page.keyboard.press('Escape')
 
         // in questions right to the end, never a %
         used.now = 255_000

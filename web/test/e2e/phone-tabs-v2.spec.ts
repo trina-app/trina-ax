@@ -1,8 +1,7 @@
 // A phone's tabs (docs/decisions/20261201-phone-activity-tab.md, "Projects: a place of their own…", "Phones: the 트리나
 // tab as before the redesign", docs/decisions/20261209-simple-member-ui.md): 트리나 · 파일 · 프로젝트 · 채팅 · 활동, and
-// 나 (its list: 예약 작업, 스킬 among Settings' rows; no 더보기 since docs/decisions/20261210-remove-more-menu.md) from my
-// photo at the right of each tab's top. 트리나 opens on Home's message box with ☰,
-// which opens the history drawer (검색, the history, my status, 삭제한 기록); `/new` comes back to `/`;
+// 나 from my photo at the right of each tab's top (no 더보기 since docs/decisions/20261210-remove-more-menu.md). 트리나 opens on Home's message box with ☰,
+// which opens the history drawer (검색, 예약 작업, 팀 스킬, the history, my status, 삭제한 기록); `/new` comes back to `/`;
 // every "new chat with something ready" lands on that box with it (a file asked about, a scheduled task's start
 // sentence, /?prompt= and /?project= links); 프로젝트 is every project and its page; 파일 is the team folder's places; 활동
 // is every notice, with the count; 나 is headed 나 with ‹, the team's row, the status and away; Back stays in each tab;
@@ -69,9 +68,8 @@ test('트리나 · 파일 · 프로젝트 · 채팅 · 활동; 트리나 is Home
   await page.getByTestId('menu-open').click()
   const drawer = page.getByTestId('trina-drawer')
   await expect(drawer).toBeVisible()
-  for (const id of ['drawer-search', 'recents-toggle', 'my-status-row', 'nav-trash']) await expect(drawer.getByTestId(id)).toBeVisible()
-  // 예약 작업 and 스킬 are 나's, from the photo (docs/decisions/20261210-remove-more-menu.md)
-  for (const id of ['nav-scheduled', 'nav-skills']) await expect(drawer.getByTestId(id)).toHaveCount(0)
+  // 예약 작업 and 팀 스킬 under 검색 (back since docs/decisions/20261210-remove-more-menu.md)
+  for (const id of ['drawer-search', 'nav-scheduled', 'nav-skills', 'recents-toggle', 'my-status-row', 'nav-trash']) await expect(drawer.getByTestId(id)).toBeVisible()
   await expect(drawer.getByTestId('trina-group')).toHaveCount(0)
   await expect(drawer.getByTestId('trina-all-projects')).toHaveCount(0)
   const rows = drawer.locator('li a[href^="/c/"]')
@@ -201,11 +199,10 @@ test('프로젝트 is every project and its page; Back stays in each tab', async
 test('나 from my photo: headed 나 with ‹ back, the team with 팀원 초대 and 관리자 (owner), status and away, no 활동 row; a member sees no invite or Admin', async ({ page }) => {
   await start(page)
   await page.goto('/')
-  // the photo opens 나's list (no 더보기: docs/decisions/20261210-remove-more-menu.md), with 예약 작업 by the status and
-  // 스킬 among the sections
+  // the photo opens 나's list (no 더보기: docs/decisions/20261210-remove-more-menu.md)
   await page.getByTestId('me-open').click()
   await expect(page).toHaveURL(/\/settings$/)
-  for (const id of ['settings-scheduled', 'settings-row-skills', 'settings-logout']) await expect(page.getByTestId(id)).toBeVisible()
+  await expect(page.getByTestId('settings-logout')).toBeVisible()
   await expect(page.getByTestId('settings-title')).toHaveText(t['tabs.me'])
   // ‹ names 트리나, the tab under it
   await expect.soft(page.getByTestId('settings-leave')).toContainText(ai)

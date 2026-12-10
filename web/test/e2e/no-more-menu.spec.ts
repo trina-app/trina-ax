@@ -1,12 +1,13 @@
-// No 더보기 (docs/decisions/20261210-remove-more-menu.md): the rail and the phone's tabs have no More; 스킬 is a row of
-// Settings (나's list on a phone) that opens the Skills page; 예약 작업 is in the photo's menu (나's list on a phone); an
-// old /more link opens Home; with the team's chat rooms hidden, a DM's notice in 알림 still opens the DM. With SHOTS_DIR
-// set, the rail, the photo's menu and Settings' 스킬 row are saved at 1440 and 390 px, light and dark.
+// No 더보기 (docs/decisions/20261210-remove-more-menu.md): the rail and the phone's tabs have no More; 예약 작업 and 팀 스킬
+// are rows of the 트리나 panel again (the 트리나 tab's drawer on a phone), as before 20261209-simple-member-ui, not of the
+// photo's menu or Settings; an old /more link opens Home; with the team's chat rooms hidden, a DM's notice in 알림 still
+// opens the DM. With SHOTS_DIR set, the rail with the 트리나 panel (the drawer on a phone), the photo's menu and Settings
+// are saved at 1440 and 390 px, light and dark.
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
-import { openAccountMenu, openSettings, openTab, trinaRowLink } from './nav'
+import { openAccountMenu, openPhoneDrawer, openSettings, openTab, trinaRowLink } from './nav'
 import { ROOM_ID, routeRoom } from './rooms-mock'
 import { DICTS } from '../../src/i18n'
 
@@ -57,30 +58,31 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('more-page')).toHaveCount(0)
     })
 
-    test('스킬 is reached from Settings (나 on a phone) and opens the Skills page', async ({ page }) => {
+    test('예약 작업 and 팀 스킬 are the 트리나 list\'s rows (its drawer on a phone), not the photo\'s menu\'s or Settings\'', async ({ page }) => {
       await start(page, width)
-      const row = await trinaRowLink(page, 'skills')
-      await expect(row).toContainText(t['settings.skills'])
-      await row.click()
-      await expect(page).toHaveURL(/\/skills$/)
-      await expect(page.getByTestId('settings-dialog')).toHaveCount(0)
-      // its old address in Settings opens the page too
-      await page.goto('/settings/skills')
-      await expect(page).toHaveURL(/\/skills$/)
-    })
-
-    test('예약 작업 is in the photo\'s menu (나 on a phone) and opens Scheduled', async ({ page }) => {
-      await start(page, width)
-      const row = await trinaRowLink(page, 'scheduled')
-      await expect(row).toContainText(t['sidebar.scheduled'])
-      if (!phone) {
-        // in order: my status, 예약 작업, Settings
-        const ids = await page.getByTestId('account-dropdown').getByRole('menuitem').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
-        expect(ids.slice(0, 3)).toEqual(['account-status', 'account-scheduled', 'account-settings'])
+      for (const [row, key, url] of [['scheduled', 'sidebar.scheduled', /\/scheduled$/], ['skills', 'sidebar.skills', /\/skills$/]] as const) {
+        const link = await trinaRowLink(page, row)
+        await expect(link).toContainText(t[key])
+        await link.click()
+        await expect(page).toHaveURL(url)
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(row === 'scheduled' ? t['sidebar.scheduled'] : t['sidebar.skills'])
+        if (!phone) await expect(page.getByTestId('rail-ai')).toHaveAttribute('aria-current', 'page')
       }
-      await row.click()
-      await expect(page).toHaveURL(/\/scheduled$/)
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(t['sidebar.scheduled'])
+      if (phone) {
+        // 나's list: no 예약 작업 or 스킬 row
+        await openTab(page, 'me')
+        await expect(page.getByTestId('settings-logout')).toBeVisible()
+        await expect(page.getByTestId('settings-dialog')).not.toContainText(t['sidebar.scheduled'])
+        await expect(page.getByTestId('settings-dialog')).not.toContainText(t['sidebar.skills'])
+      } else {
+        // the photo's menu: my status, Settings, Sign out
+        const menu = await openAccountMenu(page)
+        expect(await menu.getByRole('menuitem').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['account-status', 'account-settings', 'logout'])
+        await page.keyboard.press('Escape')
+        // Settings: no 스킬 section
+        await openSettings(page)
+        await expect(page.getByTestId('settings-menu')).not.toContainText(t['sidebar.skills'])
+      }
     })
 
     test('the team hides its chat rooms: no 대화방 entry, and a DM\'s notice in 알림 opens the DM', async ({ page }) => {
@@ -128,7 +130,8 @@ test('알림 is one line at the rail\'s width in all six languages, every other 
   }
 })
 
-// The screenshots the owner asked for (only with SHOTS_DIR): the rail, the photo's menu, Settings' 스킬 row
+// The screenshots the owner asked for (only with SHOTS_DIR): the rail with the 트리나 panel (the drawer on a phone),
+// the photo's menu (나's list on a phone) and Settings
 for (const width of [1440, 390] as const) {
   for (const scheme of ['light', 'dark'] as const) {
     test(`shots ${width} ${scheme}`, async ({ page }) => {
@@ -138,22 +141,29 @@ for (const width of [1440, 390] as const) {
       await page.emulateMedia({ colorScheme: scheme })
       await start(page, width)
       await page.waitForTimeout(400)
-      await shot('rail')
       if (width >= 768) {
+        await expect(page.getByTestId('trina-panel').getByTestId('nav-skills')).toBeVisible()
+        await shot('rail')
         await openAccountMenu(page)
         await page.waitForTimeout(200)
         await shot('profile-menu')
         await page.keyboard.press('Escape')
         await openSettings(page)
-        await expect(page.getByTestId('settings-link-skills')).toBeVisible()
+        await expect(page.getByTestId('settings-menu')).toBeVisible()
       } else {
+        await shot('rail')
+        const drawer = await openPhoneDrawer(page)
+        await expect(drawer.getByTestId('nav-skills')).toBeVisible()
+        await page.waitForTimeout(300)
+        await shot('trina-drawer')
+        await page.keyboard.press('Escape')
         await openTab(page, 'me')
-        await expect(page.getByTestId('settings-scheduled')).toBeVisible()
+        await expect(page.getByTestId('settings-logout')).toBeAttached()
         await shot('profile-menu')
-        await page.getByTestId('settings-row-skills').scrollIntoViewIfNeeded()
+        await page.getByTestId('settings-row-about').scrollIntoViewIfNeeded()
       }
       await page.waitForTimeout(200)
-      await shot('settings-skills')
+      await shot('settings')
     })
   }
 }

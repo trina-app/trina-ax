@@ -3,7 +3,7 @@
 // computers (트리나 · 파일 · 프로젝트 · 채팅 · 활동; the team's logo on top, my photo and its menu at the bottom) and the
 // phone's tabs 트리나 · 파일 · 프로젝트 · 채팅 · 활동, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens
 // the history drawer). Order since docs/decisions/20261209-simple-member-ui.md; no 더보기 since
-// docs/decisions/20261210-remove-more-menu.md (예약 작업: the photo's menu or 나; 스킬: Settings).
+// docs/decisions/20261210-remove-more-menu.md (예약 작업 and 팀 스킬: the 트리나 list's rows, the drawer's on a phone).
 //
 // A spec never uses a navigation selector itself (no `rail-*`, panel, `sidebar-*`, `recents-*`, `trina-*` or `tab-*`
 // ids): it asks here, and this file is the one place that knows where each thing is. When an id changes, adapt it here.
@@ -149,38 +149,30 @@ export async function openSearch(page: Page) {
   await (await showPanel(page, 'trina')).getByTestId('nav-search').click()
 }
 
-/** 예약 작업 and 스킬 (docs/decisions/20261210-remove-more-menu.md: 예약 작업 is the photo's menu's row on a computer and
- * 나's on a phone; 스킬 is a row of Settings), 삭제한 기록 (최근 기록's "⋯" on a computer; the drawer's last row on a phone), and every project
- * ('projects': 프로젝트's own place, the rail or the tab). */
+/** 예약 작업 and 팀 스킬 (rows of the 트리나 panel, the 트리나 tab's drawer on a phone: back there since
+ * docs/decisions/20261210-remove-more-menu.md), 삭제한 기록 (최근 기록's "⋯" on a computer; the drawer's last row on a
+ * phone), and every project ('projects': 프로젝트's own place, the rail or the tab). */
 export async function openTrinaRow(page: Page, row: 'scheduled' | 'skills' | 'trash' | 'projects') {
   if (row === 'projects') {
     if (isPhone(page)) await openProjectsTab(page)
     else await showPanel(page, 'projects')
     return
   }
-  if (row !== 'trash') {
-    await (await trinaRowLink(page, row)).click()
-    return
-  }
   if (isPhone(page)) {
-    await (await openPhoneDrawer(page)).getByTestId('nav-trash').click()
+    await (await openPhoneDrawer(page)).getByTestId(`nav-${row}`).click()
     return
   }
   const p = await showPanel(page, 'trina')
-  await p.getByTestId('trina-recent-menu').click()
-  await page.getByTestId('nav-trash').click()
+  if (row === 'trash') {
+    await p.getByTestId('trina-recent-menu').click()
+    await page.getByTestId('nav-trash').click()
+  } else await p.getByTestId(`nav-${row}`).click()
 }
 
-/** 예약 작업's or 스킬's row (to open it, or to read its count), shown: 예약 작업 in the photo's menu (a computer) or 나's
- * list (a phone); 스킬 in Settings' list (나's list on a phone). */
+/** 예약 작업's or 팀 스킬's row (to open it, or to read its count), shown: the 트리나 panel's, or the phone drawer's */
 export async function trinaRowLink(page: Page, row: 'scheduled' | 'skills'): Promise<Locator> {
-  if (isPhone(page)) {
-    await openTab(page, 'me')
-    return page.getByTestId(row === 'scheduled' ? 'settings-scheduled' : 'settings-row-skills')
-  }
-  if (row === 'scheduled') return (await openAccountMenu(page)).getByTestId('account-scheduled')
-  await openSettings(page)
-  return page.getByTestId('settings-link-skills')
+  if (isPhone(page)) return (await openPhoneDrawer(page)).getByTestId(`nav-${row}`)
+  return (await showPanel(page, 'trina')).getByTestId(`nav-${row}`)
 }
 
 /** Show the AI's history (the 트리나 panel; the 트리나 tab's drawer). Then `navChatList`, `navChatRow`. */

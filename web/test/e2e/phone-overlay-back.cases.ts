@@ -257,7 +257,7 @@ export function overlayBackCases() {
     await signIn(page)
     await showChats(page)
     const start = await historyLength(page)
-    // 삭제한 기록, the drawer's own row (예약 작업 and 스킬 left the drawer: docs/decisions/20261210-remove-more-menu.md)
+    // 삭제한 기록, the drawer's own row
     await openTrinaRow(page, 'trash')
     await expect(page).toHaveURL(/\/trash$/)
     expect(await historyLength(page)).toBeLessThanOrEqual(start + 1)

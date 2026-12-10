@@ -28,7 +28,7 @@ sugerencias**, y un responsable de habilidades la ve en **Por revisar**. Cuando 
 
 - En un chat, escriba `/` y elija una habilidad, o escriba `/nombre-de-la-habilidad` en su mensaje.
 - La IA también puede encontrar y cargar una habilidad por sí misma cuando encaja con la petición.
-- **Habilidades del equipo**, una fila de **Configuración** (en un teléfono, toque su foto arriba a la derecha), muestra las habilidades que puede usar.
+- **Habilidades del equipo**, una fila cerca de la parte superior de su lista de Trina (en un teléfono, en el menú **☰** de la pestaña **Trina**), muestra las habilidades que puede usar.
 
 ![Al escribir / en el cuadro de mensaje aparecen las habilidades del equipo que puede usar](../../images/skills/slash-menu.webp "Habilidades del equipo en el cuadro de mensaje")
 

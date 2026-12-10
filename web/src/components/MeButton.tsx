@@ -2,8 +2,8 @@
 // 활동), as Slack opens You from the avatar (docs/decisions/20261201-phone-activity-tab.md). 나 is no tab: a tap pushes
 // its list (/settings) on the stack of the tab on show, so the tab stays marked and ‹ (and the phone's own Back) goes
 // back to where the person was. A 28 px photo in a 44 px button, no count (활동's tab carries the notices' count).
-// (더보기, /more, sat between them from 20261209 to docs/decisions/20261210-remove-more-menu.md: 나's list has its
-// 예약 작업 row now, and 스킬 is a row of Settings.)
+// (더보기, /more, sat between them from 20261209 to docs/decisions/20261210-remove-more-menu.md; 예약 작업 and 팀 스킬
+// are rows of the 트리나 drawer again, phone/TrinaDrawer.tsx.)
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../i18n'
 import { useMe } from '../store/session'

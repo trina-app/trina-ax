@@ -1,11 +1,10 @@
-// Team skills › 검토 대기 shows only what waits, and Settings' 스킬 row (docs/decisions/20261210-remove-more-menu.md)
-// counts it
+// Team skills › 검토 대기 shows only what waits, and the navigation's 팀 스킬 row counts it
 // (docs/decisions/20261116-skills-review-tab.md): a decided suggestion leaves the list and folds under "검토한 제안";
 // the row's count (the rooms' unread pill: components/CountPill.tsx) shows when a suggestion comes, without a reload,
-// in Settings on a computer and in 나's list on a phone, and goes when it is reviewed.
+// on the computer's panel and in the phone's drawer, and goes when it is reviewed.
 import { expect, test, type Page } from '@playwright/test'
 import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
-import { trinaRowLink } from './nav'
+import { openPhoneDrawer, openTrinaRow } from './nav'
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const lastAnswer = (page: Page) => page.getByTestId('assistant-message').last()
@@ -30,25 +29,23 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   const owner = await ctx.newPage()
   const errors = watchConsole(owner)
   await signIn(owner, OWNER)
-  // 스킬 is a row of Settings (docs/decisions/20261210-remove-more-menu.md)
-  await owner.goto('/settings')
-  const row = owner.getByTestId('settings-link-skills')
+  await owner.goto('/scheduled')
+  const row = owner.getByTestId('trina-panel').getByTestId('nav-skills')
   await expect(row).toBeVisible()
   // nothing waits: no count
-  await expect(owner.getByTestId('settings-skills-count')).toHaveCount(0)
+  await expect(owner.getByTestId('nav-skills-count')).toHaveCount(0)
 
   // a suggestion comes while the owner is elsewhere: the count shows without a reload
   await suggest(page, 'how do we write the weekly report', '주간 보고')
   // the live notice says the place in words, not "skills/"
   await expect(owner.getByTestId('toast').filter({ hasText: '주간 보고' })).toContainText('→ 팀 스킬')
   await expect(owner.getByTestId('toast').filter({ hasText: '주간 보고' })).not.toContainText('skills/')
-  const count = row.getByTestId('settings-skills-count')
+  const count = row.getByTestId('nav-skills-count')
   await expect(count).toHaveText(/^1/)
   await expect(count).toContainText('검토를 기다리는 제안 1개')
   // the suggester reviews nothing: no count for him
-  await expect(await trinaRowLink(page, 'skills')).toBeVisible()
-  await expect(page.getByTestId('settings-skills-count')).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await openTrinaRow(page, 'skills')
+  await expect(page.getByTestId('nav-skills-count')).toHaveCount(0)
 
   // a second one: 2; the review tab says the same number
   await suggest(page, 'how do we answer a quote', '견적 답장')
@@ -65,17 +62,13 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   await expect(owner.getByTestId('review-list').getByTestId('suggestion-meta').first()).toContainText('팀 스킬에 제안 · ')
   await expect(owner.getByTestId('review-list')).not.toContainText('skills/')
 
-  // the account menu's Settings item carries the same count
-  await owner.getByTestId('account-menu').click()
-  await expect(owner.getByTestId('account-settings').getByTestId('settings-skills-count')).toHaveText(/^2/)
-  await owner.keyboard.press('Escape')
-  // the phone's 나 list shows the same count
+  // the phone's drawer shows the same count
   await owner.setViewportSize({ width: 390, height: 844 })
   await owner.goto('/')
-  const phoneRow = await trinaRowLink(owner, 'skills')
-  await expect(phoneRow.getByTestId('settings-skills-count')).toHaveText(/^2/)
-  // the row opens Team skills
-  await phoneRow.click()
+  const drawer = await openPhoneDrawer(owner)
+  await expect(drawer.getByTestId('nav-skills').getByTestId('nav-skills-count')).toHaveText(/^2/)
+  // the row opens Team skills from the drawer (the drawer closes itself: no step back left to race the next page)
+  await drawer.getByTestId('nav-skills').click()
   await expect(owner).toHaveURL(/\/skills/)
   await expect(owner.getByTestId('review-list')).toBeVisible()
   await owner.setViewportSize({ width: 1360, height: 860 })
@@ -85,10 +78,7 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   await owner.getByTestId('review-open').first().click()
   await owner.getByTestId('review-approve').click()
   await expect(owner.getByRole('tab', { name: '검토 대기 (1)' })).toBeVisible()
-  // (the account menu's Settings item, beside this page)
-  await owner.getByTestId('account-menu').click()
-  await expect(owner.getByTestId('account-settings').getByTestId('settings-skills-count')).toHaveText(/^1/)
-  await owner.keyboard.press('Escape')
+  await expect(count).toHaveText(/^1/)
   await expect(owner.getByTestId('review-list').getByTestId('suggestion')).toHaveCount(1)
   await expect(owner.getByTestId('review-list').getByTestId('suggestion')).toHaveAttribute('data-status', 'pending')
   // one row left: no person heading, the row names its person
@@ -100,11 +90,7 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   await owner.getByRole('dialog', { name: '거절' }).getByRole('textbox').fill('비슷한 스킬이 이미 있어요')
   await owner.getByRole('dialog', { name: '거절' }).getByRole('button', { name: '거절' }).click()
   await expect(owner.getByText('검토할 제안이 없어요.')).toBeVisible()
-  await expect(owner.getByTestId('settings-skills-count')).toHaveCount(0)
-  await owner.getByTestId('account-menu').click()
-  await expect(owner.getByTestId('account-settings')).toBeVisible()
-  await expect(owner.getByTestId('settings-skills-count')).toHaveCount(0)
-  await owner.keyboard.press('Escape')
+  await expect(owner.getByTestId('nav-skills-count')).toHaveCount(0)
   await expect(owner.getByRole('tab', { name: '검토 대기', exact: true })).toBeVisible()
   await expect(owner.getByTestId('review-open')).toHaveCount(0)
 
@@ -130,11 +116,7 @@ test('the 팀 스킬 row counts what waits for my review: it comes with a sugges
   await owner.reload()
   await owner.getByRole('tab', { name: '검토 대기', exact: true }).click()
   await expect(owner.getByText('검토할 제안이 없어요.')).toBeVisible()
-  await expect(owner.getByTestId('settings-skills-count')).toHaveCount(0)
-  await owner.getByTestId('account-menu').click()
-  await expect(owner.getByTestId('account-settings')).toBeVisible()
-  await expect(owner.getByTestId('settings-skills-count')).toHaveCount(0)
-  await owner.keyboard.press('Escape')
+  await expect(owner.getByTestId('nav-skills-count')).toHaveCount(0)
   expect(realErrors(errors).filter((e) => !/status of 404/.test(e))).toEqual([])
   await ctx.close()
 })

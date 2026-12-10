@@ -25,7 +25,7 @@ a skill manager sees it under **To review**. Once they register it, everyone's A
 
 - In a chat, type `/` and pick a skill, or write `/skill-name` in your message.
 - The AI can also find and load a skill by itself when it fits the request.
-- **Team skills**, a row in **Settings** (on a phone, tap your photo at the top right), lists the skills you can use.
+- **Team skills**, a row near the top of your Trina list (on a phone, in the **☰** menu of the **Trina** tab), lists the skills you can use.
 
 ![Typing / in the message box lists the team skills you can use](../images/skills/slash-menu.webp "Team skills in the message box")
 

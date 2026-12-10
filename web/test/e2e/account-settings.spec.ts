@@ -32,13 +32,10 @@ test('the account menu opens above the profile line (beside the rail\'s photo), 
   expect(m.x).toBeGreaterThanOrEqual(b.x + b.width - 1)
   await expect(page.getByTestId('account-who')).toHaveText(/\S/)
   // first my status message (docs/DECISIONS.md "상태 메시지"): "Set your status" while I have none (no Away since
-  // docs/decisions/20261209-simple-member-ui.md); 예약 작업 since 더보기 went (docs/decisions/20261210-remove-more-menu.md);
-  // Usage is in Settings and Deleted history in the 트리나 list
-  await expect(menu.getByRole('menuitem')).toHaveText([t['status.set'], t['sidebar.scheduled'], t['sidebar.settings'], t['auth.logout']])
+  // docs/decisions/20261209-simple-member-ui.md); Usage is in Settings and Deleted history in the 트리나 list
+  await expect(menu.getByRole('menuitem')).toHaveText([t['status.set'], t['sidebar.settings'], t['auth.logout']])
   await expect(page.getByTestId('account-away')).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: t['status.set'] })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await expect(menu.getByRole('menuitem', { name: t['sidebar.scheduled'] })).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(menu.getByRole('menuitem', { name: t['sidebar.settings'] })).toBeFocused()
   await page.keyboard.press('End')

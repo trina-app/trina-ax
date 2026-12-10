@@ -16,7 +16,7 @@ import { projectOfRoomNow } from './projectRoomNow'
 export type RailItem = 'ai' | 'chats' | 'projects' | 'files' | 'activity'
 /** every place, in the rail's order top to bottom: the phone's tabs (트리나 · 파일 · 프로젝트, then 대화방 while the team
  * shows its rooms) and 알림 (docs/decisions/20261209-simple-member-ui.md). There is no 더보기 (docs/decisions/
- * 20261210-remove-more-menu.md): 스킬 is in Settings, 예약 작업 in the account menu. */
+ * 20261210-remove-more-menu.md): 예약 작업 and 팀 스킬 are rows of the 트리나 list, and light 트리나. */
 export const RAIL_ITEMS: readonly RailItem[] = ['ai', 'files', 'projects', 'chats', 'activity']
 /** The places in the rail's list: 대화방 only while the team shows its rooms (lib/teamChat.ts); hidden, a room or DM opens
  * from its notice in 알림 (or an old link) and has no entry point of its own. */

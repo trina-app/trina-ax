@@ -6,14 +6,14 @@ description: Minta satu kali, lalu biarkan AI mengulang pekerjaannya sesuai jadw
 Tugas terjadwal menjalankan sebuah permintaan berulang kali: setiap pagi hari kerja, setiap Senin, setiap tanggal satu. Tugas berjalan atas nama orang yang membuatnya.
 
 :::note
-Mulai 0.4.0, tugas terjadwal punya halaman sendiri, **Terjadwal**: sebuah baris di menu foto Anda di kiri bawah (di ponsel, ketuk foto Anda di kanan atas); **Tugas terjadwal baru** di ⌘K juga membukanya. Sebelum versi itu, tugas terjadwal ada di **Pengaturan › Tugas terjadwal**.
+Mulai 0.4.0, tugas terjadwal punya halaman sendiri, **Terjadwal**: sebuah baris di dekat bagian atas daftar Trina Anda (di ponsel, di menu **☰** pada tab **Trina**); **Tugas terjadwal baru** di ⌘K juga membukanya. Sebelum versi itu, tugas terjadwal ada di **Pengaturan › Tugas terjadwal**.
 :::
 
 ![Halaman tugas terjadwal di samping daftar Trina: tugas ringkasan mingguan beserta isi dan waktunya, dan tombol New task](../../images/scheduled/list.webp "Tugas terjadwal")
 
 ## Membuat tugas
 
-Buka **Terjadwal** dari menu foto Anda lalu tekan **Tugas baru** di kanan atas. Menu kecil menawarkan
+Buka **Terjadwal** di dekat bagian atas daftar Trina Anda lalu tekan **Tugas baru** di kanan atas. Menu kecil menawarkan
 dua cara:
 
 ![Menu New task dengan Describe it in a chat dan From a template](../../images/scheduled/new-task.webp "Tugas baru")

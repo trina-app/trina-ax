@@ -183,8 +183,8 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await expect.soft(page.getByTestId('settings-leave')).toContainText(ai)
   await page.getByTestId('settings-leave').click()
   await expect(page).toHaveURL(/\/$/)
-  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 스킬 from 나's list (docs/decisions/
-  // 20261210-remove-more-menu.md): "‹ 나", 트리나 still marked
+  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 팀 스킬 from the 트리나 drawer (docs/decisions/
+  // 20261210-remove-more-menu.md): "‹ 트리나"
   await tab(page, 'activity').click()
   await expect(page).toHaveURL(/\/activity$/)
   await expect(page.getByTestId('topbar-back')).toHaveCount(0)
@@ -195,7 +195,7 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await expect(page).toHaveURL(/\/$/)
   await openTrinaRow(page, 'skills')
   await expect(page).toHaveURL(/\/skills$/)
-  await expect.soft(page.getByTestId('topbar-back-label')).toHaveText(t['tabs.me'])
+  await expect.soft(page.getByTestId('topbar-back-label')).toHaveText(ai)
   await expect(tab(page, 'ai')).toHaveAttribute('aria-current', 'page')
 })
 
@@ -292,10 +292,10 @@ test('a stack deeper than an entry keeps: a tab tap still goes back to its first
 test('a sheet\'s item that opens a new screen (예약 작업 ＋ › 채팅으로 설명하기): one entry for it, Back to 예약 작업, still in the app', async ({ page }) => {
   await reset(page)
   await signIn(page)
-  // 예약 작업 from 나's list (docs/decisions/20261210-remove-more-menu.md): 트리나 › 나 › 예약 작업
+  // 예약 작업 from the 트리나 drawer (docs/decisions/20261210-remove-more-menu.md): 트리나 › 예약 작업
   await openTrinaRow(page, 'scheduled')
   await expect(page).toHaveURL(/\/scheduled$/)
-  expect(await idx(page)).toBe(2)
+  expect(await idx(page)).toBe(1)
   // the phone's ＋ (a bottom sheet, with #453) or the page's own menu
   await page.getByTestId('new-task-phone').or(page.getByTestId('new-task')).filter({ visible: true }).first().click()
   await page.getByTestId('new-task-chat').filter({ visible: true }).first().click()

@@ -121,7 +121,7 @@ describe('who gets which map', () => {
     const LOCALES = ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const
     const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const named = (t: string, label: string) => new RegExp(`(^|[\\s›,(:])${esc(label)}($|[\\s(.,;:])`, 'm').test(t)
-    const gone = ['settings.security', 'settings.devices', 'auth.changePassword', 'sidebar.scheduled', 'aiApps.title', 'integrations.title',
+    const gone = ['settings.security', 'settings.devices', 'auth.changePassword', 'aiApps.title', 'integrations.title',
       'roomApps.menuAdd', 'roomApps.address', 'openApp.lineLink', 'files.findWork.entryButton', 'handover.menu', 'members.inviteToTeam', 'teamLink.title',
       'admin.members', 'admin.groups', 'admin.integrations', 'admin.usage', 'admin.audit', 'admin.settings', 'admin.plugins', 'admin.providers', 'admin.system',
       'guest.admin.title', 'devEnv.title', 'system.backups'] as const
@@ -143,10 +143,10 @@ describe('who gets which map', () => {
     for (const view of ['staff', 'member', 'shared'] as const) {
       const normal = appMapSection({ ...base, view }, 'en')
       expect(appMapSection({ ...base, view, freeRoam: false }, 'en')).toBe(normal)
-      for (const k of ['settings.security', 'sidebar.scheduled', 'aiApps.title', 'integrations.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(normal).toContain(appLabel(k, 'en'))
+      for (const k of ['settings.security', 'settings.appsAbout', 'aiApps.title', 'integrations.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(normal).toContain(appLabel(k, 'en'))
       expect(normal).not.toContain('not in the demo')
       // the place check finds them on a normal install, in every language
-      for (const L of LOCALES) for (const k of ['settings.security', 'sidebar.scheduled', 'aiApps.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(named(appMapSection({ ...base, view }, L), appLabel(k, L))).toBe(true)
+      for (const L of LOCALES) for (const k of ['settings.security', 'aiApps.title', 'roomApps.menuAdd', 'openApp.lineLink'] as const) expect(named(appMapSection({ ...base, view }, L), appLabel(k, L))).toBe(true)
       if (view !== 'member') for (const k of ['admin.usage', 'admin.providers', 'admin.system', 'handover.menu'] as const) expect(normal).toContain(appLabel(k, 'en'))
     }
   })
