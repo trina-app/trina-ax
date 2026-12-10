@@ -13,6 +13,35 @@
 // again, for anyone. A chat only another person wrote in is not solo for the viewer either, but is not marked (that
 // person may still be its only writer). Fails closed: any error is "not solo".
 import type { Database } from 'bun:sqlite'
+import { isGuestUser } from '../credentials/guest-ai'
+
+/**
+ * Someone outside the team (a guest) is in this chat for `userId`: the person, someone who sees it (`audience`), or a
+ * member of the room of its side chat. The one check the turn (TurnExec.guestAmong) and the chat lists use. A shared
+ * project chat's or people chat's audience never holds a guest but its creator (chat/shared.ts chatAudienceOf,
+ * chat-audience.ts resolveSubjects), so for those chats a guest can only be its creator or its asker. Fails closed.
+ */
+export function guestInChat(db: Database, chatId: string, userId: string, audience: readonly string[]): boolean {
+  try {
+    if (isGuestUser(db, userId)) return true
+    if (audience.some((id) => isGuestUser(db, id))) return true
+    const side = (db.query('SELECT side_room_id FROM chats WHERE id = ?').get(chatId) as { side_room_id: string | null } | null)?.side_room_id
+    return !!side && (db.query('SELECT user_id FROM room_members WHERE room_id = ?').all(side) as { user_id: string }[]).some((m) => isGuestUser(db, m.user_id))
+  } catch { return true }
+}
+
+/**
+ * A message was just stored in this chat (a chat message or a people message by `authorId`): the mark is set at once when
+ * the chat now has a second writer or its writer or creator is a guest, so a message deleted (or a guest gone) before the
+ * next turn never leaves it solo. Never throws (the message is stored already).
+ */
+export function noteChatWriter(db: Database, chatId: string, authorId: string | null): void {
+  try {
+    if ((db.query('SELECT not_solo_at FROM chats WHERE id = ?').get(chatId) as { not_solo_at: string | null } | null)?.not_solo_at) return
+    const creator = (db.query('SELECT user_id FROM chats WHERE id = ?').get(chatId) as { user_id: string } | null)?.user_id
+    if (writers(db, chatId).length > 1 || (!!authorId && isGuestUser(db, authorId)) || (!!creator && isGuestUser(db, creator))) markNotSolo(db, chatId)
+  } catch { /* the turn's own check still marks it */ }
+}
 
 /** The writers of a chat's user messages and people messages (the creator for a message with no author), at most 3. */
 function writers(db: Database, chatId: string): string[] {

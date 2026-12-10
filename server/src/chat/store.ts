@@ -13,6 +13,7 @@ import { historyWhere } from './history-list'
 import { isTeamFilePath, sourceCount, teamSourcePaths } from '../files/sources'
 import { skillMakerName } from '../skills/author'
 import { quoteFor } from './reply-quote'
+import { noteChatWriter } from './solo-chat'
 
 export interface ChatRow {
   id: string; user_id: string; project_id: string | null; title: string; engine: string; model: string | null
@@ -579,6 +580,8 @@ export class ChatStore {
     this.db.query(`INSERT INTO messages (id, chat_id, parent_id, role, author_id, content, attachments, steps, status, turn_id, engine, model, client_message_id, created_at, updated_at, auto_sent, reply_kind, reply_id, mentions)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, m.chatId, m.parentId, m.role, m.authorId, m.content, JSON.stringify(m.attachments ?? []), '[]', m.status,
       m.turnId ?? null, m.engine ?? null, m.model ?? null, m.clientMessageId ?? null, now, now, m.autoSent ? 1 : 0, m.reply?.kind ?? null, m.reply?.id ?? null, JSON.stringify(m.mentions ?? []))
+    // a second writer (or a guest) ends a chat's solo state at once (chat/solo-chat.ts)
+    if (m.role === 'user') noteChatWriter(this.db, m.chatId, m.authorId ?? null)
     return id
   }
 

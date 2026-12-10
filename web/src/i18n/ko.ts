@@ -1145,6 +1145,7 @@ export const ko = {
   "autoMode.pill.offLabel": "자동 모드 꺼짐: 트리나가 확인 카드를 보여 줘요. 눌러서 켜기",
   "autoMode.pill.onLabel": "자동 모드 켜짐: 안전한 단계는 트리나가 스스로 승인해요. 눌러서 끄기",
   "autoMode.pill.sharedOff": "다른 사람이 쓴 채팅이나 게스트가 있는 채팅에서는 자동 모드가 꺼져 있어요",
+  "autoMode.pill.visible": "{n, plural, one {#명이} other {#명이}} 이 채팅과 여기서 자동 모드가 한 일을 볼 수 있어요",
   "autoMode.tag.offToast": "자동 모드를 껐어요. 설정 › 고급 › {allowances}에서 다시 켤 수 있어요.",
   "autoMode.intro.title": "자동 모드를 켤까요?",
   "autoMode.intro.what": "자동 모드에서는 트리나가 안전한 단계를 묻지 않고 진행해요. 예: 내 파일 옮기기·복사, 큰 파일 내려받기, 내 파일로 만든 것을 팀 폴더에 저장.",

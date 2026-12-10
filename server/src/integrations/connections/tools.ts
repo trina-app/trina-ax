@@ -868,7 +868,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   // a change that reaches nobody else (autoConnectorChange) goes without its card while the person's Auto is on, as
   // Claude Code's auto mode lets an MCP call through. autoHere keeps the floor: never with a guest or other people's
   // words in the chat
-  if (live && autoConnectorChange(row, sent) && b.auto?.('connector_change', { floorFree: true })) return false
+  if (!sharedMode && live && autoConnectorChange(row, sent) && b.auto?.('connector_change', { floorFree: true })) return false
   const L = person.locale
   // the card shows: the name of the thing it changes, when it can be read (its first line; the id stays below)
   const named = await sent.named?.().catch(() => null) ?? null

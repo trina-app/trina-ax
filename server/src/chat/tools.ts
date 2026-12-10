@@ -60,6 +60,7 @@ import { threadLook } from './thread-look'
 import { alwaysHere, autoAllow, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
 import { explicitPlaceAsk, explicitPlaceFor } from './explicit-place'
 import { fromAsker, othersWordsIn, sameBytesAsEvent } from './shared-actions'
+import { othersWrotePeople } from './people-messages'
 import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
@@ -1318,7 +1319,8 @@ export function turnPerson(exec: TurnExec): TurnPerson {
     // (read live: a teammate's message written after the turn began counts too; a check that fails counts as yes)
     othersInChat: () => {
       if (exec.otherAuthors || readRooms(exec) || exec.othersWords) return true
-      try { return !!exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId) } catch { return true }
+      // (a people message of someone else counts too: chat/people-messages.ts)
+      try { return !!exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId) || othersWrotePeople(exec.rt.db, exec.spec.chatId, exec.spec.userId) } catch { return true }
     },
     // (never while a waiting call runs again: that run reaches the card its press is checked against)
     explicitPlace: (dir, paths) => exec.askedIn ? false : paths ? explicitPlaceFor(exec, dir, paths) : explicitPlaceAsk(exec, dir),

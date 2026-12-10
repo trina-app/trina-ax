@@ -468,14 +468,14 @@ export default function Composer({
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
   const autoOn = !!me?.team?.autoMode && confidential !== true
-  const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} /> : null
+  const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} /> : null
   // with the picker, the permission mode (the server engine's Auto) is in its footer and the button carries a small
   // read-only mark of it, as in T3 Code; without one, only a small "자동" tag in the row while Auto is on (the same
   // switch; docs/decisions/20261209-simple-member-ui.md)
   const pickerFooter = !pick ? undefined : autoPillNode ?? undefined
   const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
-  const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} tag /> : null
+  const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} tag /> : null
   const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true) || !!group
   /** Tab in a group chat's box: the other side of the switch (no modifier; a list open takes Tab first) */
   const switchKey = (e: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; preventDefault: () => void; nativeEvent: { isComposing?: boolean } }): boolean => {

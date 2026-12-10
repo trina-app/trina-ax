@@ -1125,6 +1125,7 @@ export const zh: Record<MessageKey, string> = {
   "autoMode.pill.offLabel": "自动模式已关闭：Trina会显示确认卡片。点按开启",
   "autoMode.pill.onLabel": "自动模式已开启：安全的步骤由Trina自行批准。点按关闭",
   "autoMode.pill.sharedOff": "在有其他人发过消息或有访客的聊天中，自动模式处于关闭状态",
+  "autoMode.pill.visible": "{n, plural, one {# 人} other {# 人}}可以看到这个聊天以及自动模式在其中做的事",
   "autoMode.tag.offToast": "已关闭自动模式。可在 设置 › 高级 › {allowances} 中重新开启。",
   "autoMode.intro.title": "开启自动模式？",
   "autoMode.intro.what": "在自动模式下，Trina会直接完成安全的步骤，不再询问。例如：移动或复制你的文件、下载大文件、把用你的文件做成的内容保存到团队文件夹。",

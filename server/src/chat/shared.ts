@@ -37,8 +37,7 @@ import { inHistory } from './history-list'
 import { chatCounts, isConversationRow, levelWithSource, unreadOf, type Unread } from './message-notices'
 import { emptyAnswerText } from './step-record'
 import { isGuest } from '../auth/guests'
-import { isGuestUser } from '../credentials/guest-ai'
-import { soloChat } from './solo-chat'
+import { guestInChat, soloChat } from './solo-chat'
 
 // isSharedRow and isSharedChat live in chat-audience.ts (no imports there): always-allow.ts and shared-run.ts need them
 // without importing this module, which would close an import cycle through turn.ts and post-to-room.ts
@@ -451,7 +450,8 @@ function waitsForOf(rt: ChatRuntime, viewer: string, r: ChatRow, aud: Audiences,
 export function sharedOf(rt: ChatRuntime, viewer: string, r: ChatRow, aud: Audiences): NonNullable<Chat['shared']> {
   const out = sharedOf0(rt, viewer, r, aud)
   // (a read: nothing is marked from a list; the people who see it never count a guest but its creator: Audiences.ofChat)
-  return soloChat(rt.db, r.id, viewer, () => isGuestUser(rt.db, viewer) || isGuestUser(rt.db, r.user_id), { mark: false }) ? { ...out, solo: true } : out
+  // (the turn's own guest check: chat/solo-chat.ts guestInChat, with who sees the chat and its creator)
+  return soloChat(rt.db, r.id, viewer, () => guestInChat(rt.db, r.id, viewer, [...aud.ofChat(r), r.user_id]), { mark: false }) ? { ...out, solo: true } : out
 }
 
 function sharedOf0(rt: ChatRuntime, viewer: string, r: ChatRow, aud: Audiences): NonNullable<Chat['shared']> {

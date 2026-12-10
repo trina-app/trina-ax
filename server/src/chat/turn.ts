@@ -200,7 +200,7 @@ import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
-import { soloChat } from './solo-chat'
+import { guestInChat, soloChat } from './solo-chat'
 import { mergeByTime, othersPeopleBetween, othersWrotePeople, peopleForPrompt, type PeoplePromptItem } from './people-messages'
 import { quoteFor, quoteOfOthers, quotePromptLine } from './reply-quote'
 import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
@@ -5292,9 +5292,18 @@ export class TurnExec {
       if (kind.save) missing = missing.map((m) => ({ ...m, key: SAVE_KEY + m.key }))
     } catch (e) { this.rt.log.warn('shared read check failed', { err: e, turn: this.id }); return refuse('failed') }
     // a chat only this person wrote in and no guest is in (chat/solo-chat.ts; docs/decisions/
-    // 20261210-solo-project-chat-private-rules.md): no card, as in their own chat. Recorded as their yes (as the own-folder
-    // skip below): the people who see the chat now are covered, someone added later is not
-    if (missing.length && this.solo) return this.noteSharedReads(sources, audience, true) ? null : refuse('failed')
+    // 20261210-solo-project-chat-private-rules.md): no card for the person's own things (their folder, and what their
+    // own browser, terminal or connections bring, `via`), as in their own chat. The project's other members still see the
+    // chat, so a team place some of them cannot open (a group's folder, someone else's file shared with the person, a
+    // room) keeps its card (independent review of #1350). What goes without a card is recorded as their yes (as the
+    // own-folder skip below): the people who see the chat now are covered, someone added later is not
+    let soloYes = false
+    if (missing.length && this.solo) {
+      const before = missing.length
+      missing = missing.filter((m) => !(m.source.type === 'user' && m.source.id === this.spec.userId))
+      soloYes = missing.length < before
+      if (!missing.length) return this.noteSharedReads(sources, audience, true) ? null : refuse('failed')
+    }
     // a yes on this card for the same place earlier in this chat (chat_card_approvals 'shared_read', 12 h), covering the
     // same or more of the people who cannot open it: no card again in a later answer (once per place per chat, not per
     // answer). A no is never kept. Also where others wrote: the yes was the person's own, for exactly these places and
@@ -5321,7 +5330,7 @@ export class TurnExec {
     }
     // what goes in is recorded first, with who sees the chat now: an answer built on it stays with them and those who
     // may read it (chat/shared-answers.ts); a record that cannot be written is a refusal
-    if (!missing.length) return this.noteSharedReads(sources, audience, chatYes) ? null : refuse('failed')
+    if (!missing.length) return this.noteSharedReads(sources, audience, chatYes || soloYes) ? null : refuse('failed')
     const keys = missing.map((m) => m.key)
     const before = keys.map((k) => this.sharedRefused.get(k)).find((x) => x !== undefined)
     if (before) return refuse(before)
@@ -6582,13 +6591,7 @@ export class TurnExec {
    * the room of this side chat. It no longer limits "Always allow" (docs/decisions/20261123-one-always-allow.md); a share
    * or post still checks what the asker named while a guest is here (chat/shared-actions.ts guestInShared). Fails closed. */
   guestAmong(): boolean {
-    const db = this.rt.db
-    try {
-      if (isGuestUser(db, this.spec.userId)) return true
-      if (this.shared && this.sharedAudience().some((id) => isGuestUser(db, id))) return true
-      const side = (db.query('SELECT side_room_id FROM chats WHERE id = ?').get(this.spec.chatId) as { side_room_id: string | null } | null)?.side_room_id
-      return !!side && (db.query('SELECT user_id FROM room_members WHERE room_id = ?').all(side) as { user_id: string }[]).some((m) => isGuestUser(db, m.user_id))
-    } catch { return true }
+    try { return guestInChat(this.rt.db, this.spec.chatId, this.spec.userId, this.shared ? this.sharedAudience() : []) } catch { return true }
   }
 
   async askPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean }): Promise<CardAnswer> {

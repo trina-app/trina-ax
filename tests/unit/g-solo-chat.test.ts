@@ -114,6 +114,16 @@ describe('the one helper', () => {
     expect(marked(chat.id)).toBeTruthy()
     expect(soloChat(db(), chat.id, 'alice', () => false)).toBe(false)
   })
+  test("another person's message marks the chat when it is stored, before any turn of the person", async () => {
+    const chat = await newShared()
+    await askCards('alice', chat.id, 'hello', no)
+    expect(marked(chat.id)).toBeNull()
+    // bob's question through the API (its own answer runs; the mark is set when his message is stored)
+    const s = await h.api('bob').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'me too', clientMessageId: cm(), attachmentIds: [] } })
+    expect(marked(chat.id)).toBeTruthy()
+    await ws.bob!.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 30_000)
+    await waitFor(() => !h.rt().activeTurn(chat.id), { timeoutMs: 15_000 })
+  })
   test('a list read never marks (mark: false); a chat that is not there is not solo', async () => {
     const chat = await newShared()
     expect(soloChat(db(), chat.id, 'alice', () => true, { mark: false })).toBe(false)
@@ -143,11 +153,26 @@ describe('the one helper', () => {
 })
 
 describe('the read card', () => {
-  test('solo: a file some people here cannot open is read with no card', async () => {
+  test('solo: a team place some members who see the chat cannot open keeps its card (they see the chat)', async () => {
     const chat = await newShared()
     const r = await askCards('alice', chat.id, fake({ tool: 'read', args: { file_path: BRIEF }, sayResult: true }), no)
+    expect(r.cards.length).toBe(1)
+    expect(r.cards[0]!.question).toContain("can't open it")
+    expect(r.done.content).not.toContain(CANARY)
+  })
+  test("solo: the person's own folder in a chat shared with people goes with no card; once bob wrote, it asks", async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    let put = await h.api('alice').call(API.putChatAudience, { params: { id: chat.id }, body: { subjects: [{ subjectType: 'user', subjectId: 'bob' }] } })
+    if (put.status === 'confirm') put = await h.api('alice').call(API.putChatAudience, { params: { id: chat.id }, body: { subjects: [{ subjectType: 'user', subjectId: 'bob' }], confirmKey: put.confirmKey } })
+    expect(put.status).toBe('saved')
+    const own = 'users/alice/drafts/newsletter-oct.md'
+    const r = await askCards('alice', chat.id, fake({ tool: 'read', args: { file_path: own }, sayResult: true }), no)
     expect(r.cards).toEqual([])
-    expect(r.done.content).toContain(CANARY)
+    expect(r.done.content).toContain('October newsletter draft')
+    bobWrites(chat.id)
+    const r2 = await askCards('alice', chat.id, fake({ tool: 'read', args: { file_path: own }, sayResult: true }), no)
+    expect(r2.cards.length).toBe(1)
+    expect(r2.done.content).not.toContain('October newsletter draft')
   })
   test("after another person's message: the card; its yes holds for that place in the chat's later answers", async () => {
     const chat = await newShared()

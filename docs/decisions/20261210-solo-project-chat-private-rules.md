@@ -15,18 +15,25 @@
   person while nobody else wrote in it (a chat message or a people message) and no guest is in it. Once a second person
   wrote or a guest was found, the chat is marked (`chats.not_solo_at`, migration 709) and is never solo again, for anyone,
   even after the message is deleted or the guest leaves. The stricter rules apply from the moment another person writes
-  (the turn reads it live). A solo chat follows the private-chat rules:
+  (the turn reads it live). The mark is also set the moment a second person's chat or people message is stored, or a
+  guest's (`noteChatWriter`), so a deleted message never leaves the chat solo. A shared project chat's or people chat's
+  audience never holds a guest but its creator (chat/shared.ts chatAudienceOf, chat-audience.ts resolveSubjects), so
+  there is no other moment a guest joins one; the turn and the chat lists use one guest check (`guestInChat`). A solo chat follows the private-chat rules:
   1. Auto mode for the AI's commands works there (server `terminal-auto.ts`, the desktop app through `shared.solo` on the
      call, the web pill through `Chat.shared.solo`). It stays off where someone else wrote or a guest is.
   2. Changes at a connected service use the private-chat rules: the connection's own rule, the person's Always, the
      "you asked for it" skip and an earlier yes in the chat (`connections/tools.ts` `strictShared`). Which calls are
      reads and when a team card offers Always: [20261210-connector-reads-no-ask](20261210-connector-reads-no-ask.md); its
      "shared chat" rules hold only where the chat is not solo.
-  3. No read card ("The AI wants to read {sources}. {m} of the {n} people…", and its skill, copy and save forms). The
-     read is recorded as the person's yes, as the own-folder skip of 20261123-do-then-undo: the people who see the chat
-     now see the answer, someone added later does not. Where the card still shows, its yes holds for that place in the
-     chat for 12 hours (`chat_card_approvals` `shared_read`, the same or fewer people who cannot open it), not only for
-     the answer. Not with a guest; a no is never kept.
+  3. The read card ("The AI wants to read {sources}. {m} of the {n} people…", and its skill, copy and save forms) does
+     not come for the person's own things: their folder, and what their own browser, terminal or connections bring. The
+     project's other members still see a solo chat, so a team place some of them cannot open (a group's folder, someone
+     else's file shared with the person, a room) keeps its card (independent review of #1350: anything else would show
+     it to them silently). What goes without a card is recorded as the person's yes, as the own-folder skip of
+     20261123-do-then-undo: the people who see the chat now see the answer, someone added later does not. Where the card
+     shows, its yes holds for that place in the chat for 12 hours (`chat_card_approvals` `shared_read`, the same or fewer
+     people who cannot open it), not only for the answer. Not with a guest; a no is never kept. The Auto pill says how
+     many people see the chat, so a solo chat never reads as a private one.
   4. No one-time "other people in this chat can see…" notice (connections, Drive, Slack, terminal, browser). Where it
      still shows, the browser's is once per person like the others (`seen:browser:*`; rows kept per place count).
   5. Auto mode (cards) decides a connector change that reaches nobody else and deletes nothing (`connector_change`,

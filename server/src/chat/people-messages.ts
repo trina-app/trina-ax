@@ -36,6 +36,7 @@ import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
 import { confidentialChat } from '../safe-ops/confidential'
+import { noteChatWriter } from './solo-chat'
 
 export interface PeopleRow extends ReplyCols {
   id: string; chat_id: string; author_id: string | null; content: string; mentions: string; client_id: string | null
@@ -266,6 +267,8 @@ export function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: string, cha
     db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, r.chat_id, r.author_id, r.content, r.mentions, r.reply_kind ?? null, r.reply_id ?? null, null, r.client_id, 0, r.created_at, null, null, r.via)
     // the chat moves to the top of everyone's list who sees it, as any send does
     rt.store.touchChat(a.row.id, at)
+    // a second writer (or a guest) ends a chat's solo state at once (chat/solo-chat.ts)
+    noteChatWriter(db, a.row.id, userId)
   })()
   // the sender has read the chat now; the others get their notices (chat/message-notices.ts: the room levels)
   try { readChatNotices(ctx, userId, a.row.id) } catch { /* the number goes with the next read */ }

@@ -1126,6 +1126,7 @@ export const ja: Record<MessageKey, string> = {
   "autoMode.pill.offLabel": "自動モードはオフ: トリナは確認カードを表示します。タップしてオン",
   "autoMode.pill.onLabel": "自動モードはオン: 安全な手順はトリナが自分で承認します。タップしてオフ",
   "autoMode.pill.sharedOff": "ほかの人が書き込んだチャットやゲストがいるチャットでは自動モードはオフです",
+  "autoMode.pill.visible": "{n, plural, one {# 人} other {# 人}}がこのチャットと、ここで自動モードがしたことを見られます",
   "autoMode.tag.offToast": "自動モードをオフにしました。設定 › 詳細設定 › {allowances} でもう一度オンにできます。",
   "autoMode.intro.title": "自動モードをオンにしますか？",
   "autoMode.intro.what": "自動モードでは、トリナは安全な手順を確認せずに進めます。例: あなたのファイルの移動・コピー、大きなファイルのダウンロード、あなたのファイルから作ったものをチームフォルダーに保存。",
