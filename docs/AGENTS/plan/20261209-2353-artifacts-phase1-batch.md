@@ -3,7 +3,7 @@
 - Date (UTC): 2026-12-09 23:53
 - Branch: `batch/20261210a`
 - Status: done
-- Where: `server/src/artifacts/`, `web/src/pages/ArtifactView.tsx`, `web/src/components/artifacts/`. Why: the seven
+- Where: `server/src/artifacts/`, `web/src/pages/ArtifactView.tsx`, `web/src/components/`. Why: the seven
   reviewed artifact PRs touch the same files, so they go to `dev` as one batch (see docs/REPOSITORY-RULES.md).
 - Version impact: minor, new user-facing features (sharing, exports, templates, AI edit, free-form pages).
 
@@ -62,7 +62,7 @@ Built as planned, with these differences:
 - Word files: Hangul in Malgun Gothic, Pretendard listed in the font table with Malgun Gothic as its alternative.
 - Free-form in dark mode: the frame and its box use the app background; the page keeps its own look (#1327).
 - The AI edit's reply follows the person's message, with their app language as the fallback.
-- #1317 added Korean-identical values ("Word (.docx)", Spanish "editable") that the still-English test refused;
+- #1317 added values equal to the English ones ("Word (.docx)", Spanish "editable") that the still-English test refused;
   "Word" is now a product name there.
 
 PR: the batch PR into dev (see its body for the conflict resolutions and the test results).
