@@ -1,6 +1,6 @@
 # Group chats: no read count
 
-- Status: in progress
+- Status: done
 - Where: web (people message, its store), shared (PeopleMessage, the chat.people event), server (people messages).
   Why: the owner saw "읽음 1" by their own message in a shared group chat and does not want it; rooms have had no read
   count since 2026-11-06 ("스레드와 반응", as Slack).
@@ -33,4 +33,8 @@ Out: `chat_people_notices` and its `read_at`: the unread number, the bold row an
 
 ## Result
 
-(at the end)
+- "읽음 N", `PeopleMessage.readBy`, `READ_RECEIPTS_MAX`, the `read` change of `chat.people` and the server's receipts
+  are gone. `chat_people_notices.read_at` stays (unread number, bold row, "@").
+- The Chrome extension's zip takes shared/src/api/entities.ts, so its version went to 0.16.10 (`chrome:bump patch`).
+- Tests: typecheck; web tests 5282 pass; group-chat e2e 10/10; b-chat-people-messages, b-chat-notify-levels,
+  b-project-chat-message-notices pass.
